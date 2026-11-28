@@ -1531,19 +1531,37 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
     return {**base, "commits": loose, "ratio": loose / len(in_range) if in_range else 0.0}
 
 
-def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str]) -> set:
-    """What a story's last resolved round covers (ESC-373, ESC-401): its head and everything before it, when a live close
-    reaches that head (else nothing); a round a person decided covers, besides, what every live close descending from
-    its head reaches: the close that records it, the fixes after its head included. A change after that close is
-    covered only by a later valid round. One helper for RISKY_AFTER_CLOSE and BREAKER_STALE."""
+def decision_adds(at: tuple[str, str], line: str) -> set[str]:
+    """The commits that changed how often `line` (a Decision line) appears in a story file, as `at` = (tip, the
+    stories' glob) reaches them: every one, side branches too (`--full-history`), renames paired (`-M`) so moving the
+    file adds nothing. A merge's own resolution never brings one (no merge diffs): a line only a merge holds has no
+    add, so its Decision covers no fix (fail closed)."""
+    tip, glob = at
+    out = git_read(["log", "--full-history", "--no-merges", "-M", "--format=%x00%H%x00", f"-S{line}", tip, "--",
+                    f":(glob){glob}"], ok=(0, 128)).decode(errors="replace")
+    return {sha for sha in out.split("\0") if FULL_SHA.fullmatch(sha)}
+
+
+def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str], decision: str | None = None,
+                at: tuple[str, str] | None = None) -> set:
+    """What a story's last resolved round covers (ESC-373, ESC-401, ESC-402): its head and everything before it, when a
+    live close reaches that head (else nothing). A round a person decided covers, besides, what the close that BROUGHT
+    the Decision line reaches: the earliest live close whose ancestry holds a commit adding that line (concurrent
+    earliest ones: only their common ancestry, failing closed, as ESC-399 reads closes), so the fixes after the decided
+    round's head that this close lands are covered. A later re-close is never covered by an earlier Decision: it needs
+    its own valid round. One helper for RISKY_AFTER_CLOSE and BREAKER_STALE."""
     if head is None or head not in graph:
         return set()
     seen = reach_until(graph, [head], set())
-    recording = [c for c in live_closes if head in reach_until(graph, [c], set())]
-    if not recording:
+    if not any(head in reach_until(graph, [c], set()) for c in live_closes):
         return set()
-    if not clean:
-        seen |= reach_until(graph, recording, set())
+    if not clean and decision and at:
+        adds = decision_adds(at, decision) & set(graph)
+        ancestry = {c: reach_until(graph, [c], set()) for c in live_closes}
+        bringing = [c for c in live_closes if ancestry[c] & adds and head in ancestry[c]]
+        earliest = [c for c in bringing if not any(o != c and o in ancestry[c] for o in bringing)]
+        if earliest:
+            seen |= set.intersection(*(ancestry[c] for c in earliest))
     return seen
 
 
@@ -3501,14 +3519,33 @@ def pull_request_head(ctx: dict) -> str | None:
     return head if head and head != ctx["trunk_sha"] else None
 
 
-def merged_view(ctx: dict, head: str) -> dict:
-    """The trunk as it will be once the pull request at `head` lands: its commits before the trunk's, the graph of
-    both, the head's story files; the trunk's rules and `[ledger]` (never the pull request's own, ESC-312)."""
-    graph = read_graph(sorted({head, ctx["trunk_sha"]}))
-    own = read_trunk_log(head, ("--not", ctx["trunk_sha"]))
-    return {**ctx, "trunk_sha": head, "graph": graph, "log": own + ctx["log"],
-            "stories": read_stories(head, ctx["cfg"])[0], "merged": True, "base_sha": ctx["trunk_sha"],
-            "brought": {c["sha"] for c in own}}
+def merged_base(ctx: dict, head: str) -> tuple[str, str | None]:
+    """(the trunk commit GitHub merged the pull request into, a note when it had to be guessed). That is the merge
+    ref's first parent when it is a trunk commit: a trunk that moved since GitHub made the merge (a queued job, a
+    re-run of the event's sha) is no part of it (ESC-402). Otherwise the merge base of `head` and the trunk."""
+    trunk = ctx["trunk_sha"]
+    parents = ctx["graph"].get(head) or tuple(read_graph([head]).get(head, ()))
+    if len(parents) > 1 and parents[0] in ctx["graph"] and parents[0] in reach_until(ctx["graph"], [trunk], set()):
+        return parents[0], None
+    out = git_read(["merge-base", head, trunk], ok=(0, 1)).decode().split()
+    base = out[0] if out and FULL_SHA.fullmatch(out[0]) else trunk
+    return base, (f"the checked-out HEAD {short(head)} is no merge into the trunk: the pull request is judged against "
+                  f"the merge base {short(base)} of HEAD and {short(trunk)}")
+
+
+def merged_view(ctx: dict, head: str, rules_sha: str | None = None) -> dict:
+    """The trunk as it will be once the pull request at `head` lands: its commits on the trunk GitHub merged it into
+    (merged_base, never a newer trunk tip, ESC-402), the graph of both, the head's story files; the rules and
+    `[ledger]` of that trunk commit (never the pull request's own, ESC-312), or --rules-ref's."""
+    base, note = merged_base(ctx, head)
+    graph = read_graph([head])
+    own = read_trunk_log(head, ("--not", base))
+    view = {**ctx, "trunk_sha": head, "graph": graph, "log": own + (ctx["log"] if base == ctx["trunk_sha"] else read_trunk_log(base)),
+            "stories": read_stories(head, ctx["cfg"])[0], "merged": True, "base_sha": base,
+            "brought": {c["sha"] for c in own}, "base_note": note}
+    if base != ctx["trunk_sha"] and not rules_sha:
+        view["risky"] = read_trunk_files(base, read_tree(base))["risky"]
+    return view
 
 
 def pull_request_diffs(state: dict, ctx: dict) -> list[dict]:
@@ -3540,7 +3577,10 @@ def all_diffs(state: dict, ci: bool, rules_sha: str | None = None) -> list[dict]
         # A pull request is judged as the trunk will be once it lands: the trunk check run on the merge result (its
         # commits and the trunk's, the head's story files, rounds and closes), so a pull request that fixes a red trunk
         # is green and one that leaves it red stays red (ESC-400).
-        diffs += trunk_breaker_diffs(merged_view(ctx, head) if head else ctx)
+        view = merged_view(ctx, head, rules_sha) if head else ctx
+        if view.get("base_note"):
+            diffs.append({"level": "warning", "code": "MERGED_VIEW_BASE", "detail": view["base_note"]})
+        diffs += trunk_breaker_diffs(view)
         if in_pull_request:
             diffs += pull_request_diffs(state, ctx)
     if ci:
@@ -3646,7 +3686,7 @@ def breaker_record(body: str) -> dict:
             continue
         m = DECISION_LINE.fullmatch(line)
         if m and valid_date(m.group(2)):
-            entries.append(("decision", m.group(1).strip(), line[:80]))
+            entries.append(("decision", m.group(1).strip(), line[:80], line))
         else:
             bad.append(f"{line[:80]!r} is not {ROUND_FORMAT}")
     numbers = [e[1] for e in entries if e[0] == "round"]
@@ -3852,7 +3892,7 @@ def missing_story(sid: str) -> dict:
 
 def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], graph: dict, stories: list[dict],
                   config_diffs: bool = True, hits: set = frozenset(), earlier: list[dict] = (),
-                  merges: set = frozenset()) -> list[dict]:
+                  merges: set = frozenset(), at: tuple[str, str] | None = None) -> list[dict]:
     """BREAKER_* for the stories a live Story: commit of `in_range` closes (story files as `stories` has them, every
     copy of an id). What makes a story risky also comes from `earlier` versions of its file (the trunk's before the
     change under judgment: rewriting the front matter while closing opts nothing out, ESC-327) and from every commit
@@ -3951,7 +3991,8 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # reaches, and what runs beside it, a parallel delivery (ESC-379). A merge counts by its own resolution
             # (ESC-376); the close itself is one of them (ESC-377). What descends from the close is RISKY_AFTER_CLOSE's.
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
-            seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid])
+            seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid],
+                               None if last[3] else last_decision(record, rules), at)
             # A reverted close still orders what came after it (ESC-400)
             minimal, ancestors = first_closes(graph, ever_close[sid])
             firsts = set(minimal)
@@ -4329,6 +4370,18 @@ def risky_no_story(in_range: list[dict], hits: set, merges: set, known: set) -> 
     return diffs
 
 
+def last_entry(record: dict) -> tuple:
+    """A story's last round line."""
+    return [e for e in record["entries"] if e[0] == "round"][-1]
+
+
+def last_decision(record: dict, rules: dict) -> str | None:
+    """The whole line of the first decider's Decision after the last round, else None."""
+    entries = record["entries"]
+    last = max(i for i, e in enumerate(entries) if e[0] == "round")
+    return next((e[3] for e in entries[last + 1:] if e[0] == "decision" and is_decider(e[1], rules)), None)
+
+
 def breaker_resolved(record: dict, rules: dict) -> bool:
     """A story's rounds as breaker_diffs judges them: some round, the last clean or a decider's Decision after it."""
     rounds = [i for i, e in enumerate(record["entries"]) if e[0] == "round"]
@@ -4340,7 +4393,8 @@ def breaker_resolved(record: dict, rules: dict) -> bool:
 
 
 def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: set, merges: set,
-                      stories: list[dict] = (), rules: dict | None = None, known: set | None = None) -> list[dict]:
+                      stories: list[dict] = (), rules: dict | None = None, known: set | None = None,
+                      at: tuple[str, str] | None = None) -> list[dict]:
     """RISKY_AFTER_CLOSE (HARN-022): a commit of `in_range` (after the rule's start) that changes a risky path, or a
     merge whose own resolution does, under Story:/Part-of: of stories that all have a live Story: commit in `log`, none
     of which reaches it: the commit graph decides, never the order commits arrived on the trunk (ESC-398). The closed story's rounds never saw the change, and
@@ -4364,7 +4418,7 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
         for v in [s, *s.get("copies", [])]:
             record = v.get("breaker") or {"entries": []}
             if rules is not None and not v.get("unreadable") and breaker_resolved(record, rules):
-                last_round.setdefault(s["id"], [e for e in record["entries"] if e[0] == "round"][-1])
+                last_round.setdefault(s["id"], (last_entry(record), last_decision(record, rules)))
     before: dict[str, set] = {}
     covered: dict[str, set] = {}
 
@@ -4386,9 +4440,9 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
         if sid not in covered:
             # What the last valid round saw: its head (a commit a live close reaches, so a re-close records it) and
             # everything before it (ESC-373). A round line never covers a change its head does not reach.
-            head = resolve_head(last_round[sid][2], graph) if sid in last_round else None
-            covered[sid] = round_cover(graph, head, bool(sid in last_round and last_round[sid][3]),
-                                       closes.get(sid, []))
+            entry, decision = last_round.get(sid, (None, None))
+            head = resolve_head(entry[2], graph) if entry else None
+            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), decision, at)
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known
@@ -4544,14 +4598,15 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] if not reverted.get(c["sha"], False)
                                                 for sid in c["story"]}
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
-    diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known)
+    at = (ctx["trunk_sha"], ctx["cfg"]["stories"])  # where a Decision line's adds are read (ESC-402)
+    diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, at)
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
         earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
     earlier += story_versions(ctx["trunk_sha"], closed_paths(in_range, ctx["stories"], earlier), ctx["cfg"],
                               closed_ids(in_range))
     return diffs0 + diffs + breaker_diffs(rules, in_range, ctx["log"], ctx["graph"], ctx["stories"], hits=hits,
-                                          earlier=earlier, merges=own)
+                                          earlier=earlier, merges=own, at=at)
 
 
 def work_tree_story(cfg: dict, sid: str) -> dict | None:

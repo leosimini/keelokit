@@ -267,7 +267,8 @@ dimension, a touch, or a path a trunk commit of the story changes. `ledger.py ri
 invariants only; reproduced findings only; each fix starts with a failing test; until a clean round; one line per
 round under `## Breaker rounds` in the story file. The last round decides, whatever its number (HARN-022): clean, the
 story is resolved, past the cap too; the cap is where the build must stop and ask, and a person's `Decision` line
-records their call when it is hit with findings left. A round's head must be the head the breaker attacked, a commit
+records their call when it is hit with findings left; it covers the fixes the close that brought it lands, never
+a later re-close, which needs its own round. A round's head must be the head the breaker attacked, a commit
 the close reaches (else `BREAKER_BAD_ENTRY`, not clean), and the last clean round's head must be at or after the
 story's last risky change, the `Story:` commit included (else `BREAKER_STALE`, an error): the rounds see the code that
 lands. So build-story merges `origin/main` after the rounds instead of rebasing, and a risky story lands with a merge
@@ -288,7 +289,7 @@ attributes file), so no `.gitattributes`, committed, added later or only in a wo
 `$GIT_DIR/info/attributes`, which no option switches off, makes every merge touching a risky path count
 (`MERGE_ATTRIBUTES`, a warning). Second known limitation, also fail-closed: a repository that merges a risky file
 with `merge=union` gets `BREAKER_STALE` on a sync merge git merged by that attribute; the same remedy applies.
-Whether a path is risky is always git's own pathspec's call, never a regex of the ledger's. A pull request is judged as the trunk will be once it lands (the trunk check run on the merge result), so one that
+Whether a path is risky is always git's own pathspec's call, never a regex of the ledger's. A pull request is judged as the trunk will be once it lands (the trunk check run on the merge result, on the trunk commit GitHub merged it into, never a newer trunk tip), so one that
 fixes a red trunk is green and one that leaves it red stays red, under the rules the trunk already holds: a pull
 request that brings risky.toml first is not judged by it (ESC-312; HARN-025 tracks rule arrival in a pull request). A round line is a record nobody verifies: its head
 covers whatever it reaches, another story's head included; the cold breaker and the person deciding at the cap

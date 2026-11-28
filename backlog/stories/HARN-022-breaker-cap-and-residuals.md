@@ -357,7 +357,7 @@ below.
   that adds risky.toml first passes and the trunk then fails (ESC-312's design). Held: round 20's and 19's fixes, a
   correct reopen flow, a live fake close, the trunk's rules on pull requests, the full test_breaker suite. The builder
   stops here: the coordinator decides.
-- Round 22 · head a8099dacfe1fd1d77859133da0788dab92602e1f · 2 findings (2 MEDIUM, blocking), not fixed
+- Round 22 · head a8099dacfe1fd1d77859133da0788dab92602e1f · 2 findings (2 MEDIUM, blocking), both fixed (ESC-402)
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-024 and HARN-025; both findings run by the builder too, on fresh clones and pull requests. Reproduced:
   (MEDIUM, a regression of ESC-401) `round_cover` widens a decided last round to every live close descending from its
