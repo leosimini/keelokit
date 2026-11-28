@@ -385,7 +385,7 @@ below.
   BREAKER_STALE, but a Decision after a clean last round is never read. Held: round 22's fixes, no widening by an
   extra add other than the U+FFFD one, the first Decision after the last round, a reverted close then a re-close,
   `merged_base` against a crafted base. The builder stops here: the coordinator decides.
-- Round 24 · head 6e2a1083249d43e59292de12e63cbe668d3ee9cb · 2 findings (2 MEDIUM, blocking), not fixed
+- Round 24 · head 6e2a1083249d43e59292de12e63cbe668d3ee9cb · 2 findings (2 MEDIUM, blocking), both fixed (ESC-404)
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-023, HARN-024 and HARN-025; both findings run by the builder too. Reproduced: (MEDIUM, a regression of
   round 22's fix through ESC-403) `decision_adds` follows the story file's earlier names only through `-M` pairs and

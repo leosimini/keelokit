@@ -1531,21 +1531,43 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
     return {**base, "commits": loose, "ratio": loose / len(in_range) if in_range else 0.0}
 
 
-def decision_adds(at: tuple[str, str, str], line: str) -> set[str]:
-    """The commits that added `line` (a Decision line as the story's text has it) to the story file at `at` = (tip,
-    the stories' glob, the file's path), its earlier names followed back (`-M`, as story_versions does): a commit whose
-    version of that file holds the line's raw bytes as a whole line and whose parent's version does not. Another
-    story's file never counts, the comparison is on raw lines (no substring, no decoding) and no line text goes to
-    git's argv (ESC-403). A merge's own resolution never adds one (no merge diffs): a line only a merge holds, or one
-    whose raw form is not found, has no add, so its Decision covers no fix (fail closed)."""
-    tip, glob, path = at
+FRONT_MATTER_RAW = re.compile(rb"\+\+\+\r?\n(.*?)\r?\n\+\+\+(?:\r?\n|$)", re.S)
+
+
+def raw_story_id(path: str, data: bytes, id_from: str) -> str | None:
+    """The story id of one story-file version, read from its raw bytes: the name with `id_from = "filename"`, else
+    the front matter's `id`, decoded strictly. A malformed or unreadable front matter gives None (ESC-404)."""
+    if id_from == "filename":
+        m = STORY_ID.match(path.rsplit("/", 1)[-1])
+        return m.group(0) if m else None
+    m = FRONT_MATTER_RAW.match(data)
+    if not m:
+        return None
+    try:
+        meta = tomllib.loads(m.group(1).decode("utf-8").replace("\r\n", "\n"))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    sid = meta.get("id")
+    return sid if isinstance(sid, str) and STORY_ID.fullmatch(sid) else None
+
+
+def decision_adds(at: tuple, line: str, graph: dict) -> set[str]:
+    """The commits that added `line` (a Decision line as story `sid`'s text has it) for that story, `at` = (tip, the
+    stories' glob, the file's path, the story id, id_from). No path is followed (ESC-404): a candidate is a commit (no
+    merge: a merge's own resolution adds none) that changes a story file whose new version is story `sid`'s (by its
+    raw front matter, or its name) and holds the line's raw bytes as a whole line, while that file's old version
+    (paired by `-M`, or none) does not. The adds are the minimal candidates, those no other candidate precedes in the
+    graph. Any extra or forged candidate is earlier (it narrows the cover) or later (not minimal, ignored): it never
+    widens it. Another story's file never counts, nothing is decoded but the front matter, no line text goes to git's
+    argv (ESC-403). No add found: the Decision covers no fix (fail closed)."""
+    tip, glob, path, sid, id_from = at
     current = git_read(["cat-file", "blob", f"{tip}:{path}"], ok=(0, 128))
     wanted = {raw.rstrip() for raw in current.split(b"\n") if raw.rstrip().decode(errors="replace") == line}
     if not wanted:
         return set()
-    out = git_read(["-c", "core.quotePath=false", "log", "--topo-order", "--full-history", "--no-merges", "-M",
-                    "--raw", "--no-abbrev", "--format=%x00%H", tip, "--", f":(glob){glob}"]).decode(errors="replace")
-    names, changes = {path}, []
+    out = git_read(["-c", "core.quotePath=false", "log", "--full-history", "--no-merges", "-M", "--raw",
+                    "--no-abbrev", "--format=%x00%H", tip, "--", f":(glob){glob}"]).decode(errors="replace")
+    changes = []
     for chunk in out.split("\0")[1:]:
         sha, _, rest = chunk.partition("\n")
         if not FULL_SHA.fullmatch(sha):
@@ -1553,21 +1575,21 @@ def decision_adds(at: tuple[str, str, str], line: str) -> set[str]:
         for entry in git_lines(rest):
             meta, tab, tail = entry.partition("\t")
             fields, paths = meta.split(), tail.split("\t")
-            if not entry.startswith(":") or not tab or len(fields) < 5:
-                continue
-            if paths[-1] in names:
-                changes.append((sha, fields[2], fields[3]))
-                names.add(paths[0])  # a rename: the file's earlier name
-    blobs = cat_blobs([b for _, old, new in changes for b in (old, new) if set(b) != {"0"}])
+            if entry.startswith(":") and tab and len(fields) >= 5 and set(fields[3]) != {"0"}:
+                changes.append((sha, paths[-1], fields[2], fields[3]))
+    blobs = cat_blobs([b for _, _, old, new in changes for b in (old, new) if set(b) != {"0"}])
 
     def holds(blob: str) -> bool:
         data = blobs.get(blob) if set(blob) != {"0"} else None
         return data is not None and any(raw.rstrip() in wanted for raw in data.split(b"\n"))
-    return {sha for sha, old, new in changes if holds(new) and not holds(old)}
+    candidates = {sha for sha, new_path, old, new in changes
+                  if holds(new) and not holds(old) and raw_story_id(new_path, blobs.get(new) or b"", id_from) == sid}
+    candidates &= set(graph)
+    return {c for c in candidates if not any(o != c and o in reach_until(graph, [c], set()) for o in candidates)}
 
 
 def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str], decision: str | None = None,
-                at: tuple[str, str, str] | None = None) -> set:
+                at: tuple | None = None) -> set:
     """What a story's last resolved round covers (ESC-373, ESC-401, ESC-402): its head and everything before it, when a
     live close reaches that head (else nothing). A round a person decided covers, besides, what the close that BROUGHT
     the Decision line reaches: the earliest live close whose ancestry holds a commit adding that line (concurrent
@@ -1582,7 +1604,7 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
     if not any(head in reach_until(graph, [c], set()) for c in live_closes):
         return set()
     if not clean and decision and at:
-        adds = decision_adds(at, decision) & set(graph)
+        adds = decision_adds(at, decision, graph)
         ancestry = {c: reach_until(graph, [c], set()) for c in live_closes}
         bringing = [c for c in live_closes if ancestry[c] & adds and head in ancestry[c]]
         if not bringing and adds:
@@ -3926,7 +3948,7 @@ def missing_story(sid: str) -> dict:
 
 def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], graph: dict, stories: list[dict],
                   config_diffs: bool = True, hits: set = frozenset(), earlier: list[dict] = (),
-                  merges: set = frozenset(), at: tuple[str, str] | None = None) -> list[dict]:
+                  merges: set = frozenset(), at: tuple | None = None) -> list[dict]:
     """BREAKER_* for the stories a live Story: commit of `in_range` closes (story files as `stories` has them, every
     copy of an id). What makes a story risky also comes from `earlier` versions of its file (the trunk's before the
     change under judgment: rewriting the front matter while closing opts nothing out, ESC-327) and from every commit
@@ -4027,7 +4049,7 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
             seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid],
                                None if last[3] else last_decision(record, rules),
-                               (*at, story["path"]) if at and story.get("path") else None)
+                               (at[0], at[1], story["path"], sid, at[2]) if at and story.get("path") else None)
             # A reverted close still orders what came after it (ESC-400)
             minimal, ancestors = first_closes(graph, ever_close[sid])
             firsts = set(minimal)
@@ -4429,7 +4451,7 @@ def breaker_resolved(record: dict, rules: dict) -> bool:
 
 def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: set, merges: set,
                       stories: list[dict] = (), rules: dict | None = None, known: set | None = None,
-                      at: tuple[str, str] | None = None) -> list[dict]:
+                      at: tuple | None = None) -> list[dict]:
     """RISKY_AFTER_CLOSE (HARN-022): a commit of `in_range` (after the rule's start) that changes a risky path, or a
     merge whose own resolution does, under Story:/Part-of: of stories that all have a live Story: commit in `log`, none
     of which reaches it: the commit graph decides, never the order commits arrived on the trunk (ESC-398). The closed story's rounds never saw the change, and
@@ -4478,7 +4500,7 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             entry, decision, path = last_round.get(sid, (None, None, None))
             head = resolve_head(entry[2], graph) if entry else None
             covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), decision,
-                                       (*at, path) if at and path else None)
+                                       (at[0], at[1], path, sid, at[2]) if at and path else None)
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known
@@ -4634,7 +4656,7 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] if not reverted.get(c["sha"], False)
                                                 for sid in c["story"]}
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
-    at = (ctx["trunk_sha"], ctx["cfg"]["stories"])  # where a Decision line's adds are read (ESC-402)
+    at = (ctx["trunk_sha"], ctx["cfg"]["stories"], ctx["cfg"]["id_from"])  # where Decision adds are read (ESC-404)
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, at)
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
