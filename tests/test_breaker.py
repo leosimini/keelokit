@@ -3334,12 +3334,17 @@ class HarnRound22Test(BreakerCase):
         rec = text + "\n## Breaker rounds\n"
         if variant == "clean":
             rec += round_line(1, h1)
+        elif variant == "decided_later":
+            rec += round_line(1, h1, "1 finding: ESC-1 · not fixed")
         else:
             rec += round_line(1, h1, "1 finding: ESC-1 · not fixed") + "- Decision · Leo · 2026-11-28 · land as it is\n"
         repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
         repo.publish()
         if pull_request:
             repo.git("checkout", "-q", "-b", "later")
+        if variant == "decided_later":  # a person decides after the close; unreviewed work, then a re-close
+            rec += "- Decision · Leo · 2026-11-28 · land as it is\n"
+            repo.commit("docs: a person decides X\n\nPart-of: X-001", {path_of("X-001"): rec})
         if variant == "self":
             repo.commit("feat: x unreviewed\n\nMore work.\n\nStory: X-001", {self.MIG: "drop table a;\n"})
         else:
@@ -3353,7 +3358,7 @@ class HarnRound22Test(BreakerCase):
         return self.errors(BreakerPullRequestTest.pull_request(self, repo, "later", number=number), "--ci", env=PR_ENV)
 
     def test_HARN_022_S3_breaker22_an_old_decision_never_covers_a_later_reclose_ESC_402(self):
-        for n, variant in enumerate(("decided", "self", "clean")):
+        for n, variant in enumerate(("decided", "self", "clean", "decided_later")):
             for pull_request in (False, True):
                 with self.subTest(variant=variant, pull_request=pull_request):
                     self.assertIn("RISKY_AFTER_CLOSE", self.decided_then_reclosed(variant, pull_request, 321 + n))
