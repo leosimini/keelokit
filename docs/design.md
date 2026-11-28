@@ -289,7 +289,8 @@ attributes file), so no `.gitattributes`, committed, added later or only in a wo
 (`MERGE_ATTRIBUTES`, a warning). Second known limitation, also fail-closed: a repository that merges a risky file
 with `merge=union` gets `BREAKER_STALE` on a sync merge git merged by that attribute; the same remedy applies.
 Whether a path is risky is always git's own pathspec's call, never a regex of the ledger's. A pull request is judged as the trunk will be once it lands (the trunk check run on the merge result), so one that
-fixes a red trunk is green and one that leaves it red stays red. A round line is a record nobody verifies: its head
+fixes a red trunk is green and one that leaves it red stays red, under the rules the trunk already holds: a pull
+request that brings risky.toml first is not judged by it (ESC-312; HARN-025 tracks rule arrival in a pull request). A round line is a record nobody verifies: its head
 covers whatever it reaches, another story's head included; the cold breaker and the person deciding at the cap
 are what make it honest. Before or after (the
 close, the rule's start) is the commit graph's call, never the order commits arrived on the trunk, which a

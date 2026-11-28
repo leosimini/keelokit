@@ -3281,17 +3281,21 @@ class HarnRound21Test(BreakerCase):
         repo.commit("feat: X\n\nDone.\n\nStory: X-001")
         if not pull_request:
             repo.publish()
-            return self.errors(repo, env=env)
+            return [f'{d["code"]}: {d["detail"]}' for d in self.check(repo, env=env)[1] if d["level"] == "error"]
         repo.git("push", "-q", "origin", "x")
         repo.git("checkout", "-q", "main")
-        return self.errors(BreakerPullRequestTest.pull_request(self, repo, "x", number=number), "--ci",
-                           env={**PR_ENV, **(env or {})})
+        found = self.check(BreakerPullRequestTest.pull_request(self, repo, "x", number=number), "--ci",
+                           env={**PR_ENV, **(env or {})})[1]
+        return [f'{d["code"]}: {d["detail"]}' for d in found if d["level"] == "error"]
 
     def test_HARN_022_S3_breaker21_a_pull_request_never_sheds_the_trunks_sticky_risk_ESC_401(self):
-        self.assertIn("BREAKER_MISSING", self.flipped_story(3, True, 313, {"KEELOKIT_STORY_VERSIONS_CAP": "2"}))
+        found = self.flipped_story(3, True, 313, {"KEELOKIT_STORY_VERSIONS_CAP": "2"})
+        # the trunk's own story file decides, not the cap: its earlier risk is read from the base
+        self.assertTrue([d for d in found if d.startswith("BREAKER_MISSING") and "dimension security" in d], found)
 
     def test_HARN_022_S3_breaker21_a_history_past_the_version_cap_counts_as_risky_ESC_401(self):
-        self.assertIn("BREAKER_MISSING", self.flipped_story(3, False, env={"KEELOKIT_STORY_VERSIONS_CAP": "2"}))
+        found = self.flipped_story(3, False, env={"KEELOKIT_STORY_VERSIONS_CAP": "2"})
+        self.assertTrue([d for d in found if d.startswith("BREAKER_MISSING") and "more than 2 versions" in d], found)
 
     def test_HARN_022_S3_breaker21_a_pull_request_never_brings_the_rules_since_ESC_401(self):
         self.repos = getattr(self, "repos", 0) + 1

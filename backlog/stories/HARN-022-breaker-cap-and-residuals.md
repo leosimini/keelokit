@@ -341,7 +341,7 @@ below.
   will be (the merge result), a reverted close still orders, a Decision covers what the close reaches; tightening
   risky.toml moved to HARN-025 (pre-existing); from now on a finding blocks only in code this story added or changed,
   or a regression it causes.
-- Round 21 · head dda7d8c854ea9e6ec3571b1c35848f2559345f6f · 4 findings (4 MEDIUM, blocking) and 1 pre-existing note, not fixed
+- Round 21 · head dda7d8c854ea9e6ec3571b1c35848f2559345f6f · 4 findings (4 MEDIUM, blocking) and 1 pre-existing note, all four fixed (ESC-401), the note to HARN-025
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-024 and HARN-025; each finding run by the builder too, on fresh clones and pull requests. Reproduced:
   (MEDIUM, a regression of ESC-400) "a closed id stays known" counts ids whose only Story: commit was reverted, so a

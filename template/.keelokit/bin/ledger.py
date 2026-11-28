@@ -1531,6 +1531,22 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
     return {**base, "commits": loose, "ratio": loose / len(in_range) if in_range else 0.0}
 
 
+def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str]) -> set:
+    """What a story's last resolved round covers (ESC-373, ESC-401): its head and everything before it, when a live close
+    reaches that head (else nothing); a round a person decided covers, besides, what every live close descending from
+    its head reaches: the close that records it, the fixes after its head included. A change after that close is
+    covered only by a later valid round. One helper for RISKY_AFTER_CLOSE and BREAKER_STALE."""
+    if head is None or head not in graph:
+        return set()
+    seen = reach_until(graph, [head], set())
+    recording = [c for c in live_closes if head in reach_until(graph, [c], set())]
+    if not recording:
+        return set()
+    if not clean:
+        seen |= reach_until(graph, recording, set())
+    return seen
+
+
 def first_closes(graph: dict, closes: list[str]) -> tuple[list[str], dict[str, set]]:
     """(the closes no other close precedes in the graph, each close's ancestry, itself included). A re-close descends
     from the close, so its own change comes after it (ESC-398); concurrent closes are all minimal."""
@@ -3795,6 +3811,9 @@ def glob_beneath(pattern: str, directory: str) -> bool:
 def risky_reasons(story: dict, rules: dict | None, changed: dict, hits: list | tuple = ()) -> list[str]:
     """Why a story is risky (empty: it is not): its front matter, a dimension, a touch, a changed path, or a commit of
     it that git found changing a path of risky.toml (`hits`)."""
+    if story.get("over_cap"):
+        return [f"its story files have more than {story['over_cap']} versions here, so their earlier risk cannot all "
+                "be read: it counts as risky"]
     if rules is None:
         return ["risky = true"] if story.get("risky") else []
     why = [f"{RISKY_FILE} cannot be used, so every story counts"] if rules["all"] else []
@@ -3932,17 +3951,12 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # reaches, and what runs beside it, a parallel delivery (ESC-379). A merge counts by its own resolution
             # (ESC-376); the close itself is one of them (ESC-377). What descends from the close is RISKY_AFTER_CLOSE's.
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
-            seen = reach_until(graph, [last[2]], set()) if last[2] in graph else set()
+            seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid])
             # A reverted close still orders what came after it (ESC-400)
             minimal, ancestors = first_closes(graph, ever_close[sid])
             firsts = set(minimal)
             before_firsts = set().union(*(ancestors[c] for c in minimal))
             stop = before_firsts - firsts
-            if not last[3]:
-                # A person's Decision accepts the story as closed: it covers what every minimal close reaches, the
-                # fixes after the decided round's head included; what comes after the close still needs a re-close and
-                # a valid round (ESC-400).
-                seen |= set.intersection(*(ancestors[c] for c in minimal))
 
             def descends(x: str) -> bool:
                 """x comes after a first close in the graph (that close is its ancestor): RISKY_AFTER_CLOSE's."""
@@ -4373,8 +4387,8 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             # What the last valid round saw: its head (a commit a live close reaches, so a re-close records it) and
             # everything before it (ESC-373). A round line never covers a change its head does not reach.
             head = resolve_head(last_round[sid][2], graph) if sid in last_round else None
-            live = reach_until(graph, closes.get(sid, []), set()) if head else set()
-            covered[sid] = reach_until(graph, [head], set()) if head and head in live else set()
+            covered[sid] = round_cover(graph, head, bool(sid in last_round and last_round[sid][3]),
+                                       closes.get(sid, []))
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known
@@ -4407,7 +4421,12 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
                     "-M", tip, "--", f":(glob){cfg['stories']}"]).decode(errors="replace")
     # Every version of every story file is read, and each counts for the id its own front matter gives: a story moved
     # to a name that says nothing of its id keeps the risk of its earlier versions (ESC-345).
+    try:  # a test may lower the cap, never raise it
+        cap = min(cap, int(os.environ.get("KEELOKIT_STORY_VERSIONS_CAP", cap)))
+    except ValueError:
+        pass
     versions: dict[str, str] = {}
+    over = False
     for line in git_lines(out):
         meta, tab, rest = line.partition("\t")
         fields, names = meta.split(), rest.split("\t")
@@ -4415,8 +4434,11 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
             continue
         old, new = names[0], names[-1]
         for blob, path in ((fields[3], new), (fields[2], old)):
-            if set(blob) != {"0"} and len(versions) < cap:
-                versions.setdefault(blob, path)
+            if set(blob) != {"0"} and blob not in versions:
+                if len(versions) < cap:
+                    versions[blob] = path
+                else:
+                    over = True
     blobs = read_blobs(list(versions), tip)
     found = []
     for blob, path in versions.items():
@@ -4426,6 +4448,11 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
             story = None
         if story:
             found.append(story)
+    if over:
+        # Past the cap the earlier risk cannot all be read: every story asked about counts as risky (ESC-401)
+        asked = ids | {s["id"] for s in found}
+        found += [{"id": sid, "path": "", "over_cap": cap, "unreadable": False, "touches": [], "dimensions": [],
+                   "copies": [], "breaker": {"entries": [], "bad": []}} for sid in sorted(asked)]
     return found
 
 
@@ -4445,7 +4472,8 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
     path-limited `git log`), and its `since` when it names exactly one commit (else a warning). Empty: the trunk's history never added
     it (a merge's own resolution, a rules ref that brings it): no start, so every commit after `[ledger] since`."""
     graph = ctx["graph"]
-    adds = sorted(sha for sha in rule_adds(ctx["trunk_sha"]) if sha in graph)
+    base = ctx.get("base_sha", ctx["trunk_sha"])  # the trunk's own history: a pull request brings no add (ESC-401)
+    adds = sorted(sha for sha in rule_adds(base) if sha in graph)
     # The start is the add every other add descends from: a later one (the file deleted and added again, a side branch
     # that brings its own) moves nothing (ESC-311), nor does a later `since` (ESC-340). The graph decides, never the
     # order commits arrived on the trunk, which a fast-forward landing reorders (ESC-398); adds no single one of them
@@ -4464,7 +4492,9 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
             f"{RISKY_FILE}: since = {rules['since']!r} was not in the file when it reached the trunk; only that first "
             "version's since counts, so it exempts nothing")})
     if since:
-        matches = [sha for sha in graph if sha.startswith(since)]
+        # only a commit of the trunk's own history: a pull request never brings the rule's since (ESC-401)
+        trunk = reach_until(graph, [base], set()) if base in graph else set(graph)
+        matches = [sha for sha in graph if sha.startswith(since) and sha in trunk]
         if len(matches) == 1:
             starts.append(matches[0])
         else:
@@ -4503,16 +4533,21 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     if starts:
         # Exempt only what was on the trunk before the rule: an ancestor of the add (or of its `since`). Whatever else
         # lands is judged, whenever it was forked or made and however it lands (ESC-318, ESC-398).
-        held = set(first_reach(ctx["graph"], starts))
+        held = set(first_reach(ctx["graph"], starts)) - ctx.get("brought", set())  # never what a PR brings (ESC-401)
         in_range = [c for c in in_range if c["sha"] not in held]
     hits = risky_commits(rules, ctx["trunk_sha"], [])
     own = merge_own_hits(rules, ctx["trunk_sha"], [])
-    # A known id names a story file here, or a story that was closed (a Story: commit): archiving a closed story's file
-    # makes none of its commits storyless, while an id that never had either is no story (ESC-392, ESC-400)
-    known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] for sid in c["story"]}
+    # A known id names a story file here, or a story with a live close: archiving a closed story's file makes none of
+    # its commits storyless, while an id that never had either, or whose only close was reverted, is no story
+    # (ESC-392, ESC-400, ESC-401)
+    reverted = revert_status(ctx["log"], ctx["graph"])
+    known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] if not reverted.get(c["sha"], False)
+                                                for sid in c["story"]}
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known)
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
+    if ctx.get("merged"):
+        earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
     earlier += story_versions(ctx["trunk_sha"], closed_paths(in_range, ctx["stories"], earlier), ctx["cfg"],
                               closed_ids(in_range))
     return diffs0 + diffs + breaker_diffs(rules, in_range, ctx["log"], ctx["graph"], ctx["stories"], hits=hits,

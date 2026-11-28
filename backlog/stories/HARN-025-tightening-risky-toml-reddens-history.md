@@ -20,6 +20,10 @@ rounds, so there is no remedy, and the pull request that tightens the rule passe
 Direction (the coordinator's): judge each commit by the risky.toml in force when it was made (its first reachable
 version), or judge history only from the rule change.
 
+Related (HARN-022's round 21, pre-existing, ESC-312's design): a pull request that adds risky.toml first is not
+judged by it, so it passes while the trunk then fails. Rule arrival in a pull request belongs to the same question:
+which rules judge a commit.
+
 Does NOT do: loosen what a rule change itself is (a change to risky.toml stays a risky change).
 
 ## User story
