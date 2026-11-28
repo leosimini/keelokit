@@ -251,7 +251,8 @@ builder.
    Known limitation (fail-closed): when main renamed a risky file to another risky path while this
    story edited it (or the other way round), the sync merge reads as `BREAKER_STALE` although git
    merged it cleanly, because the ledger does not follow renames. Run a breaker round that covers the
-   sync merge and record its head, or ask the person for a `Decision`; never re-record an old round.
+   sync merge and record its head (a `Decision` after a clean last round is not read, so it is no
+   remedy here); never re-record an old round.
    The same holds when a `.gitattributes` makes git merge a risky file with `merge=union`: the ledger
    reads git's merge with no attributes, so that sync merge reads as `BREAKER_STALE` too. A change to a
    `.gitattributes` is itself a risky change.

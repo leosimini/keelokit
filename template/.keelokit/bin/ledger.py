@@ -1531,19 +1531,43 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
     return {**base, "commits": loose, "ratio": loose / len(in_range) if in_range else 0.0}
 
 
-def decision_adds(at: tuple[str, str], line: str) -> set[str]:
-    """The commits that changed how often `line` (a Decision line) appears in a story file, as `at` = (tip, the
-    stories' glob) reaches them: every one, side branches too (`--full-history`), renames paired (`-M`) so moving the
-    file adds nothing. A merge's own resolution never brings one (no merge diffs): a line only a merge holds has no
-    add, so its Decision covers no fix (fail closed)."""
-    tip, glob = at
-    out = git_read(["log", "--full-history", "--no-merges", "-M", "--format=%x00%H%x00", f"-S{line}", tip, "--",
-                    f":(glob){glob}"], ok=(0, 128)).decode(errors="replace")
-    return {sha for sha in out.split("\0") if FULL_SHA.fullmatch(sha)}
+def decision_adds(at: tuple[str, str, str], line: str) -> set[str]:
+    """The commits that added `line` (a Decision line as the story's text has it) to the story file at `at` = (tip,
+    the stories' glob, the file's path), its earlier names followed back (`-M`, as story_versions does): a commit whose
+    version of that file holds the line's raw bytes as a whole line and whose parent's version does not. Another
+    story's file never counts, the comparison is on raw lines (no substring, no decoding) and no line text goes to
+    git's argv (ESC-403). A merge's own resolution never adds one (no merge diffs): a line only a merge holds, or one
+    whose raw form is not found, has no add, so its Decision covers no fix (fail closed)."""
+    tip, glob, path = at
+    current = git_read(["cat-file", "blob", f"{tip}:{path}"], ok=(0, 128))
+    wanted = {raw.rstrip() for raw in current.split(b"\n") if raw.rstrip().decode(errors="replace") == line}
+    if not wanted:
+        return set()
+    out = git_read(["-c", "core.quotePath=false", "log", "--topo-order", "--full-history", "--no-merges", "-M",
+                    "--raw", "--no-abbrev", "--format=%x00%H", tip, "--", f":(glob){glob}"]).decode(errors="replace")
+    names, changes = {path}, []
+    for chunk in out.split("\0")[1:]:
+        sha, _, rest = chunk.partition("\n")
+        if not FULL_SHA.fullmatch(sha):
+            continue
+        for entry in git_lines(rest):
+            meta, tab, tail = entry.partition("\t")
+            fields, paths = meta.split(), tail.split("\t")
+            if not entry.startswith(":") or not tab or len(fields) < 5:
+                continue
+            if paths[-1] in names:
+                changes.append((sha, fields[2], fields[3]))
+                names.add(paths[0])  # a rename: the file's earlier name
+    blobs = cat_blobs([b for _, old, new in changes for b in (old, new) if set(b) != {"0"}])
+
+    def holds(blob: str) -> bool:
+        data = blobs.get(blob) if set(blob) != {"0"} else None
+        return data is not None and any(raw.rstrip() in wanted for raw in data.split(b"\n"))
+    return {sha for sha, old, new in changes if holds(new) and not holds(old)}
 
 
 def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str], decision: str | None = None,
-                at: tuple[str, str] | None = None) -> set:
+                at: tuple[str, str, str] | None = None) -> set:
     """What a story's last resolved round covers (ESC-373, ESC-401, ESC-402): its head and everything before it, when a
     live close reaches that head (else nothing). A round a person decided covers, besides, what the close that BROUGHT
     the Decision line reaches: the earliest live close whose ancestry holds a commit adding that line (concurrent
@@ -4002,7 +4026,8 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # (ESC-376); the close itself is one of them (ESC-377). What descends from the close is RISKY_AFTER_CLOSE's.
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
             seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid],
-                               None if last[3] else last_decision(record, rules), at)
+                               None if last[3] else last_decision(record, rules),
+                               (*at, story["path"]) if at and story.get("path") else None)
             # A reverted close still orders what came after it (ESC-400)
             minimal, ancestors = first_closes(graph, ever_close[sid])
             firsts = set(minimal)
@@ -4428,7 +4453,7 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
         for v in [s, *s.get("copies", [])]:
             record = v.get("breaker") or {"entries": []}
             if rules is not None and not v.get("unreadable") and breaker_resolved(record, rules):
-                last_round.setdefault(s["id"], (last_entry(record), last_decision(record, rules)))
+                last_round.setdefault(s["id"], (last_entry(record), last_decision(record, rules), v.get("path")))
     before: dict[str, set] = {}
     covered: dict[str, set] = {}
 
@@ -4450,9 +4475,10 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
         if sid not in covered:
             # What the last valid round saw: its head (a commit a live close reaches, so a re-close records it) and
             # everything before it (ESC-373). A round line never covers a change its head does not reach.
-            entry, decision = last_round.get(sid, (None, None))
+            entry, decision, path = last_round.get(sid, (None, None, None))
             head = resolve_head(entry[2], graph) if entry else None
-            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), decision, at)
+            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), decision,
+                                       (*at, path) if at and path else None)
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known

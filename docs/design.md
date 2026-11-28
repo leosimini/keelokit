@@ -284,7 +284,7 @@ single merge base fails closed. An id with no story file never counts as an open
 accepted as fail-closed: a clean sync merge across a reviewed rename from one risky path to another (main renamed
 the file this branch edited, or the other way round) reads as `BREAKER_STALE`, since the per-path merge does not
 follow renames; a fix must not depend on rename detection (rounds 9 and 10), and the remedy is a breaker round on
-the sync merge or a person's Decision. git's merge is read with no attributes (an empty attribute source, no
+the sync merge (a Decision after a clean last round is not read, so it is no remedy). git's merge is read with no attributes (an empty attribute source, no
 attributes file), so no `.gitattributes`, committed, added later or only in a work tree, steers it; a non-empty
 `$GIT_DIR/info/attributes`, which no option switches off, makes every merge touching a risky path count
 (`MERGE_ATTRIBUTES`, a warning). Second known limitation, also fail-closed: a repository that merges a risky file

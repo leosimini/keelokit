@@ -370,7 +370,7 @@ below.
   another story's closes or a close that does not reach its head, known ids against fake and merged closes, `held`
   and `since` against brought commits, sticky risk against a flip, a rename and a move outside the glob. The builder
   stops here: the coordinator decides.
-- Round 23 · head a08b2ba635f8f7816bf5cec8c70adf2d54ea1e12 · 5 findings (2 MEDIUM, blocking; 3 LOW), not fixed
+- Round 23 · head a08b2ba635f8f7816bf5cec8c70adf2d54ea1e12 · 5 findings (2 MEDIUM, blocking; 3 LOW), both MEDIUM and the crash fixed (ESC-403), the doc mismatch fixed, the stale-ref LOW to HARN-023
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-024 and HARN-025; both MEDIUM findings run by the builder too. Reproduced: (MEDIUM, a regression of
   ESC-402) `decision_adds` searches the whole stories glob for the Decision line as a substring (`git log -S`), so

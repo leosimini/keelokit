@@ -52,6 +52,10 @@ HARN-022's cold breaker rounds 6 and 7 left LOW findings, which the coordinator 
 - On a case-insensitive filesystem a committed `.GITATTRIBUTES` steers git like `.gitattributes`, but the always-risky
   `**/.gitattributes` pathspec is case-sensitive (round 16, not reproduced on ext4).
 - `glob_regex` misreads POSIX classes (`[[:alpha:]]`), which touches may use; story risk by touches only (round 16).
+- A pull request checked on a stale merge ref (a queued job, a re-run of the event's sha) made before risky.toml
+  reached the trunk is judged with no rules: the merge ref's first parent has none, so a risky story closed with no
+  round passes the pull request and the trunk then reports BREAKER_MISSING (HARN-022 round 23, LOW, the mirror of
+  ESC-402's false error). Probe: /tmp/breaker23-HARN-022/probes/p5_stale_merge_ref_before_rules.py.
 
 Does NOT do: anything HARN-022's open HIGH and MEDIUM findings need (they are HARN-022's, by the coordinator's call).
 
