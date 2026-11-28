@@ -385,3 +385,15 @@ below.
   BREAKER_STALE, but a Decision after a clean last round is never read. Held: round 22's fixes, no widening by an
   extra add other than the U+FFFD one, the first Decision after the last round, a reverted close then a re-close,
   `merged_base` against a crafted base. The builder stops here: the coordinator decides.
+- Round 24 · head 6e2a1083249d43e59292de12e63cbe668d3ee9cb · 2 findings (2 MEDIUM, blocking), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
+  rules, HARN-023, HARN-024 and HARN-025; both findings run by the builder too. Reproduced: (MEDIUM, a regression of
+  round 22's fix through ESC-403) `decision_adds` follows the story file's earlier names only through `-M` pairs and
+  reads only the path whose rounds are read, so a decided close, unreviewed risky work, then the story file deleted
+  and re-added under a new name (or a byte-identical copy at a path that sorts first) and a bare re-close lands with
+  exit 0 on the trunk and in the pull request: the move or copy is the line's only add; (MEDIUM, a false error from
+  ESC-403) the walk adds an earlier name only when it reaches the rename, but `--topo-order` lists a branch's commits
+  before main's rename, so a correct Decision at the cap on a story whose file main renamed meanwhile finds no add and
+  reads as BREAKER_STALE on the trunk and in the pull request. Held: CRLF and trailing whitespace on the Decision
+  line, a Decision added after the close then the file moved, round 22's bare re-close control. The builder stops
+  here: the coordinator decides.
