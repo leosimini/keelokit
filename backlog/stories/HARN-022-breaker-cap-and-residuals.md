@@ -397,3 +397,15 @@ below.
   reads as BREAKER_STALE on the trunk and in the pull request. Held: CRLF and trailing whitespace on the Decision
   line, a Decision added after the close then the file moved, round 22's bare re-close control. The builder stops
   here: the coordinator decides.
+- Round 25 · head 6cd800bd2d9d9a9b5033e8f1b1841be71441988e · 1 finding (1 MEDIUM, blocking), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
+  rules, HARN-023, HARN-024 and HARN-025; the finding run by the builder too. Reproduced: (MEDIUM, ESC-404's
+  invariant holds only while the commit that really wrote the Decision line is a candidate) when it is not, because
+  its front matter does not parse there and the next commit of the landing fixes it (a regression of ESC-404's strict
+  read; ESC-403 caught it) or because the line was written in a merge's own resolution (open since ESC-402), a later
+  `Part-of` that removes the line and one that puts it back (net zero in the story file) make the re-add the only
+  minimal candidate: unreviewed risky work before it and a bare re-close land with exit 0 on the trunk and in the
+  pull request. Held: every later or concurrent candidate while the real add is one, build-story's sync flow, a
+  Decision in a re-close at the cap, a Decision added later while main renames the file, a Decision written in the
+  renaming commit, `id_from = "filename"`, CRLF and BOM front matter, moving the stories glob in state.toml, a flood
+  of 800 candidates (1.6 s). The builder stops here: the coordinator decides.
