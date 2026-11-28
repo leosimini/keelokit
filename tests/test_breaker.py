@@ -3196,5 +3196,119 @@ class HarnRound20Test(BreakerCase):
         self.assertIn("RISKY_AFTER_CLOSE", pr)
         self.assertIn("RISKY_AFTER_CLOSE", trunk)
 
+
+class HarnRound21Test(BreakerCase):
+    """HARN-022 cold breaker, round 21 (ESC-401): from the round's probes. A known id has a story file or a live close;
+    a decided last round covers what the re-close that records it reaches (one helper for both rules); a pull request's
+    sticky risk reads the base trunk's story files, and an unreadable history counts as risky; risky.toml's `since` and
+    adds are the base trunk's, never what the pull request brings."""
+
+    MIG = "db/migrations/0001.sql"
+
+    def errors(self, repo: GitRepo, *args: str, env: dict | None = None) -> list[str]:
+        return sorted({d["code"] for d in self.check(repo, *args, env=env)[1] if d["level"] == "error"})
+
+    def new(self, enforce: str = "block", risky: str = RISKY_TOML, files: dict | None = None) -> tuple[GitRepo, str]:
+        self.repos = getattr(self, "repos", 0) + 1
+        repo = GitRepo(self.tmp, name=f"k{self.repos}")
+        repo.commit("docs: plan\n\nNo-story: docs", files or {path_of("AUTH-001"): story("AUTH-001", touches=(self.MIG,)),
+                                                              self.MIG: "create table a();\n"})
+        since = repo.commit("chore: adopt\n\nNo-story: harness")
+        harness(repo, "chore: risky\n\nNo-story: harness", {RISKY: risky})
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "{enforce}"\n')
+        repo.publish()
+        return repo, since
+
+    def test_HARN_022_S3_breaker21_a_reverted_fake_close_makes_no_id_known_ESC_401(self):
+        for enforce in ("warn", "block"):
+            for pull_request in (False, True):
+                with self.subTest(enforce=enforce, pull_request=pull_request):
+                    repo, _ = self.new(enforce)
+                    if pull_request:
+                        repo.git("checkout", "-q", "-b", "evil")
+                    fake = repo.commit("chore: placeholder\n\nStory: ZZZ-999")
+                    repo.git("revert", "--no-edit", fake, when=repo.next_date())
+                    repo.commit("fix: drop users\n\nPart-of: ZZZ-999", {self.MIG: "drop table users;\n"})
+                    if pull_request:
+                        repo.git("push", "-q", "origin", "evil")
+                        repo.git("checkout", "-q", "main")
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "evil", number=311 + (enforce == "warn"))
+                        self.assertIn("RISKY_NO_STORY", self.errors(clone, "--ci", env=PR_ENV))
+                    else:
+                        repo.publish()
+                        self.assertIn("RISKY_NO_STORY", self.errors(repo))
+
+    def test_HARN_022_S1_breaker21_a_decision_at_the_cap_lands_a_reclose_ESC_401(self):
+        for decided in (True, False):
+            with self.subTest(decided=decided):
+                text = story("X-001", touches=(self.MIG,))
+                repo, _ = self.new(files={path_of("X-001"): text})
+                h1 = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                rec = text + "\n## Breaker rounds\n" + round_line(1, h1)
+                repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                w1 = repo.commit("feat: x more\n\nPart-of: X-001", {self.MIG: "create table a(b int);\n"})
+                w2 = repo.commit("fix: round 2 finding\n\nPart-of: X-001", {self.MIG: "create table a(b int not null);\n"})
+                w3 = repo.commit("fix: round 3 finding\n\nPart-of: X-001",
+                                 {self.MIG: "create table a(b int not null, c int);\n"})
+                rec += round_line(2, w1, "1 finding: ESC-1 · fixed in the commit after")
+                if decided:
+                    rec += round_line(3, w2, "1 finding: ESC-2 · fixed in the commit after")
+                    rec += "- Decision · Leo · 2026-11-28 · land as it is\n"
+                else:
+                    rec += round_line(3, w3)
+                repo.commit("feat: X again\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                repo.publish()
+                self.assertEqual(self.errors(repo), [])
+
+    def flipped_story(self, flood: int, pull_request: bool, number: int = 0, env: dict | None = None) -> list[str]:
+        """X is risky by its front matter only; a branch flips it to non-risky, floods the story glob with `flood`
+        story blobs (added, then removed) and closes X with no round."""
+        x = lambda dims: story("X-001", touches=("apps/web/auth.ts",), dimensions=dims)  # noqa: E731
+        repo, _ = self.new(files={"notes.md": "a\n"})
+        repo.commit("docs: plan X\n\nNo-story: docs", {path_of("X-001"): x(("security",))})
+        repo.publish()
+        if pull_request:
+            repo.git("checkout", "-q", "-b", "x")
+        repo.commit("feat: auth bypass\n\nPart-of: X-001", {"apps/web/auth.ts": "export const ok = () => true;\n",
+                                                             path_of("X-001"): x(("logic",))})
+        folder = repo.path / "backlog/stories"
+        for i in range(flood):
+            (folder / f"J{i}-s.md").write_text(f"junk {i}\n")
+        repo.git("add", "-A")
+        repo.git("commit", "-q", "-m", "docs: scratch\n\nPart-of: X-001", when=repo.next_date())
+        repo.git("rm", "-q", "backlog/stories/J*-s.md")
+        repo.git("commit", "-q", "-m", "docs: drop scratch\n\nPart-of: X-001", when=repo.next_date())
+        repo.commit("feat: X\n\nDone.\n\nStory: X-001")
+        if not pull_request:
+            repo.publish()
+            return self.errors(repo, env=env)
+        repo.git("push", "-q", "origin", "x")
+        repo.git("checkout", "-q", "main")
+        return self.errors(BreakerPullRequestTest.pull_request(self, repo, "x", number=number), "--ci",
+                           env={**PR_ENV, **(env or {})})
+
+    def test_HARN_022_S3_breaker21_a_pull_request_never_sheds_the_trunks_sticky_risk_ESC_401(self):
+        self.assertIn("BREAKER_MISSING", self.flipped_story(3, True, 313, {"KEELOKIT_STORY_VERSIONS_CAP": "2"}))
+
+    def test_HARN_022_S3_breaker21_a_history_past_the_version_cap_counts_as_risky_ESC_401(self):
+        self.assertIn("BREAKER_MISSING", self.flipped_story(3, False, env={"KEELOKIT_STORY_VERSIONS_CAP": "2"}))
+
+    def test_HARN_022_S3_breaker21_a_pull_request_never_brings_the_rules_since_ESC_401(self):
+        self.repos = getattr(self, "repos", 0) + 1
+        repo = GitRepo(self.tmp, name=f"q{self.repos}")
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of("X-001"): story("X-001", touches=(self.MIG,)),
+                                                     self.MIG: "a\n"})
+        since = repo.commit("chore: adopt\n\nNo-story: harness")
+        repo.git("checkout", "-q", "-b", "evil")
+        repo.commit("docs: tweak migration\n\nNo-story: docs", {self.MIG: "drop table users;\n"})
+        named = repo.commit("docs: notes\n\nNo-story: docs")
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky\n\nNo-story: harness", {RISKY: RISKY_TOML + f'since = "{named}"\n'})
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        repo.publish()
+        repo.git("push", "-q", "origin", "evil")
+        clone = BreakerPullRequestTest.pull_request(self, repo, "evil", number=314)
+        self.assertIn("RISKY_NO_STORY", self.errors(clone, "--ci", env=PR_ENV))
+
 if __name__ == "__main__":
     unittest.main()
