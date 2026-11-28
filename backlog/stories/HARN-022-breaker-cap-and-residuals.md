@@ -370,3 +370,18 @@ below.
   another story's closes or a close that does not reach its head, known ids against fake and merged closes, `held`
   and `since` against brought commits, sticky risk against a flip, a rename and a move outside the glob. The builder
   stops here: the coordinator decides.
+- Round 23 · head a08b2ba635f8f7816bf5cec8c70adf2d54ea1e12 · 5 findings (2 MEDIUM, blocking; 3 LOW), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
+  rules, HARN-024 and HARN-025; both MEDIUM findings run by the builder too. Reproduced: (MEDIUM, a regression of
+  ESC-402) `decision_adds` searches the whole stories glob for the Decision line as a substring (`git log -S`), so
+  another story's identical or longer Decision line, or prose quoting it, added before or beside X's close bounds X's
+  decided cover and turns X's correct, landed history BREAKER_STALE, on the trunk and in the pull request that adds
+  the other text; (MEDIUM, contrived, ESC-402's code) a Decision line with a byte that is not UTF-8 is read with
+  U+FFFD, so `-S` never finds its real add, and a later commit writing the U+FFFD form into another story file
+  becomes the only add: round 22's attack (unreviewed work, then a bare re-close) lands with exit 0 again; (LOW) a
+  stale merge ref from before risky.toml reached the trunk is judged with no rules (the mirror of round 22's false
+  error); (LOW) a NUL or a line over 128 KiB in a Decision line crashes `check` (exit 2, fail closed); (LOW, in
+  HARN-022 before ESC-402) build-story offers a Decision as the remedy for the accepted rename and union sync-merge
+  BREAKER_STALE, but a Decision after a clean last round is never read. Held: round 22's fixes, no widening by an
+  extra add other than the U+FFFD one, the first Decision after the last round, a reverted close then a re-close,
+  `merged_base` against a crafted base. The builder stops here: the coordinator decides.
