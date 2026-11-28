@@ -3316,3 +3316,85 @@ class HarnRound21Test(BreakerCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class HarnRound22Test(BreakerCase):
+    """HARN-022 cold breaker, round 22 (ESC-402): from the round's probes. A person's Decision covers only what the
+    close that brought its line reaches, never a later re-close; a pull request is judged on the trunk commit GitHub
+    merged it into, never a newer trunk tip."""
+
+    MIG = HarnRound21Test.MIG
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def decided_then_reclosed(self, variant: str, pull_request: bool, number: int = 0) -> list[str]:
+        text = story("X-001", touches=(self.MIG,))
+        repo, _ = self.new(files={path_of("X-001"): text})
+        h1 = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+        rec = text + "\n## Breaker rounds\n"
+        if variant == "clean":
+            rec += round_line(1, h1)
+        else:
+            rec += round_line(1, h1, "1 finding: ESC-1 · not fixed") + "- Decision · Leo · 2026-11-28 · land as it is\n"
+        repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+        repo.publish()
+        if pull_request:
+            repo.git("checkout", "-q", "-b", "later")
+        if variant == "self":
+            repo.commit("feat: x unreviewed\n\nMore work.\n\nStory: X-001", {self.MIG: "drop table a;\n"})
+        else:
+            repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+            repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {path_of("X-001"): rec + "\n"})
+        if not pull_request:
+            repo.publish()
+            return self.errors(repo, "--ci")
+        repo.git("push", "-q", "origin", "later")
+        repo.git("checkout", "-q", "main")
+        return self.errors(BreakerPullRequestTest.pull_request(self, repo, "later", number=number), "--ci", env=PR_ENV)
+
+    def test_HARN_022_S3_breaker22_an_old_decision_never_covers_a_later_reclose_ESC_402(self):
+        for n, variant in enumerate(("decided", "self", "clean")):
+            for pull_request in (False, True):
+                with self.subTest(variant=variant, pull_request=pull_request):
+                    self.assertIn("RISKY_AFTER_CLOSE", self.decided_then_reclosed(variant, pull_request, 321 + n))
+
+    def test_HARN_022_S1_breaker22_a_pull_request_is_judged_on_the_trunk_it_was_merged_into_ESC_402(self):
+        for stale in (True, False):
+            with self.subTest(stale=stale):
+                text = story("Y-001", touches=(self.MIG,))
+                repo, _ = self.new(files={path_of("Y-001"): text})
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("docs: readme\n\nNo-story: docs", {"README.md": "hi\n"})
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+
+                def move_main() -> None:
+                    h = repo.commit("feat: y\n\nPart-of: Y-001", {self.MIG: "create table y();\n"})
+                    repo.commit("feat: Y\n\nDone.\n\nStory: Y-001",
+                                {path_of("Y-001"): text + "\n## Breaker rounds\n" + round_line(1, h)})
+                    repo.publish()
+                if not stale:
+                    move_main()
+                number = 331 + stale
+                main, tip = repo.sha("origin/main"), repo.sha("origin/feature")
+                repo.git("checkout", "-q", "--detach", main)
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge", tip, when=repo.next_date())
+                repo.git("push", "-q", "origin", f"HEAD:refs/pull/{number}/merge")
+                repo.git("checkout", "-q", "main")
+                if stale:
+                    move_main()  # the trunk moves before the job runs
+                state = (repo.path / ".keelokit/state.toml").read_text()
+                ci = self.tmp / f"ci-{number}"
+                ci.mkdir()
+                run = GitRepo.run
+                run(repo, ["git", "init", "-q"], ci)
+                run(repo, ["git", "remote", "add", "origin", f"file://{repo.bare}"], ci)
+                run(repo, ["git", "fetch", "-q", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"], ci)
+                run(repo, ["git", "fetch", "-q", "origin", f"+refs/pull/{number}/merge:refs/remotes/pull/{number}/merge"], ci)
+                run(repo, ["git", "checkout", "-q", "--detach", f"refs/remotes/pull/{number}/merge"], ci)
+                clone = GitRepo(self.tmp, existing=ci)
+                clone.state(state)
+                code, diffs = self.check(clone, "--ci", env=PR_ENV)
+                self.assertEqual([d["code"] for d in diffs if d["level"] == "error"], [])
+                self.assertNotIn("MERGED_VIEW_BASE", [d["code"] for d in diffs])
+                self.assertEqual(self.errors(repo, "--ci"), [])
