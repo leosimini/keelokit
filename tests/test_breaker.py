@@ -3521,3 +3521,81 @@ class HarnRound23Test(BreakerCase):
                 r = repo.ledger("check", "--json", "--ci")
                 self.assertIn(r.returncode, (0, 1), r.stderr[-500:])
                 self.assertNotIn("the ledger failed", r.stderr)
+
+
+class HarnRound24Test(BreakerCase):
+    """HARN-022 cold breaker, round 24 (ESC-404): from the round's probes. A Decision line's add is found by the
+    story's id over the whole stories glob, never by following a path: a move git does not pair, or a copy, is never
+    the add (it descends from the close that wrote the line), and a rename on main never hides the close's add."""
+
+    MIG = HarnRound21Test.MIG
+    NEW = "backlog/stories/X-001-renamed.md"
+    COPY = "backlog/stories/A-X-001-copy.md"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def test_HARN_022_S3_breaker24_a_moved_or_copied_story_file_never_redates_a_decision_ESC_404(self):
+        x = story("X-001", touches=(self.MIG,))
+        number = 440
+        for variant in ("control", "move2", "copy"):
+            for pull_request in (False, True):
+                number += 1
+                with self.subTest(variant=variant, pull_request=pull_request):
+                    repo, _ = self.new(files={path_of("X-001"): x})
+                    h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                    rec = x + "\n## Breaker rounds\n" + "".join(
+                        round_line(n, h, f"1 finding: ESC-{n} · not fixed") for n in (1, 2, 3))
+                    rec += "- Decision · Leo · 2026-11-28 · land as it is\n"
+                    repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                    repo.publish()
+                    if pull_request:
+                        repo.git("checkout", "-q", "-b", "later")
+                    repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                    if variant == "control":
+                        repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {path_of("X-001"): rec + "\n"})
+                    elif variant == "move2":  # deleted, then added under a new name: no rename pair
+                        repo.git("rm", "-q", path_of("X-001"))
+                        repo.git("commit", "-q", "-m", "docs: move X (1/2)\n\nNo-story: docs", when=repo.next_date())
+                        repo.commit("docs: move X (2/2)\n\nNo-story: docs", {self.NEW: rec})
+                        repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {self.NEW: rec + "\n"})
+                    else:  # a byte-identical copy at a path that sorts first, the original kept
+                        repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {self.COPY: rec})
+                    if pull_request:
+                        repo.git("push", "-q", "origin", "later")
+                        repo.git("checkout", "-q", "main")
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=number)
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                    else:
+                        repo.publish()
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S1_breaker24_a_rename_on_main_never_hides_a_decisions_add_ESC_404(self):
+        x = story("X-001", touches=(self.MIG,))
+        number = 450
+        for rename in (False, True):
+            for pull_request in (False, True):
+                number += 1
+                with self.subTest(rename=rename, pull_request=pull_request):
+                    repo, _ = self.new(files={path_of("X-001"): x})
+                    repo.git("checkout", "-q", "-b", "x")
+                    h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                    repo.commit("fix: x finding\n\nPart-of: X-001", {self.MIG: "create table a(id int);\n"})
+                    rec = x + "\n## Breaker rounds\n" + "".join(
+                        round_line(n, h, f"1 finding: ESC-{n} · fixed after") for n in (1, 2, 3))
+                    rec += "- Decision · Leo · 2026-11-28 · land as it is\n"
+                    repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                    repo.git("push", "-q", "origin", "x")
+                    repo.git("checkout", "-q", "main")
+                    if rename:
+                        repo.git("mv", path_of("X-001"), self.NEW)
+                        repo.git("commit", "-q", "-m", "docs: rename X's file\n\nNo-story: docs", when=repo.next_date())
+                    else:
+                        repo.commit("docs: other\n\nNo-story: docs", {"docs/a.md": "a\n"})
+                    repo.publish()
+                    if pull_request:
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "x", number=number)
+                        self.assertEqual(self.errors(clone, "--ci", env=PR_ENV), [])
+                    else:
+                        repo.git("merge", "-q", "--no-ff", "-m", "Merge x", "origin/x", when=repo.next_date())
+                        repo.publish()
+                        self.assertEqual(self.errors(repo, "--ci"), [])
