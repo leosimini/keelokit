@@ -357,3 +357,16 @@ below.
   that adds risky.toml first passes and the trunk then fails (ESC-312's design). Held: round 20's and 19's fixes, a
   correct reopen flow, a live fake close, the trunk's rules on pull requests, the full test_breaker suite. The builder
   stops here: the coordinator decides.
+- Round 22 · head a8099dacfe1fd1d77859133da0788dab92602e1f · 2 findings (2 MEDIUM, blocking), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
+  rules, HARN-024 and HARN-025; both findings run by the builder too, on fresh clones and pull requests. Reproduced:
+  (MEDIUM, a regression of ESC-401) `round_cover` widens a decided last round to every live close descending from its
+  head, not only the close that recorded the Decision: after a decided close, an unreviewed risky `Part-of: X` commit
+  followed by a bare re-close `Story: X` (or carrying `Story: X` itself) lands with exit 0 on the trunk and in a pull
+  request, where ESC-400's ledger gave RISKY_AFTER_CLOSE; (MEDIUM, ESC-400's merged view) a pull request's base is
+  the current `origin/main` while its story files come from GitHub's merge ref, so when main lands a correct risky
+  story between the merge ref and the job (a queued job, a re-run), the pull request gets a false BREAKER_MISSING for
+  that story; the trunk is clean, and 0b44c5f's ledger passed. Held: a clean round's cover, a Decision never covering
+  another story's closes or a close that does not reach its head, known ids against fake and merged closes, `held`
+  and `since` against brought commits, sticky risk against a flip, a rename and a move outside the glob. The builder
+  stops here: the coordinator decides.
