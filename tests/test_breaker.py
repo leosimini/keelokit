@@ -3403,3 +3403,121 @@ class HarnRound22Test(BreakerCase):
                 self.assertEqual([d["code"] for d in diffs if d["level"] == "error"], [])
                 self.assertNotIn("MERGED_VIEW_BASE", [d["code"] for d in diffs])
                 self.assertEqual(self.errors(repo, "--ci"), [])
+
+
+class HarnRound23Test(BreakerCase):
+    """HARN-022 cold breaker, round 23 (ESC-403): from the round's probes. A Decision line's add is found only in the
+    story's own file, its earlier names followed, by whole raw lines: another story's text never bounds it, a
+    look-alike line elsewhere never widens it, and no line text goes to git's argv."""
+
+    MIG = HarnRound21Test.MIG
+    MIG2 = "db/migrations/0002.sql"
+    DEC = "- Decision · Leo · 2026-11-28 · land as it is\n"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    @staticmethod
+    def rounds(h: str, n: int = 3) -> str:
+        return "\n## Breaker rounds\n" + "".join(round_line(i, h, f"1 finding: ESC-{i} · fixed in the commit after")
+                                                for i in range(1, n + 1))
+
+    def decided_story(self, repo: GitRepo, sid: str, mig: str, text: str, dec: str, base: str = "origin/main") -> None:
+        """build-story at the cap: work, a fix after the last round's head, a sync merge of main, the Decision in
+        the close; the branch pushed."""
+        repo.git("checkout", "-q", "-b", sid, base)
+        h = repo.commit(f"feat: {sid}\n\nPart-of: {sid}", {mig: "create table a();\n"})
+        repo.commit(f"fix: {sid} round 3\n\nPart-of: {sid}", {mig: "create table a(id int);\n"})
+        repo.git("fetch", "-q", "origin")
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge origin/main", "origin/main", when=repo.next_date())
+        repo.commit(f"feat: {sid}\n\nDone.\n\nStory: {sid}", {path_of(sid): text + self.rounds(h) + dec})
+        repo.git("push", "-q", "origin", sid)
+        repo.git("checkout", "-q", "main")
+
+    def land(self, repo: GitRepo, branch: str) -> None:
+        repo.git("merge", "-q", "--no-ff", "-m", f"Merge {branch}", f"origin/{branch}", when=repo.next_date())
+        repo.publish()
+
+    def test_HARN_022_S1_breaker23_another_storys_same_decision_never_reddens_a_story_ESC_403(self):
+        x, y = story("X-001", touches=(self.MIG,)), story("Y-001", touches=(self.MIG2,))
+        for n, order in enumerate(("y_first", "x_first")):
+            with self.subTest(order=order):
+                repo, _ = self.new(files={path_of("X-001"): x, path_of("Y-001"): y})
+                if order == "y_first":
+                    self.decided_story(repo, "Y-001", self.MIG2, y, self.DEC)
+                    self.land(repo, "Y-001")
+                    self.decided_story(repo, "X-001", self.MIG, x, self.DEC)
+                    clone = BreakerPullRequestTest.pull_request(self, repo, "X-001", number=341)
+                    self.assertEqual(self.errors(clone, "--ci", env=PR_ENV), [])
+                    self.land(repo, "X-001")
+                else:
+                    repo.git("branch", "y-fork", "main")  # forked before X closes
+                    self.decided_story(repo, "X-001", self.MIG, x, self.DEC)
+                    self.land(repo, "X-001")
+                    self.assertEqual(self.errors(repo, "--ci"), [])
+                    repo.git("push", "-q", "origin", "y-fork")
+                    self.decided_story(repo, "Y-001", self.MIG2, y, self.DEC, base="y-fork")
+                    self.land(repo, "Y-001")
+                self.assertEqual(self.errors(repo, "--ci"), [])
+
+    def test_HARN_022_S1_breaker23_prose_quoting_a_decision_never_reddens_its_story_ESC_403(self):
+        x, z = story("X-001", touches=(self.MIG,)), story("Z-001")
+        dec = "- Decision · Leo · 2026-11-28 · land\n"
+        note = "\nContext: like X-001, we wrote `- Decision · Leo · 2026-11-28 · land as it is` there\n"
+        for pull_request in (False, True):
+            with self.subTest(pull_request=pull_request):
+                repo, _ = self.new(files={path_of("X-001"): x, path_of("Z-001"): z})
+                repo.git("branch", "note", "main")
+                self.decided_story(repo, "X-001", self.MIG, x, dec)
+                self.land(repo, "X-001")
+                self.assertEqual(self.errors(repo, "--ci"), [])
+                repo.git("checkout", "-q", "note")
+                repo.commit("docs: Z note\n\nNo-story: docs", {path_of("Z-001"): z + note})
+                repo.git("push", "-q", "origin", "note")
+                repo.git("checkout", "-q", "main")
+                if pull_request:
+                    clone = BreakerPullRequestTest.pull_request(self, repo, "note", number=343)
+                    self.assertEqual(self.errors(clone, "--ci", env=PR_ENV), [])
+                else:
+                    self.land(repo, "note")
+                    self.assertEqual(self.errors(repo, "--ci"), [])
+
+    def test_HARN_022_S3_breaker23_a_look_alike_decision_line_never_widens_the_cover_ESC_403(self):
+        x, z = story("X-001", touches=(self.MIG,)), story("Z-001")
+        dec = b"- Decision \xc2\xb7 Leo \xc2\xb7 2026-11-28 \xc2\xb7 land as it is \xff\n"
+        for pull_request in (False, True):
+            with self.subTest(pull_request=pull_request):
+                repo, _ = self.new(files={path_of("X-001"): x, path_of("Z-001"): z})
+                h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                rounds = "\n## Breaker rounds\n" + "".join(round_line(n, h, f"1 finding: ESC-{n} · not fixed")
+                                                          for n in (1, 2, 3))
+                (repo.path / path_of("X-001")).write_bytes((x + rounds).encode() + dec)
+                repo.commit("feat: X\n\nDone.\n\nStory: X-001")
+                repo.publish()
+                if pull_request:
+                    repo.git("checkout", "-q", "-b", "later")
+                repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                look_alike = dec.decode("utf-8", errors="replace")
+                repo.commit("docs: Z note\n\nNo-story: docs", {path_of("Z-001"): z + "\n" + look_alike})
+                repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001")
+                if pull_request:
+                    repo.git("push", "-q", "origin", "later")
+                    repo.git("checkout", "-q", "main")
+                    clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=345)
+                    self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                else:
+                    repo.publish()
+                    self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S3_breaker23_a_nul_or_huge_decision_line_never_crashes_check_ESC_403(self):
+        x = story("X-001", touches=(self.MIG,))
+        for what, tail in (("nul", "land\x00 as it is"), ("long", "land " + "x" * 140000)):
+            with self.subTest(what=what):
+                repo, _ = self.new(files={path_of("X-001"): x})
+                h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                rec = x + "\n## Breaker rounds\n" + round_line(1, h, "1 finding: ESC-1 · not fixed")
+                repo.commit("feat: X\n\nDone.\n\nStory: X-001",
+                            {path_of("X-001"): rec + f"- Decision · Leo · 2026-11-28 · {tail}\n"})
+                repo.publish()
+                r = repo.ledger("check", "--json", "--ci")
+                self.assertIn(r.returncode, (0, 1), r.stderr[-500:])
+                self.assertNotIn("the ledger failed", r.stderr)
