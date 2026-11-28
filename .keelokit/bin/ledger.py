@@ -1548,7 +1548,9 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
     live close reaches that head (else nothing). A round a person decided covers, besides, what the close that BROUGHT
     the Decision line reaches: the earliest live close whose ancestry holds a commit adding that line (concurrent
     earliest ones: only their common ancestry, failing closed, as ESC-399 reads closes), so the fixes after the decided
-    round's head that this close lands are covered. A later re-close is never covered by an earlier Decision: it needs
+    round's head that this close lands are covered; a line no close holds (a person deciding after the close) stands
+    for the earliest closes reaching the head (ESC-400). Never more than the commit adding the line reaches: work made
+    after the Decision was written is no part of it. A later re-close is never covered by an earlier Decision: it needs
     its own valid round. One helper for RISKY_AFTER_CLOSE and BREAKER_STALE."""
     if head is None or head not in graph:
         return set()
@@ -1559,9 +1561,17 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
         adds = decision_adds(at, decision) & set(graph)
         ancestry = {c: reach_until(graph, [c], set()) for c in live_closes}
         bringing = [c for c in live_closes if ancestry[c] & adds and head in ancestry[c]]
+        if not bringing and adds:
+            # The line came after every close (a person deciding later, ESC-400): it accepts the story as closed, so
+            # the earliest closes reaching the head stand for it; a later re-close still needs its own round.
+            bringing = [c for c in live_closes if head in ancestry[c]]
         earliest = [c for c in bringing if not any(o != c and o in ancestry[c] for o in bringing)]
-        if earliest:
-            seen |= set.intersection(*(ancestry[c] for c in earliest))
+        # and never more than the Decision saw: what the commit adding its line reaches (the earliest adds' common
+        # ancestry), so work made after the line was written is no part of it, whichever close lands both
+        first_adds = [a for a in adds if not any(o != a and o in reach_until(graph, [a], set()) for o in adds)]
+        if earliest and first_adds:
+            seen |= (set.intersection(*(ancestry[c] for c in earliest))
+                     & set.intersection(*(reach_until(graph, [a], set()) for a in first_adds)))
     return seen
 
 
