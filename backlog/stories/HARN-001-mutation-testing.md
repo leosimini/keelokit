@@ -52,12 +52,15 @@ trailer on the completing commit, addendum if the result differs.
 
 ## Addendum — 2026-11-29
 What was built differs from the text above in these points:
-- **Measured scores and the break.** `scripts/mutation.sh --sample 20` (what the weekly job runs): guard
-  55.3% (63 killed, 51 survived of the guard's 1935 mutants' sample), doctor 59.2% (87 killed, 60 survived,
-  of 2964). At 1 in 10 the guard is 52.9% (99/187); at 1 in 50, guard 48.4% (15/31), doctor 62.3% (33/53).
-  `mutation_break` goes from the template's 70 to 50, five points under the lower score: the tests meet it
-  today, and raising it as survivors are killed is follow-up work (most change an error message's text, a
-  string the tests do not compare whole, or a branch only an edge case reaches).
+- **Measured scores and the break.** `scripts/mutation.sh --sample 20` (what the weekly job runs), on
+  this branch's final sample key: guard 52.3% (34 killed, 31 survived, 65 of the guard's 1935 mutants
+  tested), doctor 65.0% (91 killed, 49 survived, 140 of 2964 tested; 2 sampled mutants did not compile and
+  are not counted). Earlier, on the first sample key: guard 55.3% (63/114) and doctor 59.2% (87/147) at 1
+  in 20, guard 52.9% (99/187) at 1 in 10. `mutation_break` goes from the template's 70 to 45, seven points
+  under the lower score: the tests meet it today, and the margin absorbs the sample moving when the guard's
+  lines change (the score moved three points between two sample keys). Raising it as survivors are killed
+  is follow-up work (most change an error message's text, a string the tests do not compare whole, or a
+  branch only an edge case reaches).
 - **Scoped, because a full run takes days.** test_guard + test_guard_corrections take ~3.5 min and
   test_doctor ~4 min, and they run the guard and the doctor as `python3 .keelokit/bin/<file>` copies in
   temporary repos, so mutmut's own runner (the whole suite per mutant) or mutmut 3 (in-process, pytest only)
@@ -77,3 +80,5 @@ What was built differs from the text above in these points:
   `integrity` and INV-006. Done stories that touched the guard or the doctor show the doctor's LOG-304
   warning, never an error.
 
+## Breaker rounds
+- Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
