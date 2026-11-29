@@ -1,0 +1,211 @@
+"""HARN-001: mutation testing for the guard and the doctor (MUT-1).
+
+scripts/mutation.sh runs mutmut against the critical areas of .keelokit/critical.toml; these tests run it on a
+small throwaway repo with one area, so they need uv (CI's unit job installs it) and skip without it. The rest
+reads this repo's own files: the areas, the weekly workflow and the doctor's view of MUT-1."""
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import tomllib
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+UV = shutil.which("uv")
+
+# A tiny "critical" file the tests run as a copy in a temporary .keelokit/bin/, like the guard's and the doctor's.
+CLAMP = """\
+import sys
+
+
+def clamp(x, lo, hi):
+    if x < lo:
+        return lo
+    if x > hi:
+        return hi
+    return x
+
+
+if __name__ == "__main__":
+    print(clamp(*map(int, sys.argv[1:4])))
+"""
+
+TEST_HEAD = """\
+import shutil, subprocess, sys, tempfile, unittest
+from pathlib import Path
+
+SRC = Path(__file__).resolve().parents[1] / "template/.keelokit/bin/clamp.py"
+
+
+def clamp(*args):
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        (tmp / ".keelokit/bin").mkdir(parents=True)
+        shutil.copy(SRC, tmp / ".keelokit/bin/clamp.py")
+        out = subprocess.run([sys.executable, ".keelokit/bin/clamp.py", *map(str, args)], cwd=tmp,
+                             capture_output=True, text=True)
+        return int(out.stdout)
+    finally:
+        shutil.rmtree(tmp)
+
+
+class ClampTest(unittest.TestCase):
+"""
+
+STRONG = TEST_HEAD + """\
+    def test_bounds(self):
+        for args, want in (((-1, 0, 10), 0), ((0, 0, 10), 0), ((1, 0, 10), 1), ((5, 0, 10), 5),
+                           ((9, 0, 10), 9), ((10, 0, 10), 10), ((11, 0, 10), 10)):
+            self.assertEqual(clamp(*args), want, args)
+"""
+
+WEAK = TEST_HEAD + """\
+    def test_middle(self):
+        self.assertEqual(clamp(5, 0, 10), 5)
+"""
+
+BROKEN = TEST_HEAD + """\
+    def test_wrong(self):
+        self.assertEqual(clamp(5, 0, 10), 6)
+"""
+
+
+def git(cwd: Path, *args: str) -> None:
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
+class MutationScriptTest(unittest.TestCase):
+    def repo(self, tests: str, mutation_break: int = 70) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        for rel, text in {
+            "scripts/mutation.sh": (ROOT / "scripts/mutation.sh").read_text(),
+            "scripts/mutation.py": (ROOT / "scripts/mutation.py").read_text(),
+            "template/.keelokit/bin/clamp.py": CLAMP,
+            ".keelokit/bin/clamp.py": CLAMP,
+            "tests/test_clamp.py": tests,
+            ".keelokit/critical.toml": textwrap.dedent(f"""\
+                mutation_break = {mutation_break}
+                [[area]]
+                name = "clamp"
+                why = "w"
+                paths = ["template/.keelokit/bin/clamp.py", ".keelokit/bin/clamp.py"]
+                mutate = "template/.keelokit/bin/clamp.py"
+                tests = ["tests/test_clamp.py"]
+                """),
+        }.items():
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text(text)
+        (root / "scripts/mutation.sh").chmod(0o755)
+        git(root, "init", "-q", "-b", "main")
+        git(root, "add", "-A")
+        return root
+
+    def run_script(self, root: Path, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["scripts/mutation.sh", "--jobs", "2", *args], cwd=root, capture_output=True, text=True)
+
+    def test_HARN_001_S2_a_score_at_or_above_mutation_break_passes_and_is_printed_per_area(self):
+        root = self.repo(STRONG)
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
+        self.assertIsNotNone(line, run.stdout)
+        score, killed, survived, tested, total = float(line[1]), *map(int, line[2:])
+        self.assertGreaterEqual(score, 70)
+        self.assertGreater(killed, 0, "the tests reach the copy they run in a temporary repo")
+        self.assertEqual(killed + survived, tested)
+        self.assertEqual(tested, total, "--sample 1 tests every mutant")
+        self.assertIn(".keelokit/bin/clamp.py: same bytes as the mutated copy", run.stdout)
+        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
+
+    def test_HARN_001_S2_a_score_below_mutation_break_exits_non_zero(self):
+        root = self.repo(WEAK)
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: BELOW mutation_break \([\d.]+% < 70%\)")
+        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
+
+    def test_HARN_001_S2_mutation_break_comes_from_critical_toml(self):
+        run = self.run_script(self.repo(WEAK, mutation_break=0))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("break under 0%", run.stdout)
+
+    def test_HARN_001_S2_an_area_whose_tests_fail_without_mutants_has_no_score_and_fails(self):
+        run = self.run_script(self.repo(BROKEN, mutation_break=0))
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
+
+    def test_HARN_001_S2_a_sample_tests_a_stable_subset(self):
+        root = self.repo(STRONG)
+        runs = [self.run_script(root, "--sample", "3") for _ in range(2)]
+        for run in runs:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        tested = [re.search(r"(\d+) of (\d+) mutants .* \(sample 1 in 3\)", r.stdout) for r in runs]
+        self.assertTrue(all(tested), [r.stdout for r in runs])
+        self.assertLess(int(tested[0][1]), int(tested[0][2]))
+        self.assertEqual(tested[0].groups(), tested[1].groups(), "the same mutants each run")
+
+
+class CriticalAreasTest(unittest.TestCase):
+    def test_HARN_001_S1_the_guard_and_the_doctor_both_copies_are_critical_areas(self):
+        data = tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())
+        areas = {a["name"]: a for a in data.get("area", [])}
+        for name in ("guard", "doctor"):
+            with self.subTest(area=name):
+                self.assertIn(name, areas)
+                area = areas[name]
+                self.assertEqual(sorted(area["paths"]), sorted([f"template/.keelokit/bin/{name}.py", f".keelokit/bin/{name}.py"]))
+                self.assertTrue(area["why"])
+                self.assertIn(area["mutate"], area["paths"])
+                for p in [*area["paths"], *area["tests"]]:
+                    self.assertTrue((ROOT / p).is_file(), p)
+        self.assertIsInstance(data.get("mutation_break"), int)
+
+
+class MutationWorkflowTest(unittest.TestCase):
+    TEXT = (ROOT / ".github/workflows/mutation.yml").read_text() if (ROOT / ".github/workflows/mutation.yml").exists() else ""
+
+    def head(self) -> str:
+        return "\n".join(line for line in self.TEXT.split("\njobs:\n", 1)[0].splitlines() if not line.lstrip().startswith("#"))
+
+    def test_HARN_001_S3_the_mutation_workflow_runs_weekly_and_by_hand_only(self):
+        head = self.head()
+        self.assertRegex(head, r"(?m)^on:\n  schedule:\n    - cron: '\d+ \d+ \* \* \d'\n  workflow_dispatch:")
+        for event in ("pull_request", "pull_request_target", "push:", "workflow_run", "issue_comment"):
+            self.assertNotIn(event, head, "a pull request or push never runs it")
+        self.assertRegex(head, r"(?m)^permissions:\n  contents: read\s*$")
+
+    def test_HARN_001_S3_the_mutation_job_runs_the_script_per_area_and_fails_with_it(self):
+        jobs = self.TEXT.split("\njobs:\n", 1)[1]
+        self.assertRegex(jobs, r"(?m)^  mutation:\s*$")
+        self.assertRegex(jobs, r"(?m)^\s+timeout-minutes: \d+\s*$")
+        self.assertIn("scripts/mutation.sh --area", jobs)
+        self.assertNotIn("continue-on-error", jobs)
+        self.assertNotRegex(jobs, r"\|\|\s*true")
+        self.assertRegex(jobs, r"(?m)^\s+persist-credentials: false\s*$")
+        self.assertNotIn("${{ inputs", jobs.split("env:", 1)[0], "an input reaches a step only through env")
+        areas = {a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]}
+        matrix = re.search(r"area: \[([^\]]*)\]", jobs)
+        self.assertIsNotNone(matrix)
+        self.assertEqual({a.strip() for a in matrix[1].split(",")}, areas, "every critical area has its job")
+
+
+class DoctorMutationTest(unittest.TestCase):
+    def test_HARN_001_S4_no_MUT_1_exception_and_the_doctor_reports_no_MUT_1_problem(self):
+        exceptions = tomllib.loads((ROOT / ".keelokit/exceptions.toml").read_text()).get("exception", [])
+        self.assertNotIn("MUT-1", [e.get("rule") for e in exceptions])
+        out = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=ROOT, capture_output=True, text=True)
+        self.assertNotRegex(out.stdout + out.stderr, r"rule MUT-1\b")
+
+    def test_HARN_001_S3_the_doctor_sees_the_mutation_job_alive(self):
+        code = ("import sys; sys.argv = ['doctor.py']; sys.path.insert(0, '.keelokit/bin'); import doctor; "
+                "print(doctor.enforcer_problem('MUT-1', 'ci:mutation'))")
+        out = subprocess.run(["python3", "-c", code], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), "None", out.stdout + out.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
