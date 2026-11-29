@@ -831,14 +831,16 @@ def delegated_gate(run: str) -> str | None:
 
 
 def state_after(tool: str, args: dict, rel: str) -> str | None:
-    """The text state.toml would have after this tool call (None: the call cannot be read, so it counts as a
-    change)."""
+    """The text state.toml (or exceptions.toml) would have after this tool call (None: the call cannot be read, so it
+    counts as a change). A result past MAX_DATA is never built nor parsed: None, before (HARN-003, breaker round 8: a
+    replace_all grew the file to ~120 MB and the parse outran Claude Code's hook timeout, which lets the call through)."""
     try:
         current = read_data(ROOT / rel).decode("utf-8")
     except OSError:
         current = ""
     if tool == "Write":
-        return args.get("content") if isinstance(args.get("content"), str) else None
+        content = args.get("content")
+        return content if isinstance(content, str) and len(content) <= MAX_DATA else None
     edits = [args] if tool == "Edit" else args.get("edits") if tool == "MultiEdit" else None
     if not isinstance(edits, list):
         return None
@@ -846,6 +848,9 @@ def state_after(tool: str, args: dict, rel: str) -> str | None:
     for e in edits:
         old, new = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
         if not isinstance(old, str) or not isinstance(new, str):
+            return None
+        times = (text.count(old) if e.get("replace_all") else 1) if old and old in text else 1
+        if len(text) + times * (len(new) - len(old)) > MAX_DATA:
             return None
         if old and old in text:
             text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)

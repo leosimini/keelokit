@@ -138,3 +138,11 @@ trailer on the completing commit, addendum if the result differs.
     object back: HEAD held a genuine blob no person approved. The gate now reads the staged exceptions file only
     through a blob that hashes to the name the index gives it (and is a regular file within MAX_DATA); anything else
     reads as unreadable, a change. Probe: /tmp/breaker7-HARN-003/probes/p1_staged_loose_forgery.sh.
+  - Past the cap: round 8 run by the coordinator's call (2026-11-29)
+- Round 8 · head 794761d33ca987eee42f9263b4a13e59559ad1b1 · 1 finding (1 MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, in scope: a MultiEdit of exceptions.toml that widened a scoped entry and, with replace_all, grew the
+    file to ~120 MB kept the Claude hook parsing the result past Claude Code's 60 s timeout, which lets the call
+    through; `git add -p`, `git stash` and a cherry-pick then carried the widening onto HEAD (round 1's route).
+    The text an edit would leave is now never built or parsed past MAX_DATA: such an edit counts as a change and is
+    refused at once (state_after, which state.toml's check shares). Probe:
+    /tmp/breaker8-HARN-003/probes/p3_timeout_failopen.sh.

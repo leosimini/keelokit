@@ -2514,6 +2514,26 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stderr)
         self.assertIn("keelokit.allowTamper", run.stderr)
 
+    def test_HARN_003_S5_ESC_breaker8_an_edit_that_grows_the_file_past_the_bound_is_refused_unread(self):
+        """Breaker round 8: a MultiEdit that widened a scoped entry and, with replace_all, grew exceptions.toml to
+        ~120 MB kept the Claude hook parsing past Claude Code's 60 s timeout (which lets the call through). The text an
+        edit would leave is never built or parsed past MAX_DATA: such an edit counts as a change, refused at once."""
+        spec = importlib.util.spec_from_file_location("guard_r8", self.repo / ".keelokit/bin/guard.py")
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        guard.ROOT = self.repo
+        self.except_(scoped() + "y = [ # X\n]\n")
+        grow = {"old_string": "X", "new_string": "1," * 600000, "replace_all": True}
+        self.assertIsNone(guard.state_after("Edit", grow, EXCEPTIONS))
+        self.assertIsNone(guard.state_after("MultiEdit", {"edits": [grow]}, EXCEPTIONS))
+        self.assertIsNone(guard.state_after("Write", {"content": "#" * (guard.MAX_DATA + 1)}, EXCEPTIONS))
+        many = {"old_string": "", "new_string": "#" * (guard.MAX_DATA + 1)}
+        self.assertIsNone(guard.state_after("Edit", many, EXCEPTIONS))
+        self.assertEqual(self.claude("Edit", file_path=str(self.repo / EXCEPTIONS), **grow), 2)
+        small = {"old_string": "X", "new_string": "XX", "replace_all": True}
+        self.assertIsNotNone(guard.state_after("Edit", small, EXCEPTIONS), "a small edit is still read")
+        self.assertEqual(self.claude("Edit", file_path=str(self.repo / EXCEPTIONS), **small), 0)
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [
