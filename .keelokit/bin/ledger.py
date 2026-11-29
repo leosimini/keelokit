@@ -4846,7 +4846,11 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
         if sid.split("-", 1)[0] != UPKEEP[kind][0]:
             found[sid] = (None, f"its id is not {UPKEEP[kind][0]}-NNN, as an upkeep story of kind {kind} is")
             continue
-        odd = next((v for v in every if v.get("unreadable") or v.get("over_cap") or v.get("upkeep") != kind
+        if any(v.get("over_cap") for v in every):
+            found[sid] = (None, "the story files have more versions than the ledger reads (past the cap), so the "
+                                "label cannot be checked in every one (ESC-401 reads risk the same way)")
+            continue
+        odd = next((v for v in every if v.get("unreadable") or v.get("upkeep") != kind
                     or v.get("risky") is not True), None)
         if odd is not None:
             found[sid] = (None, f"a version of {odd.get('path') or 'its file'} does not say upkeep = \"{kind}\" with "

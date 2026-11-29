@@ -62,7 +62,9 @@ they exist.
    `Co-Authored-By:`/`Claude-Session:` lines.
    The upgrade's commits carry only what the template renders (its files, `.keelokit/state.toml`, `pnpm-lock.yaml`)
    and the story file: a change to product code (a new rule met in `apps/*/src`, a migration) goes in a story of its
-   own. Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why) and needs a breaker round.
+   own. Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why): it is an ordinary risky story,
+   so it needs scenarios with their tests (the doctor's TRACE-1) and a breaker round. Moving the product change to a
+   story of its own keeps the upgrade an upkeep story.
 7. Close the story, one of two ways, and report: rules added/changed, conflicts resolved, the story's id, and
    anything the user must decide.
    - **The person decides** (the usual way: the upgrade is Keelokit's released code). Ask the person to write,

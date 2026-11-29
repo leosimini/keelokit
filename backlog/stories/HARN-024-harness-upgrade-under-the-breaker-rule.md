@@ -112,3 +112,10 @@ Built as the coordinator directed, with what the direction left open decided her
     against template/'s whole history. Probe: /tmp/breaker6-HARN-024/probes/test_probe_retro.py.
   - LOW, in scope (ESC-415): the answers were narrowed commit by commit, so an earlier commit of the story could widen
     them; now narrowed over the whole story. Probe: /tmp/breaker6-HARN-024/probes/test_probe_widen.py.
+- Round 7 · head 6e5fc5c9756d19789cc4a0f6850c328c78329432 · 2 findings (2 LOW) · fixed in the commit that records this round
+  - LOW, in scope: the skill's fallback (an upgrade that is no upkeep story) did not say that the story then needs
+    scenarios and tests; it does now. Probe: /tmp/breaker7-HARN-024/probes/e2e_round_fallback.sh.
+  - LOW, in scope: past story_versions' cap the reason blamed a version without the label; it names the cap now.
+    Probe: /tmp/breaker7-HARN-024/probes/test_probe7.py.
+  - Clean besides: an end-to-end upgrade with real Copier 9.18.2 between two tagged templates, project and harness
+    mode, closed on a Decision (/tmp/breaker7-HARN-024/probes/e2e_upgrade.sh).
