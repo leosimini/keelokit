@@ -649,6 +649,19 @@ class BaseJudgeTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn(".keelokit/bin/lint_story.py is there", r.stdout)
 
+    def test_HARN_026_S1_breaker7_no_module_of_the_pull_request_shadows_the_bases_imports_ESC_428(self):
+        """Cold breaker 7: an older doctor runs `python3 <root>/.keelokit/bin/ledger.py` without -I, so Python put the
+        pull request's .keelokit/bin first on sys.path and its hashlib.py ran inside the step, in place of the stdlib
+        module the base's ledger imports. The step runs with PYTHONSAFEPATH=1, which every Python it starts inherits."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                own = {".keelokit/bin/hashlib.py": f"print('{PR_MARK}')\nfrom _hashlib import *\n"}
+                clone = self.feature(self.base({**self.real_bin(), "doctor.py": self.OLD_DOCTOR}), own)
+                r = self.run_step(clone, rel)
+                out = r.stdout + r.stderr
+                self.assertIn("ledger.py ran:", out)
+                self.assertNotIn(PR_MARK, out)
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
