@@ -4,7 +4,7 @@ epic = "HARN"
 title = "An exception can cover only some paths, and the guard honours it"
 wave = 1
 depends_on = []
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_guard.py", "tests/test_doctor.py", "template/.keelokit/exceptions.toml", "skills/check-health/SKILL.md", "docs/design.md", "CHANGELOG.md", "backlog/stories/HARN-003-path-scoped-exceptions.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_guard.py", "tests/test_doctor.py", "template/.keelokit/guard-allow.toml", "skills/check-health/SKILL.md", "docs/design.md", "CHANGELOG.md", "backlog/stories/HARN-003-path-scoped-exceptions.md"]
 dimensions = ["logic", "security", "dx", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -16,16 +16,26 @@ allow those patterns only in the files that need them, with a registered excepti
 approver, expiry — that the doctor validates like any other. Any project has the same need (a lint
 rule's own tests), so it goes in the template.
 
-Does NOT do: exempt paths from SEC-1 or SEC-2 (secrets and .env stay blocked everywhere); change
-what an exception without `paths` means.
+Changed 2026-11-29 (coordinator): the scoped allow lives in `.keelokit/guard-allow.toml`, not
+`.keelokit/exceptions.toml`, because breaker round 10 showed that agent-editable per-commit gates don't compose
+through merge, rebase or cherry-pick (two agent commits that each kept the scoped entries of exceptions.toml unchanged
+merged into an entry no person committed). guard-allow.toml is already the person's file: the guard blocks every agent
+write to it, and any commit that changes it needs `keelokit.allowTamper`. The decision of 2026-09-28 holds in
+substance: an allow scoped to files, registered with reason, approver and expiry, which the doctor validates. Rounds
+1 to 10 below were run on the first design; the hardening they brought that the registry read still uses stays
+(no replace ref, objects that hash to their names, bounds, the per-file staged diff).
+
+Does NOT do: let a QA-4 entry exempt SEC-1 or SEC-2 (a secret or a .env file stays blocked at a QA-4 path), or widen
+what guard-allow.toml already accepted for SEC-1 and SEC-2 before this story; change what an exception in
+exceptions.toml means (it excepts a whole rule from the doctor's enforcer check, as always).
 
 Residuals (accepted limitations, older than this story; the guard is a speed bump, not a sandbox):
 - Hookless commits: `commit-tree`, `update-ref`, and a cherry-pick, revert or stash of content written some other way
-  (an interpreter, not the Edit tool) reach HEAD without the pre-commit; the same holds for guard-allow.toml.
-- A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked a scoped exception,
-  or `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed
-  or not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the
-  exception. git runs no pre-commit on a revert, a cherry-pick or a clean merge, and the guard does not block them.
+  (an interpreter) reach HEAD without the pre-commit, as they always could for guard-allow.toml.
+- A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked an entry, or
+  `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed or
+  not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the entry.
+  git runs no pre-commit on a revert, a cherry-pick or a clean merge, and the guard does not block them.
 - A `binary`/`-diff` attribute (committed, `GIT_ATTR_SOURCE`, `diff.<driver>.binary`) or a NUL byte hides a file's
   added lines from the pre-commit, as it always did.
 - The pre-commit reads one diff per staged file: about twice as slow as before on a commit of thousands of files.
@@ -36,25 +46,26 @@ files, so that the guard lets me edit them and still blocks the pattern everywhe
 
 ## Acceptance criteria
 ```gherkin
-Scenario: [S1] The guard lets the pattern through only in the listed paths
-  Given an active QA-4 exception with paths = ["tests/test_guard.py"]
+Scenario: [S1] The guard lets the pattern through only in the listed path
+  Given an active QA-4 entry in .keelokit/guard-allow.toml with path = "tests/test_guard.py"
   When an edit adds `it.skip(` to tests/test_guard.py
-  Then the guard lets it through
+  Then the guard lets it through, in the Claude hook and in the git pre-commit hook
   And the same edit to any other file is still blocked
 
-Scenario: [S2] Only QA-4 can be scoped this way
-  Given an exception with paths for SEC-1
+Scenario: [S2] A QA-4 entry is one exact file
+  Given a QA-4 entry with a glob, or a path that isn't one exact file
   Then the doctor reports it as an error, and the guard ignores it
+  And a QA-4 entry lets no secret (SEC-1) or .env file (SEC-2) through at its path
 
-Scenario: [S3] An expired or incomplete scoped exception exempts nothing
-  Given a scoped QA-4 exception that is expired, or lacks reason, approver or expiry
-  Then the guard blocks the pattern in its paths too, and the doctor reports it
+Scenario: [S3] An expired or incomplete entry exempts nothing
+  Given a QA-4 entry that is expired, or lacks reason or approver
+  Then the guard blocks the pattern at its path too, and the doctor reports it
 
-Scenario: [S4] A scoped exception doesn't except the whole rule
-  Given only scoped QA-4 exceptions
-  Then the doctor still requires QA-4's enforcers, and lists the scoped exception as a warning with its paths
+Scenario: [S4] A QA-4 entry doesn't except the rule
+  Given QA-4 entries in guard-allow.toml
+  Then the doctor still requires QA-4's enforcers, and lists each entry as a warning with its path
 
-Scenario: [S5] Humans' commits follow the same scope
+Scenario: [S5] Humans' commits follow the same entry
   When a commit adds the pattern to a listed path
   Then the git pre-commit hook lets it through without keelokit.allowTamper
 ```
@@ -63,8 +74,8 @@ The guard still only blocks or lets a call through (INV-002).
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| scoped allow in the Claude hook and the git hook | unit | tests/test_guard.py |
-| exception validation | unit | tests/test_doctor.py |
+| QA-4 path allow in the Claude hook and the git hook | unit | tests/test_guard.py (QA4AllowTest) |
+| entry validation, guard and doctor alike | unit | tests/test_doctor.py, tests/test_guard.py (GuardDoctorAgreementTest) |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `Story: HARN-003`
@@ -152,3 +163,13 @@ trailer on the completing commit, addendum if the result differs.
     unreadable (both loose objects rewritten in place for the commit, or a broken file a person had committed), so a
     scoped entry no person approved went in without allowTamper. An unreadable side, either one, is now a change, in
     the gate as in the Claude hook (one function, scoped_changed). Probe: /tmp/breaker9-HARN-003/probes/p1_both_forged.sh.
+  - Past the cap: round 10 run by the coordinator's call (2026-11-29)
+- Round 10 · head 85cdac6d59eda5a8c0b7c4e7470a1e8c5285be49 · 2 findings (1 HIGH, 1 LOW) · fixed by the redesign of 2026-11-29 (Context)
+  - HIGH, in scope: two agent commits that each left exceptions.toml's scoped entries unchanged (a `[draft]` table
+    with rule, reason, approver and paths on main; on a branch, `[draft]` renamed to an unscoped `[[exception]]`)
+    merged cleanly, with no pre-commit, into an active scoped entry no person committed; the same through a rebase or
+    a cherry-pick. Probe: /tmp/breaker10-HARN-003/probes/p5_merge_creates_entry.sh.
+  - LOW, in scope: an agent moving a person's scoped entry on a branch undid the person's later revocation on main
+    through a merge. Probe: /tmp/breaker10-HARN-003/probes/p1_move_resurrects.sh.
+  - The per-commit gate can't be made to compose; the coordinator moved the allow to guard-allow.toml, which agents
+    can't change at all (Context). The exceptions.toml gate is gone.

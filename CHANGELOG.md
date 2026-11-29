@@ -2,18 +2,16 @@
 
 ## Unreleased
 
-- **An exception can cover QA-4 in some files only (HARN-003).** A rule's own tests must contain what the rule
-  forbids; an `[[exception]]` in `.keelokit/exceptions.toml` with `rule = "QA-4"` and `paths = [...]` (exact files)
-  now lets the guard, in Claude's hook and in the git pre-commit hook, take a skipped test or a silenced check into
-  those files, and still blocks it everywhere else. The guard reads the file as of HEAD; an agent's edit that adds,
-  changes or removes a scoped entry is blocked, so is any write of the file from the shell, and a commit that
-  changes one, or leaves the file unreadable, needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
-  like any other (reason, approver, expiry), lists it with its paths and still requires QA-4's enforcers; any other
-  rule with `paths` is an error and exempts nothing. An exception without `paths` means what it did. The pre-commit
-  hook now reads the staged diff file by file, without rename detection, external diff, textconv or colour: a file
-  moved elsewhere carries its patterns with it (renaming a file that holds one needs `keelokit.allowTamper` too),
-  and an added line shaped like a diff header no longer moves the lines after it to another file. The guard's git calls read no
-  replace ref (`git replace` could swap the blob behind a committed file it honours).
+- **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
+  rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
+  the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file
+  and still blocks it everywhere else. The file stays the person's (agents can't write it; a commit that changes it
+  needs `keelokit.allowTamper`); a QA-4 entry lets no secret or .env file through, and the doctor checks it, lists it
+  and still requires QA-4's enforcers. Both callers now read the registry only through git objects that hash to
+  their names (no replace ref, no loose object rewritten in place), within bounds; the pre-commit reads the staged
+  diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
+  its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
+  diff header no longer moves the lines after it to another file.
 
 ## 0.17.0 — 2026-11-29
 

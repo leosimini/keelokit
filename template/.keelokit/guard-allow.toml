@@ -1,9 +1,11 @@
 # Paths the guard lets through, on purpose. The guard (bin/guard.py: your agents' Claude hook and
-# the git pre-commit hook) blocks a secret in a file (SEC-1) and a real .env file (SEC-2); register
-# here the few files that are public by design or placeholders. Nothing is allowed until you add an entry.
+# the git pre-commit hook) blocks a secret in a file (SEC-1), a real .env file (SEC-2) and a skipped test or
+# silenced check (QA-4); register here the few files that are public by design or placeholders, and a rule's own
+# tests that must hold what it forbids. Nothing is allowed until you add an entry.
 #
 # Each entry is a [[allow]] table:
-#   rule      "SEC-1" (a key in the file is let through) or "SEC-2" (the .env file is let through); only these
+#   rule      "SEC-1" (a key in the file is let through), "SEC-2" (the .env file is let through) or "QA-4"
+#             (a skipped test or silenced check is let into the file; path only, never glob); only these
 #   path      one file, relative to the repo root: no leading / or ./, no .., no wildcards
 #   glob      or files directly in one directory: "dir/pattern", only * and ? in the file name (no [ or ]),
 #             at least two literal characters in it, no ** (use path or glob, never both)
@@ -26,6 +28,13 @@
 # reason = "Firebase client key, public by design"
 # approver = "Leo"
 # expires = "permanent"
+#
+# [[allow]]
+# rule = "QA-4"
+# path = "tests/lint-rules/no-skip.test.ts"
+# reason = "the rule's own tests hold the skipped tests it must catch"
+# approver = "Leo"
+# expires = "2027-06-30"
 #
 # [[allow]]
 # rule = "SEC-2"

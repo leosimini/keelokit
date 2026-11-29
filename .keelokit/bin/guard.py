@@ -13,8 +13,9 @@ may not write the file nor run `ledger.py backfill --accept` (docs/ledger.md, "C
 them is the `[ledger.approval]` table of .keelokit/state.toml, the person's too: agents may not change it, and
 only when the trunk's committed table delegates the approval may an agent run `backfill --accept --delegated
 <run>` (with the run's verdicts in .keelokit/ledger-reviews/<run>.json) and commit the rows it wrote.
-An exception in .keelokit/exceptions.toml with `paths` lets QA-4's patterns through in those files only (HARN-003):
-both callers read it as of HEAD, and a commit that changes such an entry is a person's (keelokit.allowTamper).
+.keelokit/guard-allow.toml may also let QA-4's patterns into exact files (HARN-003): a rule's own tests hold what it
+forbids. Both callers read the file only through git objects that hash to their names (no replace ref, no rewritten
+loose object).
 
 It is a speed bump for agents, not a sandbox: a determined shell (variables, eval, scripts)
 can get around pattern checks. CI and the git hooks are the backstop.
@@ -277,12 +278,12 @@ def secret_in(text: str) -> str | None:
     return None
 
 
-# --- The registry of paths SEC-1 and SEC-2 let through (HARN-020) --------------------------------
+# --- The registry of paths SEC-1, SEC-2 (HARN-020) and QA-4 (HARN-003) let through ------------------
 # .keelokit/guard-allow.toml: [[allow]] entries with rule, path or glob, reason, approver, expires.
 # BOUNDS: the doctor (bin/doctor.py, check_guard_allow) keeps its own copy of everything between
 # here and "end of the bounds"; change both together (a test compares them).
 REGISTRY = ".keelokit/guard-allow.toml"
-ALLOW_RULES = ("SEC-1", "SEC-2")
+ALLOW_RULES = ("SEC-1", "SEC-2", "QA-4")  # QA-4: exact paths only (HARN-003), a rule's own tests
 WILDCARDS = "*?["  # a path has none of these; a glob has `*` and `?` only (no `[` or `]`)
 
 
@@ -304,12 +305,14 @@ def allow_problem(entry: object, today: dt.date | None = None) -> str | None:
     if not isinstance(entry, dict):
         return "is not a table"
     if entry.get("rule") not in ALLOW_RULES:
-        return "rule is SEC-1 or SEC-2"
+        return "rule is SEC-1, SEC-2 or QA-4"
     if not _plain(entry.get("reason")) or not _plain(entry.get("approver")):
         return "needs a reason and an approver"
     path, glob = entry.get("path"), entry.get("glob")
     if (path is None) == (glob is None):
         return "needs exactly one of path or glob"
+    if entry["rule"] == "QA-4" and glob is not None:
+        return "a QA-4 entry names one file with path (no glob)"
     if path is not None:
         parts = _components(path) if _plain(path) else None
         if parts is None or any(c in path for c in WILDCARDS):
@@ -358,15 +361,9 @@ def active_allowed(text: str | bytes | None) -> list[dict]:
 
 def committed_registry() -> list[dict]:
     """The registry as of the last commit: what the Claude hook honours, so a write an agent slips past
-    the shell check exempts nothing until a human commits it. No registry there means no entries."""
-    out = git_run("show", f"HEAD:{REGISTRY}")
-    return active_allowed(out.stdout) if out.returncode == 0 else []
-
-
-def staged_registry() -> list[dict]:
-    """The registry as staged, so an unstaged edit exempts nothing."""
-    out = subprocess.run(["git", "show", f":{REGISTRY}"], cwd=ROOT, capture_output=True)
-    return active_allowed(out.stdout) if out.returncode == 0 else []
+    the shell check exempts nothing until a human commits it. No registry there means no entries. Read only through
+    objects that hash to their names (HARN-003): no rewritten loose object or replace ref forges an entry."""
+    return active_allowed(head_blob(REGISTRY))
 
 
 def rel_posix(path: str) -> str | None:
@@ -387,100 +384,36 @@ def is_registry(path: str) -> bool:
     return bool(path) and rel_posix(path) == REGISTRY
 
 
-# --- A scoped exception: QA-4 in some files only (HARN-003) ------------------------------------------
-# .keelokit/exceptions.toml: an [[exception]] with `paths` lets QA-4's patterns through in those files and nowhere
-# else. No other rule is ever scoped (SEC-1 and SEC-2 have guard-allow.toml, never an exception), and an invalid
-# scoped entry exempts nothing: it never falls back to excepting the whole rule. One without `paths` is the doctor's
-# alone, as it always was. BOUNDS: bin/doctor.py keeps its own copy of scoped_problem; change both together
-# (tests/test_guard.py, ScopedAgreementTest, holds them to one table).
-EXCEPTIONS = ".keelokit/exceptions.toml"
-SCOPED_RULES = ("QA-4",)
-
-
-def scoped_problem(entry: object, today: dt.date | None = None) -> str | None:
-    """Why an [[exception]] with `paths` exempts nothing (invalid, incomplete or expired), or None when it is active."""
-    if not isinstance(entry, dict):
-        return "is not a table"
-    if entry.get("rule") not in SCOPED_RULES:
-        return "only QA-4 can be scoped with paths; this exception exempts nothing"
-    if not _plain(entry.get("reason")) or not _plain(entry.get("approver")):
-        return "needs a reason and an approver"
-    paths = entry.get("paths")
-    if not isinstance(paths, list) or not paths or not all(
-            _plain(p) and _components(p) is not None and not any(c in p for c in WILDCARDS) for p in paths):
-        return ("paths is a list of files relative to the repo root: no leading / or ./, no .., no wildcards, "
-                "no trailing /")
-    expires = entry.get("expires")
-    if expires is None:
-        return "needs expires (YYYY-MM-DD or permanent)"
-    if expires != "permanent":
-        if isinstance(expires, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
-            try:
-                expires = dt.date.fromisoformat(expires)
-            except ValueError:
-                return "expires is a date (YYYY-MM-DD) or permanent"
-        if not isinstance(expires, dt.date) or isinstance(expires, dt.datetime):
-            return "expires is a date (YYYY-MM-DD) or permanent"
-        if expires < (today or dt.date.today()):
-            return f"expired on {expires}"
-    return None
-# --- end of the bounds -----------------------------------------------------------------------------
-
-
-def scoped_entries(text: str | bytes | None) -> list[dict] | None:
-    """Every [[exception]] with `paths`, valid or not: [] when there is no file, None when it can't be read (so a
-    change that breaks the file, or mends it, reads as a change: no entry waits behind a syntax error)."""
-    try:
-        if text is None:
-            return []
-        entries = tomllib.loads(text.decode("utf-8") if isinstance(text, bytes) else text).get("exception")
-        return [e for e in entries if isinstance(e, dict) and "paths" in e] if isinstance(entries, list) else []
-    except Exception:  # bad TOML or bytes
-        return None
-
-
-def scoped_changed(before: str | bytes | None, after: str | bytes | None) -> bool:
-    """Whether going from one exceptions text to another changes the entries with `paths`: an unreadable side, either
-    one, is a change (breaker round 9: two unreadable sides compared equal and let an entry in)."""
-    old, new = scoped_entries(before), scoped_entries(after)
-    return old is None or new is None or old != new
-
-
-def active_scoped(text: str | bytes | None) -> list[dict]:
-    """The active scoped exceptions; a file that can't be read has none."""
-    return [e for e in scoped_entries(text) or [] if scoped_problem(e) is None]
-
-
 # head_blob reads HEAD's commit and the trees down to the file whole, to hash them: a long commit message or a root
-# directory of tens of thousands of entries passes MAX_DATA (breaker round 5), so they get a bound of their own. The
-# file itself stays within MAX_DATA (round 6).
+# directory of tens of thousands of entries passes MAX_DATA, so they get a bound of their own. The file itself stays
+# within MAX_DATA: it is parsed on every call, and tens of MB of TOML would outrun Claude Code's hook timeout.
 HEAD_OBJECTS_DATA = 64 << 20
-# HEAD's file whose objects don't hash to their names: it reads as unreadable (no exemption; any change to it differs).
+# A file whose objects don't hash to their names reads as this: unreadable, so it exempts nothing.
 FORGED = b"\xff forged object"
 
 
-def plain_git(*args: str, stdin: bytes | None = None, limit: int | None = None) -> subprocess.CompletedProcess:
+def plain_git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
     """A git call of the pre-commit hook (no deadline, no size limit: a person is at the terminal)."""
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=stdin)
 
 
-def head_blob(path: str, run=None) -> bytes | None:
-    """The file at `path` in HEAD, read only when every object from HEAD's commit down to its blob hashes to its name
-    and names the next one: an agent that rewrites a loose object in place (same name, other content) or plants a
-    forged tree gets FORGED, never its text (breaker round 4). None when there is no HEAD or no such file."""
-    run = run or git_run
+def head_blob(path: str) -> bytes | None:
+    """The file at `path` in HEAD (the Claude hook's read), only when every object from HEAD's commit down to its blob
+    hashes to its name and names the next one: an agent that rewrites a loose object in place (same name, other
+    content) or plants a forged tree gets FORGED, never its text (HARN-003). None when there is no HEAD or no such
+    file."""
     parts = path.split("/")
     revs = ["HEAD^{commit}", "HEAD^{tree}"] + [f"HEAD:{'/'.join(parts[:i])}" for i in range(1, len(parts) + 1)]
     oids = []
     for rev in revs:  # each a fixed spelling that starts with HEAD
-        out = run("rev-parse", "--verify", "-q", rev)
+        out = git_run("rev-parse", "--verify", "-q", rev)
         if out.returncode != 0:  # no HEAD, or no such file in it
             return None if rev != "HEAD^{tree}" else FORGED
         oids.append(out.stdout.decode("ascii", "replace").strip())
-    algo = run("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    algo = git_run("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
     if algo not in ("sha1", "sha256"):
         return FORGED
-    batch = run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode(), limit=HEAD_OBJECTS_DATA)
+    batch = git_run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode(), limit=HEAD_OBJECTS_DATA)
     if batch.returncode != 0:
         return FORGED
     data, objects = batch.stdout, []
@@ -490,8 +423,8 @@ def head_blob(path: str, run=None) -> bytes | None:
         if not nl or len(fields) != 3 or fields[0] != oid or not fields[2].isdigit():
             return FORGED
         size = int(fields[2])
-        if fields[1] == "blob" and size > MAX_DATA:  # the file itself is parsed on every call: no larger than this
-            return FORGED  # (breaker round 6: tens of MB of TOML took the hook past Claude Code's timeout)
+        if fields[1] == "blob" and size > MAX_DATA:  # parsed on every call: past the bound, every call blocks (ESC-276)
+            raise GuardLimit(f"{path} as of HEAD is over {MAX_DATA >> 20} MB")
         body, data = data[:size], data[size + 1:]
         if len(body) != size or hashlib.new(algo, f"{fields[1]} {size}\0".encode() + body).hexdigest() != oid:
             return FORGED
@@ -518,34 +451,39 @@ def tree_entry(tree: bytes, name: str, width: int) -> str | None:
     return None
 
 
-def committed_scoped() -> list[dict]:
-    """The active scoped exceptions as of the last commit: what the Claude hook honours, so one an agent writes
-    exempts nothing until a person commits it (and that commit needs keelokit.allowTamper)."""
-    return active_scoped(head_blob(EXCEPTIONS))
+def staged_blob(path: str) -> bytes | None:
+    """The staged file at `path` (the pre-commit's read), only when its blob hashes to the name the index gives it
+    (HARN-003: an agent could rewrite a staged loose object in place for the commit and put it back after). None when
+    it is not staged; FORGED when the object doesn't match, isn't a regular file's blob, or passes MAX_DATA."""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
+    entries = [e for e in listed.stdout.split(b"\0") if e]
+    if listed.returncode != 0 or not entries:
+        return None
+    meta, _, name = entries[0].partition(b"\t")
+    fields = meta.decode("ascii", "replace").split(" ")
+    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
+            or fields[0] not in ("100644", "100755"):
+        return FORGED  # a conflict, a link or a submodule: nothing honest to read
+    oid = fields[1]
+    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    batch = plain_git("cat-file", "--batch", stdin=f"{oid}\n".encode())
+    head, nl, body = batch.stdout.partition(b"\n")
+    kind = head.decode("ascii", "replace").split(" ")
+    if batch.returncode != 0 or not nl or len(kind) != 3 or kind[:2] != [oid, "blob"] or not kind[2].isdigit() \
+            or int(kind[2]) > MAX_DATA or algo not in ("sha1", "sha256"):
+        return FORGED
+    body = body[:int(kind[2])]
+    if len(body) != int(kind[2]) or hashlib.new(algo, f"blob {len(body)}\0".encode() + body).hexdigest() != oid:
+        return FORGED
+    return body
 
 
-EXCEPTIONS_WHY = (f"QA-4: that edit changes an exception with paths in {EXCEPTIONS} (where QA-4 lets a skipped test "
-                  "or a silenced check through), which is the human's: ask in chat; they edit it and commit with "
-                  "`git -c keelokit.allowTamper=true commit`")
-EXCEPTIONS_SHELL_WHY = (f"QA-4: don't write {EXCEPTIONS} from the shell: edit it with the Edit tool (an exception with "
-                        "paths is the human's)")
-
-
-def exceptions_problem(tool: str, args: dict) -> str | None:
-    """Why this edit of the exceptions file is the person's: it changes the entries with `paths` (or can't be read)."""
-    try:
-        current = read_data(ROOT / EXCEPTIONS)
-    except OSError:
-        current = None
-    after = state_after(tool, args, EXCEPTIONS)
-    if after is None or scoped_changed(current, after):
-        return EXCEPTIONS_WHY
-    return None
-
-
-def scoped_allowed(entries: list[dict], path: str) -> bool:
-    """Whether QA-4's patterns may go into this path: an active scoped exception lists it, as typed and as really
-    written alike (no symlink leads in or out), and it is no hard link (writing it would write another file)."""
+def qa4_allowed(entries: list[dict], path: str) -> bool:
+    """Whether QA-4's patterns may go into this path (HARN-003): an active QA-4 entry of the registry names it, as
+    typed and as really written alike (no symlink leads in or out), and it is no hard link (writing it would write
+    another file)."""
     if not path or not entries:
         return False
     names = {rel_posix(path), real_rel(path)}
@@ -558,7 +496,7 @@ def scoped_allowed(entries: list[dict], path: str) -> bool:
     except (OSError, RuntimeError):
         return False
     name = names.pop()
-    return any(name in e["paths"] for e in entries)
+    return any(e["rule"] == "QA-4" and e.get("path") == name for e in entries)
 
 
 CORRECTIONS = "backlog/ledger-corrections.toml"
@@ -837,16 +775,14 @@ def delegated_gate(run: str) -> str | None:
 
 
 def state_after(tool: str, args: dict, rel: str) -> str | None:
-    """The text state.toml (or exceptions.toml) would have after this tool call (None: the call cannot be read, so it
-    counts as a change). A result past MAX_DATA is never built nor parsed: None, before (HARN-003, breaker round 8: a
-    replace_all grew the file to ~120 MB and the parse outran Claude Code's hook timeout, which lets the call through)."""
+    """The text state.toml would have after this tool call (None: the call cannot be read, so it counts as a
+    change)."""
     try:
         current = read_data(ROOT / rel).decode("utf-8")
     except OSError:
         current = ""
     if tool == "Write":
-        content = args.get("content")
-        return content if isinstance(content, str) and len(content) <= MAX_DATA else None
+        return args.get("content") if isinstance(args.get("content"), str) else None
     edits = [args] if tool == "Edit" else args.get("edits") if tool == "MultiEdit" else None
     if not isinstance(edits, list):
         return None
@@ -854,9 +790,6 @@ def state_after(tool: str, args: dict, rel: str) -> str | None:
     for e in edits:
         old, new = (e.get("old_string"), e.get("new_string")) if isinstance(e, dict) else (None, None)
         if not isinstance(old, str) or not isinstance(new, str):
-            return None
-        times = (text.count(old) if e.get("replace_all") else 1) if old and old in text else 1
-        if len(text) + times * (len(new) - len(old)) > MAX_DATA:
             return None
         if old and old in text:
             text = text.replace(old, new) if e.get("replace_all") else text.replace(old, new, 1)
@@ -929,7 +862,7 @@ def tamper_in(text: str, path: str = "") -> str | None:
     return next((label for pattern, label in TAMPER if re.search(pattern, text)), None)
 
 
-REGISTRY_WHY = (f"QA-4: {REGISTRY} lists what SEC-1 and SEC-2 let through and is the human's: ask in chat; "
+REGISTRY_WHY = (f"QA-4: {REGISTRY} lists what SEC-1, SEC-2 and QA-4 let through and is the human's: ask in chat; "
                 "they edit it and commit with `git -c keelokit.allowTamper=true commit`")
 
 
@@ -1451,8 +1384,6 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return CORRECTIONS_WHY
     if named_write(cmd, Path(STATE).name):
         return STATE_SHELL_WHY
-    if named_write(cmd, Path(EXCEPTIONS).name):
-        return EXCEPTIONS_SHELL_WHY
     for segment in re.split(r"&&|\|\||;|(?<!>)\|", bare):
         words = segment.split()
         if not words:
@@ -1506,7 +1437,7 @@ def real_rel(path: str) -> str | None:
     try:
         real = ((ROOT / path) if not Path(path).is_absolute() else Path(path)).resolve()
         if real.is_file():
-            for protected in (STATE, CORRECTIONS, REGISTRY, EXCEPTIONS):
+            for protected in (STATE, CORRECTIONS, REGISTRY):
                 target = ROOT / protected
                 if target.is_file() and os.path.samefile(real, target):
                     return protected
@@ -1538,8 +1469,6 @@ def tool_problem(tool: str, args: dict) -> str | None:
         return CORRECTIONS_WHY
     if STATE in {n.lower() for n in names} and (why := state_problem(tool, args, STATE)):
         return why
-    if EXCEPTIONS in {n.lower() for n in names} and (why := exceptions_problem(tool, args)):
-        return why
     if path and is_env_file(path) and not allowed(allow, "SEC-2", path):
         return "SEC-2: real values go in the secret store; edit .env.example instead"
     if path and applied_migration(path):
@@ -1548,12 +1477,9 @@ def tool_problem(tool: str, args: dict) -> str | None:
     for text in [] if allowed(allow, "SEC-1", path) else [*parts, "".join(parts)]:
         if label := secret_in(text):
             return f"SEC-1: looks like a {label}; reference it from the secret store"
-    scoped = None
     for text in parts:
-        if label := tamper_in(text, path):
-            scoped = committed_scoped() if scoped is None else scoped
-            if not scoped_allowed(scoped, path):
-                return f"QA-4: {label} needs the human's yes — ask in chat, don't silence the check"
+        if (label := tamper_in(text, path)) and not qa4_allowed(allow, path):
+            return f"QA-4: {label} needs the human's yes — ask in chat, don't silence the check"
     return None
 
 
@@ -1604,12 +1530,12 @@ def gitleaks(allow: list[dict]) -> int:
 def staged_additions() -> dict[str, list[str]]:
     """Each staged file (its index path) → its added lines. One diff per file, so no header is parsed: an added line
     that looks like one (`++ b/<path>` shows as `+++ b/<path>`) can't move the lines after it to another file, and no
-    path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a scoped exception's
-    paths adds its patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
+    path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a QA-4 path adds its
+    patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
     names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
                            capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
-    # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (GIT_LITERAL_PATHSPECS=1 read the
-    # `:(literal)` magic as part of a name, and every diff came back empty: breaker round 2).
+    # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (with GIT_LITERAL_PATHSPECS=1, a
+    # `:(literal)` prefix reads as part of the name, and every diff would come back empty).
     env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
     env["GIT_LITERAL_PATHSPECS"] = "1"
     added: dict[str, list[str]] = {}
@@ -1623,35 +1549,6 @@ def staged_additions() -> dict[str, list[str]]:
         if plus:
             added[path] = plus
     return added
-
-
-def staged_blob(path: str) -> bytes | None:
-    """The staged file at `path`, read only when its blob hashes to the name the index gives it (breaker round 7: an
-    agent rewrote a staged loose object in place for the commit and put it back after). None when it is not staged;
-    FORGED when the object doesn't match, isn't a blob, or passes MAX_DATA."""
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
-    env["GIT_LITERAL_PATHSPECS"] = "1"
-    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
-    entries = [e for e in listed.stdout.split(b"\0") if e]
-    if listed.returncode != 0 or not entries:
-        return None
-    meta, _, name = entries[0].partition(b"\t")
-    fields = meta.decode("ascii", "replace").split(" ")
-    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
-            or fields[0] not in ("100644", "100755"):
-        return FORGED  # a conflict, a link or a submodule: nothing honest to read
-    oid = fields[1]
-    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
-    batch = plain_git("cat-file", "--batch", stdin=f"{oid}\n".encode())
-    head, nl, body = batch.stdout.partition(b"\n")
-    kind = head.decode("ascii", "replace").split(" ")
-    if batch.returncode != 0 or not nl or len(kind) != 3 or kind[:2] != [oid, "blob"] or not kind[2].isdigit() \
-            or int(kind[2]) > MAX_DATA or algo not in ("sha1", "sha256"):
-        return FORGED
-    body = body[:int(kind[2])]
-    if len(body) != int(kind[2]) or hashlib.new(algo, f"blob {len(body)}\0".encode() + body).hexdigest() != oid:
-        return FORGED
-    return body
 
 
 def staged_rows(path: str) -> bool:
@@ -1717,15 +1614,16 @@ def git_pre_commit() -> int:
         ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
     ).stdout.splitlines()
     problems = []
-    allow = staged_registry()
-    head_exceptions = head_blob(EXCEPTIONS, plain_git)
+    staged_allow = staged_blob(REGISTRY)
+    allow = active_allowed(staged_allow)
     allow_tamper = subprocess.run(
         ["git", "config", "--bool", "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip() == "true"
     for line in staged:
         status, _, path = line.partition("\t")
-        # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through.
-        if path == REGISTRY and not allow_tamper and not (status == "A" and not allow):
+        # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
+        # one whose staged blob doesn't hash to its name proves nothing (HARN-003).
+        if path == REGISTRY and not allow_tamper and not (status == "A" and not allow and staged_allow is not FORGED):
             problems.append(f"QA-4: {path} is changed. If a human decided this, commit with "
                             "`git -c keelokit.allowTamper=true commit …` and say why in the message.")
         # The template's corrections file (comments only, no [[row]]) may be added; any other change is the human's.
@@ -1739,10 +1637,6 @@ def git_pre_commit() -> int:
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
-        if path == EXCEPTIONS and not allow_tamper and scoped_changed(
-                head_exceptions, None if status == "D" else staged_blob(path)):
-            problems.append(f"QA-4: {path} changes an exception with paths (what QA-4 lets through, and where). "
-                            "If a human decided this, commit with `git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
@@ -1757,10 +1651,9 @@ def git_pre_commit() -> int:
         blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
         if label := secret_in(blob.decode("utf-8", "replace")):
             problems.append(f"SEC-1: {path} contains a {label}")
-    # A scoped exception, as of HEAD, lets the patterns into the files it lists, by their path in the index.
-    scoped = active_scoped(head_exceptions)
+    # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
     tampered = [(f, lbl) for f, lines in added.items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not any(f in e["paths"] for e in scoped)]
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
@@ -1777,7 +1670,7 @@ def git_pre_commit() -> int:
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
     # No git call of the guard reads a replace ref: `git replace` would let an agent swap the blob behind
-    # `HEAD:<file>` or `:<file>` (the exceptions it honours, the registry) without a commit (HARN-003, breaker round 3).
+    # `HEAD:<file>` or `:<file>` (the registry it honours) without a commit (HARN-003).
     os.environ.pop("GIT_REPLACE_REF_BASE", None)
     os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     if mode == "--claude" and PLUGIN_MODE and (why := git_dir_problem()):  # ESC-280

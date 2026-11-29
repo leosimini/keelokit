@@ -92,10 +92,8 @@ The template owns infrastructure; the product owns its code. `copier.yml` lists 
   the file) or SEC-2 (a `.env` file) with a path or a bounded glob, reason, approver and optional
   expiry. Product-owned like `exceptions.toml`, but not in it: an exception excepts a whole rule from
   the doctor's enforcer check, and an allowed path must not (a registered path is not an exception).
-  The one exception the guard reads is a QA-4 exception with `paths` (HARN-003): it lets QA-4's patterns into
-  those files only, as of HEAD; an agent may not edit such an entry, and a commit changing one needs
-  `keelokit.allowTamper`; it never excepts the whole
-  rule from the enforcer check. Only QA-4 can be scoped.
+  A QA-4 entry (HARN-003) names one exact file where QA-4's patterns may go (a rule's own tests); like any entry it
+  never excepts the rule from the enforcer check.
   It is the human's: the Claude hook blocks every write to it (QA-4), a commit that changes it needs
   `keelokit.allowTamper`, the Claude hook reads it as of the last commit and the pre-commit hook as
   staged, so an edit exempts nothing until a human commits it. Globs take only `*` and `?`; the file is
