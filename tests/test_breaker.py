@@ -4495,3 +4495,13 @@ class Harn024ValidityTest(BreakerCase):
         (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
         story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
         self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker7_past_the_versions_cap_the_reason_names_the_cap(self):
+        """Past story_versions' cap the label cannot be read in every version, so no story is an upkeep story (ESC-401
+        reads it the same way for risk), and the reason says it is the cap, not a version without the label."""
+        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\n", {UPGRADE_FILE: "# new\n"})
+        repo.publish()
+        r = repo.ledger("check", "--ci", "--json", extra_env={"KEELOKIT_STORY_VERSIONS_CAP": "1"})
+        detail = json.dumps(json.loads(r.stdout)["diffs"])
+        self.assertIn("BREAKER_MISSING", detail)
+        self.assertIn("past the cap", detail)
