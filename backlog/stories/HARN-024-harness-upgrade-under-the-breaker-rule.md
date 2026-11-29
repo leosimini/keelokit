@@ -83,3 +83,8 @@ Built as the coordinator directed, with what the direction left open decided her
   - LOW, in scope (ESC-411): the review workflow resumed after its accept step committed `No-story: harness`; step 4 now
     takes the untracked COR story too. Probe: /tmp/breaker2-HARN-024/probes/p1_workflow_resume.py.
   - Not fixed (LOW, noted): `ledger.py next` still lists an open upkeep story among the ready ones.
+- Round 3 · head 246aacd1dc63656fd5619cbe768e0bb1b04ae2a8 · clean
+  - Probes: /tmp/breaker3-HARN-024/probes/probe_upkeep.py (a Decision close merged onto a moved main; an open UPG story
+    beside another risky story; `review --reject-sample` committed as it says; an upgrade that brings risky.toml; a close
+    that also changes CI). Read, not findings: duplicate upkeep files can only add a false RISKY_AFTER_CLOSE; a project
+    whose critical.toml lists `.keelokit` gets a doctor error on an open upkeep story.
