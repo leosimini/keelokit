@@ -273,7 +273,8 @@ that descend from that round's head; concurrent ones give their common ancestry)
 head and that close included (round 20's semantics). A later re-close descends from that close and is never covered
 by an earlier Decision: it needs its own valid round. The first close is taken among every close ever made, a
 reverted one included (ESC-407): reverting a story's first close after a Decision voids the Decision's wider cover,
-and reopening the story needs a new round. The Decision line's history is never read, only that a
+and reopening the story needs a new round. A Decision's wider cover needs every close of the story to be ordered
+with the decided round's head (ESC-408): rebase or squash landings, which already warn, void it. The Decision line's history is never read, only that a
 decider's Decision follows the last round in the story file as it is now; forging or editing a Decision line there
 stays a person's record nobody verifies (as a round line is). Reading that history (ESC-402 to ESC-405: the commit
 that added the line, by path, then by id, then with poison rules) is superseded: four breaker rounds in a row broke

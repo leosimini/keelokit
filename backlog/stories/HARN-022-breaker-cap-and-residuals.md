@@ -433,7 +433,7 @@ below.
   reverted close still orders, which `first_closes` honours and `round_cover` did not). Held: a revert named only in a
   message, a decided close alone (Decision in the close or before it). The builder stops here: the coordinator
   decides.
-- Round 28 · head fd9a73c53a25e9595c4044ca6604162ebf23a726 · 1 finding (1 MEDIUM, blocking), not fixed
+- Round 28 · head fd9a73c53a25e9595c4044ca6604162ebf23a726 · 1 finding (1 MEDIUM, blocking), fixed (ESC-408)
   A new agent, cold, scratch clones only, told the accepted limitations (ESC-406 and ESC-407's Decision semantics
   among them), the threat model, the severity and scope rules, HARN-023, HARN-024 and HARN-025; the finding run by the
   builder too. Reproduced: (MEDIUM, a regression of ESC-406 that ESC-407 does not close) `round_cover` looks for the

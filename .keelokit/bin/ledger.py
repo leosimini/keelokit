@@ -1541,8 +1541,10 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
     Decision line's history is never read (rounds 23 to 26 attacked reading it): only that a decider's Decision
     follows the last round in the story file as it is now. The first close is taken among every close ever made
     (`ever_closes`, reverted ones included, as a reverted close still orders, ESC-400): when one of the earliest is
-    reverted, the Decision's wider cover is void and reopening needs a new round (ESC-407). One helper for
-    RISKY_AFTER_CLOSE and BREAKER_STALE."""
+    reverted, the Decision's wider cover is void and reopening needs a new round (ESC-407). It needs every close of
+    the story to be ordered with the decided round's head too: one that neither reaches the head nor is reached by it
+    (a rebase or squash landing, which already warns) voids it (ESC-408). One helper for RISKY_AFTER_CLOSE and
+    BREAKER_STALE."""
     if head is None or head not in graph:
         return set()
     seen = reach_until(graph, [head], set())
@@ -1554,7 +1556,8 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
         after = [c for c in every if head in ancestry[c]]
         earliest = [c for c in after if not any(o != c and o in ancestry[c] for o in after)]
         live = set(live_closes)
-        if all(c in live for c in earliest):
+        ordered = all(head in ancestry[c] or c in seen for c in every)
+        if ordered and all(c in live for c in earliest):
             seen |= set.intersection(*(ancestry[c] for c in earliest))
     return seen
 
