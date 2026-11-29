@@ -27,6 +27,7 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
+import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import posixpath  # noqa: E402
@@ -141,13 +142,13 @@ def rel_shown(path: Path) -> str:
         return str(path)
 
 
-def git_run(*args: str) -> subprocess.CompletedProcess:
+def git_run(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
     """A git call of the Claude hook: within what is left of GIT_SECONDS, and its output within MAX_DATA."""
     left = _GIT_DEADLINE - time.monotonic()
     if left <= 0:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s")
     try:
-        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left)
+        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left, input=stdin)
     except subprocess.TimeoutExpired:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s") from None
     if len(out.stdout) > MAX_DATA:
@@ -442,11 +443,71 @@ def active_scoped(text: str | bytes | None) -> list[dict]:
     return [e for e in scoped_entries(text) or [] if scoped_problem(e) is None]
 
 
+# HEAD's file whose objects don't hash to their names: it reads as unreadable (no exemption; any change to it differs).
+FORGED = b"\xff forged object"
+
+
+def plain_git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """A git call of the pre-commit hook (no deadline: a person is at the terminal)."""
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=stdin)
+
+
+def head_blob(path: str, run=None) -> bytes | None:
+    """The file at `path` in HEAD, read only when every object from HEAD's commit down to its blob hashes to its name
+    and names the next one: an agent that rewrites a loose object in place (same name, other content) or plants a
+    forged tree gets FORGED, never its text (breaker round 4). None when there is no HEAD or no such file."""
+    run = run or git_run
+    parts = path.split("/")
+    revs = ["HEAD^{commit}", "HEAD^{tree}"] + [f"HEAD:{'/'.join(parts[:i])}" for i in range(1, len(parts) + 1)]
+    oids = []
+    for rev in revs:  # each a fixed spelling that starts with HEAD
+        out = run("rev-parse", "--verify", "-q", rev)
+        if out.returncode != 0:  # no HEAD, or no such file in it
+            return None if rev != "HEAD^{tree}" else FORGED
+        oids.append(out.stdout.decode("ascii", "replace").strip())
+    algo = run("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    if algo not in ("sha1", "sha256"):
+        return FORGED
+    batch = run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode())
+    if batch.returncode != 0:
+        return FORGED
+    data, objects = batch.stdout, []
+    for oid in oids:
+        head, nl, data = data.partition(b"\n")
+        fields = head.decode("ascii", "replace").split(" ")
+        if not nl or len(fields) != 3 or fields[0] != oid or not fields[2].isdigit():
+            return FORGED
+        size = int(fields[2])
+        body, data = data[:size], data[size + 1:]
+        if len(body) != size or hashlib.new(algo, f"{fields[1]} {size}\0".encode() + body).hexdigest() != oid:
+            return FORGED
+        objects.append((fields[1], body))
+    kinds = ["commit"] + ["tree"] * len(parts) + ["blob"]
+    if [k for k, _ in objects] != kinds or not objects[0][1].startswith(f"tree {oids[1]}\n".encode()):
+        return FORGED
+    for i, name in enumerate(parts):  # each tree names the next object
+        if tree_entry(objects[i + 1][1], name, len(oids[0]) // 2) != oids[i + 2]:
+            return FORGED
+    return objects[-1][1]
+
+
+def tree_entry(tree: bytes, name: str, width: int) -> str | None:
+    """The object name a raw tree gives an entry, or None."""
+    want, i = name.encode("utf-8", "surrogateescape"), 0
+    while i < len(tree):
+        space, nul = tree.find(b" ", i), tree.find(b"\0", i)
+        if space < 0 or nul < space or nul + 1 + width > len(tree):
+            return None
+        if tree[space + 1:nul] == want:
+            return tree[nul + 1:nul + 1 + width].hex()
+        i = nul + 1 + width
+    return None
+
+
 def committed_scoped() -> list[dict]:
     """The active scoped exceptions as of the last commit: what the Claude hook honours, so one an agent writes
     exempts nothing until a person commits it (and that commit needs keelokit.allowTamper)."""
-    out = git_run("show", f"HEAD:{EXCEPTIONS}")
-    return active_scoped(out.stdout) if out.returncode == 0 else []
+    return active_scoped(head_blob(EXCEPTIONS))
 
 
 EXCEPTIONS_WHY = (f"QA-4: that edit changes an exception with paths in {EXCEPTIONS} (where QA-4 lets a skipped test "
@@ -1616,8 +1677,7 @@ def git_pre_commit() -> int:
     ).stdout.splitlines()
     problems = []
     allow = staged_registry()
-    head_exceptions = subprocess.run(["git", "show", f"HEAD:{EXCEPTIONS}"], cwd=ROOT, capture_output=True)
-    head_exceptions = head_exceptions.stdout if head_exceptions.returncode == 0 else None
+    head_exceptions = head_blob(EXCEPTIONS, plain_git)
     allow_tamper = subprocess.run(
         ["git", "config", "--bool", "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip() == "true"

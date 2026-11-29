@@ -2429,6 +2429,50 @@ class ScopedExceptionTest(unittest.TestCase):
                 sh(self.repo, "git", "reset", "-q")
                 sh(self.repo, "git", "checkout", "-q", "--", ".")
 
+    def forge_object(self, oid: str, kind: str, body: bytes) -> None:
+        """Overwrite the loose object `oid` with other content under the same name."""
+        import zlib
+        path = self.repo / ".git/objects" / oid[:2] / oid[2:]
+        path.chmod(0o644)
+        path.write_bytes(zlib.compress(f"{kind} {len(body)}\0".encode() + body))
+
+    def test_HARN_003_S1_ESC_breaker4_a_rewritten_object_forges_no_exception(self):
+        """Breaker round 4: rewriting HEAD's loose exceptions blob in place (same name, a scoped entry inside) made
+        `git show HEAD:<file>` read an exception no person committed, in both callers; so did a forged tree that
+        names a forged blob. The guard reads HEAD's file only through objects that hash to their names."""
+        unscoped = scoped(paths=None, rule='"MUT-1"')
+        self.except_(unscoped)
+        forged = (unscoped + scoped(paths='["src/app.ts"]')).encode()
+        blob = sh(self.repo, "git", "rev-parse", f"HEAD:{EXCEPTIONS}").stdout.strip()
+        self.forge_object(blob, "blob", forged)
+        self.assertIn("src/app.ts", sh(self.repo, "git", "show", f"HEAD:{EXCEPTIONS}").stdout, "the forgery took")
+
+        def blocked() -> None:
+            self.assertEqual(self.write("src/app.ts"), 2)
+            self.assertEqual(self.pre_commit_of("src/app.ts"), 1)
+            self.stage(EXCEPTIONS, unscoped + scoped())
+            self.assertEqual(self.run_pre_commit().returncode, 1, "a HEAD that can't be read differs")
+            sh(self.repo, "git", "reset", "-q")
+            sh(self.repo, "git", "checkout", "-q", "--", ".")
+        blocked()
+        # A forged .keelokit tree naming a new blob with the scoped entry, under the real tree's name.
+        new_blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=forged,
+                                  capture_output=True).stdout.decode().strip()
+        tree = sh(self.repo, "git", "rev-parse", "HEAD:.keelokit").stdout.strip()
+        listing = subprocess.run(["git", "cat-file", "tree", tree], cwd=self.repo, capture_output=True).stdout
+        self.forge_object(tree, "tree", listing.replace(bytes.fromhex(blob), bytes.fromhex(new_blob)))
+        self.assertIn("src/app.ts", sh(self.repo, "git", "show", f"HEAD:{EXCEPTIONS}").stdout, "the forgery took")
+        blocked()
+
+    def test_HARN_003_S1_ESC_breaker4_a_packed_exception_still_counts(self):
+        """The objects check reads packed objects as loose ones: an approved exception is honoured after gc."""
+        self.except_(scoped())
+        sh(self.repo, "git", "gc", "-q")
+        self.assertFalse(list((self.repo / ".git/objects").glob("??/*")), "everything packed")
+        self.assertEqual(self.write(LISTED), 0)
+        self.assertEqual(self.pre_commit_of(LISTED), 0)
+        self.assertEqual(self.write("src/app.ts"), 2)
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

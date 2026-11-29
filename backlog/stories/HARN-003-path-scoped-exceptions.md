@@ -19,6 +19,16 @@ rule's own tests), so it goes in the template.
 Does NOT do: exempt paths from SEC-1 or SEC-2 (secrets and .env stay blocked everywhere); change
 what an exception without `paths` means.
 
+Residuals (accepted limitations, older than this story; the guard is a speed bump, not a sandbox):
+- Hookless commits: `commit-tree`, `update-ref`, and a cherry-pick, revert or stash of content written some other way
+  (an interpreter, not the Edit tool) reach HEAD without the pre-commit; the same holds for guard-allow.toml.
+- History rewritten before it is pushed: a person's unpushed commit that revokes a scoped exception can be undone
+  locally (`git reset --soft`), and a branch cut before a revocation still carries the exception; once pushed,
+  undoing it needs a force-push, which QA-2 blocks.
+- A `binary`/`-diff` attribute (committed, `GIT_ATTR_SOURCE`, `diff.<driver>.binary`) or a NUL byte hides a file's
+  added lines from the pre-commit, as it always did.
+- The pre-commit reads one diff per staged file: about twice as slow as before on a commit of thousands of files.
+
 ## User story
 As a maintainer whose tests must contain what a rule forbids, I want an exception scoped to those
 files, so that the guard lets me edit them and still blocks the pattern everywhere else.
@@ -93,3 +103,13 @@ trailer on the completing commit, addendum if the result differs.
     guard-allow.toml (a replaced index blob let a secret past SEC-1 at the pre-commit). Probes:
     /tmp/breaker3-HARN-003/probes/p1_replace.sh, p4_replace_registry.sh.
   - Cap of 3 reached with this fix unverified by a fresh round: another round is the coordinator's call.
+  - Past the cap: round 4 run by the coordinator's call (2026-11-29)
+- Round 4 · head b4e64b781d931784fd6795bca31417aaf1634efc · 2 findings (1 MEDIUM, 1 LOW) · MEDIUM fixed in the commit that records this round
+  - MEDIUM, in scope (the round-3 property): an agent could rewrite HEAD's loose exceptions blob in place (same
+    object name, a scoped entry inside) with plain shell, and both callers read the forgery through `git show`. The
+    guard now reads HEAD's exceptions file only through objects that hash to their names, from the commit down
+    (a forged tree naming another blob fails too); a forged one counts as unreadable. Probes:
+    /tmp/breaker4-HARN-003/probes/p3b_loose_cp.sh, p2_loose.sh. Out of scope, older: guard-allow.toml is read the
+    old way and can be forged likewise.
+  - LOW, a limit of "as of HEAD": an unpushed revocation undone with `git reset --soft`; accepted, under Residuals in
+    the Context. Probe: /tmp/breaker4-HARN-003/probes/p5_revoked.sh.
