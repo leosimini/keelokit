@@ -1,0 +1,61 @@
++++
+id = "HARN-026"
+epic = "HARN"
+title = "A pull request is judged by the base's ledger and doctor, never its own"
+wave = 30
+depends_on = ["HARN-024"]
+touches = [".github/workflows/ci.yml", "template/.github/workflows/ci.yml.jinja", "tests/test_ci.py", "docs/ledger.md", "docs/design.md", "CHANGELOG.md", "backlog/stories/HARN-026-pull-request-judged-by-the-base-judge.md"]
+dimensions = ["security", "logic"]
+invariants = []
+risky = true
++++
+## Context
+**Blocks the next Keelokit release** (coordinator, 2026-11-29).
+
+In a pull request, CI runs the pull request's own `.keelokit/bin/ledger.py` and `doctor.py`, so a pull request that
+changes the judge judges itself. The rules come from the base (`risky.toml`, `state.toml`: ESC-312's design, "Who
+decides" in docs/design.md), but the code that applies them does not: a pull request can edit `ledger.py` to pass
+anything, and its own CI says green. The trunk's check after the merge runs the new code too.
+
+Direction (the coordinator's): CI's pull-request check runs the BASE's ledger and doctor, as Harbor's HRB-3 runs
+main's ledger: fetch `base_sha` (the commit GitHub merged the pull request into), take its copy of
+`.keelokit/bin/ledger.py` and `doctor.py` (`git show <base_sha>:<path>` into a temporary directory, run from the
+repository root against the merge ref), and judge the merge result with it. When the base copy cannot be run (no
+such file at the base, it cannot be read, it crashes or exits with a code it does not document), the check fails
+closed with a message that says so, never falls back to the pull request's own copy.
+
+To weigh while building:
+- A pull request that upgrades the judge (a new rule, a fix) is judged by the old one first, and by the new one only
+  on the trunk. A harness upgrade across HARN-024 (an upkeep story closed by a Decision alone) is BREAKER_MISSING
+  for a base ledger that predates HARN-024: say so in harness-upgrade, or the round path closes it.
+- The doctor reads its siblings (`verify_tools.py`, `ux_gate.py`, …): run the base's whole `.keelokit/bin/`.
+- The trunk's own push check keeps running the trunk's code, which the pull request's review covered.
+
+Does NOT do: change which rules judge (HARN-025), or how risky work is judged.
+
+## User story
+As the person who owns the project, I want a pull request's CI to judge it with the judge already on the trunk, so
+that changing the ledger or the doctor cannot make its own pull request pass.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] A pull request that weakens the ledger is judged by the base's
+  Given a trunk whose ledger reports RISKY_NO_STORY for an unattributed risky commit
+  When a pull request brings such a commit and a ledger.py that reports nothing
+  Then the pull request's CI check fails with RISKY_NO_STORY
+
+Scenario: [S2] The base's judge cannot be run
+  Given a pull request whose base has no runnable .keelokit/bin/ledger.py or doctor.py
+  When CI checks it
+  Then the check fails closed and says why, without running the pull request's copy
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| CI's pull-request check runs the base's copies | integration (real git, the workflow's step) | tests/test_ci.py |
+| fail closed without a runnable base copy | integration | tests/test_ci.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the template's CI and this repo's in
+step, `Story: HARN-026` on the completing commit, its breaker rounds recorded below.
