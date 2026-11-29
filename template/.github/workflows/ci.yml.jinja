@@ -66,12 +66,50 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Harness doctor
+        if: github.event_name != 'pull_request'
         run: python3 .keelokit/bin/doctor.py --ci
       # LEDGER-010 (INV-007): nothing unattributed reaches the trunk. On a pull request, its commits (GitHub's merge
       # of it stands for the merge to come); on a push to main, main since [ledger] since. Prints the exact
       # `ledger.py correct` command for a commit that got through; follows [ledger] enforce. Needs fetch-depth 0.
       - name: Ledger attribution
+        if: github.event_name != 'pull_request'
         run: python3 .keelokit/bin/ledger.py check --ci
+      # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
+      # changed. The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
+      # ESC-402), and it must be on the base branch. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
+      # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
+      # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
+      # way around it that CI cannot close (docs/ledger.md, "The base's judge").
+      - name: The base's judge
+        if: github.event_name == 'pull_request'
+        run: |
+          judge=.git/keelokit-judge
+          fail() { echo "::error title=The base's judge::$*"; exit 1; }
+          [ -d .git ] || fail "the checkout has no .git directory to hold the base's judge"
+          git rev-parse -q --verify 'HEAD^2' >/dev/null ||
+            fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge): no base to take the judge from"
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          git merge-base --is-ancestor "$base" "origin/$GITHUB_BASE_REF" ||
+            fail "the merge's first parent $base is not on origin/$GITHUB_BASE_REF: no base to take the judge from"
+          [ "$(git cat-file -t "$base:.keelokit/bin" 2>/dev/null)" = tree ] ||
+            fail "the base $base has no .keelokit/bin: nothing can judge the pull request (its own copy never does)"
+          rm -rf "$judge"
+          mkdir "$judge"
+          git archive "$base:.keelokit/bin" | tar -x -C "$judge" || fail "the base's .keelokit/bin ($base) could not be read"
+          for f in doctor.py ledger.py; do
+            [ -f "$judge/$f" ] ||
+              fail "the base $base has no .keelokit/bin/$f: nothing can judge the pull request (its own copy never does)"
+          done
+          echo "The judge: .keelokit/bin of the base $base"
+          failed=0
+          judged() { # exit 1 is the script's verdict; any other exit means it could not run
+            if [ "$1" -eq 1 ]; then echo "::error title=The base's judge::the base's $2 reports errors (above)"
+            else echo "::error title=The base's judge::the base's $2 could not run (exit $1)"; fi
+            failed=1
+          }
+          if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
+          if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
+          exit $failed
       - name: Dependency audit
         run: python3 .keelokit/bin/audit.py
 
