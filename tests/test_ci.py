@@ -425,13 +425,19 @@ class BaseJudgeTest(unittest.TestCase):
                 clone.git("checkout", "-q", "--detach", merge)
                 self.assert_closed(self.run_step(clone, rel), "is not on origin/main")
 
-    def test_HARN_026_the_trunks_own_steps_never_run_in_a_pull_request_and_the_bases_only_there(self):
+    TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
+
+    def test_HARN_026_the_trunks_own_steps_run_only_on_main_and_the_bases_everywhere_else(self):
+        """A run by hand (`ci.py dispatch --ref <branch>`) or a schedule on a branch is no pull request, and its
+        check runs land on the branch's head too: only main runs its own copies; every other run takes the base's
+        judge, which fails closed where there is no merge to take a base from (HARN-026's dispatch case)."""
         for rel in self.FILES:
             with self.subTest(workflow=rel):
                 text = (self.ROOT / rel).read_text()
-                self.assertEqual(step_of(text, "Harness doctor")[0], "github.event_name != 'pull_request'")
-                self.assertEqual(step_of(text, "Ledger attribution")[0], "github.event_name != 'pull_request'")
-                self.assertEqual(step_of(text, JUDGE_STEP)[0], "github.event_name == 'pull_request'")
+                self.assertEqual(step_of(text, "Harness doctor")[0], self.TRUNK_ONLY)
+                self.assertEqual(step_of(text, "Ledger attribution")[0], self.TRUNK_ONLY)
+                self.assertEqual(step_of(text, JUDGE_STEP)[0], self.ELSEWHERE)
                 job = jobs_of(text)
                 with_judge = [n for n, t in job.items() if f"- name: {JUDGE_STEP}" in t]
                 self.assertEqual(len(with_judge), 1)
