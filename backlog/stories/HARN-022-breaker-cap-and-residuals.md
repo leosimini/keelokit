@@ -409,7 +409,7 @@ below.
   Decision in a re-close at the cap, a Decision added later while main renames the file, a Decision written in the
   renaming commit, `id_from = "filename"`, CRLF and BOM front matter, moving the stories glob in state.toml, a flood
   of 800 candidates (1.6 s). The builder stops here: the coordinator decides.
-- Round 26 · head 4c000ad45c6824c6f68e3b0ac7ce7f8547af2473 · 3 findings (3 MEDIUM, blocking), not fixed
+- Round 26 · head 4c000ad45c6824c6f68e3b0ac7ce7f8547af2473 · 3 findings (3 MEDIUM, blocking), all three fixed by removing the mechanism (ESC-406)
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-023, HARN-024 and HARN-025; all three findings run by the builder too. Reproduced: (MEDIUM, a regression
   of ESC-403's guarantee through ESC-405) the `nameless` poison counts any file in the stories glob, so a README with
