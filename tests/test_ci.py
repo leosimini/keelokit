@@ -425,6 +425,38 @@ class BaseJudgeTest(unittest.TestCase):
                 clone.git("checkout", "-q", "--detach", merge)
                 self.assert_closed(self.run_step(clone, rel), "is not on origin/main")
 
+    def test_HARN_026_S2_breaker1_a_pull_request_into_another_branch_takes_no_judge_from_it_ESC_422(self):
+        """Cold breaker 1: a branch `evil` (main and a ledger and doctor that pass anything) as the pull request's
+        base gave the step evil's copies, green on the head, and a retarget to main reruns nothing. The judge comes
+        from the trunk only: a base off main fails closed."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "evil")
+                self.tb.harness(repo, "chore: weak\n\nNo-story: harness", {
+                    ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                    ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n"})
+                repo.git("push", "-q", "origin", "evil")
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+                repo.git("push", "-q", "origin", "feature")
+                # GitHub's merge of feature into evil, checked out as actions/checkout does.
+                repo.git("checkout", "-q", "--detach", "evil")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge feature into evil", "feature", when=repo.next_date())
+                self.prs = getattr(self, "prs", 0) + 1
+                ref = f"refs/pull/{self.prs}/merge"
+                repo.git("push", "-q", "origin", f"HEAD:{ref}")
+                repo.git("checkout", "-q", "main")
+                ci = self.case.tmp / f"ci-evil-{self.prs}"
+                ci.mkdir()
+                for argv in (["git", "init", "-q"], ["git", "remote", "add", "origin", f"file://{repo.bare}"],
+                             ["git", "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", f"+{ref}:{ref}"],
+                             ["git", "checkout", "-q", "--detach", ref]):
+                    repo.run(argv, ci)
+                clone = __import__("test_ledger").GitRepo(self.case.tmp, existing=ci)
+                clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "evil"}), "is not on origin/main")
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
