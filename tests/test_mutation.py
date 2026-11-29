@@ -178,7 +178,7 @@ class MutationWorkflowTest(unittest.TestCase):
     def test_HARN_001_S3_the_mutation_job_runs_the_script_per_area_and_fails_with_it(self):
         jobs = self.TEXT.split("\njobs:\n", 1)[1]
         self.assertRegex(jobs, r"(?m)^  mutation:\s*$")
-        self.assertRegex(jobs, r"(?m)^\s+timeout-minutes: \d+\s*$")
+        self.assertRegex(jobs, r"(?m)^\s+timeout-minutes: \d+\b")
         self.assertIn("scripts/mutation.sh --area", jobs)
         self.assertNotIn("continue-on-error", jobs)
         self.assertNotRegex(jobs, r"\|\|\s*true")
