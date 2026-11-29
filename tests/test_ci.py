@@ -603,6 +603,52 @@ class BaseJudgeTest(unittest.TestCase):
                 clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
                 self.assert_closed(self.run_step(clone, rel), "is a symlink")
 
+    @staticmethod
+    def presence_doctor(path: str, new: bool) -> str:
+        """A base doctor that fails when `path` is missing from the tree; `new`: it has sibling(), as every doctor
+        from HARN-026's base on does, so it runs nothing of the tree."""
+        return (("def sibling(name):\n    return name\n\n" if new else "") +
+                "import pathlib, sys\nroot = pathlib.Path(__file__).resolve().parents[2]\n"
+                f"missing = not (root / {path!r}).exists()\n"
+                f"print({path!r} + (' is missing' if missing else ' is there'))\n"
+                "sys.exit(1 if missing else 0)\n")
+
+    def feature(self, repo, files: dict, deletes: tuple = ()):
+        repo.git("checkout", "-q", "-b", "feature")
+        for rel in deletes:
+            repo.git("rm", "-q", rel)
+        self.tb.harness(repo, "feat: the harness\n\nPart-of: AUTH-001", files) if files else \
+            repo.git("commit", "-q", "-m", "feat: the harness\n\nPart-of: AUTH-001", when=repo.next_date())
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        clone = self.pr(repo)
+        clone.git("checkout", "-q", "HEAD", "--", ".")
+        return clone
+
+    def test_HARN_026_S1_breaker6_the_doctor_sees_the_pull_requests_own_keelokit_bin_ESC_427(self):
+        """Cold breaker 6: swapping the whole .keelokit/bin for the base's hid from the doctor what the pull request
+        did to it (deleting guard.py read as healthy). A doctor with sibling() gets no swap; an older one only its
+        ledger.py and ux_gate.py, so either sees guard.py gone."""
+        for rel in self.FILES:
+            for new in (True, False):
+                with self.subTest(workflow=rel, new_doctor=new):
+                    bin_files = {**self.real_bin(), "guard.py": "# the guard\n",
+                                 "doctor.py": self.presence_doctor(".keelokit/bin/guard.py", new)}
+                    clone = self.feature(self.base(bin_files), {}, deletes=(".keelokit/bin/guard.py",))
+                    r = self.run_step(clone, rel)
+                    self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn(".keelokit/bin/guard.py is missing", r.stdout)
+
+    def test_HARN_026_S1_breaker6_a_new_tool_in_keelokit_bin_is_no_false_red_ESC_427(self):
+        """Cold breaker 6: a pull request adding a .keelokit/bin tool (and a rule that needs it) read as missing it."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                bin_files = {**self.real_bin(), "doctor.py": self.presence_doctor(".keelokit/bin/lint_story.py", True)}
+                clone = self.feature(self.base(bin_files), {".keelokit/bin/lint_story.py": "print('lint')\n"})
+                r = self.run_step(clone, rel)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(".keelokit/bin/lint_story.py is there", r.stdout)
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
