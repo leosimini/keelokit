@@ -147,3 +147,8 @@ Built as the coordinator directed, with what the direction left open decided her
   - MEDIUM, in scope (ESC-420): a sync merge naming the upkeep story (`-s ours`) dropped main's reviewed risky change
     with an empty first-parent diff and stayed upkeep; a merge naming an upkeep story now makes it an ordinary story.
     Probe: /tmp/breaker12-HARN-024/probes/test_probe_sync_merge.py.
+- Round 13 · head d81eb46690f07f499ddb94e61ebbe47fb59fdfbc · clean
+  - Probes: /tmp/breaker13-HARN-024/probes/test_probe13.py (`review --reject-sample` end to end; a pure upgrade closed
+    on a Decision landing through a pull request while main moved; an unlabelled version only inside a no-trailer merge;
+    a no-trailer sync merge rewriting the guard). Read, by design: a later `Part-of:` commit outside the footprint turns
+    a Decision-closed upkeep story into BREAKER_MISSING (the "every commit naming it" rule, fails closed).
