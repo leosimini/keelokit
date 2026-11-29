@@ -4,9 +4,10 @@ epic = "HARN"
 title = "Mutation testing for the guard and the doctor"
 wave = 1
 depends_on = []
-touches = ["scripts/mutation.sh", ".github/workflows/mutation.yml", ".keelokit/critical.toml", ".keelokit/exceptions.toml"]
+touches = ["scripts/mutation.sh", "scripts/mutation.py", ".github/workflows/mutation.yml", ".keelokit/critical.toml", ".keelokit/exceptions.toml", "tests/test_mutation.py", "scripts/unit_shard.py", "docs/design.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md", "backlog/stories/HARN-001-mutation-testing.md"]
 dimensions = ["dx", "packaging"]
 invariants = []
+risky = true
 +++
 ## Context
 MUT-1 asks that critical code keep a mutation score; Keelokit's own Python has no mutation tool,

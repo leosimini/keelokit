@@ -13,3 +13,20 @@
 # testing reach it there — and let the API wrap it in a transaction proven by a concurrency test.
 
 mutation_break = 70 # minimum mutation score (%) of the files below
+
+# Keelokit's own critical code (HARN-001): what decides whether an agent's call goes through, and whether
+# every rule still has a working check. scripts/mutation.sh (CI job `mutation`, weekly and by hand) runs
+# mutmut on `mutate`, the copy the unit tests in `tests` run; the other path is the repo's own adopted copy.
+[[area]]
+name = "guard"
+why = "Decides which tool calls and commits an agent may make: a missed condition lets a whole class of call through."
+paths = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py"]
+mutate = "template/.keelokit/bin/guard.py"
+tests = ["tests/test_guard.py", "tests/test_guard_corrections.py"]
+
+[[area]]
+name = "doctor"
+why = "Decides whether every house rule still has a live check and whether a story's record holds: a missed condition lets a dead rule pass."
+paths = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py"]
+mutate = "template/.keelokit/bin/doctor.py"
+tests = ["tests/test_doctor.py"]

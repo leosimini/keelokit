@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# MUT-1 for Keelokit's own code: mutation scores of the critical areas in .keelokit/critical.toml (the
+# guard and the doctor), with mutmut; exits non-zero when one is under `mutation_break`. How it scopes
+# the run (coverage-picked tests per mutant, --sample) is in scripts/mutation.py's docstring.
+#
+#   scripts/mutation.sh                     every area, every mutant (hours: the suites take minutes)
+#   scripts/mutation.sh --sample 20         one mutant in 20 (what the weekly CI job runs)
+#   scripts/mutation.sh --area guard --report reports/mutation
+#
+# The generated projects' scripts/mutation.sh (Stryker, TypeScript) is template/scripts/mutation.sh.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+command -v uv >/dev/null || { echo "scripts/mutation.sh needs uv (https://docs.astral.sh/uv/)" >&2; exit 2; }
+exec uv run --quiet --no-project --with mutmut==2.5.1 --with coverage==7.17.5 python3 scripts/mutation.py "$@"

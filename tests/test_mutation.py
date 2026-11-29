@@ -20,16 +20,14 @@ CLAMP = """\
 import sys
 
 
-def clamp(x, lo, hi):
-    if x < lo:
-        return lo
-    if x > hi:
-        return hi
-    return x
+def clamp(score, mark):
+    if score >= mark:
+        return "pass"
+    return "fail"
 
 
 if __name__ == "__main__":
-    print(clamp(*map(int, sys.argv[1:4])))
+    print(clamp(int(sys.argv[1]), int(sys.argv[2])))
 """
 
 TEST_HEAD = """\
@@ -46,7 +44,7 @@ def clamp(*args):
         shutil.copy(SRC, tmp / ".keelokit/bin/clamp.py")
         out = subprocess.run([sys.executable, ".keelokit/bin/clamp.py", *map(str, args)], cwd=tmp,
                              capture_output=True, text=True)
-        return int(out.stdout)
+        return out.stdout.strip()
     finally:
         shutil.rmtree(tmp)
 
@@ -56,19 +54,18 @@ class ClampTest(unittest.TestCase):
 
 STRONG = TEST_HEAD + """\
     def test_bounds(self):
-        for args, want in (((-1, 0, 10), 0), ((0, 0, 10), 0), ((1, 0, 10), 1), ((5, 0, 10), 5),
-                           ((9, 0, 10), 9), ((10, 0, 10), 10), ((11, 0, 10), 10)):
+        for args, want in (((4, 5), "fail"), ((5, 5), "pass"), ((6, 5), "pass"), ((5, 6), "fail")):
             self.assertEqual(clamp(*args), want, args)
 """
 
 WEAK = TEST_HEAD + """\
     def test_middle(self):
-        self.assertEqual(clamp(5, 0, 10), 5)
+        self.assertIn(clamp(9, 5), ("pass", "fail"))
 """
 
 BROKEN = TEST_HEAD + """\
     def test_wrong(self):
-        self.assertEqual(clamp(5, 0, 10), 6)
+        self.assertEqual(clamp(5, 5), "fail")
 """
 
 
@@ -113,7 +110,7 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         line = re.search(r"(?m)^clamp: ([\d.]+)% — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
         self.assertIsNotNone(line, run.stdout)
-        score, killed, survived, tested, total = float(line[1]), *map(int, line[2:])
+        score, killed, survived, tested, total = float(line[1]), *map(int, line.groups()[1:])
         self.assertGreaterEqual(score, 70)
         self.assertGreater(killed, 0, "the tests reach the copy they run in a temporary repo")
         self.assertEqual(killed + survived, tested)
