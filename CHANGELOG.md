@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.17.0 — 2026-11-29
 
 - **No submodule setting hides a change from the ledger or the doctor (HARN-028).** git applies
   `submodule.<name>.ignore = all` from a committed `.gitmodules` (and `diff.ignoreSubmodules`) to its diffs, so a
