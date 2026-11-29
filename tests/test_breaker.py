@@ -3917,6 +3917,13 @@ class HarnRound28Test(BreakerCase):
 UPGRADE_FILE = ".keelokit/bin/guard.py"
 
 
+def story_commit(repo: GitRepo, message: str, *paths: str) -> str:
+    """A commit of exactly these paths (GitRepo.commit adds a changes/ file, outside an upkeep story's footprint)."""
+    repo.git("add", "-f", *paths)
+    repo.git("commit", "-q", "-m", message, when=repo.next_date())
+    return repo.sha()
+
+
 class Harn024UpkeepTest(BreakerCase):
     """HARN-024: a harness upgrade, and an accepted correction, land without RISKY_NO_STORY. Each gets an upkeep story
     of its own (`ledger.py upkeep`, `backfill --accept`), risky, closed by a cold breaker round or by a decider's
@@ -3938,7 +3945,7 @@ class Harn024UpkeepTest(BreakerCase):
         """The person writes `line` under `## Breaker rounds` and commits the close as the skill says."""
         path = repo.path / rel
         path.write_text(path.read_text() + line)
-        return repo.commit(f"chore: close {sid}\n\nThe upgrade is accepted as Copier merged it.\n\nStory: {sid}")
+        return story_commit(repo, f"chore: close {sid}\n\nThe upgrade is accepted as Copier merged it.\n\nStory: {sid}", rel)
 
     def assert_lands(self, diffs: list[dict]) -> None:
         self.assertEqual([d for d in diffs if d["code"] == "RISKY_NO_STORY" or d["code"].startswith("BREAKER_")
@@ -3987,7 +3994,7 @@ class Harn024UpkeepTest(BreakerCase):
     def test_HARN_024_S1_an_upkeep_story_closed_with_no_decision_is_breaker_missing(self):
         repo = self.project({})
         sid, rel = self.upgrade(repo)
-        self.close_upkeep(repo, sid, rel, "")
+        self.close_upkeep(repo, sid, rel, "\n")
         repo.publish()
         code, diffs = self.check(repo)
         self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs))
@@ -4144,7 +4151,7 @@ class Harn024DelegatedTest(test_ledger.LedgerDelegatedAcceptCase):
         # the person closes it later with their own Decision
         path = repo.path / rel
         path.write_text(path.read_text() + "- Decision · Leo · 2026-11-29 · the delegated rows are right\n")
-        repo.commit(f"chore: close {sid}\n\nThe delegated review's rows are accepted.\n\nStory: {sid}")
+        story_commit(repo, f"chore: close {sid}\n\nThe delegated review's rows are accepted.\n\nStory: {sid}", rel)
         repo.publish()
         self.assertEqual(self.errors(repo), [])
 
@@ -4170,3 +4177,134 @@ class Harn024DelegatedTest(test_ledger.LedgerDelegatedAcceptCase):
         code, out = test_ledger.run_in_pty(repo, "review", "--reject-sample", "rs", answer="y\n")
         self.assertEqual(code, 0, out)
         self.assertRegex(out, r"Upkeep story: COR-001 \S+")
+
+
+class Harn024ValidityTest(BreakerCase):
+    """The coordinator's final breaker on HARN-024: nothing tied the upkeep label to what an upkeep story may touch.
+    A story is an upkeep story only when its id prefix is its kind's, every version of every file of the id carries the
+    same label with `risky = true`, and every commit naming it stays in the kind's footprint; else it is an ordinary
+    risky story, and a Decision alone is BREAKER_MISSING, on the trunk and in the pull request alike."""
+
+    pull_request = BreakerPullRequestTest.pull_request
+    LABEL = 'upkeep = "harness-upgrade"\n'
+    DECISION = "- Decision · Leo · 2026-11-29 · accepted\n"
+
+    def labelled(self, sid: str, risky: str = "true", label: str = LABEL, touches: tuple = (".keelokit",)) -> str:
+        return story(sid, touches=touches, risky=risky).replace("+++\n# Title", f"{label}+++\n# Title", 1)
+
+    def missing(self, repo: GitRepo, sid: str, branch: bool = False) -> None:
+        """BREAKER_MISSING for sid on the trunk, and in the pull request when the work is on `feature`."""
+        if branch:
+            repo.git("push", "-q", "origin", "feature")
+            repo.git("checkout", "-q", "main")
+            code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
+            self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs), diffs)
+            repo.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature", when=repo.next_date())
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs), diffs)
+        self.assertEqual(code, 1)
+
+    def test_HARN_024_S1_breaker_final_a_labelled_feature_story_needs_its_rounds(self):
+        """p1: an ordinary risky story (security, a migration, auth and the guard) labelled upkeep, a Decision, no
+        round."""
+        repo = self.project({"AUTH-001": self.labelled("AUTH-001", touches=("apps/api/db/migrations/0001.sql",))})
+        repo.git("checkout", "-q", "-b", "feature")
+        harness(repo, "feat: auth\n\nPart-of: AUTH-001", {"apps/api/db/migrations/0001.sql": "create table t();\n",
+                                                          "apps/api/auth.py": "OPEN = True\n", UPGRADE_FILE: "# x\n"})
+        path = repo.path / path_of("AUTH-001")
+        path.write_text(path.read_text() + "\n## Breaker rounds\n" + self.DECISION)
+        story_commit(repo, "feat: AUTH-001\n\nWhat was decided.\n\nStory: AUTH-001", path_of("AUTH-001"))
+        self.missing(repo, "AUTH-001", branch=True)
+
+    def test_HARN_024_S1_breaker_final_a_label_added_while_closing_never_counts(self):
+        repo = self.project({"UPG-001": story("UPG-001", touches=(".keelokit",), risky="true", rounds="")})
+        repo.git("checkout", "-q", "-b", "feature")
+        harness(repo, "chore: upgrade\n\nPart-of: UPG-001", {UPGRADE_FILE: "# new\n"})
+        path = repo.path / path_of("UPG-001")
+        path.write_text(path.read_text().replace("+++\n# Title", self.LABEL + "+++\n# Title", 1) + self.DECISION)
+        story_commit(repo, "chore: close UPG-001\n\nAccepted.\n\nStory: UPG-001", path_of("UPG-001"))
+        self.missing(repo, "UPG-001", branch=True)
+
+    def test_HARN_024_S1_breaker_final_a_second_labelled_file_never_counts(self):
+        repo = self.project({"UPG-001": story("UPG-001", touches=(".keelokit",), risky="true")})
+        harness(repo, "chore: upgrade\n\nPart-of: UPG-001", {UPGRADE_FILE: "# new\n"})
+        copy = "backlog/stories/UPG-001-copy.md"
+        repo.write(copy, self.labelled("UPG-001") + "\n## Breaker rounds\n" + self.DECISION)
+        story_commit(repo, "chore: close UPG-001\n\nAccepted.\n\nStory: UPG-001", copy)
+        self.missing(repo, "UPG-001")
+
+    def test_HARN_024_S1_breaker_final_an_upgrade_that_changes_product_code_needs_its_rounds(self):
+        repo = self.project({})
+        r = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0")
+        sid = r.stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        harness(repo, f"chore: upgrade\n\nPart-of: {sid}", {UPGRADE_FILE: "# new\n", "apps/api/src/auth.ts": "x\n"})
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
+        code, diffs = self.check(repo)
+        self.assertIn("apps/api/src/auth.ts", json.dumps(diffs))
+
+    def test_HARN_024_S1_breaker_final_a_rename_out_of_the_footprint_needs_its_rounds(self):
+        repo = self.project({})
+        repo.commit("feat: product", {"apps/api/src/auth.ts": "OPEN = False\n"})
+        repo.publish()
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        repo.git("mv", "apps/api/src/auth.ts", ".keelokit/bin/guard.py")
+        story_commit(repo, f"chore: upgrade\n\nPart-of: {sid}", rel, ".keelokit/bin/guard.py")
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker_final_a_merge_naming_the_story_brings_its_whole_change(self):
+        repo = self.project({})
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        story_commit(repo, f"docs: plan {sid}\n\nNo-story: docs", rel)
+        repo.git("checkout", "-q", "-b", "side")
+        repo.commit("feat: product\n\nNo-story: deps", {"apps/api/src/auth.ts": "OPEN = True\n"})
+        harness(repo, "chore: harness\n\nNo-story: deps", {UPGRADE_FILE: "# new\n"})
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "-m", f"chore: upgrade\n\nPart-of: {sid}", "side", when=repo.next_date())
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker_final_a_label_without_risky_is_no_upkeep(self):
+        repo = self.project({})
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        (repo.path / rel).write_text((repo.path / rel).read_text().replace("risky = true\n", ""))
+        harness(repo, f"chore: upgrade\n\nPart-of: {sid}", {UPGRADE_FILE: "# new\n"})
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker_final_the_upgrade_footprint_is_what_the_template_renders(self):
+        """UPGRADE_FOOTPRINT is template/'s files (`.jinja` dropped) less copier.yml's `_skip_if_exists` product
+        paths, the `.keelokit/` choices kept, plus state.toml and pnpm-lock.yaml: a template change moves it."""
+        import importlib.util
+        import subprocess
+        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        files = subprocess.run(["git", "ls-files", "template"], cwd=ROOT, capture_output=True, text=True).stdout.split()
+        block = (ROOT / "copier.yml").read_text().split("_skip_if_exists:", 1)[1].split("\n_", 1)[0]
+        patterns = [x.strip()[2:].strip().strip('"') for x in block.splitlines() if x.strip().startswith("- ")]
+
+        def regex(p: str) -> re.Pattern:
+            return re.compile("".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t)
+                                      for t in re.split(r"(\*\*|\*)", p) if t))
+
+        expected = set()
+        for f in files:
+            rel = f[len("template/"):].removesuffix(".jinja")
+            skipped = False
+            for p in patterns:
+                if regex(p.lstrip("!")).fullmatch(rel):
+                    skipped = not p.startswith("!")
+            if not skipped or rel.startswith(".keelokit/"):
+                expected.add(rel)
+        self.assertEqual(set(mod.UPGRADE_FOOTPRINT), expected | {".keelokit/state.toml", "pnpm-lock.yaml"})

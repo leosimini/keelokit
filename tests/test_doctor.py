@@ -449,6 +449,73 @@ class DoctorTest(unittest.TestCase):
         self.assertNotIn("TRACE-1", out)
         self.assertIn("harness healthy", out)
 
+    UPG = ('+++\nid = "{sid}"\nepic = "{epic}"\ntitle = "t"\nwave = 0\ndepends_on = []\ntouches = [".keelokit"]\n'
+           'dimensions = ["logic"]\ninvariants = []\nrisky = true\nupkeep = "harness-upgrade"\n+++\n## Context\nx\n\n'
+           '## Breaker rounds\n- Decision · Leo · 2026-11-29 · accepted\n')
+
+    def upkeep_commits(self, sid: str, extra: dict | None = None, close: bool = True) -> None:
+        """The fixture committed apart, then the upgrade (story file + a harness file, `extra` too) and its close."""
+        story = self.root / "backlog/stories" / f"{sid}-keelokit-upgrade.md"
+        text = story.read_text()
+        story.unlink()
+        self.commit("chore: base\n\nNo-story: harness")
+        story.write_text(text)
+        self.write(".keelokit/bin/guard.py", "# guard 0.17.0\n")
+        for rel, body in (extra or {}).items():
+            self.write(rel, body)
+        self.commit(f"chore: upgrade\n\nPart-of: {sid}")
+        if close:
+            story.write_text(text + "\n")
+            self.commit(f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}")
+
+    def test_HARN_024_S1_breaker_final_a_labelled_feature_story_keeps_trace_and_inv(self):
+        """p2: a done feature story with a scenario and an invariant, no tests, carrying the upkeep label: the doctor
+        still asks TRACE-1 and INV-1 of it (the label alone skips nothing)."""
+        self.rules()
+        self.write("docs/context/domain.md", "- [INV-001] [MUST] Conserved — class: conservation (S1)\n")
+        self.integrity_story("PAY-001", 1, '"apps/api/src/pay/"', '"api", "integrity"', '"INV-001"')
+        path = self.root / "backlog/stories/PAY-001-x.md"
+        path.write_text(path.read_text().replace("+++\n```", 'risky = true\nupkeep = "harness-upgrade"\n+++\n```', 1))
+        self.commit("feat: pay\n\nStory: PAY-001")
+        out = self.doctor()
+        self.assertIn("no active test title cites PAY-001.S1", out)
+        self.assertIn("no active test title cites invariant INV-001 (INV-1)", out)
+        self.assertIn("story PAY-001: not an upkeep story", out)
+
+    def test_HARN_024_S1_breaker_final_an_upkeep_story_outside_its_footprint_is_checked(self):
+        """p5: a UPG story whose upgrade commit also changes product code is no upkeep story to the doctor either."""
+        self.rules()
+        self.write("backlog/stories/UPG-001-keelokit-upgrade.md", self.UPG.format(sid="UPG-001", epic="UPG"))
+        self.upkeep_commits("UPG-001", {"apps/api/src/auth.ts": "export const open = true\n"})
+        out = self.doctor()
+        self.assertIn("story UPG-001: acceptance criteria need scenario ids", out)
+        self.assertIn("outside what an upkeep story of kind harness-upgrade may change", out)
+
+    def test_HARN_024_S1_breaker_final_a_label_added_while_closing_is_checked(self):
+        self.rules()
+        plain = self.UPG.format(sid="UPG-001", epic="UPG").replace('upkeep = "harness-upgrade"\n', "")
+        self.write("backlog/stories/UPG-001-keelokit-upgrade.md", plain)
+        self.upkeep_commits("UPG-001", close=False)
+        self.write("backlog/stories/UPG-001-keelokit-upgrade.md", self.UPG.format(sid="UPG-001", epic="UPG"))
+        self.commit("chore: close UPG-001\n\nAccepted.\n\nStory: UPG-001")
+        out = self.doctor()
+        self.assertIn("story UPG-001: acceptance criteria need scenario ids", out)
+
+    def test_HARN_024_S1_breaker_final_the_doctor_skips_exactly_what_the_ledger_holds_upkeep(self):
+        """Parity: one rule. The doctor skips a story's scenarios exactly when `ledger.py upkeep --json` names its kind."""
+        self.rules()
+        self.write("backlog/stories/UPG-001-keelokit-upgrade.md", self.UPG.format(sid="UPG-001", epic="UPG"))
+        self.write("backlog/stories/AUTH-001-keelokit-upgrade.md", self.UPG.format(sid="AUTH-001", epic="AUTH"))
+        self.upkeep_commits("UPG-001")
+        self.write("backlog/stories/UPG-002-keelokit-upgrade.md", self.UPG.format(sid="UPG-002", epic="UPG"))
+        self.write("apps/web/src/x.ts", "export const x = 1\n")
+        self.commit("chore: upgrade again\n\nPart-of: UPG-002")
+        ledger = json.loads(sh(self.root, "python3", ".keelokit/bin/ledger.py", "upkeep", "--json"))["upkeep"]
+        self.assertEqual(ledger, {"AUTH-001": None, "UPG-001": "harness-upgrade", "UPG-002": None})
+        out = self.doctor()
+        for sid, kind in ledger.items():
+            self.assertEqual(f"story {sid}: acceptance criteria need scenario ids" in out, kind is None, (sid, out))
+
     def test_HARN_024_S1_a_done_upkeep_story_needs_no_scenario_nor_test(self):
         """An upgrade's upkeep story, as `ledger.py upkeep` writes it, carries no scenario; done, TRACE-1 skips it."""
         self.rules()
@@ -457,8 +524,7 @@ class DoctorTest(unittest.TestCase):
                    'depends_on = []\ntouches = [".keelokit"]\ndimensions = ["logic"]\ninvariants = []\n'
                    'risky = true\nupkeep = "harness-upgrade"\n+++\n## Context\nx\n\n## Breaker rounds\n'
                    '- Decision · Leo · 2026-11-29 · accepted\n')
-        self.commit("chore: upgrade\n\nPart-of: UPG-001")
-        self.commit("chore: close UPG-001\n\nAccepted.\n\nStory: UPG-001")
+        self.upkeep_commits("UPG-001")
         out = self.doctor()
         self.assertIn("Backlog: 1/1 done", out)
         self.assertNotIn("UPG-001", out.replace("Backlog", ""))
@@ -481,13 +547,14 @@ class DoctorTest(unittest.TestCase):
         """Breaker round 2: every upkeep story has wave 0 and the same touches; two open at once (a second delegated
         review before the person decides, an upgrade left open) are no wave clash, and none is offered as next."""
         self.rules()
+        self.write("backlog/stories/AUTH-001-a.md", STORY.format(id="AUTH-001", wave=1, touches='"apps/api/"'))
+        self.commit("chore: base\n\nNo-story: harness")
         for sid in ("COR-001", "COR-002"):
             self.write(f"backlog/stories/{sid}-ledger-corrections.md",
                        f'+++\nid = "{sid}"\nepic = "COR"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
                        'touches = ["backlog/ledger-corrections.toml"]\ndimensions = ["logic"]\ninvariants = []\n'
                        'risky = true\nupkeep = "ledger-correction"\n+++\nx\n\n## Breaker rounds\n')
-        self.write("backlog/stories/AUTH-001-a.md", STORY.format(id="AUTH-001", wave=1, touches='"apps/api/"'))
-        self.commit("chore(ledger): delegated reviews\n\nPart-of: COR-001, COR-002")
+            self.commit(f"chore(ledger): delegated review\n\nPart-of: {sid}")
         out = self.doctor()
         self.assertNotIn("share wave", out)
         self.assertIn("next: AUTH-001", out)
