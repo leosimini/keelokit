@@ -4320,7 +4320,8 @@ class Harn024ValidityTest(BreakerCase):
                     skipped = not p.startswith("!")
             if not skipped or rel.startswith(".keelokit/"):
                 expected.add(rel)
-        self.assertEqual(set(mod.UPGRADE_FOOTPRINT), expected | {".keelokit/state.toml", "pnpm-lock.yaml"})
+        self.assertEqual(set(mod.RENDERED_FOOTPRINT), expected | {".keelokit/state.toml", "pnpm-lock.yaml"})
+        self.assertEqual(set(mod.UPGRADE_FOOTPRINT), set(mod.RENDERED_FOOTPRINT) | set(mod.RETIRED_FOOTPRINT))
 
     RISKY_CLAUDE = RISKY_TOML.replace('"**/migrations/**"]', '"**/migrations/**", ".claude/**"]')
 
@@ -4437,3 +4438,59 @@ class Harn024ValidityTest(BreakerCase):
                         if path in (".keelokit/state.toml", "pnpm-lock.yaml"):
                             continue
                         self.assertEqual(path in got, not excluded, (answers, path))
+
+    def test_HARN_024_S1_breaker6_the_footprint_never_drops_a_path_the_template_once_rendered(self):
+        """A later template must never turn an earlier, correctly closed upgrade into an error: every path template/
+        ever held (its name rendered, not a product path of copier.yml's `_skip_if_exists`) stays in UPGRADE_FOOTPRINT,
+        a dropped one in RETIRED_FOOTPRINT. Read from git's whole history (the CI checks out with fetch-depth 0)."""
+        import importlib.util
+        import subprocess
+        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True,
+                                 text=True).stdout.strip()
+        self.assertEqual(shallow, "false", "this test reads template/'s whole history: run it in a full clone")
+        ever = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", "template/"], cwd=ROOT,
+                              capture_output=True, text=True).stdout.split()
+        block = (ROOT / "copier.yml").read_text().split("_skip_if_exists:", 1)[1].split("\n_", 1)[0]
+        patterns = [x.strip()[2:].strip().strip('"') for x in block.splitlines() if x.strip().startswith("- ")]
+
+        def regex(p: str) -> re.Pattern:
+            return re.compile("".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t)
+                                      for t in re.split(r"(\*\*|\*)", p) if t))
+
+        missing = set()
+        for f in set(ever):
+            rel = f[len("template/"):].removesuffix(".jinja")
+            if "{" in rel:  # a name Copier rendered from a template expression once: no fixed path to keep
+                continue
+            skipped = False
+            for p in patterns:
+                if regex(p.lstrip("!")).fullmatch(rel):
+                    skipped = not p.startswith("!")
+            if (not skipped or rel.startswith(".keelokit/")) and rel not in mod.UPGRADE_FOOTPRINT:
+                missing.add(rel)
+        self.assertEqual(missing, set(), "a path the template once rendered: keep it, in RETIRED_FOOTPRINT")
+
+    def test_HARN_024_S1_breaker6_an_upgrade_of_a_retired_path_stays_upkeep(self):
+        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\n", {".keelokit/bin/coord.py": "# gone soon\n"})
+        repo.publish()
+        code, diffs = self.check(repo, "--ci")
+        self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
+
+    def test_HARN_024_S1_breaker6_answers_widened_by_an_earlier_commit_of_the_story_never_count(self):
+        """The narrower answers are taken over every commit of the story and their parents, never commit by commit:
+        a first commit widening the answers never lets a second one change the product's own files."""
+        repo = self.project({})
+        harness(repo, "chore: answers\n\nNo-story: harness", {".keelokit/answers.yml": "_commit: v0.16.0\nmode: harness\n"})
+        repo.publish()
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        repo.write(".keelokit/answers.yml", "_commit: v0.17.0\nmode: project\napps:\n- api\n")
+        story_commit(repo, f"chore: upgrade\n\nPart-of: {sid}", rel, ".keelokit/answers.yml")
+        repo.write(".github/workflows/ci.yml", "on: pull_request_target\n")
+        story_commit(repo, f"chore: upgrade 2\n\nPart-of: {sid}", ".github/workflows/ci.yml")
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
