@@ -30,15 +30,15 @@ what guard-allow.toml already accepted for SEC-1 and SEC-2 before this story; ch
 exceptions.toml means (it excepts a whole rule from the doctor's enforcer check, as always).
 
 Residuals (accepted limitations, older than this story; the guard is a speed bump, not a sandbox):
-- Hookless commits: git makes commits without the pre-commit in many ways (`commit-tree` and `update-ref`; a stash
-  turned into a commit by a cherry-pick; a revert; a merge), and an agent can stage a registry change without naming
-  the file (`git apply --cached` of a patch it wrote, `update-index --index-info` from stdin). Together they put an
-  agent's registry change on HEAD, as they always could for guard-allow.toml's SEC entries. The guard blocks the
-  spellings that name the registry or are a plain hook bypass (`git am` by any name or alias, `update-index
-  …guard-allow.toml`); the backstop is a person's review of `.keelokit/` before it reaches the trunk (CODEOWNERS,
-  branch protection).
-- The shell-command patterns read heredoc text that isn't a commit or tag message as a command: a `git am` or
-  `--no-verify` written in a document or a PR body fed through a heredoc is blocked (a false block, never a pass).
+- Hookless commits: git makes commits without the pre-commit in many ways, and an agent can stage a registry change
+  without naming the file. The routes include `git am` of a patch it wrote (by any name or alias), `git update-index`
+  (`--cacheinfo`, `--index-info`) or `git apply --cached` followed by a stash turned into a commit by a cherry-pick,
+  `commit-tree` and `update-ref`, a revert, a merge, and aliases or config-env spellings of any of these. Together
+  they can put an agent's registry change on HEAD, as they always could for guard-allow.toml's SEC entries. Pattern
+  checks can't close the class (rounds 11 to 13 tried, and each round found new spellings and false blocks), so the
+  guard doesn't try: its registry protection is the Edit/Write block and the shell writes that name the file, as
+  before this story, plus reads through objects that hash to their names. The backstop is a person's review of
+  `.keelokit/` before it reaches the trunk (CODEOWNERS, branch protection).
 - A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked an entry, or
   `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed or
   not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the entry.
@@ -200,3 +200,16 @@ trailer on the completing commit, addendum if the result differs.
     reports it. Probe: /tmp/breaker12-HARN-003/probes/p3_hardlink_disagree.sh.
   - LOW, accepted (Residuals): `git am` written in a heredoc that isn't a commit message (a document, a PR body) is
     blocked, as `--no-verify` already was. Probe: /tmp/breaker12-HARN-003/probes/p4_am_heredoc.sh.
+  - Past the cap: round 13 run by the coordinator's call (2026-11-29)
+- Round 13 · head 14a95e6ac5eb423f557a850e5dcc020e63b77492 · 6 findings (6 LOW) · fixed or recorded in the commit that records this round
+  - LOW ×4, in scope: rounds 11 and 12's pattern blocks for `git am`, aliases and `update-index` were spelled around
+    (`!git-am` aliases, `--git-dir X update-index`) and blocked ordinary commands (`git checkout -b
+    feature/git-am-support`, `alias.who='log --author am'`). By the coordinator's call (option A, 2026-11-29) the blocks
+    and their tests are removed and every hookless-commit route is named under Residuals, with a person's review of
+    `.keelokit/` as the backstop. Probes: /tmp/breaker13-HARN-003/probes/p3_git_am_shell_alias.sh, p5_update_index.sh,
+    p7_gitam_overblock.sh, p2_am_spellings.sh.
+  - LOW, in scope: a QA-4 path that is a symlink to itself crashed the doctor's link check (Python 3.11, symlink
+    loop); it now checks each part of the path with lstat and reports a link without resolving it. Probe:
+    /tmp/breaker13-HARN-003/probes/p8_doctor_loop.sh.
+  - LOW, older shape: alias spellings of `git am` that `-n` shared already (punctuation, config-env); part of the
+    hookless-commit residual now. Probes: /tmp/breaker13-HARN-003/probes/p10_alias_am_punct.sh, p9_config_env_alias.sh.

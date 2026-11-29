@@ -347,6 +347,16 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("tests/rule.test.ts has another hard link: a QA-4 entry names the file itself", out)
         self.assertNotIn("guard allows QA-4", out)
 
+    def test_HARN_003_S2_ESC_breaker13_a_looping_link_is_reported_not_a_traceback(self):
+        """Round 13: a QA-4 path that is a symlink to itself made the doctor's link check raise (Python 3.11:
+        RuntimeError, symlink loop) and end in a traceback. A link anywhere on the path is reported, without resolving."""
+        self.qa4_allow()
+        (self.root / "tests/rule.test.ts").unlink()
+        (self.root / "tests/rule.test.ts").symlink_to("rule.test.ts")
+        run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True, text=True)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.assertIn("tests/rule.test.ts is a link, or under one: a QA-4 entry names the file itself", run.stdout)
+
     def test_HARN_003_S4_a_qa_4_entry_does_not_except_the_rule(self):
         self.qa4_allow()
         out = self.doctor()

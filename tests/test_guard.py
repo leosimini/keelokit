@@ -2410,40 +2410,6 @@ class QA4AllowTest(unittest.TestCase):
         sh(self.repo, "git", "mv", LISTED, "src/app.test.ts")
         self.assertEqual(self.pre_commit(), 1)
 
-    def test_HARN_003_S5_ESC_breaker11_no_command_commits_a_registry_change_past_the_hook(self):
-        """Round 11: `git am` of a patch the agent wrote (git runs pre-applypatch, not pre-commit), and
-        `git update-index --cacheinfo …,.keelokit/guard-allow.toml` then `git stash` and a cherry-pick, put an
-        agent's registry change on HEAD with no allowTamper. A command that names the registry to write it is blocked,
-        update-index included, and `git am` is a hook bypass like `commit -n`."""
-        self.registry(qa4())
-        oid = "0" * 40
-        for cmd in [f"git update-index --cacheinfo 100644,{oid},{REGISTRY}",
-                    f"git update-index --cacheinfo 100644 {oid} {REGISTRY}", f"git update-index --add {REGISTRY}",
-                    f"git -C . update-index --cacheinfo 100644,{oid},{REGISTRY}",
-                    "git am p.mbox", "git am --continue", "git -C . am < p.mbox", "git -c a.b=c am -3 p.mbox"]:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(self.bash(cmd), 2)
-        for cmd in ["git apply p.patch", "git log --format='%an %am' -1", f"git update-index --refresh",
-                    f"git diff {REGISTRY}", "git log --oneline -3"]:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(self.bash(cmd), 0)
-
-    def test_HARN_003_S5_ESC_breaker12_git_am_by_any_name_and_no_overblock(self):
-        """Round 12: `git am` through an alias (`-c alias.ap=am`, `git config alias.ap am`) or by git-am's own name got
-        past the round-11 block; and the round-11 registry check, by name, blocked reads (`python3 -c` that opens it) and
-        writes of other copies (`git checkout -- template/.keelokit/guard-allow.toml`). Only update-index naming the
-        registry is added to what the shell checks already blocked."""
-        for cmd in ["git -c alias.ap=am ap 0001.patch", "git -c alias.ap='am -3' ap 0001.patch",
-                    "git -c alias.ap='!git am' ap x", "git config alias.ap am && git ap 0001.patch",
-                    '"$(git --exec-path)"/git-am 0001.patch', "/usr/lib/git-core/git-am x", "git-am x"]:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(self.bash(cmd), 2)
-        for cmd in ["git checkout -- template/.keelokit/guard-allow.toml",
-                    "python3 -c \"import tomllib;print(tomllib.load(open('.keelokit/guard-allow.toml','rb')))\"",
-                    "git -c alias.st=status st", "git config alias.co checkout", "git log --grep=am"]:
-            with self.subTest(cmd=cmd):
-                self.assertEqual(self.bash(cmd), 0)
-        self.assertEqual(self.bash(f"git update-index --cacheinfo 100644,{'0' * 40},{REGISTRY}"), 2)
 
 if __name__ == "__main__":
     unittest.main()

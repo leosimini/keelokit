@@ -688,7 +688,8 @@ def check_guard_allow() -> None:
             errors.append(f"{what}: {why}")
             continue
         target = e.get("path") or e["glob"]
-        if e["rule"] == "QA-4" and (ROOT / target).resolve() != ROOT.resolve() / target:
+        if e["rule"] == "QA-4" and any((ROOT / "/".join(target.split("/")[:i])).is_symlink()
+                                       for i in range(1, target.count("/") + 2)):  # lstat only: a loop never raises
             errors.append(f"{what}: {target} is a link, or under one: a QA-4 entry names the file itself "
                           "(the guard refuses it)")
             continue

@@ -224,10 +224,6 @@ GIT_NO_HOOKS = [
     (rf"{GIT}commit\b{GIT_ARGS}\s-[aeiopqsvz]*n[aeinopqsvz]*([FmcCtSuU]\S*)?{BUNDLE_END}",
      "QA-2: `commit -n` skips the git hooks"),
     (r"(?i)keelokit\.allowtamper", "QA-4: only a human may allow a skipped test or silenced check"),
-    # `git am` commits each patch with no pre-commit (git runs pre-applypatch): a registry change no person made could
-    # land that way (HARN-003). Apply the patch with `git apply` and commit it.
-    (rf"{GIT}am\b", "QA-2: `git am` commits without the pre-commit hook; apply the patch with `git apply` and commit"),
-    (r"(?:^|[\s/;&|(])git-am\b", "QA-2: `git am` commits without the pre-commit hook; apply the patch with `git apply` and commit"),
     # Config names are case-insensitive: core.hookspath is core.hooksPath.
     (rf"(?i){GIT}(?:-c\s+|--config-env[=\s]\s*)core\.hookspath\b", "QA-2: don't override the hooks path"),
     # Reading it (--get, --get-all) is no change (ESC-301).
@@ -553,29 +549,6 @@ def corrections_write(cmd: str) -> bool:
     A command that writes it without naming it (`git checkout feat -- .`, `git apply`) is past this speed bump:
     the pre-commit hook still refuses the commit."""
     return named_write(cmd, CORRECTIONS_NAME)
-
-
-def index_write(cmd: str, name: str) -> bool:
-    """True when a segment runs `git update-index` naming a file of this name (lowercase): it writes the index entry
-    directly, and a hookless commit (a stash turned into one) then carries it (HARN-003)."""
-    for segment in segments(cmd):
-        if name not in segment.lower():
-            continue
-        try:
-            words = shlex.split(segment, posix=True)
-        except ValueError:
-            words = segment.split()
-        while words and (words[0] in PREFIXES or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):
-            words = words[1:]
-        if not words or Path(words[0]).name != "git":
-            continue
-        rest = words[1:]
-        while rest and rest[0].startswith("-"):
-            rest = rest[2:] if rest[0] in ("-C", "-c") else rest[1:]
-        if rest[:1] == ["update-index"] and any(
-                Path(part).name.lower() == name for a in rest[1:] for part in a.split("=", 1)[-1].split(",")):
-            return True
-    return False
 
 
 def named_write(cmd: str, name: str) -> bool:
@@ -1150,10 +1123,7 @@ def dequoted(cmd: str) -> str:
     return " ; ".join(out)
 
 
-# An alias whose value skips the hooks: --no-verify, -n in a bundle, the hooks path, or `am` (HARN-003: git am commits
-# without the pre-commit).
-ALIAS_BYPASS = re.compile(r"(?:^|\s)(?:--no-veri(?:fy?)?|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)|hookspath"
-                          r"|(?:^|[\s!])(?:git\s+)?am(?=\s|$)", re.I)
+ALIAS_BYPASS = re.compile(r"(?:^|\s)(?:--no-veri(?:fy?)?|-[a-zA-Z]*n[a-zA-Z]*)(?=\s|$)|hookspath", re.I)
 
 
 def alias_bypass(cmd: str) -> bool:
@@ -1414,8 +1384,6 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return CORRECTIONS_WHY
     if named_write(cmd, Path(STATE).name):
         return STATE_SHELL_WHY
-    if index_write(cmd, Path(REGISTRY).name):  # HARN-003: `git update-index --cacheinfo …,<registry>`
-        return REGISTRY_WHY
     for segment in re.split(r"&&|\|\||;|(?<!>)\|", bare):
         words = segment.split()
         if not words:
