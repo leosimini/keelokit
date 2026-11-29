@@ -198,7 +198,11 @@ def test_ids(work: Path, tests: list[str]) -> list[str]:
     out = subprocess.run([sys.executable, "-c", code, *mods], cwd=work / "tests", capture_output=True, text=True)
     if out.returncode:
         die(f"could not list the tests of {', '.join(tests)}:\n{out.stderr}")
-    return [i for i in out.stdout.split() if i and not i.startswith("unittest.loader")]
+    ids = out.stdout.split()
+    broken = [i for i in ids if i.startswith("unittest.loader._FailedTest.")]
+    if broken:  # a test module that does not import is a failing baseline, never fewer tests (ESC-434)
+        die(f"a test module of the area does not load: {', '.join(i.rsplit('.', 1)[1] for i in broken)}")
+    return [i for i in ids if not i.startswith("unittest.loader")]
 
 
 def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
@@ -279,7 +283,7 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
             for p in list(procs):
                 if p.poll() is not None:
                     procs.remove(p)
-                    failed = p.returncode != 0
+                    failed = failed or p.returncode != 0  # a later worker that passed must not undo it (ESC-433)
             if procs and not failed:
                 try:
                     procs[0].wait(timeout=0.2)
