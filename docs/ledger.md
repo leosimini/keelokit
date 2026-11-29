@@ -313,7 +313,8 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
      what copier.yml's `_exclude` drops for the project's `.keelokit/answers.yml` (mode harness: only `.keelokit/`;
      an app not chosen: its folder, and without the API the compose file and the stack pieces; credit off: the
      badge), read at every commit of the story and at each one's parent, the narrowest of all, so an upgrade never
-     widens itself, in one commit or across several. No
+     widens itself, in one commit or across several. The answers are read only in the shape Copier writes them
+     (top-level `key: value`, `key:` then column-0 `- item` lines); anything else counts as unreadable. No
      answers file, or one it cannot read, counts as mode harness. Tests keep both equal to `template/` and
      `copier.yml`.
 

@@ -4729,48 +4729,89 @@ NO_API_DROPS = ("docker-compose.yml", "apps/web/e2e/stack", "apps/web/.env.examp
                 "apps/mobile/playwright.stack.config.ts")
 
 
+ANSWER_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ ]+(.*?))?[ ]*")
+ANSWER_ITEM = re.compile(r"-[ ]+(.*?)[ ]*")
+
+
+def answer_scalar(value: str) -> tuple[str | None, str | None]:
+    """(the text, an open quote) of one scalar as Copier writes it: plain (no character YAML reads as structure, no
+    `: ` nor ` #` inside), or quoted; (None, None) for anything else. A quote still open at the end of the line is
+    returned for the caller to follow onto indented lines."""
+    if not value:
+        return None, None
+    if value[0] in "'\"":
+        q = value[0]
+        body = value[1:]
+        if q == '"':
+            m = re.match(r'((?:[^"\\]|\\.)*)"(.*)', body)
+        else:
+            m = re.match(r"((?:[^']|'')*)'(.*)", body)
+        if m is None:
+            return body, q  # opened, not closed on this line
+        return (m.group(1), None) if not m.group(2).strip() else (None, None)
+    if value[0] in "[]{}|>&*!?%@`#,-" or ": " in value or " #" in value or value.endswith(":"):
+        return None, None
+    return value, None
+
+
 def parse_answers(content: bytes | None) -> dict | None:
-    """The answers Copier wrote (`to_nice_yaml`: top-level `key: scalar` and `key:` then `- item` lines) that the
-    footprint depends on: mode, apps, credit. None when it is absent or reads otherwise (no YAML parser here): a value
-    YAML reads as structure (ESC-417) or a quote whose next line is not indented (ESC-416), so no key YAML does not
-    see is ever read; None is the narrowest footprint."""
+    """The answers Copier wrote, read only in the shape Copier writes them (`to_nice_yaml`): column-0 comments, top-level
+    `key: scalar` (a quoted one may go on over indented lines, a plain one too), `key: []`, and `key:` then column-0
+    `- scalar` items (one line each). Anything else (a flow collection, a block scalar, an anchor or tag, nested
+    mappings, an item anywhere else, a quote whose next line is not indented) reads the whole file as None, the
+    narrowest footprint (ESC-416, ESC-417, ESC-418): no key or item YAML does not see is ever read."""
     if content is None:
         return None
     found: dict = {}
     key = None
-    open_quote = None  # the quote a value opened and has not closed yet: its next lines must be indented
-
-    def closes(text: str, quote: str) -> bool:
-        """Whether `text` holds the end of a `quote`-quoted YAML scalar: an unescaped `"`, or a `'` not doubled."""
-        if quote == '"':
-            return re.search(r'(?<!\\)(?:\\\\)*"', text) is not None
-        return re.search(r"'(?!')", text.replace("''", "")) is not None
-
-    for raw in content.decode("utf-8", errors="replace").splitlines():
-        if open_quote:
-            if not raw.startswith((" ", "\t")) and raw.strip():
-                return None  # a top-level line inside a quoted value: YAML reads it as text, never as a key
-            if closes(raw, open_quote):
-                open_quote = None
-            continue
-        if not raw.strip() or raw.lstrip().startswith("#"):
-            continue
-        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*?))?[ \t]*", raw)
-        item = re.fullmatch(r"[ \t]*-[ \t]+(.*?)[ \t]*", raw)
-        if m:
-            key, value = m.group(1), m.group(2)
-            if value and value != "[]" and value[0] in "[{|>&*!?%@`":
-                return None  # YAML structure (a flow collection, a block scalar, an anchor, a tag…): read no further
-            if value and value[0] in "'\"" and not closes(value[1:], value[0]):
-                open_quote = value[0]
-            found[key] = [] if value is None or value == "[]" else value.strip("'\"")
-        elif item and key and isinstance(found.get(key), list):
-            found[key].append(item.group(1).strip("'\""))
-        elif raw.startswith((" ", "\t")):
-            continue  # a nested value of a key the footprint does not read
-        else:
+    state = "top"  # top | items (after `key:`) | quote (inside an open quote) | plain (a plain value may go on)
+    open_quote = None
+    for raw in content.decode("utf-8", errors="replace").split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if "\t" in line or "\r" in line:
             return None
-    return None if open_quote else found
+        if state == "quote":
+            if not line.startswith(" ") or not line.strip():
+                return None
+            rest = line.strip()
+            closed = re.match(r'(?:[^"\\]|\\.)*"(.*)' if open_quote == '"' else r"(?:[^']|'')*'(.*)", rest)
+            if closed is not None:
+                if closed.group(1).strip():
+                    return None
+                state, open_quote = "top", None
+            continue
+        if not line.strip():
+            continue
+        if line.startswith("#"):
+            continue
+        if line.startswith(" "):
+            if state == "plain":
+                continue  # a plain value folded onto the next line, as YAML reads it
+            return None
+        item = ANSWER_ITEM.fullmatch(line) if line.startswith("-") else None
+        if item:
+            if state != "items":
+                return None
+            text, opened = answer_scalar(item.group(1))
+            if text is None or opened:
+                return None
+            found[key].append(text)
+            continue
+        m = ANSWER_KEY.fullmatch(line)
+        if not m:
+            return None
+        key, value = m.group(1), m.group(2)
+        if value is None:
+            found[key], state = [], "items"
+        elif value == "[]":
+            found[key], state = [], "top"
+        else:
+            text, opened = answer_scalar(value)
+            if text is None:
+                return None
+            found[key] = text
+            state, open_quote = ("quote", opened) if opened else ("plain" if value[0] not in "'\"" else "top", None)
+    return None if state == "quote" else found
 
 
 def upgrade_footprint(answers: dict | None) -> frozenset:

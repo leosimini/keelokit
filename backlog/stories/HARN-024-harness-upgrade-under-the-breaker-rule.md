@@ -129,3 +129,7 @@ Built as the coordinator directed, with what the direction left open decided her
     unreadable. Probe: /tmp/breaker9-HARN-024/probes/test_probe9_flow_answers.py.
   - LOW, in scope: an upgrade from before 0.10.0 brings docs/prelaunch-debt-ledger.md, a product path outside the
     footprint (fails closed); the skill now says to commit such a new product file apart with `No-story: docs`.
+- Round 10 · head 2922a8501181e756c3fd2f65b6a838b7c07e0e52 · 1 finding (1 MEDIUM): ESC-418 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-418): list items in the answers were read by indentation and a quoted item's quote was not
+    tracked, so several YAML shapes widened the footprint; parse_answers is now a whitelist of Copier's own shape, and
+    anything else is unreadable (the narrowest footprint). Probe: /tmp/breaker10-HARN-024/probes/test_probe10_item_quote.py.
