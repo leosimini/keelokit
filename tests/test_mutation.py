@@ -3,8 +3,11 @@
 scripts/mutation.sh runs mutmut against the critical areas of .keelokit/critical.toml; these tests run it on a
 small throwaway repo with one area, so they need uv (CI's unit job installs it) and skip without it. The rest
 reads this repo's own files: the areas, the weekly workflow and the doctor's view of MUT-1."""
+import os
 import re
+import runpy
 import shutil
+import sqlite3
 import subprocess
 import tempfile
 import textwrap
@@ -75,14 +78,14 @@ def git(cwd: Path, *args: str) -> None:
 
 @unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
 class MutationScriptTest(unittest.TestCase):
-    def repo(self, tests: str, mutation_break: int = 70) -> Path:
+    def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, True)
         for rel, text in {
             "scripts/mutation.sh": (ROOT / "scripts/mutation.sh").read_text(),
             "scripts/mutation.py": (ROOT / "scripts/mutation.py").read_text(),
-            "template/.keelokit/bin/clamp.py": CLAMP,
-            ".keelokit/bin/clamp.py": CLAMP,
+            "template/.keelokit/bin/clamp.py": source,
+            ".keelokit/bin/clamp.py": source,
             "tests/test_clamp.py": tests,
             ".keelokit/critical.toml": textwrap.dedent(f"""\
                 mutation_break = {mutation_break}
@@ -101,8 +104,10 @@ class MutationScriptTest(unittest.TestCase):
         git(root, "add", "-A")
         return root
 
-    def run_script(self, root: Path, *args: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["scripts/mutation.sh", "--jobs", "2", *args], cwd=root, capture_output=True, text=True)
+    def run_script(self, root: Path, *args: str, floor: bool = False, env: dict | None = None) -> subprocess.CompletedProcess:
+        """The toy area has a handful of mutants: below the default floor of tested mutants unless `floor`."""
+        return subprocess.run(["scripts/mutation.sh", "--jobs", "2", *([] if floor else ["--min-tested", "1"]), *args],
+                              cwd=root, capture_output=True, text=True, env=env)
 
     def test_HARN_001_S2_a_score_at_or_above_mutation_break_passes_and_is_printed_per_area(self):
         root = self.repo(STRONG)
@@ -144,6 +149,72 @@ class MutationScriptTest(unittest.TestCase):
         self.assertTrue(all(tested), [r.stdout for r in runs])
         self.assertLess(int(tested[0][1]), int(tested[0][2]))
         self.assertEqual(tested[0].groups(), tested[1].groups(), "the same mutants each run")
+
+    # Breaker round 1 (head 9b1daeb).
+
+    def test_HARN_001_S2_breaker1_a_mutmut_cache_in_the_checkout_decides_nothing_ESC_429(self):
+        """mutmut 2 returns a cached `ok_killed` before the hook runs: a committed .mutmut-cache that says every mutant
+        died made a weak suite pass at 100%, sample and tests skipped."""
+        root = self.repo(WEAK)
+        poison = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, poison, True)
+        shutil.copytree(root / "template", poison / "template")
+        (poison / "tests").mkdir()
+        (poison / "kill_all.py").write_text(
+            "import sys\nsys.exit(open('template/.keelokit/bin/clamp.py').read() != " + repr(CLAMP) + ")\n")
+        subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "mutmut==2.5.1", "python3", "-m", "mutmut", "run",
+                        "--paths-to-mutate", "template/.keelokit/bin/clamp.py", "--runner", "python3 kill_all.py",
+                        "--tests-dir", "tests/", "--no-progress", "--simple-output"], cwd=poison, capture_output=True)
+        with sqlite3.connect(poison / ".mutmut-cache") as db:
+            self.assertEqual(dict(db.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()).keys(),
+                             {"ok_killed"}, "the poisoned cache says every mutant died")
+        shutil.copy(poison / ".mutmut-cache", root / ".mutmut-cache")
+        git(root, "add", "-f", ".mutmut-cache")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: BELOW mutation_break")
+
+    def test_HARN_001_S2_breaker1_a_run_mutmut_did_not_finish_has_no_score_ESC_430(self):
+        """mutmut killed mid-run (out of memory) left most mutants untested; the few done were scored and passed."""
+        mutation = runpy.run_path(str(ROOT / "scripts/mutation.py"), run_name="mutation")
+        verdict = mutation["verdict"]
+        self.assertIsNone(verdict(0, {"ok_killed": 1, "untested": 14}), "a mutant never tested")
+        self.assertIsNone(verdict(1, {"ok_killed": 3}), "mutmut's fatal bit")
+        self.assertIsNone(verdict(-9, {"ok_killed": 3}), "mutmut killed by a signal")
+        self.assertIsNone(verdict(0, {"skipped": 7}), "nothing tested")
+        self.assertEqual(verdict(2, {"ok_killed": 3, "bad_survived": 1, "skipped": 4}), (3, 1, 75.0))
+
+    def test_HARN_001_S2_breaker1_a_mutant_that_hangs_leaves_no_process_behind_ESC_431(self):
+        """mutmut's timeout killed only the per-mutant runner: its unittest workers and the looping copy they ran kept
+        a core each, past the end of the run."""
+        loop = CLAMP.replace('    if score >= mark:\n', '    while score < mark:\n        score += 1\n    if score >= mark:\n')
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        run = self.run_script(self.repo(WEAK, mutation_break=0, source=loop), env={**os.environ, "TMPDIR": str(tmp)})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        left = []
+        for proc in Path("/proc").glob("[0-9]*"):
+            try:
+                if os.readlink(proc / "cwd").startswith(str(tmp)):
+                    left.append((proc / "cmdline").read_bytes().replace(b"\0", b" ").decode())
+            except OSError:
+                pass
+        self.assertEqual(left, [], "processes left running from the scratch copy")
+
+    def test_HARN_001_S2_breaker1_too_few_tested_mutants_is_no_score_ESC_432(self):
+        """--sample 4 on a weak suite tested 2 mutants, both killed: 100%, a pass."""
+        run = self.run_script(self.repo(WEAK), "--sample", "4", floor=True)
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — only \d+ mutants? tested, fewer than --min-tested 30")
+
+    def test_HARN_001_S2_breaker1_a_comment_does_not_steer_the_sample_ESC_432(self):
+        """The sample hashed each line's text: a trailing comment moved mutants in or out of it."""
+        plain = self.run_script(self.repo(STRONG), "--sample", "3")
+        commented = CLAMP.replace('return "pass"', 'return "pass"  # ok').replace('return "fail"', 'return "fail"  # ok')
+        steered = self.run_script(self.repo(STRONG, source=commented), "--sample", "3")
+        tested = [re.search(r"(\d+) of (\d+) mutants", r.stdout) for r in (plain, steered)]
+        self.assertTrue(all(tested), plain.stdout + steered.stdout)
+        self.assertEqual(tested[0].groups(), tested[1].groups())
 
 
 class CriticalAreasTest(unittest.TestCase):
