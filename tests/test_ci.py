@@ -515,6 +515,29 @@ class BaseJudgeTest(unittest.TestCase):
                 clone = self.pr_into(repo, "old")
                 self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "old"}), "targets 'old', not main")
 
+    def test_HARN_026_S1_breaker3_no_code_of_the_pull_request_runs_before_the_judge_in_its_job_ESC_424(self):
+        """Cold breaker 3: in the template's checks job, `pnpm install`, `pnpm lint` and the rest ran the pull
+        request's own scripts before the judge, in the same checkout, and could move HEAD and refs/remotes/origin/main
+        to a base it wrote. Before the judge, only actions, the trunk-only steps (skipped in a pull request) and
+        `git config core.hooksPath .githooks` may run."""
+        allowed_runs = {"git config core.hooksPath .githooks"}
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                text = (self.ROOT / rel).read_text()
+                job = next(t for t in jobs_of(text).values() if f"- name: {JUDGE_STEP}" in t)
+                before = job.split(f"- name: {JUDGE_STEP}")[0]
+                steps = re.split(r"(?m)^      - ", before)[1:]
+                for step in steps:
+                    first = step.splitlines()[0].strip()
+                    if first.startswith("uses:"):
+                        continue
+                    cond = re.search(r"(?m)^\s+if: (.*)$", step)
+                    if cond and cond.group(1).strip() == self.TRUNK_ONLY:
+                        continue
+                    run_line = re.search(r"(?m)(?:^|\s)run: (.*)$", step)
+                    self.assertTrue(run_line and run_line.group(1).strip() in allowed_runs,
+                                    f"a step runs before the judge: {step.strip()[:120]}")
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
