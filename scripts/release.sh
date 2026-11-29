@@ -59,6 +59,6 @@ echo "release: pushed $version. The Release workflow tags v$version; the directo
 previous=$(git tag --merged HEAD --list 'v*' --sort=-v:refname | grep -vx "v$version" | head -1 || true)
 if [ -z "$previous" ] || ! git diff --quiet "$previous" HEAD -- template copier.yml; then
   echo "release: $version changed the template since ${previous:-the first release}. Once v$version exists," \
-    "point the 'update from' row of .github/workflows/ci.yml at it on main (step 6);" \
-    "tests/test_release.py fails until then."
+    "point the 'update from' row of .github/workflows/ci.yml at it on main (step 6), under a small risky" \
+    "story of its own (a risky path: never 'No-story: release'); tests/test_release.py fails until then."
 fi
