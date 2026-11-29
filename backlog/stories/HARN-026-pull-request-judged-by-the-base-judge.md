@@ -59,3 +59,13 @@ Scenario: [S2] The base's judge cannot be run
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the template's CI and this repo's in
 step, `Story: HARN-026` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds
+- Round 1 · head c5e0f11a069e97382cc7b6a6b4ad60b4881d400d · 1 finding (1 MEDIUM): ESC-422 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-422): the judge came from HEAD's first parent when it was on origin/$GITHUB_BASE_REF, any
+    branch; in this repo (pull_request with no branch filter) a pull request into a branch with a weakened ledger and
+    doctor was green on its head, and a retarget to main (`edited`) reruns nothing. The base must now be on
+    origin/main. Probe: /tmp/breaker1-HARN-026/probes/basebranch/run.sh.
+  - PRE-EXISTING (to HARN-029): the base's doctor reads .keelokit/ux.toml (`[gate] enabled`), and whether ux_gate.py
+    exists, from the pull request's tree. Held: the real merge of the branch, no hook from .githooks runs, a pull
+    request's .gitattributes cannot change the archive, the doctor's siblings come from the base copy.

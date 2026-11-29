@@ -376,20 +376,24 @@ request either, and its checks land on that branch's head, so it takes the base'
 there (no merge to take a base from):
 
 1. **The base** is the first parent of the checked-out HEAD, which actions/checkout makes GitHub's merge of the pull
-   request (`refs/pull/N/merge`). It must be on `origin/$GITHUB_BASE_REF`. That is the commit the ledger already
+   request (`refs/pull/N/merge`). It must be on `origin/main`, whatever branch the pull request targets: another
+   branch's judge is the pull request's to write, and retargeting it to main reruns nothing (ESC-422). It is the
+   commit the ledger already
    judges the merge against (`merged_base`, ESC-402), so the rules and the code that applies them come from the same
    commit. `github.event.pull_request.base.sha` is not used: it is the base when the event fired, while the merge
    being judged is built on HEAD's first parent, and the two can differ (a re-run, a merge ref GitHub rebuilt).
 2. **Its whole `.keelokit/bin`** (`git archive <base>:.keelokit/bin`) goes to `.git/keelokit-judge/`. That is two
    levels under the repository root, as `.keelokit/bin` is, so each script finds the project where it always does
    (every version, v0.16.0's included, reads its root from its own path); `.git` keeps it out of the work tree. The
-   doctor runs its siblings (`ledger.py`, `ux_gate.py`) from that copy too, with `--root` (HARN-004).
+   doctor runs its siblings (`ledger.py`, `ux_gate.py`) from that copy too, with `--root` (HARN-004). What it reads
+   is still the pull request's tree: some of its own switches too (`.keelokit/ux.toml`, whether `ux_gate.py` exists
+   there), which HARN-029 moves to the trunk.
 3. It runs `python3 .git/keelokit-judge/doctor.py --ci` and `python3 .git/keelokit-judge/ledger.py check --ci`
    from the root, both, and fails if either does. Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
 It **fails closed**, with a `::error` that says why, when the HEAD is no merge (no second parent), its first parent
-is not on the base branch, the base has no `.keelokit/bin` tree, or no `doctor.py` or `ledger.py` in it, the archive
+is not on main (a pull request into another branch), the base has no `.keelokit/bin` tree, or no `doctor.py` or `ledger.py` in it, the archive
 cannot be read, or a copy crashes or exits with a code it does not document. It never falls back to the pull
 request's copy. A push to main runs the trunk's own copies, which the pull request's review covered.
 

@@ -83,7 +83,7 @@ jobs:
         run: python3 .keelokit/bin/ledger.py check --ci
       # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
       # changed; so is every run that is not on main (a run by hand on a branch has no merge, so it fails closed). The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
-      # ESC-402), and it must be on the base branch. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
+      # ESC-402), and it must be on main. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
       # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
       # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
       # way around it that CI cannot close (docs/ledger.md, "The base's judge").
@@ -96,8 +96,10 @@ jobs:
           git rev-parse -q --verify 'HEAD^2' >/dev/null ||
             fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge): no base to take the judge from"
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
-          git merge-base --is-ancestor "$base" "origin/$GITHUB_BASE_REF" ||
-            fail "the merge's first parent $base is not on origin/$GITHUB_BASE_REF: no base to take the judge from"
+          # The trunk's, whatever branch the pull request targets: another branch's judge is the pull request's to write,
+          # and a retarget to main reruns nothing (ESC-422).
+          git merge-base --is-ancestor "$base" origin/main ||
+            fail "the merge's first parent $base is not on origin/main: no judge to take from it (a pull request into another branch is judged once it targets main)"
           [ "$(git cat-file -t "$base:.keelokit/bin" 2>/dev/null)" = tree ] ||
             fail "the base $base has no .keelokit/bin: nothing can judge the pull request (its own copy never does)"
           rm -rf "$judge"
