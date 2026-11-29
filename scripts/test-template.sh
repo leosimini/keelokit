@@ -5,15 +5,21 @@
 #   scripts/test-template.sh --adopt                        existing repo → only .keelokit/ added
 #   scripts/test-template.sh '["api","web"]' --update-from v0.4.0
 #                                                           generate at tag, update to HEAD, verify
+#   … --no-install                                          stop after the commits and the git-only walks (no pnpm)
+#
+# --update-from commits the update as /keelokit:harness-upgrade does (HARN-031): the copier update and the upkeep story
+# `ledger.py upkeep harness-upgrade` writes, with `Part-of:` of it; the CHANGELOG "Upgrading" steps done by hand after
+# it, apart, with `No-story: harness` (product-owned files would take the story out of the upgrade's footprint).
 set -euo pipefail
 
 keelokit=$(cd "$(dirname "$0")/.." && pwd)
 copier=(uvx copier==9.18.2)
-apps='["api","web"]' postgis=false adopt=false from=
+apps='["api","web"]' postgis=false adopt=false from= install=true
 while [ $# -gt 0 ]; do
   case $1 in
     --postgis) postgis=true ;;
     --adopt) adopt=true ;;
+    --no-install) install=false ;;
     --update-from)
       case ${2:-} in ''|-*) echo '--update-from needs a tag' >&2; exit 2 ;; esac
       from=$2; shift ;;
@@ -39,7 +45,12 @@ stub_context() {
     >"$dir/docs/context/gaps.md"
 }
 
-commit_all() { git -C "$dir" add -A && git -C "$dir" -c user.name=t -c user.email=t@t commit -qm "$1"; }
+# Every argument is a paragraph of the message (the trailer last).
+commit_all() {
+  local m args=()
+  for m in "$@"; do args+=(-m "$m"); done
+  git -C "$dir" add -A && git -C "$dir" -c user.name=t -c user.email=t@t commit -q "${args[@]}"
+}
 
 # LEDGER-011.S7, the gate of the ledger's phase 2: in a copy of the generated project with a local remote, a session
 # takes a story, commits with the ledger's git hooks (Part-of: comes by itself), lands with Story:, the CI's snapshot
@@ -162,6 +173,12 @@ if [ -n "$from" ]; then
     printf 'update left conflicts:\n%s\n' "$rejects" >&2
     exit 1
   fi
+  # HARN-031: as /keelokit:harness-upgrade step 6 does, with the updated project's own ledger: the upgrade's upkeep
+  # story, and the update committed under it (the story file in the same commit).
+  to=$(sed -n 's/^_commit: *//p' "$dir/.keelokit/answers.yml")
+  upg=$(cd "$dir" && python3 .keelokit/bin/ledger.py upkeep harness-upgrade "$from" "$to" | head -n 1)
+  [[ $upg =~ ^UPG-[0-9]+$ ]] || { echo "ledger.py upkeep printed no story id: $upg" >&2; exit 1; }
+  commit_all "chore: upgrade Keelokit $from → $to" "Part-of: $upg"
   # The "Upgrading" steps from CHANGELOG.md that touch product-owned files, done as a human would.
   for spec in "$dir"/apps/*/e2e/*.spec.ts; do
     [ -f "$spec" ] && ! grep -q 'E2E-1' "$spec" &&
@@ -180,12 +197,19 @@ if [ -n "$from" ]; then
       "scripts.e2e=EXPO_PUBLIC_API_URL=http://api.test expo export --platform web --clear && playwright test" \
       "scripts.e2e:stack=pnpm --dir ../api build && EXPO_PUBLIC_API_URL=$api_url expo export --platform web --clear && playwright test -c playwright.stack.config.ts")
   fi
+  # Product-owned files, none of them risky: a commit of their own, as a project commits them, never in the upkeep one.
+  [ -z "$(git -C "$dir" status --porcelain)" ] ||
+    commit_all 'chore: the Upgrading steps of the Keelokit CHANGELOG' 'No-story: harness'
+  step "HARN-031 the update's commits"
+  git -C "$dir" log --reverse --format='==> %h %s%n%(trailers:only,unfold)' --name-only "$from_sha..HEAD"
+  # Whether the ledger holds $upg an upkeep story (null, and why, when the update changes more than the harness).
+  (cd "$dir" && python3 .keelokit/bin/ledger.py upkeep --json)
+  base_judge_walk "$from_sha" "$(git -C "$dir" rev-parse HEAD)"
 else
   step "Generate $apps"
   "${copier[@]}" copy --vcs-ref HEAD --defaults "${data[@]}" "$keelokit" "$dir"
+  commit_all generated
 fi
-commit_all generated
-[ -z "$from" ] || base_judge_walk "$from_sha" "$(git -C "$dir" rev-parse HEAD)"
 ledger_walk
 
 # run-local.sh (RUN-1) needs no install, no Docker and no emulator: the [local] block the template
@@ -204,6 +228,11 @@ if "api" in sys.argv[1]:
 bad = {k: (d[k], v) for k, v in want.items() if d[k] != v}
 sys.exit(f"detection disagrees with [local]: {bad}" if bad else 0)' "$apps")
   fi
+fi
+
+if ! $install; then
+  printf '\n\033[32m✔ ok, up to the install (--no-install)\033[0m\n'
+  exit 0
 fi
 
 cd "$dir"
