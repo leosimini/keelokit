@@ -94,3 +94,8 @@ only the person runs.
 
 Only with the user's explicit approval in chat. Add to `.keelokit/exceptions.toml`: `rule`,
 `reason`, `approver` (the user's name), `expires` (a date; `permanent` only if the user says so).
+A rule's own tests that must contain what QA-4 forbids (a skipped test, an `eslint-disable`) get an exception with
+`paths` instead: `rule = "QA-4"`, `paths = ["exact/file.test.ts", …]` (files, no globs), with the same reason, approver
+and expiry. The guard then lets the pattern through in those files only; QA-4 stays whole for the doctor. Only QA-4
+can be scoped. You write the entry; the user commits it with `git -c keelokit.allowTamper=true commit` (the guard
+honours it only once committed, and refuses an agent's commit that changes one).

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **An exception can cover QA-4 in some files only (HARN-003).** A rule's own tests must contain what the rule
+  forbids; an `[[exception]]` in `.keelokit/exceptions.toml` with `rule = "QA-4"` and `paths = [...]` (exact files)
+  now lets the guard, in Claude's hook and in the git pre-commit hook, take a skipped test or a silenced check into
+  those files, and still blocks it everywhere else. The guard reads the file as of HEAD, and a commit that adds,
+  changes or removes a scoped entry needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
+  like any other (reason, approver, expiry), lists it with its paths and still requires QA-4's enforcers; any other
+  rule with `paths` is an error and exempts nothing. An exception without `paths` means what it did. The pre-commit
+  hook now reads the staged diff without rename detection, so a file moved elsewhere carries its patterns with it:
+  renaming a file that holds one needs `keelokit.allowTamper` too.
+
 ## 0.17.0 — 2026-11-29
 
 - **No submodule setting hides a change from the ledger or the doctor (HARN-028).** git applies

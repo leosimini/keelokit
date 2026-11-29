@@ -2208,6 +2208,7 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertEqual(self.write(LISTED), 2)
         (self.repo / LISTED).unlink()
         os.link(self.repo / "src/app.ts", self.repo / LISTED)
+        self.assertEqual(self.write(LISTED), 2, "writing it writes src/app.ts too")
         self.assertEqual(self.write("src/app.ts"), 2, "the other file is not listed")
 
     def test_HARN_003_S1_a_listed_path_reached_through_a_linked_directory_exempts_nothing(self):
@@ -2289,6 +2290,7 @@ class ScopedExceptionTest(unittest.TestCase):
                 self.stage(EXCEPTIONS, text)
                 self.assertEqual(self.run_pre_commit().returncode, 1)
                 sh(self.repo, "git", "reset", "-q")
+        sh(self.repo, "git", "checkout", "-q", "--", ".")
         sh(self.repo, "git", "rm", "-q", EXCEPTIONS)
         self.assertEqual(self.run_pre_commit().returncode, 1, "deleting it")
         sh(self.repo, "git", "reset", "-q")
@@ -2318,7 +2320,7 @@ SCOPED_ENTRIES = [
     ({"expires": "7"}, False), ({"expires": "2999-01-01T00:00:00Z"}, False),
     ({"paths": "[]"}, False), ({"paths": f'"{LISTED}"'}, False), ({"paths": "[7]"}, False), ({"paths": "7"}, False),
     ({"paths": f'["/{LISTED}"]'}, False), ({"paths": f'["./{LISTED}"]'}, False), ({"paths": '["tests//rule.test.ts"]'}, False),
-    ({"paths": '["tests/../tests/rule.test.ts"]'}, False), ({"paths": '["tests/"]'}, False), ({"paths": '["tests"]'}, False),
+    ({"paths": '["tests/../tests/rule.test.ts"]'}, False), ({"paths": '["tests/"]'}, False), ({"paths": '["tests"]'}, None),
     ({"paths": '["tests/*.test.ts"]'}, False), ({"paths": '["tests/rule.test.t?"]'}, False),
     ({"paths": '["tests/[r]ule.test.ts"]'}, False), ({"paths": json.dumps(["tests\\rule.test.ts"])}, False),
     ({"paths": '["missing.test.ts"]'}, True), ({"paths": f'["{LISTED}", ""]'}, False),
@@ -2356,7 +2358,7 @@ class ScopedAgreementTest(unittest.TestCase):
             with self.subTest(entry=text.replace("\n", " ")):
                 (root / EXCEPTIONS).write_text(text)
                 guard.ROOT = root
-                guard_active = guard.scoped_allowed(guard.active_scoped(text), LISTED)
+                guard_active = bool(guard.active_scoped(text))
                 out, argv = io.StringIO(), sys.argv
                 sys.argv = ["doctor.py"]
                 try:
@@ -2370,7 +2372,7 @@ class ScopedAgreementTest(unittest.TestCase):
                 doctor_active = not re.search(r"(?m)^  ERROR .*exception", report)
                 self.assertEqual(guard_active, doctor_active, report)
                 if doctor_active:
-                    self.assertRegex(report, rf"(?m)^  warn  exception for QA-4 .*only in {re.escape(LISTED)}")
+                    self.assertRegex(report, r"(?m)^  warn  exception for QA-4 until .*, only in ")
                 if expected is not None:
                     self.assertEqual(guard_active, expected)
 

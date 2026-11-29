@@ -6,3 +6,16 @@
 # reason = "Third-party map SDK needs a literal colour for its marker."
 # approver = "Leo"
 # expires = "2026-12-31"
+#
+# An exception with `paths` covers QA-4 in those files only (a rule's own tests, whose fixtures hold what it
+# forbids): the guard lets the pattern through there, in Claude's hook and in the git pre-commit hook, and blocks it
+# everywhere else. Only QA-4 can be scoped; the doctor still requires QA-4's checks. The guard reads this file as of
+# the last commit, and a commit that adds, changes or removes such an entry is a person's
+# (`git -c keelokit.allowTamper=true commit`).
+#
+# [[exception]]
+# rule = "QA-4"
+# paths = ["tests/lint-rules/no-skip.test.ts"]
+# reason = "The rule's own tests contain the skipped tests it must catch."
+# approver = "Leo"
+# expires = "2027-06-30"

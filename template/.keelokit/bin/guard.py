@@ -13,6 +13,8 @@ may not write the file nor run `ledger.py backfill --accept` (docs/ledger.md, "C
 them is the `[ledger.approval]` table of .keelokit/state.toml, the person's too: agents may not change it, and
 only when the trunk's committed table delegates the approval may an agent run `backfill --accept --delegated
 <run>` (with the run's verdicts in .keelokit/ledger-reviews/<run>.json) and commit the rows it wrote.
+An exception in .keelokit/exceptions.toml with `paths` lets QA-4's patterns through in those files only (HARN-003):
+both callers read it as of HEAD, and a commit that changes such an entry is a person's (keelokit.allowTamper).
 
 It is a speed bump for agents, not a sandbox: a determined shell (variables, eval, scripts)
 can get around pattern checks. CI and the git hooks are the backstop.
@@ -381,6 +383,86 @@ def allowed(entries: list[dict], rule: str, path: str) -> bool:
 
 def is_registry(path: str) -> bool:
     return bool(path) and rel_posix(path) == REGISTRY
+
+
+# --- A scoped exception: QA-4 in some files only (HARN-003) ------------------------------------------
+# .keelokit/exceptions.toml: an [[exception]] with `paths` lets QA-4's patterns through in those files and nowhere
+# else. No other rule is ever scoped (SEC-1 and SEC-2 have guard-allow.toml, never an exception), and an invalid
+# scoped entry exempts nothing: it never falls back to excepting the whole rule. One without `paths` is the doctor's
+# alone, as it always was. BOUNDS: bin/doctor.py keeps its own copy of scoped_problem; change both together
+# (tests/test_guard.py, ScopedAgreementTest, holds them to one table).
+EXCEPTIONS = ".keelokit/exceptions.toml"
+SCOPED_RULES = ("QA-4",)
+
+
+def scoped_problem(entry: object, today: dt.date | None = None) -> str | None:
+    """Why an [[exception]] with `paths` exempts nothing (invalid, incomplete or expired), or None when it is active."""
+    if not isinstance(entry, dict):
+        return "is not a table"
+    if entry.get("rule") not in SCOPED_RULES:
+        return "only QA-4 can be scoped with paths; this exception exempts nothing"
+    if not _plain(entry.get("reason")) or not _plain(entry.get("approver")):
+        return "needs a reason and an approver"
+    paths = entry.get("paths")
+    if not isinstance(paths, list) or not paths or not all(
+            _plain(p) and _components(p) is not None and not any(c in p for c in WILDCARDS) for p in paths):
+        return ("paths is a list of files relative to the repo root: no leading / or ./, no .., no wildcards, "
+                "no trailing /")
+    expires = entry.get("expires")
+    if expires is None:
+        return "needs expires (YYYY-MM-DD or permanent)"
+    if expires != "permanent":
+        if isinstance(expires, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
+            try:
+                expires = dt.date.fromisoformat(expires)
+            except ValueError:
+                return "expires is a date (YYYY-MM-DD) or permanent"
+        if not isinstance(expires, dt.date) or isinstance(expires, dt.datetime):
+            return "expires is a date (YYYY-MM-DD) or permanent"
+        if expires < (today or dt.date.today()):
+            return f"expired on {expires}"
+    return None
+# --- end of the bounds -----------------------------------------------------------------------------
+
+
+def scoped_entries(text: str | bytes | None) -> list[dict]:
+    """Every [[exception]] with `paths`, valid or not; a file that can't be read has none."""
+    try:
+        if text is None:
+            return []
+        entries = tomllib.loads(text.decode("utf-8") if isinstance(text, bytes) else text).get("exception")
+        return [e for e in entries if isinstance(e, dict) and "paths" in e] if isinstance(entries, list) else []
+    except Exception:  # bad TOML or bytes: no scoped exception
+        return []
+
+
+def active_scoped(text: str | bytes | None) -> list[dict]:
+    return [e for e in scoped_entries(text) if scoped_problem(e) is None]
+
+
+def committed_scoped() -> list[dict]:
+    """The active scoped exceptions as of the last commit: what the Claude hook honours, so one an agent writes
+    exempts nothing until a person commits it (and that commit needs keelokit.allowTamper)."""
+    out = git_run("show", f"HEAD:{EXCEPTIONS}")
+    return active_scoped(out.stdout) if out.returncode == 0 else []
+
+
+def scoped_allowed(entries: list[dict], path: str) -> bool:
+    """Whether QA-4's patterns may go into this path: an active scoped exception lists it, as typed and as really
+    written alike (no symlink leads in or out), and it is no hard link (writing it would write another file)."""
+    if not path or not entries:
+        return False
+    names = {rel_posix(path), real_rel(path)}
+    if None in names or len(names) != 1:
+        return False
+    try:
+        real = ((ROOT / path) if not Path(path).is_absolute() else Path(path)).resolve()
+        if real.exists() and (not real.is_file() or real.stat().st_nlink > 1):
+            return False
+    except (OSError, RuntimeError):
+        return False
+    name = names.pop()
+    return any(name in e["paths"] for e in entries)
 
 
 CORRECTIONS = "backlog/ledger-corrections.toml"
@@ -1361,9 +1443,12 @@ def tool_problem(tool: str, args: dict) -> str | None:
     for text in [] if allowed(allow, "SEC-1", path) else [*parts, "".join(parts)]:
         if label := secret_in(text):
             return f"SEC-1: looks like a {label}; reference it from the secret store"
+    scoped = None
     for text in parts:
         if label := tamper_in(text, path):
-            return f"QA-4: {label} needs the human's yes — ask in chat, don't silence the check"
+            scoped = committed_scoped() if scoped is None else scoped
+            if not scoped_allowed(scoped, path):
+                return f"QA-4: {label} needs the human's yes — ask in chat, don't silence the check"
     return None
 
 
@@ -1409,6 +1494,12 @@ def gitleaks(allow: list[dict]) -> int:
         return subprocess.run([*cmd, "--config", name], cwd=ROOT).returncode
     finally:
         os.unlink(name)
+
+
+def git_bytes_staged(path: str) -> bytes | None:
+    """The staged blob of a path, or None."""
+    out = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True)
+    return out.stdout if out.returncode == 0 else None
 
 
 def staged_rows(path: str) -> bool:
@@ -1475,6 +1566,8 @@ def git_pre_commit() -> int:
     ).stdout.splitlines()
     problems = []
     allow = staged_registry()
+    head_exceptions = subprocess.run(["git", "show", f"HEAD:{EXCEPTIONS}"], cwd=ROOT, capture_output=True)
+    head_exceptions = head_exceptions.stdout if head_exceptions.returncode == 0 else None
     allow_tamper = subprocess.run(
         ["git", "config", "--bool", "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip() == "true"
@@ -1495,11 +1588,17 @@ def git_pre_commit() -> int:
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
+        if path == EXCEPTIONS and not allow_tamper and scoped_entries(head_exceptions) != \
+                scoped_entries(None if status == "D" else git_bytes_staged(path)):
+            problems.append(f"QA-4: {path} changes an exception with paths (what QA-4 lets through, and where). "
+                            "If a human decided this, commit with `git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
             problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
-    diff = subprocess.run(["git", "diff", "--cached", "-U0"], cwd=ROOT, capture_output=True, text=True).stdout
+    # No rename detection: a file moved out of a scoped exception's paths adds its patterns where it lands (HARN-003).
+    diff = subprocess.run(["git", "diff", "--cached", "-U0", "--no-renames"], cwd=ROOT, capture_output=True,
+                          text=True).stdout
     added: dict[str, list[str]] = {}
     current = ""
     for line in diff.splitlines():
@@ -1516,7 +1615,10 @@ def git_pre_commit() -> int:
         blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
         if label := secret_in(blob.decode("utf-8", "replace")):
             problems.append(f"SEC-1: {path} contains a {label}")
-    tampered = [(f, lbl) for f, lines in added.items() if (lbl := tamper_in("\n".join(lines), f))]
+    # A scoped exception, as of HEAD, lets the patterns into the files it lists, by their path in the index.
+    scoped = active_scoped(head_exceptions)
+    tampered = [(f, lbl) for f, lines in added.items()
+                if (lbl := tamper_in("\n".join(lines), f)) and not any(f in e["paths"] for e in scoped)]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "

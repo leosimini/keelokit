@@ -210,7 +210,8 @@ SHAPES = {
     ".keelokit/harness/rules.toml": ({"rule": "tables"}, {"rule": RULE_SHAPE}),
     ".keelokit/rules.local.toml": ({"rule": "tables"}, {"rule": RULE_SHAPE}),
     ".keelokit/exceptions.toml": ({"exception": "tables"},
-                                  {"exception": {"rule": "text", "reason": "text", "approver": "text", "expires": "text|date"}}),
+                                  {"exception": {"rule": "text", "reason": "text", "approver": "text", "expires": "text|date",
+                                                  "paths": "texts"}}),
     ".keelokit/guard-allow.toml": ({"allow": "tables"},
                                    {"allow": {"rule": "text", "path": "text", "glob": "text", "reason": "text",
                                               "approver": "text", "expires": "text|date"}}),
@@ -602,6 +603,9 @@ def check_exceptions(rule_ids: set[str]) -> set[str]:
     active = set()
     for e in load_toml(ROOT / ".keelokit/exceptions.toml", "exception"):
         rid = e.get("rule", "?")
+        if "paths" in e:  # HARN-003: QA-4 in those files only; never the whole rule, valid or not
+            check_scoped(e, rid, rule_ids, today)
+            continue
         missing = [k for k in ("rule", "reason", "approver", "expires") if not e.get(k)]
         if missing:
             errors.append(f"exception for {rid}: missing {', '.join(missing)}")
@@ -622,6 +626,54 @@ def check_exceptions(rule_ids: set[str]) -> set[str]:
         active.add(rid)
         warnings.append(f"exception for {rid} until {expires}: {e['reason']}")
     return active
+
+
+def check_scoped(e: dict, rid: object, rule_ids: set[str], today: dt.date) -> None:
+    """An exception with `paths` (HARN-003): the guard lets QA-4's patterns through in those files only. It never
+    excepts the rule from the enforcer checks, so it is listed and nothing more; an invalid one is an error."""
+    if why := scoped_problem(e, today):
+        errors.append(f"exception for {rid}: {why}")
+        return
+    if rid not in rule_ids:
+        errors.append(f"exception for {rid}: no such rule")
+        return
+    warnings.append(f"exception for {rid} until {e['expires']}, only in {', '.join(e['paths'])}: {e['reason']}")
+    for path in e["paths"]:
+        if not (ROOT / path).is_file():
+            warnings.append(f"exception for {rid}: {path} is no file in the repo")
+
+
+# --- The bounds of a scoped exception (HARN-003) -------------------------------------------------
+# bin/guard.py keeps its own copy of scoped_problem: change both together (tests/test_guard.py, ScopedAgreementTest).
+SCOPED_RULES = ("QA-4",)
+
+
+def scoped_problem(entry: dict, today: dt.date) -> str | None:
+    """Why an [[exception]] with `paths` exempts nothing (invalid, incomplete or expired), or None when it is active."""
+    if entry.get("rule") not in SCOPED_RULES:
+        return "only QA-4 can be scoped with paths; this exception exempts nothing"
+    if not allow_text(entry.get("reason")) or not allow_text(entry.get("approver")):
+        return "needs a reason and an approver"
+    paths = entry.get("paths")
+    if not isinstance(paths, list) or not paths or not all(
+            allow_text(p) and allow_parts(p) is not None and not any(c in p for c in ALLOW_WILDCARDS) for p in paths):
+        return ("paths is a list of files relative to the repo root: no leading / or ./, no .., no wildcards, "
+                "no trailing /")
+    expires = entry.get("expires")
+    if expires is None:
+        return "needs expires (YYYY-MM-DD or permanent)"
+    if expires != "permanent":
+        if isinstance(expires, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", expires):
+            try:
+                expires = dt.date.fromisoformat(expires)
+            except ValueError:
+                return "expires is a date (YYYY-MM-DD) or permanent"
+        if not isinstance(expires, dt.date) or isinstance(expires, dt.datetime):
+            return "expires is a date (YYYY-MM-DD) or permanent"
+        if expires < today:
+            return f"expired on {expires}"
+    return None
+# --- end of the bounds -----------------------------------------------------------------------------
 
 
 # --- The bounds of .keelokit/guard-allow.toml entries (HARN-020) ---------------------------------
