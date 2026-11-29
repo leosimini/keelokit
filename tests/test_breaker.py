@@ -3793,3 +3793,54 @@ class HarnRound26Test(BreakerCase):
                     else:
                         repo.publish()
                         self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+
+class HarnRound27Test(BreakerCase):
+    """HARN-022 cold breaker, round 27 (ESC-407): from the round's probe. A decided round's first close is taken
+    among every close ever made, reverted ones included: reverting it voids the Decision's wider cover, and a
+    re-close after unreviewed work needs a new round."""
+
+    MIG = HarnRound21Test.MIG
+    DEC = "- Decision · Leo · 2026-11-28 · land as it is\n"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def test_HARN_022_S3_breaker27_reverting_the_decided_first_close_voids_its_wider_cover_ESC_407(self):
+        x = story("X-001", touches=(self.MIG,))
+        number = 490
+        for in_close in (False, True):
+            for revert in (False, True):
+                for pull_request in (False, True):
+                    number += 1
+                    with self.subTest(in_close=in_close, revert=revert, pull_request=pull_request):
+                        repo, _ = self.new(files={path_of("X-001"): x})
+                        h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                        rec = x + "\n## Breaker rounds\n" + "".join(
+                            round_line(n, h, f"1 finding: ESC-{n} · not fixed") for n in (1, 2, 3)) + self.DEC
+                        if in_close:
+                            c1 = repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                        else:
+                            repo.commit("docs: X rounds\n\nPart-of: X-001", {path_of("X-001"): rec})
+                            c1 = repo.commit("feat: X\n\nDone.\n\nStory: X-001", {"NOTES.md": "closed\n"})
+                        repo.publish()
+                        self.assertEqual(self.errors(repo, "--ci"), [])
+                        if pull_request:
+                            repo.git("checkout", "-q", "-b", "later")
+                        if revert:
+                            repo.git("revert", "--no-edit", c1, when=repo.next_date())
+                            repo.git("commit", "-q", "--amend", "-m",
+                                     f'Revert "feat: X"\n\nThis reverts commit {c1}.\n\nPart-of: X-001',
+                                     when=repo.next_date())
+                        repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                        files = {"NOTES.md": "closed again\n"}
+                        if in_close:
+                            files[path_of("X-001")] = rec
+                        repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", files)
+                        if pull_request:
+                            repo.git("push", "-q", "origin", "later")
+                            repo.git("checkout", "-q", "main")
+                            clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=number)
+                            self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                        else:
+                            repo.publish()
+                            self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
