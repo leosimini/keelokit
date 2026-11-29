@@ -104,7 +104,8 @@ def choose(context):
         context.config.test_command = shlex.join([MAP["python"], "-c", "pass"])  # no test reaches it: it survives
         return
     # mutmut runs the command without a shell (shlex.split) and counts exit status 1, and only 1, as killed.
-    context.config.test_command = shlex.join([MAP["python"], MAP["script"], "--run-tests", MAP["tests_dir"], *tests])
+    context.config.test_command = shlex.join([MAP["python"], MAP["script"], "--jobs", str(MAP["jobs"]),
+                                              "--run-tests", MAP["tests_dir"], *tests])
 '''
 
 KILLED = {"ok_killed", "bad_timeout", "ok_suspicious"}
@@ -229,25 +230,35 @@ def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
                 for n in data.lines(measured) or []:
                     lines.setdefault(n, set()).add(tid)
     (work / ".mutation/map.json").write_text(json.dumps({
-        "sample": sample, "python": sys.executable, "script": str(Path(__file__).resolve()),
+        "sample": sample, "jobs": jobs, "python": sys.executable, "script": str(Path(__file__).resolve()),
         "tests_dir": str(work / "tests"),
         "tests": {str(n): sorted(t) for n, t in lines.items()}, "everywhere": everywhere,
         "stmt": {str(n): s for n, s in statement_starts(mutate.read_text()).items()},
     }))
 
 
-def run_tests(tests_dir: str, ids: list[str]) -> int:
-    """One mutant's tests, fail-fast and quiet: 1 when one fails (mutmut's "killed"), else 0."""
-    import unittest
-    os.chdir(tests_dir)
-    sys.path.insert(0, tests_dir)
-    with open(os.devnull, "w") as null:
-        try:
-            suite = unittest.defaultTestLoader.loadTestsFromNames(ids)
-        except Exception:  # the mutant breaks the import of a test module
-            return 1
-        result = unittest.TextTestRunner(stream=null, failfast=True).run(suite)
-    return 0 if result.wasSuccessful() else 1
+def run_tests(tests_dir: str, jobs: int, ids: list[str]) -> int:
+    """One mutant's tests, fail-fast across `jobs` workers: 1 when one fails (mutmut's "killed"), else 0."""
+    chunks = [ids[i::jobs] for i in range(min(jobs, len(ids)))]
+    procs = [subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for chunk in chunks]
+    failed = False
+    try:
+        while procs and not failed:
+            for p in list(procs):
+                if p.poll() is not None:
+                    procs.remove(p)
+                    failed = p.returncode != 0
+            if procs and not failed:
+                try:
+                    procs[0].wait(timeout=0.2)
+                except subprocess.TimeoutExpired:
+                    pass
+    finally:
+        for p in procs:
+            p.kill()
+            p.wait()
+    return 1 if failed else 0
 
 
 def counts(cache: Path) -> dict[str, int]:
@@ -325,7 +336,7 @@ def main() -> int:
     # would then see it carry on. Python's own handler instead, reset to the default in each child.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     if args.run_tests:
-        return run_tests(args.run_tests[0], args.run_tests[1:])
+        return run_tests(args.run_tests[0], args.jobs, args.run_tests[1:])
     if args.sample < 1 or args.jobs < 1:
         die("--sample and --jobs are whole numbers from 1")
     root = Path(args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
