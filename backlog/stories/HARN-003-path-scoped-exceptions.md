@@ -85,3 +85,11 @@ trailer on the completing commit, addendum if the result differs.
     /tmp/breaker2-HARN-003/probes/p07_dormant.sh.
   - Not findings: the pre-commit takes about twice as long on a 5000-file commit (one diff per file; cost only);
     `GIT_ATTR_SOURCE` or `diff.<driver>.binary` reach the older `-diff` residual without a committed attribute.
+- Round 3 · head 34ec888d464295d6630ca7e1819ccd5b05f60c45 · 1 finding (1 HIGH) · fixed in the commit that records this round
+  - HIGH, in scope: `git replace <HEAD's exceptions blob> <a blob of the agent's>` (allowed by the Claude hook) made
+    `git show HEAD:.keelokit/exceptions.toml` read a scoped entry no person committed, in both callers, so the
+    pattern went into any file and the commit passed the pre-commit. Every git call of the guard now runs with
+    GIT_NO_REPLACE_OBJECTS=1 and no GIT_REPLACE_REF_BASE. The same fix closes the older, out-of-scope variant on
+    guard-allow.toml (a replaced index blob let a secret past SEC-1 at the pre-commit). Probes:
+    /tmp/breaker3-HARN-003/probes/p1_replace.sh, p4_replace_registry.sh.
+  - Cap of 3 reached with this fix unverified by a fresh round: another round is the coordinator's call.

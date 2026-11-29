@@ -12,7 +12,8 @@
   rule with `paths` is an error and exempts nothing. An exception without `paths` means what it did. The pre-commit
   hook now reads the staged diff file by file, without rename detection, external diff, textconv or colour: a file
   moved elsewhere carries its patterns with it (renaming a file that holds one needs `keelokit.allowTamper` too),
-  and an added line shaped like a diff header no longer moves the lines after it to another file.
+  and an added line shaped like a diff header no longer moves the lines after it to another file. The guard's git calls read no
+  replace ref (`git replace` could swap the blob behind a committed file it honours).
 
 ## 0.17.0 — 2026-11-29
 

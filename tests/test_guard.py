@@ -2402,6 +2402,33 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertEqual(self.run_pre_commit().returncode, 1, "the fix switches the entry on: a person's commit")
         sh(self.repo, "git", "reset", "-q")
 
+    def test_HARN_003_S1_ESC_breaker3_a_replace_ref_forges_no_exception(self):
+        """Breaker round 3: `git replace <HEAD's exceptions blob> <a blob of the agent's>` made `git show
+        HEAD:<file>` read an exception no person committed, in both callers. The guard reads no replace ref."""
+        self.except_(scoped(paths=None, rule='"MUT-1"'))
+        forged = self.repo.parent / (self.repo.name + "-forged.toml")
+        forged.write_text(scoped(paths='["src/app.ts"]'))
+        self.addCleanup(forged.unlink)
+        blob = sh(self.repo, "git", "hash-object", "-w", str(forged)).stdout.strip()
+        head = sh(self.repo, "git", "rev-parse", f"HEAD:{EXCEPTIONS}").stdout.strip()
+        sh(self.repo, "git", "replace", head, blob)
+        clean = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        self.assertIn("src/app.ts", subprocess.run(["git", "show", f"HEAD:{EXCEPTIONS}"], cwd=self.repo, env=clean,
+                                                   capture_output=True, text=True).stdout, "the replace took")
+        for env in ({}, {"GIT_REPLACE_REF_BASE": "refs/replace/"}):
+            with self.subTest(env=env):
+                run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                                     input=json.dumps({"tool_name": "Write", "tool_input": {
+                                         "file_path": str(self.repo / "src/app.ts"), "content": SKIP}}),
+                                     capture_output=True, text=True, env={**clean, **env})
+                self.assertEqual(run.returncode, 2)
+                self.stage("src/app.ts")
+                run = subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                                     capture_output=True, text=True, env={**clean, **env})
+                self.assertEqual(run.returncode, 1, run.stderr)
+                sh(self.repo, "git", "reset", "-q")
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

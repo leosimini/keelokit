@@ -1675,6 +1675,10 @@ def git_pre_commit() -> int:
 
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
+    # No git call of the guard reads a replace ref: `git replace` would let an agent swap the blob behind
+    # `HEAD:<file>` or `:<file>` (the exceptions it honours, the registry) without a commit (HARN-003, breaker round 3).
+    os.environ.pop("GIT_REPLACE_REF_BASE", None)
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     if mode == "--claude" and PLUGIN_MODE and (why := git_dir_problem()):  # ESC-280
         print(f"Keelokit guard: {why}; the call is blocked", file=sys.stderr)
         return 2
