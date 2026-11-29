@@ -86,13 +86,15 @@ jobs:
           judge=.git/keelokit-judge
           fail() { echo "::error title=The base's judge::$*"; exit 1; }
           [ -d .git ] || fail "the checkout has no .git directory to hold the base's judge"
+          # Only a pull request into main is judged here: the trunk's ledger judges no other as a pull request, and a
+          # retarget to main reruns nothing (ESC-422, ESC-423). Every ref below is spelled in full: a tag can shadow a short name.
+          [ "${GITHUB_BASE_REF:-}" = main ] ||
+            fail "this run targets '${GITHUB_BASE_REF:-}', not main: nothing judges it (a pull request into another branch is judged once it targets main)"
           git rev-parse -q --verify 'HEAD^2' >/dev/null ||
             fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge): no base to take the judge from"
           base=$(git rev-parse --verify 'HEAD^1^{commit}')
-          # The trunk's, whatever branch the pull request targets: another branch's judge is the pull request's to write,
-          # and a retarget to main reruns nothing (ESC-422).
-          git merge-base --is-ancestor "$base" origin/main ||
-            fail "the merge's first parent $base is not on origin/main: no judge to take from it (a pull request into another branch is judged once it targets main)"
+          git merge-base --is-ancestor "$base" refs/remotes/origin/main ||
+            fail "the merge's first parent $base is not on main (refs/remotes/origin/main): no judge to take from it"
           [ "$(git cat-file -t "$base:.keelokit/bin" 2>/dev/null)" = tree ] ||
             fail "the base $base has no .keelokit/bin: nothing can judge the pull request (its own copy never does)"
           rm -rf "$judge"

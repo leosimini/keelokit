@@ -69,3 +69,11 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
   - PRE-EXISTING (to HARN-029): the base's doctor reads .keelokit/ux.toml (`[gate] enabled`), and whether ux_gate.py
     exists, from the pull request's tree. Held: the real merge of the branch, no hook from .githooks runs, a pull
     request's .gitattributes cannot change the archive, the doctor's siblings come from the base copy.
+- Round 2 · head aa67b50d474cc50e0e2cf38d44b60e3417757d6c · 2 findings (2 HIGH): ESC-423 · fixed in the commit that records this round
+  - HIGH, in scope (ESC-423): `origin/main` was a short name; a tag refs/tags/origin/main (every tag is fetched) at a
+    branch with a weakened judge, and a pull request into it, ran that judge, green. Every ref is now spelled in full.
+    Probe: /tmp/breaker2-HARN-026/probes/p4_tag_origin_main.py.
+  - HIGH, in scope (ESC-423): a pull request into a branch at main's tip passed the ancestry check, and the trunk's
+    ledger, told GITHUB_BASE_REF=old, judged nothing as a pull request; the step now fails closed unless the base ref is
+    main. Probe: /tmp/breaker2-HARN-026/probes/p1_other_branch.py. Held: no hook from .githooks fires, a pull request's
+    .gitattributes cannot change the archive, the doctor's siblings come from the base copy.

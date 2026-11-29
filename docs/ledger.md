@@ -376,9 +376,11 @@ request either, and its checks land on that branch's head, so it takes the base'
 there (no merge to take a base from):
 
 1. **The base** is the first parent of the checked-out HEAD, which actions/checkout makes GitHub's merge of the pull
-   request (`refs/pull/N/merge`). It must be on `origin/main`, whatever branch the pull request targets: another
-   branch's judge is the pull request's to write, and retargeting it to main reruns nothing (ESC-422). It is the
-   commit the ledger already
+   request (`refs/pull/N/merge`). The run must be a pull request into main (`GITHUB_BASE_REF`), and the first parent
+   on `refs/remotes/origin/main`, spelled in full since a tag (`refs/tags/origin/main`, fetched with every tag) shadows
+   a short name. Another branch's judge is the pull request's to write, the trunk's ledger judges no pull request into
+   another branch as one, and retargeting it to main reruns nothing (ESC-422, ESC-423). It is the commit the ledger
+   already
    judges the merge against (`merged_base`, ESC-402), so the rules and the code that applies them come from the same
    commit. `github.event.pull_request.base.sha` is not used: it is the base when the event fired, while the merge
    being judged is built on HEAD's first parent, and the two can differ (a re-run, a merge ref GitHub rebuilt).
@@ -392,7 +394,7 @@ there (no merge to take a base from):
    from the root, both, and fails if either does. Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
-It **fails closed**, with a `::error` that says why, when the HEAD is no merge (no second parent), its first parent
+It **fails closed**, with a `::error` that says why, when the run is no pull request into main, the HEAD is no merge (no second parent), its first parent
 is not on main (a pull request into another branch), the base has no `.keelokit/bin` tree, or no `doctor.py` or `ledger.py` in it, the archive
 cannot be read, or a copy crashes or exits with a code it does not document. It never falls back to the pull
 request's copy. A push to main runs the trunk's own copies, which the pull request's review covered.
