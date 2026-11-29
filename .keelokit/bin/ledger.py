@@ -4726,18 +4726,31 @@ def story_path_at(sid: str, sha: str, parent: str | None, path: str, cfg: dict, 
     return bool(story) and story["id"] == sid
 
 
-def commit_paths(sha: str, parent: str | None) -> set[str] | None:
-    """Every path a commit changes against its first parent (all of it, for a root commit), NUL-separated and never
-    stripped (breaker round 11: a name of whitespace alone is a path too); None when git cannot list it."""
-    args = ["-c", "core.quotePath=false", "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id"]
+def commit_paths(sha: str, parent: str | None) -> tuple[set[str], set[str]] | None:
+    """(every path a commit changes against its first parent, the ones that are a gitlink on either side), for a root
+    commit against the empty tree; NUL-separated and never stripped (breaker round 11), and blind to no submodule
+    setting (ESC-421: `submodule.<name>.ignore` from .gitmodules, `diff.ignoreSubmodules`). None when git cannot list
+    it."""
+    args = ["-c", "core.quotePath=false", "-c", "diff.ignoreSubmodules=none", "diff-tree", "-r", "-z", "--raw",
+            "--no-renames", "--no-commit-id", "--ignore-submodules=none", "--no-abbrev"]
     out = git_read([*args, parent, sha] if parent else [*args, "--root", sha], ok=(0, 128))
-    names = out.split(b"\0")
-    if names and names[-1] == b"":
-        names.pop()
-    try:
-        return {n.decode("utf-8") for n in names}
-    except UnicodeDecodeError:
-        return None
+    fields = out.split(b"\0")
+    paths, links = set(), set()
+    i = 0
+    while i < len(fields) and fields[i]:
+        meta = fields[i].decode(errors="replace")
+        if not meta.startswith(":") or i + 1 >= len(fields):
+            return None
+        modes = meta[1:].split()[:2]
+        try:
+            name = fields[i + 1].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        paths.add(name)
+        if "160000" in modes:
+            links.add(name)
+        i += 2
+    return paths, links
 
 
 def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
@@ -4786,9 +4799,14 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
                 outside = (sha, "(a merge names it: an upkeep story's work is never a merge's)")
                 break
             parent = parents[0] if parents else None
-            paths = commit_paths(sha, parent)
-            if paths is None:
+            listed = commit_paths(sha, parent)
+            if listed is None:
                 outside = (sha, "(a change git could not list)")
+                break
+            paths, links = listed
+            if links:
+                # No upkeep flow writes a gitlink: one anywhere, whatever its name, is outside (ESC-421)
+                outside = (sha, f"{sorted(links)[0]} (a gitlink)")
                 break
             rest = sorted(p for p in paths if not in_footprint(kind, p))
             if not rest:

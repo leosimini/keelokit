@@ -12,6 +12,13 @@ risky = true
 ## Context
 HARN-022's cold breaker rounds 6 and 7 left LOW findings, which the coordinator asked to keep out of HARN-022 (2026-11-28):
 
+- (From HARN-024's coordinator breaker on 3c19cbc, 2026-11-29.) (a) The upgrade footprint `.keelokit/**` holds the
+  always-risky judge files (risky.toml, state.toml, a `.keelokit/**/.gitattributes`) and the project's policy files
+  (guard-allow.toml, exceptions.toml, critical.toml, verify-routing.toml): they change under a Decision alone. Consider
+  leaving them out of the footprint, or having `upkeep_steps` show their diff to the person. (b) A Decision-alone line
+  names no head, so a rewrite after the Decision still counts; consider `head <sha>` on such lines. (c) In a pull
+  request the doctor's `upkeep --json` reads HEAD's risky.toml while `check` reads the base's: it only moves the doctor's
+  TRACE-1/INV-1 skips.
 - (From HARN-024's final coordinator breaker, 2026-11-29.) workflows/ledger-review-flow.js, resumed after its accept
   step ("decided earlier"), takes an untracked `COR-<n>-ledger-corrections.md` by its name: a stale COR story left by an
   earlier run would be committed with this run. It fails closed (the ledger's upkeep rule judges the commit), but the

@@ -152,3 +152,7 @@ Built as the coordinator directed, with what the direction left open decided her
     on a Decision landing through a pull request while main moved; an unlabelled version only inside a no-trailer merge;
     a no-trailer sync merge rewriting the guard). Read, by design: a later `Part-of:` commit outside the footprint turns
     a Decision-closed upkeep story into BREAKER_MISSING (the "every commit naming it" rule, fails closed).
+  - The coordinator's final breaker on 3c19cbce84480927543db8f8b4ab3ddcb25e748f (after this round's re-close): 1 MEDIUM
+    (ESC-421): a gitlink bump at a risky path hidden by `.gitmodules` `ignore = all` was invisible to the footprint;
+    paths are now read blind to submodule settings and any gitlink makes the story ordinary. The same blind spot in older
+    reads (release_only, change_ids) is HARN-028; its LOWs went to HARN-023. HARN-024 re-closes after round 14.

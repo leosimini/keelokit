@@ -301,7 +301,8 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
    that id, and every copy, carries the same kind and `risky = true`. It cannot be added while closing, nor by a
    second file;
 3. no merge commit names the story (no upkeep flow puts a trailer on a merge, and a merge's own resolution can drop
-   the other side's change with no diff against its first parent, ESC-420), and every commit naming it
+   the other side's change with no diff against its first parent, ESC-420), no commit naming it changes a gitlink
+   (no upkeep flow writes one; paths are read blind to every submodule `ignore` setting, ESC-421), and every commit naming it
    (`Part-of:`/`Story:`; a rename counts both paths) changes only the kind's footprint, exact paths: its own story file (a path under
    `[ledger] stories`, never a risky one, whose version at that commit is a story file of that id, or, for a deletion,
    whose parent's version was), plus
