@@ -77,3 +77,10 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
     ledger, told GITHUB_BASE_REF=old, judged nothing as a pull request; the step now fails closed unless the base ref is
     main. Probe: /tmp/breaker2-HARN-026/probes/p1_other_branch.py. Held: no hook from .githooks fires, a pull request's
     .gitattributes cannot change the archive, the doctor's siblings come from the base copy.
+- Round 3 · head fd02a80abb61910bcf3cf8e9e9e6a1e24473d2da · 1 finding (1 HIGH): ESC-424 · fixed in the commit that records this round
+  - HIGH, in scope (ESC-424): in the template's checks job the pull request's own scripts (`pnpm install`, lint,
+    typecheck) ran before the judge in the same checkout; a lint script moved HEAD and refs/remotes/origin/main to
+    commits it wrote and its own judge ran, green. The judge now runs first in its job. Probe:
+    /tmp/breaker3-HARN-026/probes/probe_lint_rewrites_base.py. Held: a pull request's .gitattributes cannot change
+    the archive, no hook from .githooks fires, a deleted ledger.py fails closed, the doctor's siblings come from the
+    judge's copy. The cap (3 rounds) is reached with this fix not yet attacked: a person decides.

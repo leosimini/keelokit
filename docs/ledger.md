@@ -394,6 +394,11 @@ there (no merge to take a base from):
    from the root, both, and fails if either does. Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
+The step runs **first in its job**, before any of the pull request's own code (in a generated project, `pnpm install`
+and its scripts, lint, typecheck): that code shares the checkout and could move HEAD or `refs/remotes/origin/main`, or
+write `$GITHUB_PATH`/`$GITHUB_ENV`, to steer the step (ESC-424). Only actions and `git config core.hooksPath
+.githooks` come before it; a test keeps it so.
+
 It **fails closed**, with a `::error` that says why, when the run is no pull request into main, the HEAD is no merge (no second parent), its first parent
 is not on main (a pull request into another branch), the base has no `.keelokit/bin` tree, or no `doctor.py` or `ledger.py` in it, the archive
 cannot be read, or a copy crashes or exits with a code it does not document. It never falls back to the pull

@@ -53,30 +53,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # origin/main: the doctor counts a story done only from main (INV-005)
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Prisma client
-        if: hashFiles('apps/api/prisma/schema.prisma') != ''
-        run: pnpm --filter ./apps/api prisma:generate
-      - run: pnpm format:check
-      - run: pnpm lint
-      - run: pnpm typecheck
-      - name: Harness doctor
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: python3 .keelokit/bin/doctor.py --ci
-      # LEDGER-010 (INV-007): nothing unattributed reaches the trunk. On a pull request, its commits (GitHub's merge
-      # of it stands for the merge to come); on a push to main, main since [ledger] since. Prints the exact
-      # `ledger.py correct` command for a commit that got through; follows [ledger] enforce. Needs fetch-depth 0.
-      - name: Ledger attribution
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
-        run: python3 .keelokit/bin/ledger.py check --ci
+      # The judge runs first, before any of the pull request's own code (pnpm install's scripts, lint, typecheck), which
+      # could move HEAD or refs/remotes/origin/main in this checkout (ESC-424). `pnpm install` sets the same hooksPath.
+      - run: git config core.hooksPath .githooks
       # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
-      # changed; so is every run that is not on main (a run by hand on a branch has no merge, so it fails closed). The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
-      # ESC-402), and it must be on main. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
+      # changed; so is every run that is not on main (one that is no pull request into main fails closed). The base is
+      # the first parent of GitHub's merge (the trunk commit the ledger judges the merge against, ESC-402), on main.
+      # Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
       # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
       # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
       # way around it that CI cannot close (docs/ledger.md, "The base's judge").
@@ -114,6 +97,27 @@ jobs:
           if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
           if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
           exit $failed
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Prisma client
+        if: hashFiles('apps/api/prisma/schema.prisma') != ''
+        run: pnpm --filter ./apps/api prisma:generate
+      - run: pnpm format:check
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - name: Harness doctor
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: python3 .keelokit/bin/doctor.py --ci
+      # LEDGER-010 (INV-007): nothing unattributed reaches the trunk. On a pull request, its commits (GitHub's merge
+      # of it stands for the merge to come); on a push to main, main since [ledger] since. Prints the exact
+      # `ledger.py correct` command for a commit that got through; follows [ledger] enforce. Needs fetch-depth 0.
+      - name: Ledger attribution
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: python3 .keelokit/bin/ledger.py check --ci
       - name: Dependency audit
         run: python3 .keelokit/bin/audit.py
 

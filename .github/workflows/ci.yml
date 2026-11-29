@@ -82,8 +82,9 @@ jobs:
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: python3 .keelokit/bin/ledger.py check --ci
       # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
-      # changed; so is every run that is not on main (a run by hand on a branch has no merge, so it fails closed). The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
-      # ESC-402), and it must be on main. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
+      # changed; so is every run that is not on main (one that is no pull request into main fails closed). The base is
+      # the first parent of GitHub's merge (the trunk commit the ledger judges the merge against, ESC-402), on main.
+      # Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
       # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
       # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
       # way around it that CI cannot close (docs/ledger.md, "The base's judge").
