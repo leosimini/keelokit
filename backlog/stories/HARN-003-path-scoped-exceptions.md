@@ -74,3 +74,14 @@ trailer on the completing commit, addendum if the result differs.
     `--no-ext-diff --no-textconv --no-color` (a `diff.external` or `color.diff=always` emptied or garbled the diff).
     Probes: /tmp/breaker1-HARN-003/probes/p1_space_unicode_paths.sh, p4_diff_prefix_config.sh.
     Residual, older: a `binary`/`-diff` attribute hides added lines from the pre-commit check.
+- Round 2 · head f640463f34ef18ecbdd0b220c1a2cbda2ef5e2db · 2 findings (1 HIGH, 1 LOW) · fixed in the commit that records this round
+  - HIGH, in scope (a regression of round 1's fix): the per-file diff named its file `:(literal)<path>`, which
+    `GIT_LITERAL_PATHSPECS=1 git commit` reads as a file name, so every diff came back empty and QA-4 let everything
+    through. The diff now runs with the GIT_*_PATHSPECS variables dropped and GIT_LITERAL_PATHSPECS=1 set, the path
+    plain. Probe: /tmp/breaker2-HARN-003/probes/p03_literal_pathspecs.sh.
+  - LOW, in scope: an agent's edit adding a scoped entry plus a TOML syntax error read as no change (none before or
+    after), so it was committed without allowTamper, dormant until a person fixed the "typo". An exceptions file
+    that can't be read now differs from one that can, in the Claude hook and the pre-commit gate. Probe:
+    /tmp/breaker2-HARN-003/probes/p07_dormant.sh.
+  - Not findings: the pre-commit takes about twice as long on a 5000-file commit (one diff per file; cost only);
+    `GIT_ATTR_SOURCE` or `diff.<driver>.binary` reach the older `-diff` residual without a committed attribute.

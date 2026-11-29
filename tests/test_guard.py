@@ -2363,6 +2363,45 @@ class ScopedExceptionTest(unittest.TestCase):
         sh(self.repo, "git", "config", "color.diff", "always")
         self.assertEqual(self.pre_commit_of("src/app.ts"), 1)
 
+    def test_HARN_003_S1_ESC_breaker2_no_pathspec_setting_hides_a_file(self):
+        """Breaker round 2: the per-file diff named its file as `:(literal)<path>`, which GIT_LITERAL_PATHSPECS=1
+        reads as a file name: every diff came back empty and QA-4 let everything through."""
+        self.except_(scoped())
+        for var in ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+            for rel in ("src/app.ts", "tests/other.test.ts", "src/*.ts", ":(glob)x.ts", "-x.ts"):
+                with self.subTest(var=var, rel=rel):
+                    self.stage(rel)
+                    run = subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                                         capture_output=True, text=True, env={**os.environ, var: "1"})
+                    self.assertEqual(run.returncode, 1, run.stderr)
+                    sh(self.repo, "git", "reset", "-q")
+                    sh(self.repo, "git", "checkout", "-q", "--", ".")
+                    sh(self.repo, "git", "clean", "-qfd")
+            with self.subTest(var=var, listed=True):
+                self.stage(LISTED)
+                run = subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                                     capture_output=True, text=True, env={**os.environ, var: "1"})
+                self.assertEqual(run.returncode, 0, run.stderr)
+                sh(self.repo, "git", "reset", "-q")
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+
+    def test_HARN_003_S5_ESC_breaker2_no_scoped_entry_hides_behind_a_syntax_error(self):
+        """Breaker round 2: an agent's edit that added a scoped entry and broke the TOML read as no change (no
+        entries before or after), so it was committed without allowTamper, dormant until a person fixed the typo.
+        An exceptions file that can't be read differs from one that can."""
+        target = str(self.repo / EXCEPTIONS)
+        self.except_(scoped(paths=None, rule='"MUT-1"'))
+        broken = scoped(paths=None, rule='"MUT-1"') + scoped() + "oops = = 1\n"
+        self.assertEqual(self.claude("Write", file_path=target, content=broken), 2)
+        self.assertEqual(self.claude("Edit", file_path=target, old_string='"MUT-1"', new_string='"MUT-1"\noops = = 1'), 2)
+        self.stage(EXCEPTIONS, broken)
+        self.assertEqual(self.run_pre_commit().returncode, 1)
+        sh(self.repo, "git", "reset", "-q")
+        self.except_(broken)  # a person's commit, then
+        self.stage(EXCEPTIONS, broken.replace("oops = = 1\n", ""))
+        self.assertEqual(self.run_pre_commit().returncode, 1, "the fix switches the entry on: a person's commit")
+        sh(self.repo, "git", "reset", "-q")
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

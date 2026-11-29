@@ -7,7 +7,7 @@
   now lets the guard, in Claude's hook and in the git pre-commit hook, take a skipped test or a silenced check into
   those files, and still blocks it everywhere else. The guard reads the file as of HEAD; an agent's edit that adds,
   changes or removes a scoped entry is blocked, so is any write of the file from the shell, and a commit that
-  changes one needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
+  changes one, or leaves the file unreadable, needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
   like any other (reason, approver, expiry), lists it with its paths and still requires QA-4's enforcers; any other
   rule with `paths` is an error and exempts nothing. An exception without `paths` means what it did. The pre-commit
   hook now reads the staged diff file by file, without rename detection, external diff, textconv or colour: a file

@@ -425,19 +425,21 @@ def scoped_problem(entry: object, today: dt.date | None = None) -> str | None:
 # --- end of the bounds -----------------------------------------------------------------------------
 
 
-def scoped_entries(text: str | bytes | None) -> list[dict]:
-    """Every [[exception]] with `paths`, valid or not; a file that can't be read has none."""
+def scoped_entries(text: str | bytes | None) -> list[dict] | None:
+    """Every [[exception]] with `paths`, valid or not: [] when there is no file, None when it can't be read (so a
+    change that breaks the file, or mends it, reads as a change: no entry waits behind a syntax error)."""
     try:
         if text is None:
             return []
         entries = tomllib.loads(text.decode("utf-8") if isinstance(text, bytes) else text).get("exception")
         return [e for e in entries if isinstance(e, dict) and "paths" in e] if isinstance(entries, list) else []
-    except Exception:  # bad TOML or bytes: no scoped exception
-        return []
+    except Exception:  # bad TOML or bytes
+        return None
 
 
 def active_scoped(text: str | bytes | None) -> list[dict]:
-    return [e for e in scoped_entries(text) if scoped_problem(e) is None]
+    """The active scoped exceptions; a file that can't be read has none."""
+    return [e for e in scoped_entries(text) or [] if scoped_problem(e) is None]
 
 
 def committed_scoped() -> list[dict]:
@@ -457,11 +459,12 @@ EXCEPTIONS_SHELL_WHY = (f"QA-4: don't write {EXCEPTIONS} from the shell: edit it
 def exceptions_problem(tool: str, args: dict) -> str | None:
     """Why this edit of the exceptions file is the person's: it changes the entries with `paths` (or can't be read)."""
     try:
-        current = read_data(ROOT / EXCEPTIONS).decode("utf-8")
-    except (OSError, UnicodeDecodeError):
+        current = read_data(ROOT / EXCEPTIONS)
+    except OSError:
         current = None
     after = state_after(tool, args, EXCEPTIONS)
-    if after is None or scoped_entries(after) != scoped_entries(current):
+    before = scoped_entries(current)
+    if after is None or before is None or scoped_entries(after) != before:
         return EXCEPTIONS_WHY
     return None
 
@@ -1526,11 +1529,15 @@ def staged_additions() -> dict[str, list[str]]:
     paths adds its patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
     names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
                            capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
+    # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (GIT_LITERAL_PATHSPECS=1 read the
+    # `:(literal)` magic as part of a name, and every diff came back empty: breaker round 2).
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
     added: dict[str, list[str]] = {}
     for path in filter(None, names):
         diff = subprocess.run(["git", "-c", "diff.noprefix=false", "diff", "--cached", "-U0", "--no-renames",
-                               "--no-ext-diff", "--no-textconv", "--no-color", "--", f":(literal){path}"],
-                              cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace")
+                               "--no-ext-diff", "--no-textconv", "--no-color", "--", path],
+                              cwd=ROOT, capture_output=True, env=env).stdout.decode("utf-8", "replace")
         lines = diff.split("\n")
         start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
         plus = [line[1:] for line in lines[start:] if line.startswith("+")]
