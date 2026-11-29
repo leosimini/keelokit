@@ -4512,7 +4512,10 @@ class Harn024ValidityTest(BreakerCase):
         own wrapped values (their next lines indented) still read."""
         tricks = ['_commit: v0.16.0\nmode: harness\nnote: "x\nmode: project\nend: y"\n',
                   "_commit: v0.16.0\nmode: harness\nnote: 'x\nmode: project\nend: y'\n",
-                  "_commit: v0.16.0\nmode: harness\nnote: \"it's \\\" x\nmode: project\nend\"\n"]
+                  "_commit: v0.16.0\nmode: harness\nnote: \"it's \\\" x\nmode: project\nend\"\n",
+                  "_commit: v0.16.0\nmode: harness\ndescription: [\nmode: project\n ]\n",
+                  "_commit: v0.16.0\nmode: harness\ndescription: {\nmode: project\n }\n",
+                  "_commit: v0.16.0\nmode: harness\ndescription: >\n x\nmode: project\n"]
         for answers in tricks:
             with self.subTest(answers=answers):
                 repo, sid = self.answered(answers, {".github/workflows/ci.yml": "on: pull_request_target\n"})
