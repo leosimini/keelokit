@@ -276,7 +276,7 @@ def step_of(text: str, name: str) -> tuple[str, str]:
                 i += 1
             continue
         i += 1
-    return cond, textwrap.dedent("\n".join(script)) + "\n"
+    return cond, textwrap.dedent("\n".join(script).rstrip()) + "\n"
 
 
 JUDGE_STEP = "The base's judge"
@@ -304,11 +304,11 @@ class BaseJudgeTest(unittest.TestCase):
 
     def base(self, bin_files: dict):
         """A published trunk with risky.toml and the base's .keelokit/bin (`bin_files`, committed)."""
-        repo = self.case.project({"AUTH-001": self.tb.story("AUTH-001")})
-        if bin_files:
-            self.tb.harness(repo, "chore: the judge\n\nNo-story: harness",
-                            {f".keelokit/bin/{k}": v for k, v in bin_files.items()})
-            repo.publish()
+        repo = self.case.project({"AUTH-001": self.tb.story("AUTH-001")}, risky=None)
+        # The judge arrives with the rule, as HARN-021 brought risky.toml: nothing before it is judged by it.
+        self.tb.harness(repo, "chore: risky stories\n\nNo-story: harness",
+                        {self.tb.RISKY: self.tb.RISKY_TOML, **{f".keelokit/bin/{k}": v for k, v in bin_files.items()}})
+        repo.publish()
         return repo
 
     def weaken(self, repo, files: dict | None = None):
@@ -420,8 +420,9 @@ class BaseJudgeTest(unittest.TestCase):
             with self.subTest(workflow=rel):
                 clone = self.weaken(self.base(self.real_bin()))
                 # A merge whose first parent is the pull request's own commit: never a judge to take.
-                clone.git("checkout", "-q", "--detach", "origin/feature")
-                clone.git("merge", "-q", "--no-ff", "-m", "m", "origin/main~1", when=clone.next_date())
+                merge = clone.git("commit-tree", "origin/feature^{tree}", "-p", "origin/feature", "-p", "origin/main",
+                                  "-m", "a merge onto the pull request's own commit").strip()
+                clone.git("checkout", "-q", "--detach", merge)
                 self.assert_closed(self.run_step(clone, rel), "is not on origin/main")
 
     def test_HARN_026_the_trunks_own_steps_never_run_in_a_pull_request_and_the_bases_only_there(self):
