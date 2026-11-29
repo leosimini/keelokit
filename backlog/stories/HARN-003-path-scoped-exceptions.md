@@ -4,9 +4,10 @@ epic = "HARN"
 title = "An exception can cover only some paths, and the guard honours it"
 wave = 1
 depends_on = []
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_guard.py", "tests/test_doctor.py"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_guard.py", "tests/test_doctor.py", "template/.keelokit/exceptions.toml", ".keelokit/exceptions.toml", "skills/check-health/SKILL.md", "docs/design.md", "CHANGELOG.md", "backlog/stories/HARN-003-path-scoped-exceptions.md"]
 dimensions = ["logic", "security", "dx", "integrity"]
 invariants = ["INV-002"]
+risky = true
 +++
 ## Context
 GAP-001: the guard blocks edits to this repo's own tests of the guard and the doctor, whose
@@ -57,3 +58,5 @@ The guard still only blocks or lets a call through (INV-002).
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `Story: HARN-003`
 trailer on the completing commit, addendum if the result differs.
+
+## Breaker rounds

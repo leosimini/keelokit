@@ -2126,5 +2126,253 @@ def sys_python() -> str:
     return shutil.which("python3") or "python3"
 
 
+
+# HARN-003: an exception in .keelokit/exceptions.toml with `paths` lets QA-4's patterns through in those files only.
+# The patterns are spelled in pieces so this file's own diff carries none of them.
+SKIP = "it" + ".skip('x', () => {})\n"
+DISABLE = "// eslint" + "-disable-next-line\n"
+EXCEPTIONS = ".keelokit/exceptions.toml"
+LISTED = "tests/rule.test.ts"
+
+
+def scoped(**fields) -> str:
+    """One [[exception]] table; each field is a TOML literal, None leaves it out. Defaults: an active QA-4 exception
+    scoped to LISTED."""
+    entry = {"rule": '"QA-4"', "reason": '"the rule\'s own tests hold what it forbids"', "approver": '"Leo"',
+             "expires": '"2999-01-01"', "paths": f'["{LISTED}"]', **fields}
+    return "[[exception]]\n" + "".join(f"{k} = {v}\n" for k, v in entry.items() if v is not None)
+
+
+class ScopedExceptionTest(unittest.TestCase):
+    tearDown = GuardTest.tearDown
+    claude = GuardTest.claude
+
+    def setUp(self):
+        GuardTest.setUp(self)
+        for rel in (LISTED, "tests/other.test.ts", "src/app.ts"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("\n")
+        self.commit("files")
+
+    def commit(self, message: str) -> None:
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", message, "--no-verify")
+
+    def except_(self, text: str) -> None:
+        """The exceptions file, committed (what the guard honours)."""
+        (self.repo / EXCEPTIONS).write_text(text)
+        self.commit("exceptions")
+
+    def run_claude(self, tool: str, **tool_input) -> subprocess.CompletedProcess:
+        return subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                              input=json.dumps({"tool_name": tool, "tool_input": tool_input}),
+                              capture_output=True, text=True)
+
+    def write(self, rel: str, content: str = SKIP) -> int:
+        return self.claude("Write", file_path=str(self.repo / rel), content=content)
+
+    def stage(self, rel: str, content: str = SKIP) -> None:
+        (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / rel).write_text(content)
+        sh(self.repo, "git", "add", "-A")
+
+    def run_pre_commit(self) -> subprocess.CompletedProcess:
+        return sh(self.repo, "python3", ".keelokit/bin/guard.py", "git-pre-commit")
+
+    def test_HARN_003_S1_the_claude_hook_lets_the_pattern_through_only_in_the_listed_paths(self):
+        self.assertEqual(self.write(LISTED), 2, "no exception yet")
+        self.except_(scoped())
+        for tool, args in [("Write", {"content": SKIP}), ("Write", {"content": DISABLE}),
+                           ("Edit", {"old_string": "\n", "new_string": SKIP}),
+                           ("MultiEdit", {"edits": [{"old_string": "\n", "new_string": SKIP}]})]:
+            with self.subTest(tool=tool, args=args):
+                self.assertEqual(self.claude(tool, file_path=str(self.repo / LISTED), **args), 0)
+                self.assertEqual(self.claude(tool, file_path=LISTED, **args), 0, "relative to the root")
+                for other in ("tests/other.test.ts", "src/app.ts", "tests/rule.test.tsx", "rule.test.ts",
+                              f"x/{LISTED}", "tests/RULE.test.ts"):
+                    with self.subTest(other=other):
+                        self.assertEqual(self.claude(tool, file_path=str(self.repo / other), **args), 2)
+
+    def test_HARN_003_S1_an_uncommitted_exception_exempts_nothing(self):
+        """The Claude hook reads the exceptions file as of the last commit, as it reads guard-allow.toml: an agent
+        that writes an exception for itself gains nothing until a person commits it."""
+        (self.repo / EXCEPTIONS).write_text(scoped())
+        self.assertEqual(self.write(LISTED), 2)
+        sh(self.repo, "git", "add", "-A")
+        self.assertEqual(self.write(LISTED), 2, "staged is not committed")
+
+    def test_HARN_003_S1_a_listed_path_that_links_elsewhere_exempts_nothing(self):
+        self.except_(scoped())
+        (self.repo / LISTED).unlink()
+        (self.repo / LISTED).symlink_to(self.repo / "src/app.ts")
+        self.assertEqual(self.write(LISTED), 2)
+        (self.repo / LISTED).unlink()
+        os.link(self.repo / "src/app.ts", self.repo / LISTED)
+        self.assertEqual(self.write("src/app.ts"), 2, "the other file is not listed")
+
+    def test_HARN_003_S1_a_listed_path_reached_through_a_linked_directory_exempts_nothing(self):
+        self.except_(scoped(paths='["tests/rule.test.ts", "linked/rule.test.ts"]'))
+        (self.repo / "linked").symlink_to(self.repo / "src")
+        (self.repo / "src/rule.test.ts").write_text("\n")
+        self.assertEqual(self.write("linked/rule.test.ts"), 2, "it writes src/rule.test.ts, which is not listed")
+
+    def test_HARN_003_S2_the_guard_ignores_paths_on_any_rule_but_QA_4(self):
+        for rule in ('"SEC-1"', '"SEC-2"', '"qa-4"', '"QA-2"'):
+            with self.subTest(rule=rule):
+                self.except_(scoped(rule=rule))
+                self.assertEqual(self.write(LISTED), 2)
+                self.assertEqual(self.pre_commit_of(LISTED), 1)
+        # SEC-1 and SEC-2 stay blocked in a QA-4 exception's paths.
+        self.except_(scoped(paths=f'["{LISTED}", "apps/api/.env"]'))
+        self.assertEqual(self.write(LISTED, f"k = '{AWS_KEY}'\n"), 2)
+        self.assertEqual(self.write("apps/api/.env", "A=1\n"), 2)
+        self.assertEqual(self.pre_commit_of(LISTED, f"k = '{AWS_KEY}'\n"), 1)
+
+    def pre_commit_of(self, rel: str, content: str = SKIP) -> int:
+        self.stage(rel, content)
+        code = self.run_pre_commit().returncode
+        sh(self.repo, "git", "reset", "-q")
+        sh(self.repo, "git", "checkout", "-q", "--", ".")
+        return code
+
+    def test_HARN_003_S3_an_expired_or_incomplete_scoped_exception_exempts_nothing(self):
+        for fields in [{"expires": '"2000-01-01"'}, {"expires": "2000-01-01"}, {"expires": None}, {"expires": '"soon"'},
+                       {"reason": None}, {"reason": '"  "'}, {"approver": None}, {"approver": '""'},
+                       {"paths": "[]"}, {"paths": f'"{LISTED}"'}, {"paths": f'["/{LISTED}"]'},
+                       {"paths": f'["./{LISTED}"]'}, {"paths": '["tests/../tests/rule.test.ts"]'},
+                       {"paths": '["tests/*.test.ts"]'}, {"paths": '["tests/"]'}, {"paths": "[7]"}]:
+            with self.subTest(fields=fields):
+                self.except_(scoped(**fields))
+                self.assertEqual(self.write(LISTED), 2)
+                self.assertEqual(self.pre_commit_of(LISTED), 1)
+        self.except_("[[exception]\nnot toml")
+        self.assertEqual(self.write(LISTED), 2)
+
+    def test_HARN_003_S5_the_pre_commit_hook_follows_the_same_scope(self):
+        self.except_(scoped())
+        self.assertEqual(self.pre_commit_of(LISTED), 0)
+        self.assertEqual(self.pre_commit_of(LISTED, DISABLE), 0)
+        self.assertEqual(self.pre_commit_of("tests/other.test.ts"), 1)
+        self.stage(LISTED)
+        self.stage("src/app.ts")
+        run = self.run_pre_commit()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("src/app.ts", run.stderr)
+        self.assertNotIn(LISTED, run.stderr)
+
+    def test_HARN_003_S5_a_staged_exception_exempts_nothing(self):
+        """The hook honours HEAD's exceptions: one staged with the pattern is the person's commit (allowTamper)."""
+        self.stage(EXCEPTIONS, scoped())
+        self.stage(LISTED)
+        self.assertEqual(self.run_pre_commit().returncode, 1)
+
+    def test_HARN_003_S5_changing_a_scoped_exception_is_the_persons_commit(self):
+        """A commit that adds, changes or removes an exception with `paths` needs keelokit.allowTamper, which only
+        a person can set; one that only touches the others doesn't."""
+        unscoped = scoped(paths=None, rule='"MUT-1"')
+        self.except_(unscoped)
+        for text in [unscoped + scoped(), unscoped + scoped(rule='"SEC-1"'), unscoped + scoped(paths="[]"),
+                     unscoped + scoped(reason=None)]:
+            with self.subTest(text=text):
+                self.stage(EXCEPTIONS, text)
+                run = self.run_pre_commit()
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("keelokit.allowTamper", run.stderr)
+                sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+                self.assertEqual(self.run_pre_commit().returncode, 0)
+                sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+                sh(self.repo, "git", "reset", "-q")
+        self.except_(unscoped + scoped())
+        for text in [unscoped + scoped(expires='"2999-02-01"'), unscoped + scoped(paths=f'["{LISTED}", "src/app.ts"]'),
+                     unscoped, "", "[[exception]\nnot toml"]:
+            with self.subTest(text=text):
+                self.stage(EXCEPTIONS, text)
+                self.assertEqual(self.run_pre_commit().returncode, 1)
+                sh(self.repo, "git", "reset", "-q")
+        sh(self.repo, "git", "rm", "-q", EXCEPTIONS)
+        self.assertEqual(self.run_pre_commit().returncode, 1, "deleting it")
+        sh(self.repo, "git", "reset", "-q")
+        sh(self.repo, "git", "checkout", "-q", "--", ".")
+        self.stage(EXCEPTIONS, scoped(paths=None, rule='"UI-1"') + unscoped + scoped())
+        self.assertEqual(self.run_pre_commit().returncode, 0, "an unscoped exception added")
+
+    def test_HARN_003_S5_a_renamed_listed_file_carries_its_patterns_out(self):
+        """Moving a listed file elsewhere adds its patterns there: git's rename detection must not hide them."""
+        self.except_(scoped())
+        (self.repo / LISTED).write_text(SKIP + "".join(f"line {i}\n" for i in range(40)))
+        self.commit("tests with the pattern")
+        sh(self.repo, "git", "mv", LISTED, "src/app.test.ts")
+        self.assertEqual(self.run_pre_commit().returncode, 1)
+
+
+SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
+SCOPED_ENTRIES = [
+    ({}, True), ({"expires": '"permanent"'}, True), ({"paths": f'["{LISTED}", "src/app.ts"]'}, True),
+    ({"reason": '"razón"'}, True), ({"expires": "2999-01-01"}, None),
+    ({"rule": '"SEC-1"'}, False), ({"rule": '"SEC-2"'}, False), ({"rule": '"qa-4"'}, False), ({"rule": '"QA-2"'}, False),
+    ({"rule": None}, False), ({"rule": "4"}, False),
+    ({"reason": None}, False), ({"reason": '""'}, False), ({"reason": '" "'}, False), ({"reason": "[]"}, False),
+    ({"approver": None}, False), ({"approver": '""'}, False),
+    ({"expires": None}, False), ({"expires": '""'}, False), ({"expires": '"2000-01-01"'}, False),
+    ({"expires": "2000-01-01"}, False), ({"expires": '"soon"'}, False), ({"expires": '"2026-13-01"'}, False),
+    ({"expires": "7"}, False), ({"expires": "2999-01-01T00:00:00Z"}, False),
+    ({"paths": "[]"}, False), ({"paths": f'"{LISTED}"'}, False), ({"paths": "[7]"}, False), ({"paths": "7"}, False),
+    ({"paths": f'["/{LISTED}"]'}, False), ({"paths": f'["./{LISTED}"]'}, False), ({"paths": '["tests//rule.test.ts"]'}, False),
+    ({"paths": '["tests/../tests/rule.test.ts"]'}, False), ({"paths": '["tests/"]'}, False), ({"paths": '["tests"]'}, False),
+    ({"paths": '["tests/*.test.ts"]'}, False), ({"paths": '["tests/rule.test.t?"]'}, False),
+    ({"paths": '["tests/[r]ule.test.ts"]'}, False), ({"paths": json.dumps(["tests\\rule.test.ts"])}, False),
+    ({"paths": '["missing.test.ts"]'}, True), ({"paths": f'["{LISTED}", ""]'}, False),
+]
+
+
+class ScopedAgreementTest(unittest.TestCase):
+    """HARN-003: the guard and the doctor each read a scoped exception; one table, both verdicts. An entry the guard
+    honours is one the doctor lists as a scoped warning, and back."""
+
+    def test_HARN_003_S2_S3_guard_and_doctor_agree_on_every_scoped_exception(self):
+        import contextlib
+        import io
+        spec = importlib.util.spec_from_file_location("guard_scoped", GUARD)
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        for rel in [LISTED, "src/app.ts"]:
+            (root / rel).parent.mkdir(parents=True, exist_ok=True)
+            (root / rel).write_text("\n")
+        (root / ".keelokit/harness").mkdir(parents=True)
+        (root / ".keelokit/harness/rules.toml").write_text(
+            "".join(f'[[rule]]\nid = "{r}"\nlevel = "MUST"\nrule = "r"\nwhy = "w"\nenforced_by = ["file:src/app.ts"]\n\n'
+                    for r in ("QA-4", "QA-2", "SEC-1", "SEC-2")))
+        for f in ("product", "domain", "constraints", "environments", "gaps"):
+            (root / f"docs/context/{f}.md").parent.mkdir(parents=True, exist_ok=True)
+            (root / f"docs/context/{f}.md").write_text(f"# {f}\n")
+        (root / ".keelokit/bin").mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+        code = compile(DOCTOR.read_text(), str(DOCTOR), "exec")
+        for fields, expected in SCOPED_ENTRIES:
+            entry = {**SCOPED_DEFAULTS, **fields}
+            text = "[[exception]]\n" + "".join(f"{k} = {v}\n" for k, v in entry.items() if v is not None)
+            with self.subTest(entry=text.replace("\n", " ")):
+                (root / EXCEPTIONS).write_text(text)
+                guard.ROOT = root
+                guard_active = guard.scoped_allowed(guard.active_scoped(text), LISTED)
+                out, argv = io.StringIO(), sys.argv
+                sys.argv = ["doctor.py"]
+                try:
+                    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                        exec(code, {"__name__": "__main__", "__file__": str(root / ".keelokit/bin/doctor.py")})
+                except SystemExit:
+                    pass
+                finally:
+                    sys.argv = argv
+                report = out.getvalue()
+                doctor_active = not re.search(r"(?m)^  ERROR .*exception", report)
+                self.assertEqual(guard_active, doctor_active, report)
+                if doctor_active:
+                    self.assertRegex(report, rf"(?m)^  warn  exception for QA-4 .*only in {re.escape(LISTED)}")
+                if expected is not None:
+                    self.assertEqual(guard_active, expected)
+
 if __name__ == "__main__":
     unittest.main()

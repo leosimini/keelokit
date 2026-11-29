@@ -294,6 +294,58 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("warn  rule R-HOOK", out)
         self.assertIn("harness healthy", out)
 
+    # HARN-003: an exception with `paths` covers QA-4 in those files only
+
+    def scoped_exception(self, **fields) -> None:
+        """The QA-4 rule with its two enforcers (neither present here), a listed file, and one [[exception]];
+        each field is a TOML literal, None leaves it out."""
+        self.rules(self.rule("QA-4", "claude-hook:guard.py") + "\n" + self.rule("SEC-1", "git-hook:pre-commit"))
+        self.write("tests/rule.test.ts", "\n")
+        entry = {"rule": '"QA-4"', "reason": '"the rule\'s own tests"', "approver": '"Leo"', "expires": '"2999-01-01"',
+                 "paths": '["tests/rule.test.ts"]', **fields}
+        self.write(".keelokit/exceptions.toml",
+                   "[[exception]]\n" + "".join(f"{k} = {v}\n" for k, v in entry.items() if v is not None))
+
+    def test_HARN_003_S2_only_QA_4_can_be_scoped(self):
+        for rule in ("SEC-1", "SEC-2", "qa-4"):
+            with self.subTest(rule=rule):
+                self.scoped_exception(rule=f'"{rule}"')
+                out = self.doctor()
+                self.assertIn(f"ERROR exception for {rule}: only QA-4 can be scoped with paths", out)
+                self.assertNotIn(f"warn  exception for {rule}", out)
+        self.scoped_exception(rule='"SEC-1"')
+        self.assertIn("ERROR rule SEC-1:", self.doctor(), "an invalid scoped exception excepts nothing")
+
+    def test_HARN_003_S3_an_expired_or_incomplete_scoped_exception_is_an_error(self):
+        for fields, why in [({"expires": '"2000-01-01"'}, "expired on 2000-01-01"),
+                            ({"expires": None}, "needs expires"), ({"reason": None}, "needs a reason and an approver"),
+                            ({"approver": '""'}, "needs a reason and an approver"),
+                            ({"paths": "[]"}, "paths is a list of files"),
+                            ({"paths": '["tests/*.ts"]'}, "paths is a list of files"),
+                            ({"paths": '["../x.ts"]'}, "paths is a list of files")]:
+            with self.subTest(fields=fields):
+                self.scoped_exception(**fields)
+                out = self.doctor()
+                self.assertIn(f"ERROR exception for QA-4: {why}", out)
+                self.assertNotIn("warn  exception for QA-4", out)
+                self.assertNotIn("harness healthy", out)
+
+    def test_HARN_003_S4_a_scoped_exception_does_not_except_the_whole_rule(self):
+        self.scoped_exception()
+        out = self.doctor()
+        self.assertRegex(out, r"(?m)^  ERROR rule QA-4: ")
+        self.assertNotIn("(excepted)", out)
+        self.assertIn("warn  exception for QA-4 until 2999-01-01, only in tests/rule.test.ts: the rule's own tests", out)
+        self.scoped_exception(paths='["tests/rule.test.ts", "tests/gone.test.ts"]')
+        out = self.doctor()
+        self.assertIn("only in tests/rule.test.ts, tests/gone.test.ts", out)
+        self.assertIn("warn  exception for QA-4: tests/gone.test.ts is no file in the repo", out)
+        # An exception without paths means what it always has: the whole rule, its enforcer errors warnings.
+        self.scoped_exception(paths=None)
+        out = self.doctor()
+        self.assertNotRegex(out, r"(?m)^  ERROR rule QA-4: ")
+        self.assertRegex(out, r"(?m)^  warn  rule QA-4: .*\(excepted\)")
+
     # HARN-020: .keelokit/guard-allow.toml, the paths SEC-1 and SEC-2 let through
 
     @staticmethod
