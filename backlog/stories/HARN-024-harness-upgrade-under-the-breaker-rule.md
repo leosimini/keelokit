@@ -138,3 +138,8 @@ Built as the coordinator directed, with what the direction left open decided her
     patched again (ESC-419). The footprint is fixed: `.keelokit/**`, `.githooks/**` and the story file; an upgrade that
     changes anything else is an ordinary risky story with its rounds. A round 11 started on the old mechanism was
     stopped before it reported; the next round is numbered 11.
+- Round 11 · head 2e3d9f682f0f580aa99f0f36b4bd2c787faafad8 · 1 finding (1 LOW) · fixed in the commit that records this round
+  - LOW, in scope: the footprint check dropped a path whose name is only Unicode whitespace (`changed_paths` strips
+    lines); upkeep commits are now listed with `git diff-tree -z`, never stripped. Probe:
+    /tmp/breaker11b-HARN-024/probes/p1_whitespace_path.sh. Clean besides: an end-to-end pure harness upgrade on a
+    clone of this repo, closed on a Decision.

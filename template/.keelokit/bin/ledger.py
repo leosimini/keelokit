@@ -4726,6 +4726,20 @@ def story_path_at(sid: str, sha: str, parent: str | None, path: str, cfg: dict, 
     return bool(story) and story["id"] == sid
 
 
+def commit_paths(sha: str, parent: str | None) -> set[str] | None:
+    """Every path a commit changes against its first parent (all of it, for a root commit), NUL-separated and never
+    stripped (breaker round 11: a name of whitespace alone is a path too); None when git cannot list it."""
+    args = ["-c", "core.quotePath=false", "diff-tree", "-r", "-z", "--name-only", "--no-renames", "--no-commit-id"]
+    out = git_read([*args, parent, sha] if parent else [*args, "--root", sha], ok=(0, 128))
+    names = out.split(b"\0")
+    if names and names[-1] == b"":
+        names.pop()
+    try:
+        return {n.decode("utf-8") for n in names}
+    except UnicodeDecodeError:
+        return None
+
+
 def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
                  rules: dict | None = None) -> dict[str, tuple[str | None, str]]:
     """The one rule for what an upkeep story is (HARN-024; the doctor asks it through `ledger.py upkeep --json`): id ->
@@ -4747,7 +4761,6 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     naming = {sid: [c["sha"] for c in log if sid in c["story"] + c["part_of"]] for sid in claims}
     by_sha = {c["sha"]: c for c in log}
     spec = [f":(glob){p}" for p in (rules["paths"] if rules else ALWAYS_RISKY)]
-    changed = changed_paths([sha for shas in naming.values() for sha in shas])
     found: dict[str, tuple[str | None, str]] = {}
     for sid, current in sorted(claims.items()):
         kind = current[0].get("upkeep") or next(v["upkeep"] for v in current if v.get("upkeep"))
@@ -4769,7 +4782,11 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
         for sha in naming[sid]:
             parents = (by_sha.get(sha) or {}).get("parents") or []
             parent = parents[0] if parents else None
-            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p))
+            paths = commit_paths(sha, parent)
+            if paths is None:
+                outside = (sha, "(a change git could not list)")
+                break
+            rest = sorted(p for p in paths if not in_footprint(kind, p))
             if not rest:
                 continue
             risky = risky_paths_of({sha: [sha] + ([parent] if parent else [])}, spec).get(sha, set())
@@ -4777,8 +4794,6 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
             if bad is not None:
                 outside = (sha, bad)
                 break
-        if outside is None and any(sha not in changed for sha in naming[sid]):
-            outside = (next(sha for sha in naming[sid] if sha not in changed), "(a change git could not list)")
         if outside is not None:
             found[sid] = (None, f"{short(outside[0])} changes {terminal_line(outside[1])[:120]}, outside what an upkeep "
                                 f"story of kind {kind} may change")
