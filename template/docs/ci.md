@@ -47,3 +47,13 @@ and `push` triggers from `.github/workflows/ci.yml`.
 or timed out. Read that step's log. **Do not conclude from the service containers' logs** (the
 `postgres` container logs expected errors while it starts and when tests probe constraints): they
 are noise next to the step that actually failed.
+
+## 6. A pull request is judged by the trunk's judge
+
+In a pull request, the `checks` job's step **The base's judge** runs the doctor and the ledger of the commit the pull
+request is merged into (the first parent of GitHub's merge), copied from its `.keelokit/bin` into
+`.git/keelokit-judge/`, never the pull request's own `.keelokit/bin/`: a change to the judge cannot pass its own
+check. A base with no runnable copy fails the step, saying why. On a push to main the trunk's own copies run. A
+`pull_request` run still takes the workflow file from the pull request, so ask a person to review every change to
+`.github/workflows/` and `.keelokit/` (branch protection and a CODEOWNERS entry). Keelokit's `docs/ledger.md`, "The
+base's judge", has the details.

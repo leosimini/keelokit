@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A pull request is judged by the base's ledger and doctor, never its own (HARN-026).** In a pull request, CI's
+  checks job takes the whole `.keelokit/bin` of the base (the first parent of GitHub's merge, which must be on the
+  base branch) and runs its `doctor.py --ci` and `ledger.py check --ci` from the root, so a pull request that changes
+  the judge cannot pass its own check; a base whose copy is missing or cannot run fails the check closed, saying why.
+  A push to main runs the trunk's own copies, as before. A judge-upgrading pull request (a harness upgrade included)
+  is judged by the old judge first. The workflow file itself is the residual: a `pull_request` run uses the pull
+  request's copy, so require a person's review of `.github/workflows/` and `.keelokit/` (CODEOWNERS, branch
+  protection); docs/ledger.md, "The base's judge". *Upgrading:* the update's pull request is judged by the version
+  you come from; from v0.16.0 that doctor asks the update's own `ledger.py` for story states until the trunk has
+  this version.
 - **A harness upgrade, and an accepted ledger correction, land green under the breaker rule (HARN-024).** Both
   change risky paths, so their old `No-story:` commits were `RISKY_NO_STORY` once `.keelokit/risky.toml` reached the
   trunk, in warn mode too. Each now gets a small risky **upkeep story** of its own: `ledger.py upkeep

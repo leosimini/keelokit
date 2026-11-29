@@ -365,6 +365,51 @@ its verdicts are committed in `.keelokit/ledger-reviews/<run id>.json`; the ledg
 (delegated)* or *(person)*. The `[ledger.approval]` table is protected like the corrections file, so no
 agent authorizes itself. The proposer never approves its own rows.
 
+### The base's judge (HARN-026)
+
+A pull request's CI never runs the pull request's own `ledger.py` or `doctor.py`: it could change them to pass
+anything, and its own run would say green. The rules already came from the base (ESC-312); now the code that applies
+them does too. In a `pull_request` run, the checks job's step **The base's judge** (the same in this repo's
+`.github/workflows/ci.yml` and the template's) does this, and the trunk's own `Harness doctor` and `Ledger attribution`
+steps are skipped:
+
+1. **The base** is the first parent of the checked-out HEAD, which actions/checkout makes GitHub's merge of the pull
+   request (`refs/pull/N/merge`). It must be on `origin/$GITHUB_BASE_REF`. That is the commit the ledger already
+   judges the merge against (`merged_base`, ESC-402), so the rules and the code that applies them come from the same
+   commit. `github.event.pull_request.base.sha` is not used: it is the base when the event fired, while the merge
+   being judged is built on HEAD's first parent, and the two can differ (a re-run, a merge ref GitHub rebuilt).
+2. **Its whole `.keelokit/bin`** (`git archive <base>:.keelokit/bin`) goes to `.git/keelokit-judge/`. That is two
+   levels under the repository root, as `.keelokit/bin` is, so each script finds the project where it always does
+   (every version, v0.16.0's included, reads its root from its own path); `.git` keeps it out of the work tree. The
+   doctor runs its siblings (`ledger.py`, `ux_gate.py`) from that copy too, with `--root` (HARN-004).
+3. It runs `python3 .git/keelokit-judge/doctor.py --ci` and `python3 .git/keelokit-judge/ledger.py check --ci`
+   from the root, both, and fails if either does. Exit 1 is the script's verdict (its errors are printed above);
+   any other exit is "could not run (exit N)".
+
+It **fails closed**, with a `::error` that says why, when the HEAD is no merge (no second parent), its first parent
+is not on the base branch, the base has no `.keelokit/bin` tree, or no `doctor.py` or `ledger.py` in it, the archive
+cannot be read, or a copy crashes or exits with a code it does not document. It never falls back to the pull
+request's copy. A push to main runs the trunk's own copies, which the pull request's review covered.
+
+What follows from it:
+- A pull request that **upgrades the judge** (a new rule, a fix) is judged by the old one first; the new one judges
+  from the first push to main. A rule the new judge adds is enforced in pull requests once it is on the trunk.
+- A **harness upgrade** is judged by the version it upgrades from. Up to v0.16.0 that ledger has no breaker rule, so
+  an upgrade's upkeep story is no error in the pull request. A base whose ledger has the breaker rule but predates
+  HARN-024 (an unreleased commit between them; no released version is one) does not know upkeep stories: one closed
+  by a Decision alone is `BREAKER_MISSING` there, so close it with a cold breaker round (`harness-upgrade` says so).
+- A base whose **doctor predates this change** (v0.16.0 and older) runs `.keelokit/bin/ledger.py` for story states,
+  the pull request's copy. Its ledger check is the base's all the same; the doctor's story states are the pull
+  request's until the trunk carries 0.17.0. `scripts/test-template.sh --update-from v0.16.0` runs the generated
+  step on the update's pull request, judged by v0.16.0.
+- **Accepted residual: the workflow itself.** A `pull_request` run uses the pull request's own copy of the workflow,
+  so a pull request that edits `ci.yml` can drop this step; CI cannot judge the file it runs from. It is a risky path
+  (`.github/workflows/**`), but the judge that says so is the one the edit removes. A `pull_request_target` workflow
+  (taken from the base) does not close it either: required checks are matched by name, and any workflow the pull
+  request brings can report a check of that name. What closes it is outside CI: branch protection that requires a
+  person's review, and a CODEOWNERS entry for `.github/workflows/` and `.keelokit/`. Nothing here uses
+  `pull_request_target`.
+
 ### Performance and trust
 
 - A fixed number of git calls, never one per story. Budget: under 2 s on 10 000 commits and 700 stories,

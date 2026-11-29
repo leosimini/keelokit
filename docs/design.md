@@ -254,7 +254,11 @@ rules. Local checks (the pre-push hook, an agent's own runs) are hardened agains
 reads above) and fail closed where they detect steering (`MERGE_ATTRIBUTES`, `MERGE_CONFIG`), but a local clone's own
 state (its config, replace refs, `info/*`, its environment) can still differ. That is accepted when it can only hide
 from a local run what the CI still reports; a committed-content path to a wrong CI verdict, or a false error on a
-correct committed flow, is never accepted.
+correct committed flow, is never accepted. In a pull request the trunk's code judges too, not only its rules: CI runs
+the base's `.keelokit/bin` (the first parent of GitHub's merge), never the pull request's own `ledger.py` and
+`doctor.py`, and fails closed when the base's copy cannot run (HARN-026; docs/ledger.md, "The base's judge"). The one
+committed path CI cannot close is the workflow file a `pull_request` run takes from the pull request itself: that is
+branch protection's and a person's review (CODEOWNERS on `.github/workflows/` and `.keelokit/`).
 
 A builder's own adversarial review, and a breaker that read the builder's reasoning, missed real bugs on five
 stories in one night; a fresh agent given only the code, the diff and the invariants found them each time. That is

@@ -115,11 +115,43 @@ if $adopt; then
   exit 0
 fi
 
+# HARN-026: the update's pull request, as actions/checkout gives it to the CI (GitHub's merge of the update into the
+# project as generated at $from, detached), passes the generated ci.yml's own judge step, which runs the doctor and the
+# ledger of $from, never the update's. Only git and python3: it runs before the install.
+base_judge_walk() (
+  step "HARN-026 the update's pull request passes the judge of $from (its own doctor and ledger)"
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR
+  w=$work/base-judge
+  git clone -q "$dir" "$w"
+  cd "$w"
+  git update-ref refs/remotes/origin/main "$1"
+  git checkout -q --detach "$1"
+  git -c user.name=t -c user.email=t@t merge -q --no-ff -m 'Merge the update into main' "$2"
+  git config core.hooksPath .githooks
+  python3 - .github/workflows/ci.yml >"$w.sh" <<'PY'
+import sys, textwrap
+lines = open(sys.argv[1]).read().splitlines()
+at = next(i for i, ln in enumerate(lines) if ln.strip() == "- name: The base's judge")
+run = next(i for i in range(at, len(lines)) if lines[i].strip() == "run: |")
+indent, body = len(lines[run]) - len(lines[run].lstrip()), []
+for ln in lines[run + 1:]:
+    if ln.strip() and len(ln) - len(ln.lstrip()) <= indent:
+        break
+    body.append(ln)
+print(textwrap.dedent("\n".join(body).rstrip()))
+PY
+  out=$(CI=true GITHUB_EVENT_NAME=pull_request GITHUB_BASE_REF=main bash --noprofile --norc -eo pipefail "$w.sh" 2>&1) ||
+    { printf '%s\n' "$out" >&2; exit 1; }
+  printf '%s\n' "$out" | grep -v '^  warn'
+  grep -q "The judge: .keelokit/bin of the base $1" <<<"$out"
+)
+
 data=(--data project_name=Demo --data "apps=$apps" --data "postgis=$postgis")
 if [ -n "$from" ]; then
   step "Generate at $from"
   "${copier[@]}" copy --vcs-ref "$from" --defaults "${data[@]}" "$keelokit" "$dir"
   commit_all "generated at $from"
+  from_sha=$(git -C "$dir" rev-parse HEAD)
   step 'Update to HEAD'
   (cd "$dir" && "${copier[@]}" update -a .keelokit/answers.yml --vcs-ref HEAD --defaults --conflict rej)
   # FLEET-003.S6, checked below: what the update did to the arch-specs, against the project as generated at $from
@@ -153,6 +185,7 @@ else
   "${copier[@]}" copy --vcs-ref HEAD --defaults "${data[@]}" "$keelokit" "$dir"
 fi
 commit_all generated
+[ -z "$from" ] || base_judge_walk "$from_sha" "$(git -C "$dir" rev-parse HEAD)"
 ledger_walk
 
 # run-local.sh (RUN-1) needs no install, no Docker and no emulator: the [local] block the template
