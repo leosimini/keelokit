@@ -439,6 +439,13 @@ def scoped_entries(text: str | bytes | None) -> list[dict] | None:
         return None
 
 
+def scoped_changed(before: str | bytes | None, after: str | bytes | None) -> bool:
+    """Whether going from one exceptions text to another changes the entries with `paths`: an unreadable side, either
+    one, is a change (breaker round 9: two unreadable sides compared equal and let an entry in)."""
+    old, new = scoped_entries(before), scoped_entries(after)
+    return old is None or new is None or old != new
+
+
 def active_scoped(text: str | bytes | None) -> list[dict]:
     """The active scoped exceptions; a file that can't be read has none."""
     return [e for e in scoped_entries(text) or [] if scoped_problem(e) is None]
@@ -531,8 +538,7 @@ def exceptions_problem(tool: str, args: dict) -> str | None:
     except OSError:
         current = None
     after = state_after(tool, args, EXCEPTIONS)
-    before = scoped_entries(current)
-    if after is None or before is None or scoped_entries(after) != before:
+    if after is None or scoped_changed(current, after):
         return EXCEPTIONS_WHY
     return None
 
@@ -1733,8 +1739,8 @@ def git_pre_commit() -> int:
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
-        if path == EXCEPTIONS and not allow_tamper and scoped_entries(head_exceptions) != \
-                scoped_entries(None if status == "D" else staged_blob(path)):
+        if path == EXCEPTIONS and not allow_tamper and scoped_changed(
+                head_exceptions, None if status == "D" else staged_blob(path)):
             problems.append(f"QA-4: {path} changes an exception with paths (what QA-4 lets through, and where). "
                             "If a human decided this, commit with `git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):

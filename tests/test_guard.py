@@ -2534,6 +2534,28 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertIsNotNone(guard.state_after("Edit", small, EXCEPTIONS), "a small edit is still read")
         self.assertEqual(self.claude("Edit", file_path=str(self.repo / EXCEPTIONS), **small), 0)
 
+    def test_HARN_003_S5_ESC_breaker9_unreadable_on_both_sides_is_a_change(self):
+        """Breaker round 9: the gate compared None with None when HEAD's and the staged exceptions file were both
+        unreadable (both objects rewritten in place, or a broken file committed by a person), so a scoped entry went in
+        without allowTamper. An unreadable side, either one, is a change."""
+        unscoped = scoped(paths=None, rule='"MUT-1"')
+        broken = unscoped + "oops = = 1\n"
+        self.except_(broken)  # a person's commit of a broken file
+        self.stage(EXCEPTIONS, broken + scoped(paths='["src/app.ts"]'))
+        self.assertEqual(self.run_pre_commit().returncode, 1)
+        sh(self.repo, "git", "reset", "-q")
+        sh(self.repo, "git", "checkout", "-q", "--", ".")
+        # Both objects rewritten in place for the commit.
+        self.except_(unscoped)
+        head = sh(self.repo, "git", "rev-parse", f"HEAD:{EXCEPTIONS}").stdout.strip()
+        self.stage(EXCEPTIONS, unscoped + scoped(paths='["src/app.ts"]'))
+        staged = sh(self.repo, "git", "rev-parse", f":{EXCEPTIONS}").stdout.strip()
+        self.forge_object(head, "blob", b"x = 1\n")
+        self.forge_object(staged, "blob", b"x = 1\n")
+        run = self.run_pre_commit()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("keelokit.allowTamper", run.stderr)
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

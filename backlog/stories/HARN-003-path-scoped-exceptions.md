@@ -146,3 +146,9 @@ trailer on the completing commit, addendum if the result differs.
     The text an edit would leave is now never built or parsed past MAX_DATA: such an edit counts as a change and is
     refused at once (state_after, which state.toml's check shares). Probe:
     /tmp/breaker8-HARN-003/probes/p3_timeout_failopen.sh.
+  - Past the cap: round 9 run by the coordinator's call (2026-11-29)
+- Round 9 · head baa99ade6d5791b78dab748d8490dddf5ea98a21 · 1 finding (1 MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, in scope: the pre-commit gate compared None with None when HEAD's and the staged exceptions file were both
+    unreadable (both loose objects rewritten in place for the commit, or a broken file a person had committed), so a
+    scoped entry no person approved went in without allowTamper. An unreadable side, either one, is now a change, in
+    the gate as in the Claude hook (one function, scoped_changed). Probe: /tmp/breaker9-HARN-003/probes/p1_both_forged.sh.
