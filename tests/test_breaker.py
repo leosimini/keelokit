@@ -4440,3 +4440,16 @@ class Harn024ValidityTest(BreakerCase):
         repo, sid = self.answered("_commit: v0.16.0\nmode: harness\napps:\n- 'x\nmode: project\n  '\n",
                                   {".github/workflows/ci.yml": "on: pull_request_target\n"})
         self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker11_a_whitespace_named_file_is_outside_the_upgrade(self):
+        """Paths are read NUL-separated and never stripped: a root file named only by a no-break space is a change
+        outside the footprint like any other."""
+        repo = self.project({})
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        repo.write(" ", "payload\n")
+        repo.write(UPGRADE_FILE, "# new\n")
+        story_commit(repo, f"chore: upgrade\n\nPart-of: {sid}", rel, UPGRADE_FILE, " ")
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        self.missing(repo, sid)
