@@ -4479,3 +4479,33 @@ class Harn024ValidityTest(BreakerCase):
         (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
         story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
         self.missing(repo, sid)
+
+    def gitlink(self, repo: GitRepo, path: str, gitmodules: bool) -> str:
+        """An upgrade whose one commit also bumps a gitlink at `path` (with `.gitmodules` asking git to ignore it when
+        `gitmodules`), closed on a Decision alone."""
+        if gitmodules:
+            repo.write(".gitmodules", f'[submodule "m"]\n\tpath = {path}\n\turl = ./m\n\tignore = all\n')
+            story_commit(repo, "docs: submodule\n\nNo-story: docs", ".gitmodules")
+            repo.publish()
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        repo.write(UPGRADE_FILE, "# new\n")
+        repo.git("add", "-f", rel, UPGRADE_FILE)
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{repo.sha()},{path}")
+        repo.git("commit", "-q", "-m", f"chore: upgrade\n\nPart-of: {sid}", when=repo.next_date())
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        return sid
+
+    def test_HARN_024_S1_breaker_final2_a_gitlink_git_is_told_to_ignore_is_outside_the_upgrade(self):
+        """The coordinator's final breaker on 3c19cbc (ESC-421): `.gitmodules` `ignore = all` hid a gitlink bump at a
+        risky path from the footprint's diff while the risky scan still saw it; the upgrade stayed upkeep."""
+        repo = self.project({})
+        sid = self.gitlink(repo, "apps/api/db/migrations/vendor", gitmodules=True)
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker_final2_any_gitlink_makes_the_upgrade_no_upkeep(self):
+        """No upkeep flow writes a gitlink: one inside `.keelokit/` (in the footprint by name) is outside too."""
+        repo = self.project({})
+        sid = self.gitlink(repo, ".keelokit/vendor", gitmodules=False)
+        self.missing(repo, sid)
