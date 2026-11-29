@@ -66,22 +66,22 @@ jobs:
       - run: pnpm lint
       - run: pnpm typecheck
       - name: Harness doctor
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: python3 .keelokit/bin/doctor.py --ci
       # LEDGER-010 (INV-007): nothing unattributed reaches the trunk. On a pull request, its commits (GitHub's merge
       # of it stands for the merge to come); on a push to main, main since [ledger] since. Prints the exact
       # `ledger.py correct` command for a commit that got through; follows [ledger] enforce. Needs fetch-depth 0.
       - name: Ledger attribution
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: python3 .keelokit/bin/ledger.py check --ci
       # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
-      # changed. The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
+      # changed; so is every run that is not on main (a run by hand on a branch has no merge, so it fails closed). The base is the first parent of GitHub's merge (the trunk commit the ledger judges the merge against,
       # ESC-402), and it must be on the base branch. Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
       # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
       # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
       # way around it that CI cannot close (docs/ledger.md, "The base's judge").
       - name: The base's judge
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
         run: |
           judge=.git/keelokit-judge
           fail() { echo "::error title=The base's judge::$*"; exit 1; }

@@ -371,7 +371,9 @@ A pull request's CI never runs the pull request's own `ledger.py` or `doctor.py`
 anything, and its own run would say green. The rules already came from the base (ESC-312); now the code that applies
 them does too. In a `pull_request` run, the checks job's step **The base's judge** (the same in this repo's
 `.github/workflows/ci.yml` and the template's) does this, and the trunk's own `Harness doctor` and `Ledger attribution`
-steps are skipped:
+steps are skipped. Those run only on main: a run by hand on a branch (`ci.py dispatch --ref <branch>`) is no pull
+request either, and its checks land on that branch's head, so it takes the base's judge too, which fails closed
+there (no merge to take a base from):
 
 1. **The base** is the first parent of the checked-out HEAD, which actions/checkout makes GitHub's merge of the pull
    request (`refs/pull/N/merge`). It must be on `origin/$GITHUB_BASE_REF`. That is the commit the ledger already
