@@ -56,6 +56,12 @@ HARN-022's cold breaker rounds 6 and 7 left LOW findings, which the coordinator 
   reached the trunk is judged with no rules: the merge ref's first parent has none, so a risky story closed with no
   round passes the pull request and the trunk then reports BREAKER_MISSING (HARN-022 round 23, LOW, the mirror of
   ESC-402's false error). Probe: /tmp/breaker23-HARN-022/probes/p5_stale_merge_ref_before_rules.py.
+- `resolve_head` resolves an abbreviated round head (7 to 63 hex digits) against the trunk's graph, which holds every
+  tag and `refs/remotes/origin/*`: anyone who can push a branch can brute-force a commit sharing the head's first
+  digits (about a minute for 7), so the head turns ambiguous and a landed, correct story reads BREAKER_BAD_ENTRY and
+  RISKY_AFTER_CLOSE on the trunk (false error only; round lines written by build-story carry the full sha). Resolve
+  heads against the trunk's own ancestry, or require a full sha (HARN-022 round 29, LOW). Probe:
+  /tmp/breaker29-HARN-022/probes/p4_abbrev_collision.py.
 
 Does NOT do: anything HARN-022's open HIGH and MEDIUM findings need (they are HARN-022's, by the coordinator's call).
 

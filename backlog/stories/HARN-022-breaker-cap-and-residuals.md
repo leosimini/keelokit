@@ -444,3 +444,12 @@ below.
   green), where 4c000ad's ledger and a clean last round give RISKY_AFTER_CLOSE. Held: round 27's revert attack, a
   revert of the revert, a decided close alone, a clean round's cover, concurrent first closes (by reading). The
   builder stops here: the coordinator decides.
+- Round 29 · head e9149ac8bf072fe305955ae08e63c49833462d99 · clean
+  A new agent, cold, scratch clones only, told the accepted limitations (ESC-406 to ESC-408's Decision semantics among
+  them), the threat model, the severity and scope rules, HARN-023, HARN-024 and HARN-025. No MEDIUM or HIGH finding:
+  `round_cover` held on the trunk and in the pull request against a side branch from the decided head landed by a
+  merge carrying `Story:`, a decided round whose head is the close itself, a first close that is a sync merge, and
+  squash, rebase, revert and concurrent-close shapes; build-story at the cap with sync merges and a rename on main, a
+  later Decision, a re-close at the cap, a reopen after a reverted close and a pull request run after the trunk moved
+  stayed green; the full test_breaker suite passed. One LOW (an abbreviated round head made ambiguous by a pushed
+  branch, false error only) went to HARN-023.
