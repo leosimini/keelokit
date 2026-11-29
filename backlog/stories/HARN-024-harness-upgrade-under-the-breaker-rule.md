@@ -101,3 +101,8 @@ Built as the coordinator directed, with what the direction left open decided her
     path and the commit's version there is a story file of that id. Probe: /tmp/breaker4-HARN-024/probes/test_probe_ownpath.py.
   - LOW, in scope (ESC-413): a pure rename of the story file read as outside the footprint (fails closed); fixed by the
     same commit-by-commit check. Probe: /tmp/breaker4-HARN-024/probes/test_probe_rename.py.
+- Round 5 · head 058c922e7ba1c49fc3d43d99d1705022ab472da9 · 1 finding (1 MEDIUM): ESC-414 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-414): the upgrade footprint ignored the answers file, so an adopted project's own Dockerfile,
+    compose file and CI changed under an upkeep story closed on a Decision alone; the footprint now follows copier.yml's
+    `_exclude` for the answers at each commit and its parent. Probe: /tmp/breaker5-HARN-024/probes/probe_adopted_footprint.py.
+    Clean besides: the committed flows on the trunk and in a pull request (/tmp/breaker5-HARN-024/probes/probe_flows.py).

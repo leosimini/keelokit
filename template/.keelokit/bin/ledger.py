@@ -4710,14 +4710,63 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
     return found
 
 
-def in_footprint(kind: str, path: str) -> bool:
+ANSWERS_FILE = ".keelokit/answers.yml"
+APPS = ("api", "web", "mobile", "site")
+# copier.yml's `_exclude` for an update, as upgrade_footprint applies it (tests/test_breaker.py checks the parity):
+# with mode harness only .keelokit/ is rendered, less these; an app not chosen drops its folder and these.
+HARNESS_DROPS = (".keelokit/verify-map.toml", ".keelokit/verify-routing.toml", ".keelokit/red-causes.toml",
+                 ".keelokit/verify-clock.toml")
+NO_API_DROPS = ("docker-compose.yml", "apps/web/e2e/stack", "apps/web/.env.example", "apps/web/playwright.stack.config.ts",
+                "apps/web/src/env.d.ts", "apps/mobile/e2e/stack", "apps/mobile/.env.example",
+                "apps/mobile/playwright.stack.config.ts")
+
+
+def parse_answers(content: bytes | None) -> dict | None:
+    """The answers Copier wrote (`to_nice_yaml`: top-level `key: scalar` and `key:` then `- item` lines) that the
+    footprint depends on: mode, apps, credit. None when it is absent or reads otherwise (no YAML parser here)."""
+    if content is None:
+        return None
+    found: dict = {}
+    key = None
+    for raw in content.decode("utf-8", errors="replace").splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*?))?[ \t]*", raw)
+        item = re.fullmatch(r"[ \t]*-[ \t]+(.*?)[ \t]*", raw)
+        if m:
+            key, value = m.group(1), m.group(2)
+            found[key] = [] if value is None or value == "[]" else value.strip("'\"")
+        elif item and key and isinstance(found.get(key), list):
+            found[key].append(item.group(1).strip("'\""))
+        elif raw.startswith((" ", "\t")):
+            continue  # a nested value of a key the footprint does not read
+        else:
+            return None
+    return found
+
+
+def upgrade_footprint(answers: dict | None) -> frozenset:
+    """What a harness upgrade may change in a project with these answers (HARN-024, breaker round 5): UPGRADE_FOOTPRINT
+    less what copier.yml's `_exclude` drops for them. Unknown or unreadable answers read as mode harness, the
+    narrowest (only .keelokit/ is rendered): it fails closed."""
+    answers = answers if isinstance(answers, dict) else {}
+    apps = answers.get("apps") if isinstance(answers.get("apps"), list) else []
+    if answers.get("mode") != "project":
+        return frozenset(p for p in UPGRADE_FOOTPRINT if p.startswith(".keelokit/") and p not in HARNESS_DROPS)
+    drops = [f"apps/{a}" for a in APPS if a not in apps] + (list(NO_API_DROPS) if "api" not in apps else [])
+    if answers.get("credit") == "off":
+        drops.append("docs/assets/built-with-keelokit.svg")
+    return frozenset(p for p in UPGRADE_FOOTPRINT if not any(p == d or p.startswith(d + "/") for d in drops))
+
+
+def in_footprint(kind: str, path: str, upgrade: frozenset = UPGRADE_FOOTPRINT) -> bool:
     """Whether an upkeep story of `kind` may change `path` (HARN-024): the corrections file and a delegated review's
-    file for a correction, or UPGRADE_FOOTPRINT for an upgrade. Exact paths, never a glob. Its own story file is
-    story_path_at's call, commit by commit."""
+    file for a correction, or `upgrade` (upgrade_footprint for the project's answers) for an upgrade. Exact paths,
+    never a glob. Its own story file is story_path_at's call, commit by commit."""
     if kind == "ledger-correction":
         name = path[len(REVIEWS) + 1:-5] if path.startswith(REVIEWS + "/") and path.endswith(".json") else ""
         return path == CORRECTIONS or bool(RUN_ID.fullmatch(name))
-    return path in UPGRADE_FOOTPRINT
+    return path in upgrade
 
 
 def story_path_at(sid: str, sha: str, parent: str | None, path: str, cfg: dict, risky: set[str]) -> bool:
@@ -4769,6 +4818,18 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     naming = {sid: [c["sha"] for c in log if sid in c["story"] + c["part_of"]] for sid in claims}
     by_sha = {c["sha"]: c for c in log}
     spec = [f":(glob){p}" for p in (rules["paths"] if rules else ALWAYS_RISKY)]
+    answers_cache: dict = {}
+
+    def answers_at(rev: str | None) -> dict | None:
+        """The project's answers at `rev` (None for none, or unreadable: the narrowest footprint)."""
+        if rev is None:
+            return None
+        if rev not in answers_cache:
+            out = git_read(["ls-tree", "-z", "--full-tree", rev, "--", f":(literal){ANSWERS_FILE}"], ok=(0, 128))
+            fields = out.decode(errors="replace").split("\t", 1)[0].split()
+            blob = fields[2] if len(fields) == 3 and fields[1] == "blob" and fields[0] != "120000" else None
+            answers_cache[rev] = parse_answers(read_blobs([blob], rev).get(blob)) if blob else None
+        return answers_cache[rev]
     changed = changed_paths([sha for shas in naming.values() for sha in shas])
     found: dict[str, tuple[str | None, str]] = {}
     for sid, current in sorted(claims.items()):
@@ -4785,11 +4846,13 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
             continue
         outside = None
         for sha in naming[sid]:
-            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p))
-            if not rest:
-                continue
             parents = (by_sha.get(sha) or {}).get("parents") or []
             parent = parents[0] if parents else None
+            # The answers at the commit and at its parent, the narrower of the two: the upgrade never widens itself
+            upgrade = upgrade_footprint(answers_at(sha)) & upgrade_footprint(answers_at(parent))
+            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p, upgrade))
+            if not rest:
+                continue
             risky = risky_paths_of({sha: [sha] + ([parent] if parent else [])}, spec).get(sha, set())
             bad = next((p for p in rest if not story_path_at(sid, sha, parent, p, cfg, risky)), None)
             if bad is not None:

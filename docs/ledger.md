@@ -305,9 +305,14 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
    `[ledger] stories`, never a risky one, whose version at that commit is a story file of that id, or, for a deletion,
    whose parent's version was), plus
    - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;
-   - `harness-upgrade`: `UPGRADE_FOOTPRINT`, every path the template renders that Copier updates (its files with
-     `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the `.keelokit/` choices kept), plus
-     `.keelokit/state.toml` and `pnpm-lock.yaml`. A test keeps it equal to `template/` and `copier.yml`.
+   - `harness-upgrade`: what Copier renders for this project. `UPGRADE_FOOTPRINT` is every path the template renders
+     that Copier updates (its files with `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the
+     `.keelokit/` choices kept), plus `.keelokit/state.toml` and `pnpm-lock.yaml`; `upgrade_footprint` drops from it
+     what copier.yml's `_exclude` drops for the project's `.keelokit/answers.yml` (mode harness: only `.keelokit/`;
+     an app not chosen: its folder, and without the API the compose file and the stack pieces; credit off: the
+     badge), read at the commit and at its parent, the narrower of the two, so an upgrade never widens itself. No
+     answers file, or one it cannot read, counts as mode harness. Tests keep both equal to `template/` and
+     `copier.yml`.
 
 So an upgrade commit carries only the upgrade: product changes a new rule asks for go in a story of their own, and an
 upgrade that deletes a file the template dropped needs a round (the path is no longer rendered).
