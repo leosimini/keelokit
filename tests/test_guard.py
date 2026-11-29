@@ -2473,6 +2473,19 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertEqual(self.pre_commit_of(LISTED), 0)
         self.assertEqual(self.write("src/app.ts"), 2)
 
+    def test_HARN_003_S1_ESC_breaker5_a_large_head_commit_refuses_no_exception(self):
+        """Breaker round 5: the objects check read HEAD's commit within the Claude hook's 1 MB bound, so a commit
+        message (or a root tree) past it refused every legitimate scoped exception."""
+        (self.repo / EXCEPTIONS).write_text(scoped())
+        sh(self.repo, "git", "add", "-A")
+        message = self.repo.parent / (self.repo.name + "-message.txt")
+        message.write_text("exceptions\n\n" + "a long message line\n" * 70000)
+        self.addCleanup(message.unlink)
+        sh(self.repo, "git", "commit", "-q", "-F", str(message), "--no-verify")
+        self.assertGreater(len(sh(self.repo, "git", "cat-file", "commit", "HEAD").stdout), 1 << 20)
+        self.assertEqual(self.write(LISTED), 0)
+        self.assertEqual(self.write("src/app.ts"), 2)
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

@@ -142,8 +142,9 @@ def rel_shown(path: Path) -> str:
         return str(path)
 
 
-def git_run(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    """A git call of the Claude hook: within what is left of GIT_SECONDS, and its output within MAX_DATA."""
+def git_run(*args: str, stdin: bytes | None = None, limit: int | None = None) -> subprocess.CompletedProcess:
+    """A git call of the Claude hook: within what is left of GIT_SECONDS, and its output within MAX_DATA (or the
+    limit given)."""
     left = _GIT_DEADLINE - time.monotonic()
     if left <= 0:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s")
@@ -151,8 +152,8 @@ def git_run(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProce
         out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left, input=stdin)
     except subprocess.TimeoutExpired:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s") from None
-    if len(out.stdout) > MAX_DATA:
-        raise GuardLimit(f"`git {' '.join(args)}` gave more than {MAX_DATA >> 20} MB")
+    if len(out.stdout) > (limit or MAX_DATA):
+        raise GuardLimit(f"`git {' '.join(args)}` gave more than {(limit or MAX_DATA) >> 20} MB")
     return out
 
 
@@ -443,12 +444,15 @@ def active_scoped(text: str | bytes | None) -> list[dict]:
     return [e for e in scoped_entries(text) or [] if scoped_problem(e) is None]
 
 
+# head_blob reads HEAD's commit and the trees down to the file whole, to hash them: a long commit message or a root
+# directory of tens of thousands of entries passes MAX_DATA (breaker round 5), so it gets a bound of its own.
+HEAD_OBJECTS_DATA = 64 << 20
 # HEAD's file whose objects don't hash to their names: it reads as unreadable (no exemption; any change to it differs).
 FORGED = b"\xff forged object"
 
 
-def plain_git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
-    """A git call of the pre-commit hook (no deadline: a person is at the terminal)."""
+def plain_git(*args: str, stdin: bytes | None = None, limit: int | None = None) -> subprocess.CompletedProcess:
+    """A git call of the pre-commit hook (no deadline, no size limit: a person is at the terminal)."""
     return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=stdin)
 
 
@@ -468,7 +472,7 @@ def head_blob(path: str, run=None) -> bytes | None:
     algo = run("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
     if algo not in ("sha1", "sha256"):
         return FORGED
-    batch = run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode())
+    batch = run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode(), limit=HEAD_OBJECTS_DATA)
     if batch.returncode != 0:
         return FORGED
     data, objects = batch.stdout, []

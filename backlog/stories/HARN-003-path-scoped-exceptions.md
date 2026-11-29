@@ -22,9 +22,10 @@ what an exception without `paths` means.
 Residuals (accepted limitations, older than this story; the guard is a speed bump, not a sandbox):
 - Hookless commits: `commit-tree`, `update-ref`, and a cherry-pick, revert or stash of content written some other way
   (an interpreter, not the Edit tool) reach HEAD without the pre-commit; the same holds for guard-allow.toml.
-- History rewritten before it is pushed: a person's unpushed commit that revokes a scoped exception can be undone
-  locally (`git reset --soft`), and a branch cut before a revocation still carries the exception; once pushed,
-  undoing it needs a force-push, which QA-2 blocks.
+- A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked a scoped exception,
+  or `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed
+  or not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the
+  exception. git runs no pre-commit on a revert, a cherry-pick or a clean merge, and the guard does not block them.
 - A `binary`/`-diff` attribute (committed, `GIT_ATTR_SOURCE`, `diff.<driver>.binary`) or a NUL byte hides a file's
   added lines from the pre-commit, as it always did.
 - The pre-commit reads one diff per staged file: about twice as slow as before on a commit of thousands of files.
@@ -113,3 +114,12 @@ trailer on the completing commit, addendum if the result differs.
     old way and can be forged likewise.
   - LOW, a limit of "as of HEAD": an unpushed revocation undone with `git reset --soft`; accepted, under Residuals in
     the Context. Probe: /tmp/breaker4-HARN-003/probes/p5_revoked.sh.
+  - Past the cap: round 5 run by the coordinator's call (2026-11-29)
+- Round 5 · head fffb43f0dfe25c11fb7acb4354e03e7d17b42086 · 2 findings (2 LOW) · fixed or recorded in the commit that records this round
+  - LOW, in scope: a legitimate scoped exception was refused (fails closed) when HEAD's commit or root tree passed the
+    Claude hook's 1 MB bound, which the objects check read them under; it now reads them within a bound of their
+    own (64 MB). Probe: /tmp/breaker5-HARN-003/probes/p3_maxdata_false_block.sh.
+  - LOW, in scope: `git revert` of a person's revocation (or a cherry-pick of their adding commit) restores the entry
+    with no pre-commit and no force-push, which the residual wrongly said a pushed revocation needed. The residual
+    now says so; whether that stays accepted is the coordinator's call. Probe:
+    /tmp/breaker5-HARN-003/probes/p1_revert_revocation.sh.
