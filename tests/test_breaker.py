@@ -4533,3 +4533,28 @@ class Harn024ValidityTest(BreakerCase):
         self.assertEqual(mod.parse_answers(text.encode()), {"_commit": "v0.17.0", "_src_path": "gh:x/keelokit",
                          "apps": ["api", "web"], "description": mod.parse_answers(text.encode())["description"],
                          "other": mod.parse_answers(text.encode())["other"], "mode": "project", "project_name": "Acme"})
+
+    def test_HARN_024_S1_breaker10_answers_outside_copiers_own_shape_are_unreadable(self):
+        """parse_answers reads only the shape Copier writes (top-level `key: scalar`, `key: []`, `key:` then
+        column-0 `- scalar` items): a quoted item spread over lines, items under a nested mapping or a block scalar,
+        an item's continuation, items after `key: []` all read as unreadable (None), never as a wider footprint."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for text in ("mode: harness\napps:\n- 'x\nmode: project\n  '\n",
+                     "mode: project\napps:\n  x:\n  - web\n",
+                     "mode: project\napps:\n  note: |\n    - web\n",
+                     "mode: project\napps:\n- api\n  - web\n",
+                     'mode: project\napps:\n- "api\n  - web"\n',
+                     "mode: project\napps: []\n- web\n"):
+            with self.subTest(text=text):
+                self.assertIsNone(mod.parse_answers(text.encode()))
+        self.assertEqual(mod.parse_answers(b"# Written by Copier\n_commit: v1\nmode: project\napps:\n- api\n- 'web'\n"
+                                           b"credit: visible\n"),
+                         {"_commit": "v1", "mode": "project", "apps": ["api", "web"], "credit": "visible"})
+
+    def test_HARN_024_S1_breaker10_a_quoted_item_spread_over_lines_never_widens_the_upgrade(self):
+        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\napps:\n- 'x\nmode: project\n  '\n",
+                                  {".github/workflows/ci.yml": "on: pull_request_target\n"})
+        self.missing(repo, sid)
