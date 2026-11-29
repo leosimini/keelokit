@@ -433,3 +433,14 @@ below.
   reverted close still orders, which `first_closes` honours and `round_cover` did not). Held: a revert named only in a
   message, a decided close alone (Decision in the close or before it). The builder stops here: the coordinator
   decides.
+- Round 28 · head fd9a73c53a25e9595c4044ca6604162ebf23a726 · 1 finding (1 MEDIUM, blocking), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations (ESC-406 and ESC-407's Decision semantics
+  among them), the threat model, the severity and scope rules, HARN-023, HARN-024 and HARN-025; the finding run by the
+  builder too. Reproduced: (MEDIUM, a regression of ESC-406 that ESC-407 does not close) `round_cover` looks for the
+  decided round's first close only among closes descending from its head, so after a rebase or squash landing (the
+  real first close does not contain the head), a later merge of the head itself onto the trunk, unreviewed risky work
+  and a bare re-close make that re-close the only close after the head: the Decision covers the work, exit 0 on the
+  trunk and in the pull request (the trunk was red with the known squash BREAKER_STALE before, and the attack turns it
+  green), where 4c000ad's ledger and a clean last round give RISKY_AFTER_CLOSE. Held: round 27's revert attack, a
+  revert of the revert, a decided close alone, a clean round's cover, concurrent first closes (by reading). The
+  builder stops here: the coordinator decides.
