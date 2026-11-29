@@ -92,3 +92,10 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
     /tmp/breaker4-HARN-026/probes/p4_v016_ux_gate.sh. Held: only actions and `git config core.hooksPath` before the
     judge, no local action, GITHUB_ENV/GITHUB_PATH, cache or artifact; no hook fires; .gitattributes cannot change the
     archive; both workflows identical; no false red on this repo or on the v0.16.0 update walk.
+- Round 5 · head d37a37d78e9a10af04f2569d15b9c3f06f328ea4 · 1 finding (1 MEDIUM): ESC-426 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-426): a v0.16.0 doctor runs the pull request's own ledger.py inside the step; it rewrote the
+    step's script in place and the step exited 0 after the base's ledger failed. Now no code of the pull request runs
+    in the step: the work tree's .keelokit/bin is the base's while the doctor runs. Probe:
+    /tmp/breaker5-HARN-026/probes/p5_old_doctor_rewrites_step.sh. Held: this branch as a pull request on f1396ef is
+    green; no hook fires; .gitattributes cannot change the archive; the v0.16.0 update walk is green (with
+    `[ledger] since`, the old doctor asks the UPG story for scenarios, correctly: the upgrade also changes CI).

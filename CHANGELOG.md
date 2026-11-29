@@ -10,8 +10,7 @@
   is judged by the old judge first. The workflow file itself is the residual: a `pull_request` run uses the pull
   request's copy, so require a person's review of `.github/workflows/` and `.keelokit/` (CODEOWNERS, branch
   protection); docs/ledger.md, "The base's judge". *Upgrading:* the update's pull request is judged by the version
-  you come from; from v0.16.0 that doctor asks the update's own `ledger.py` for story states until the trunk has
-  this version.
+  you come from, with that version's `.keelokit/bin` in place while its doctor runs.
 - **A harness upgrade, and an accepted ledger correction, land green under the breaker rule (HARN-024).** Both
   change risky paths, so their old `No-story:` commits were `RISKY_NO_STORY` once `.keelokit/risky.toml` reached the
   trunk, in warn mode too. Each now gets a small risky **upkeep story** of its own: `ledger.py upkeep

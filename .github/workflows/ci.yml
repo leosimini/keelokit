@@ -94,6 +94,9 @@ jobs:
           judge=.git/keelokit-judge
           fail() { echo "::error title=The base's judge::$*"; exit 1; }
           [ -d .git ] || fail "the checkout has no .git directory to hold the base's judge"
+          for p in .keelokit .keelokit/bin; do
+            [ ! -L "$p" ] || fail "$p is a symlink in the pull request: the judge does not swap it for the base's"
+          done
           # Only a pull request into main is judged here: the trunk's ledger judges no other as a pull request, and a
           # retarget to main reruns nothing (ESC-422, ESC-423). Every ref below is spelled in full: a tag can shadow a short name.
           [ "${GITHUB_BASE_REF:-}" = main ] ||
@@ -119,10 +122,21 @@ jobs:
             else echo "::error title=The base's judge::the base's $2 could not run (exit $1)"; fi
             failed=1
           }
-          # The ledger first: a doctor older than HARN-026 runs the pull request's own ux_gate.py and ledger.py, which
-          # could rewrite this directory, so nothing of the judge runs after it (ESC-425).
+          # The ledger first, then the doctor (ESC-425). A doctor older than HARN-026 runs <root>/.keelokit/bin/ledger.py
+          # and ux_gate.py, and no code of the pull request may run in this step, where it could rewrite the script or
+          # its exit (ESC-426): while the doctor runs, the work tree's .keelokit/bin is the base's (plain mv and cp, no
+          # git), and the pull request's comes back after.
           if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
+          own=.git/keelokit-own-bin
+          rm -rf "$own"
+          made=; [ -d .keelokit ] || made=1
+          if [ -e .keelokit/bin ]; then mv .keelokit/bin "$own"; fi
+          mkdir -p .keelokit
+          cp -R "$judge" .keelokit/bin
           if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
+          rm -rf .keelokit/bin
+          if [ -e "$own" ]; then mv "$own" .keelokit/bin; fi
+          if [ -n "$made" ]; then rmdir .keelokit; fi
           exit $failed
 
   # SAST-1: static analysis of the Python the plugin runs on people's machines, and of secrets.
