@@ -3599,3 +3599,83 @@ class HarnRound24Test(BreakerCase):
                         repo.git("merge", "-q", "--no-ff", "-m", "Merge x", "origin/x", when=repo.next_date())
                         repo.publish()
                         self.assertEqual(self.errors(repo, "--ci"), [])
+
+
+class HarnRound25Test(BreakerCase):
+    """HARN-022 cold breaker, round 25 (ESC-405): from the round's probe. A Decision covers more than its round head's
+    ancestry only when its line was added once, under a readable id, and never removed: a merge's own resolution is
+    an add, the id is read leniently, and a removal, or a first version with no front matter or no id, poisons it."""
+
+    MIG = HarnRound21Test.MIG
+    DEC = "- Decision · Leo · 2026-11-28 · land as it is\n"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def decided(self, variant: str, fixed_after: bool = False) -> tuple[GitRepo, str, str]:
+        """X closed with a decided round at the cap, the Decision written as `variant` says; (repo, text, record)."""
+        x = story("X-001", touches=(self.MIG,))
+        repo, _ = self.new(files={path_of("X-001"): x})
+        h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+        if fixed_after:
+            repo.commit("fix: round 3 finding\n\nPart-of: X-001", {self.MIG: "create table a(id int);\n"})
+        rounds = "\n## Breaker rounds\n" + "".join(round_line(n, h, f"1 finding: ESC-{n} · fixed after")
+                                                  for n in (1, 2, 3))
+        rec = x + rounds + self.DEC
+        if variant == "plant":  # the commit writing the Decision has a front matter that does not parse
+            repo.commit("docs: X rounds\n\nPart-of: X-001", {path_of("X-001"): rec.replace("wave = 1\n", "wave = 1,\n")})
+            repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+        elif variant == "bare":  # the Decision first written in a version with no front matter
+            repo.commit("docs: X rounds\n\nPart-of: X-001", {path_of("X-001"): rounds.lstrip("\n") + self.DEC})
+            repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+        elif variant == "plant_merge":  # the Decision written in a merge's own resolution
+            repo.commit("docs: X rounds\n\nPart-of: X-001", {path_of("X-001"): x + rounds})
+            repo.git("checkout", "-q", "-b", "side", "HEAD~1")
+            repo.commit("docs: other\n\nNo-story: docs", {"README.md": "hi\n"})
+            repo.git("checkout", "-q", "main")
+            repo.git("merge", "-q", "--no-ff", "--no-commit", "side")
+            (repo.path / path_of("X-001")).write_text(rec)
+            repo.git("add", path_of("X-001"))
+            repo.git("commit", "-q", "-m", "Merge side\n\nPart-of: X-001", when=repo.next_date())
+            repo.commit("feat: X\n\nDone.\n\nStory: X-001", {"NOTES.md": "done\n"})
+        else:
+            repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+        repo.publish()
+        return repo, x + rounds, rec
+
+    def test_HARN_022_S3_breaker25_a_removed_and_restored_decision_never_covers_later_work_ESC_405(self):
+        number = 460
+        for variant in ("control", "plant", "plant_merge"):
+            for pull_request in (False, True):
+                number += 1
+                with self.subTest(variant=variant, pull_request=pull_request):
+                    repo, without, rec = self.decided(variant)
+                    if pull_request:
+                        repo.git("checkout", "-q", "-b", "later")
+                    repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                    repo.commit("docs: tidy X\n\nPart-of: X-001", {path_of("X-001"): without})
+                    repo.commit("docs: tidy X back\n\nPart-of: X-001", {path_of("X-001"): rec})
+                    repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {"NOTES.md": "again\n"})
+                    if pull_request:
+                        repo.git("push", "-q", "origin", "later")
+                        repo.git("checkout", "-q", "main")
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=number)
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                    else:
+                        repo.publish()
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S1_breaker25_a_decision_in_a_merge_resolution_covers_its_fix_ESC_405(self):
+        repo, _, _ = self.decided("plant_merge", fixed_after=True)
+        self.assertEqual(self.errors(repo, "--ci"), [])
+
+    def test_HARN_022_S3_breaker25_a_removal_poisons_the_decision_ESC_405(self):
+        repo, without, rec = self.decided("control", fixed_after=True)
+        self.assertEqual(self.errors(repo, "--ci"), [])
+        repo.commit("docs: tidy X\n\nPart-of: X-001", {path_of("X-001"): without})
+        repo.commit("docs: tidy X back\n\nPart-of: X-001", {path_of("X-001"): rec})
+        repo.publish()
+        self.assertIn("BREAKER_STALE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S3_breaker25_a_decision_first_written_without_front_matter_is_poisoned_ESC_405(self):
+        repo, _, _ = self.decided("bare", fixed_after=True)
+        self.assertIn("BREAKER_STALE", self.errors(repo, "--ci"))
