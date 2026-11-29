@@ -2741,10 +2741,19 @@ def upkeep_story(state: dict, cfg: dict, kind: str, what: str, slug: str) -> tup
     return sid, rel
 
 
-def upkeep_steps(sid: str, rel: str, user: str | None, files: str) -> list[str]:
-    """How a person closes an upkeep story (HARN-024): the lines every command that writes one prints."""
+def upkeep_steps(sid: str, rel: str, user: str | None, files: str, delegated: bool = False) -> list[str]:
+    """How a person closes an upkeep story (HARN-024): the lines every command that writes one prints. The first,
+    `Upkeep story: <ID> <path>`, is for a workflow to read (workflows/ledger-review-flow.js)."""
     who = user or "<your name>"
-    return [f"{sid} ({rel}) is the upkeep story for this change: it is risky, so a bare No-story: commit would be "
+    if delegated:  # an agent ran it: it commits with Part-of:, and a person closes the story later (breaker round 1)
+        return [f"Upkeep story: {sid} {rel}",
+                f"Commit {files} and {rel} together, with `Part-of: {sid}` in the last paragraph (never a bare "
+                "No-story: line, which is RISKY_NO_STORY, and never a Decision line: an agent writes none).",
+                f"{sid} stays open until a decider (one of {RISKY_FILE}'s deciders, else a person) writes, themselves, "
+                f"`- Decision · <their name> · <YYYY-MM-DD> · <what>` under `## Breaker rounds` in {rel} and commits it "
+                f"with a body and `Story: {sid}`, or a cold breaker round on that commit, recorded there, closes it."]
+    return [f"Upkeep story: {sid} {rel}",
+            f"{sid} is the upkeep story for this change: it is risky, so a bare No-story: commit would be "
             "RISKY_NO_STORY.",
             f"To land it, a decider (one of {RISKY_FILE}'s deciders, else a person) writes this line under "
             f"`## Breaker rounds` in {rel}, themselves:",
@@ -2769,13 +2778,14 @@ def cmd_upkeep(state: dict, kind: str, versions: tuple[str, str]) -> int:
     return 0
 
 
-def correction_story(state: dict, ctx: dict, user: str | None, what: str, files: str) -> list[str]:
+def correction_story(state: dict, ctx: dict, user: str | None, what: str, files: str,
+                     delegated: bool = False) -> list[str]:
     """With the breaker rule on the trunk (risky.toml), the corrections an accept writes are risky (ESC-331): write
     their upkeep story (HARN-024) and say how a person closes it; without the rule, nothing."""
     if ctx.get("risky") is None and not rule_adds(ctx.get("base_sha", ctx["trunk_sha"])):
         return []  # a deleted risky.toml never turns the rule off (ESC-331)
     sid, rel = upkeep_story(state, read_config(state), "ledger-correction", what, "ledger-corrections")
-    return upkeep_steps(sid, rel, user, files)
+    return upkeep_steps(sid, rel, user, files, delegated)
 
 
 def append_corrections(current_text: str, rows: list[dict]) -> None:
@@ -3234,7 +3244,8 @@ def cmd_accept_delegated(state: dict, run: str) -> int:
               " (a person, in their terminal).")
     print(f"Commit {CORRECTIONS} and {REVIEWS}/{run}.json together.")
     if new:
-        for line in correction_story(state, ctx, None, f"of delegated review {run}", f"{CORRECTIONS}, {REVIEWS}/{run}.json"):
+        for line in correction_story(state, ctx, None, f"of delegated review {run}", f"{CORRECTIONS}, {REVIEWS}/{run}.json",
+                                     delegated=True):
             print(terminal_line(line))
     return 0
 

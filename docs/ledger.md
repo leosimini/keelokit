@@ -285,6 +285,12 @@ file in the same commit), and a `Story: <ID>` commit with a body closes it, afte
   `BREAKER_STALE`, and one after it `RISKY_AFTER_CLOSE` or, under a re-close, `BREAKER_STALE`. Only a story whose
   front matter says `upkeep` with a known kind gets this; any other risky story still needs its rounds.
 
+Every command that writes an upkeep story prints `Upkeep story: <ID> <path>` first. The delegated review
+(workflows/ledger-review-flow.js) is an agent's: it commits the story with the corrections and `Part-of: <ID>`, never
+a Decision, and the story stays open until a decider closes it (an open story's risky work is HARN-027's question).
+Ids come from what the branch sees: two branches that each write an upkeep story from the same trunk pick the same
+id, which the story file's add/add conflict shows; renumber one before it lands (known, low: it fails closed).
+
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
 to test), but only on a known kind with `risky = true`.
 

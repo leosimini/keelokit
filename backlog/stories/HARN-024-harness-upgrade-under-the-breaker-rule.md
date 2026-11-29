@@ -70,3 +70,9 @@ Built as the coordinator directed, with what the direction left open decided her
 - Nothing writes a Decision: the skill asks the person to, and the commands print the line for them to write.
 
 ## Breaker rounds
+- Round 1 · head 7dbeab398a1ee17be8977e4b5a92c092d87ba309 · 2 findings (1 MEDIUM, 1 LOW): ESC-409 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-409): the delegated review workflow still committed the corrections with a bare `No-story: harness`
+    (RISKY_NO_STORY) and left the COR story untracked; now the commands print `Upkeep story: <ID> <path>` and the workflow
+    commits the story with `Part-of:`. Reproduced: /tmp/breaker1-HARN-024/probes/p1_delegated_workflow.py.
+  - LOW, in scope: two branches cut from the same trunk both get UPG-001 (fails closed: add/add conflict, then red).
+    Documented in docs/ledger.md ("Upkeep stories"), not fixed. Probe: /tmp/breaker1-HARN-024/probes/p2_concurrent_upkeep_ids.py.

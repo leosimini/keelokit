@@ -156,7 +156,7 @@ const decided = await agent(
 1. If \`git log --oneline -1 -- .keelokit/ledger-reviews/${RUN}.json\` shows a commit, this step already ran: return ok true, that commit, and output "already decided". If .keelokit/ledger-reviews/${RUN}.json exists and its rows already have a "decision" key, ledger.py already decided this run: skip steps 2 and 3 (never rewrite that file) and go to step 4, with output "decided earlier".
 2. Write exactly this JSON (and nothing else) to .keelokit/ledger-reviews/${RUN}.json:\n${data(review)}
 3. Run \`python3 .keelokit/bin/ledger.py backfill --accept --delegated ${RUN}\`. If it is refused (by ledger.py or by the Keelokit guard), stop: return ok false with its message. Never edit backlog/ledger-corrections.toml, .keelokit/state.toml or the review file by hand, and never work around a refusal.
-4. Commit .keelokit/ledger-reviews/${RUN}.json and backlog/ledger-corrections.toml (when it changed) together, without --no-verify, with the message "chore(ledger): delegated review ${RUN}" and, as the last paragraph, "No-story: harness — delegated review of ledger corrections, run ${RUN}". Do not push.
+4. Commit .keelokit/ledger-reviews/${RUN}.json and backlog/ledger-corrections.toml (when it changed) together, without --no-verify, with the message "chore(ledger): delegated review ${RUN}". If step 3's output has a line "Upkeep story: <its id> <its path>" (the project holds the breaker rule, so the corrections are risky: HARN-024), add that story file to the same commit and end the message with "Part-of: <its id>" as the last paragraph; never write a Decision line in it (a person closes that story). Otherwise end it with "No-story: harness — delegated review of ledger corrections, run ${RUN}". Do not push.
 Return ok, the full output of step 3, and the commit hash.`,
   { label: 'decide', phase: 'Decide', schema: DECIDED },
 )
@@ -176,5 +176,5 @@ return {
   unjudged,
   dropped: filtered.dropped.length,
   output: decided.output,
-  next: `Push the commit. The person checks the sample listed above; a wrong row sends the run back with \`python3 .keelokit/bin/ledger.py review --reject-sample ${RUN}\` in their terminal. Rows for the person stay in .keelokit/ledger-corrections.proposed.toml for \`ledger.py backfill --accept\`.`,
+  next: `Push the commit. ${/^Upkeep story: (\S+)/m.test(decided.output) ? `Its upkeep story ${decided.output.match(/^Upkeep story: (\S+)/m)[1]} stays open until a decider writes their own Decision line in it, or a cold breaker round closes it (docs/ledger.md, "Upkeep stories"). ` : ''}The person checks the sample listed above; a wrong row sends the run back with \`python3 .keelokit/bin/ledger.py review --reject-sample ${RUN}\` in their terminal. Rows for the person stay in .keelokit/ledger-corrections.proposed.toml for \`ledger.py backfill --accept\`.`,
 }
