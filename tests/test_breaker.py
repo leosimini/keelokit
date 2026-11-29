@@ -4612,3 +4612,46 @@ class Harn028SubmoduleTest(BreakerCase):
             module.subprocess.run = real
         pins = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
         self.assertEqual(pins.get("diff.ignoreSubmodules"), "none")
+
+
+class Harn030ReleaseStep6Test(BreakerCase):
+    """HARN-030: step 6 of a release (the "update from" row of .github/workflows/ci.yml) changes a risky path, so it
+    goes under a risky story of its own, never `No-story: release`. Judged with this repo's own risky.toml."""
+
+    CI_YML = ".github/workflows/ci.yml"
+    ROW = "          - { name: update from v%s, apps: '[\"api\"]', flags: --update-from v%s }\n"
+
+    def trunk(self, stories: dict) -> GitRepo:
+        """A trunk with ci.yml naming v0.16.0, then this repo's real risky.toml committed (HARN-021's rule on)."""
+        repo = self.project(stories, risky=None)
+        repo.commit("ci: update from v0.16.0\n\nNo-story: release", {self.CI_YML: self.ROW % ("0.16.0", "0.16.0")})
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: (ROOT / RISKY).read_text()})
+        repo.publish()
+        return repo
+
+    def test_HARN_030_S1_a_no_story_release_commit_moving_the_update_from_row_is_risky_no_story(self):
+        repo = self.trunk({"DOC-001": story("DOC-001")})
+        harness(repo, "ci: update from v0.17.0\n\nNo-story: release", {self.CI_YML: self.ROW % ("0.17.0", "0.17.0")})
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertEqual(code, 1, diffs)
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in diffs if d["level"] == "error"])
+
+    def test_HARN_030_S2_the_same_move_under_an_open_risky_story_is_judged_by_its_rounds(self):
+        sid = "HARN-930"
+        planned = story(sid, touches=(self.CI_YML,), dimensions=("integrity",), risky="true")
+        repo = self.trunk({sid: planned})
+        repo.commit(f"ci: update from v0.17.0\n\nPart-of: {sid}", {self.CI_YML: self.ROW % ("0.17.0", "0.17.0")})
+        repo.publish()
+        codes = [d["code"] for d in self.check(repo)[1]]
+        self.assertNotIn("RISKY_NO_STORY", codes)
+        self.assertEqual(self.breaker(self.check(repo)[1]), [], "an open story owes no rounds yet")
+        self.close(repo, sid, publish=True)
+        diffs = self.check(repo)[1]
+        self.assertNotIn("RISKY_NO_STORY", [d["code"] for d in diffs])
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs), "closed without rounds")
+        repo2 = self.trunk({sid: planned})
+        self.close(repo2, sid, {self.CI_YML: self.ROW % ("0.17.0", "0.17.0")}, rounds=round_line(1, HEAD))
+        diffs = self.check(repo2)[1]
+        self.assertNotIn("RISKY_NO_STORY", [d["code"] for d in diffs])
+        self.assertEqual(self.breaker(diffs), [], "one clean round on the head closes it")
