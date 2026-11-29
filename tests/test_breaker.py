@@ -4505,3 +4505,28 @@ class Harn024ValidityTest(BreakerCase):
         detail = json.dumps(json.loads(r.stdout)["diffs"])
         self.assertIn("BREAKER_MISSING", detail)
         self.assertIn("past the cap", detail)
+
+    def test_HARN_024_S1_breaker8_answers_yaml_would_read_otherwise_count_as_unreadable(self):
+        """parse_answers reads no YAML: a quoted value spread over lines could hide a `mode:` line YAML does not see,
+        so an unindented line inside an open quote reads the whole file as unreadable, the narrowest footprint; Copier's
+        own wrapped values (their next lines indented) still read."""
+        tricks = ['_commit: v0.16.0\nmode: harness\nnote: "x\nmode: project\nend: y"\n',
+                  "_commit: v0.16.0\nmode: harness\nnote: 'x\nmode: project\nend: y'\n",
+                  "_commit: v0.16.0\nmode: harness\nnote: \"it's \\\" x\nmode: project\nend\"\n"]
+        for answers in tricks:
+            with self.subTest(answers=answers):
+                repo, sid = self.answered(answers, {".github/workflows/ci.yml": "on: pull_request_target\n"})
+                self.missing(repo, sid)
+
+
+    def test_HARN_024_S1_breaker8_copiers_wrapped_answers_still_read(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        text = ('_commit: v0.17.0\n_src_path: gh:x/keelokit\napps:\n- api\n- web\ndescription: "A long description that\n'
+                '    wraps onto the next line: with a colon, it\'s quoted"\nother: \'single ''quoted'' and\n    wrapped\'\n'
+                'mode: project\nproject_name: Acme\n')
+        self.assertEqual(mod.parse_answers(text.encode()), {"_commit": "v0.17.0", "_src_path": "gh:x/keelokit",
+                         "apps": ["api", "web"], "description": mod.parse_answers(text.encode())["description"],
+                         "other": mod.parse_answers(text.encode())["other"], "mode": "project", "project_name": "Acme"})
