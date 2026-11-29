@@ -392,10 +392,12 @@ there (no merge to take a base from):
    there), which HARN-029 moves to the trunk.
 3. It runs `python3 .git/keelokit-judge/ledger.py check --ci`, then `python3 .git/keelokit-judge/doctor.py --ci`,
    from the root, both, and fails if either does. **No code of the pull request runs in the step**: anything that
-   did could rewrite the judge, or the step's own script as bash reads it, and choose its exit. A doctor older than
-   this change runs `<root>/.keelokit/bin/ledger.py` and `ux_gate.py`, so while the doctor runs the work tree's
-   `.keelokit/bin` is the base's copy (plain `mv` and `cp`, no git), and the pull request's comes back after; the
-   ledger runs before it (ESC-425, ESC-426). A `.keelokit` or `.keelokit/bin` that is a symlink fails closed. Exit 1 is the script's verdict (its errors are printed above);
+   did could rewrite the judge, or the step's own script as bash reads it, and choose its exit. A doctor with
+   `sibling()` (this change on) runs only the copies next to it, and judges the pull request's whole tree,
+   `.keelokit/bin` included. An older doctor runs `<root>/.keelokit/bin/ledger.py` and `ux_gate.py`, so while it
+   runs just those two are the base's (plain `mv` and `cp`, no git; a missing one stays missing), and the pull
+   request's come back after; the ledger runs before it (ESC-425 to ESC-427). A `.keelokit` or `.keelokit/bin` that
+   is a symlink fails closed. Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
 The step runs **first in its job**, before any of the pull request's own code (in a generated project, `pnpm install`
@@ -416,9 +418,10 @@ What follows from it:
   HARN-024 (an unreleased commit between them; no released version is one) does not know upkeep stories: one closed
   by a Decision alone is `BREAKER_MISSING` there, so close it with a cold breaker round (`harness-upgrade` says so).
 - A base whose **doctor predates this change** (v0.16.0 and older) runs `<root>/.keelokit/bin/ledger.py` for story
-  states and `ux_gate.py` for UX-3; with the swap above those are the base's copies too. It still reads the rest of
-  the pull request's tree, as every doctor does (HARN-029 for its own switches). A harness upgrade that adds a
-  `.keelokit/bin` script a hook calls would read as missing to the old doctor (none from v0.16.0 to 0.17.0 does). `scripts/test-template.sh --update-from v0.16.0` runs the generated
+  states and `ux_gate.py` for UX-3; with the swap above those are the base's copies. So that doctor cannot see a pull
+  request delete or change those two files (the base's ledger still judges their commits, and the trunk's doctor
+  after the merge); everything else in the tree it reads as the pull request has it, as every doctor does (HARN-029
+  for its own switches). `scripts/test-template.sh --update-from v0.16.0` runs the generated
   step on the update's pull request, judged by v0.16.0.
 - **Accepted residual: the workflow itself.** A `pull_request` run uses the pull request's own copy of the workflow,
   so a pull request that edits `ci.yml` can drop this step; CI cannot judge the file it runs from. It is a risky path

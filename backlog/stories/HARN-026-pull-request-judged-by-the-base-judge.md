@@ -99,3 +99,10 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
     /tmp/breaker5-HARN-026/probes/p5_old_doctor_rewrites_step.sh. Held: this branch as a pull request on f1396ef is
     green; no hook fires; .gitattributes cannot change the archive; the v0.16.0 update walk is green (with
     `[ledger] since`, the old doctor asks the UPG story for scenarios, correctly: the upgrade also changes CI).
+- Round 6 · head 44d1a1656f9f1bd370d2519a4be8978d91ac781b · 2 findings (1 HIGH, 1 MEDIUM): ESC-427 · fixed in the commit that records this round
+  - HIGH, in scope (ESC-427): the swap of the whole .keelokit/bin hid from the doctor what the pull request did to it;
+    deleting guard.py and ledger.py read as healthy. Probe: /tmp/breaker6-HARN-026/probes/p1_doctor_blind_to_pr_bin.sh.
+  - MEDIUM, in scope (ESC-427): a pull request adding a .keelokit/bin tool its new rule needs read as missing it.
+    Probe: /tmp/breaker6-HARN-026/probes/p3_false_red_new_bin_tool.sh. Now a doctor with sibling() gets no swap, an
+    older one only ledger.py and ux_gate.py. Held: no hook fires, only actions and git config before the judge, both
+    workflows identical, the v0.16.0 update walk green.

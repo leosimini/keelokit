@@ -97,21 +97,26 @@ jobs:
             else echo "::error title=The base's judge::the base's $2 could not run (exit $1)"; fi
             failed=1
           }
-          # The ledger first, then the doctor (ESC-425). A doctor older than HARN-026 runs <root>/.keelokit/bin/ledger.py
-          # and ux_gate.py, and no code of the pull request may run in this step, where it could rewrite the script or
-          # its exit (ESC-426): while the doctor runs, the work tree's .keelokit/bin is the base's (plain mv and cp, no
-          # git), and the pull request's comes back after.
+          # The ledger first, then the doctor (ESC-425). No code of the pull request may run in this step, where it could
+          # rewrite the script or its exit (ESC-426). A doctor with sibling() runs only the copies next to it; an older
+          # one runs <root>/.keelokit/bin/ledger.py and ux_gate.py, so for it just those two are the base's while it
+          # runs (plain mv and cp, no git); the rest of the tree, .keelokit/bin included, stays the pull request's (ESC-427).
           if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
+          swap=; grep -q '^def sibling(' "$judge/doctor.py" || swap="ledger.py ux_gate.py"
           own=.git/keelokit-own-bin
           rm -rf "$own"
-          made=; [ -d .keelokit ] || made=1
-          if [ -e .keelokit/bin ]; then mv .keelokit/bin "$own"; fi
-          mkdir -p .keelokit
-          cp -R "$judge" .keelokit/bin
+          mkdir "$own"
+          made=; [ -d .keelokit/bin ] || made=1
+          for f in $swap; do
+            if [ -e ".keelokit/bin/$f" ] || [ -L ".keelokit/bin/$f" ]; then mv ".keelokit/bin/$f" "$own/"; fi
+            if [ -f "$judge/$f" ]; then mkdir -p .keelokit/bin && cp "$judge/$f" ".keelokit/bin/$f"; fi
+          done
           if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
-          rm -rf .keelokit/bin
-          if [ -e "$own" ]; then mv "$own" .keelokit/bin; fi
-          if [ -n "$made" ]; then rmdir .keelokit; fi
+          for f in $swap; do
+            rm -f ".keelokit/bin/$f"
+            if [ -e "$own/$f" ] || [ -L "$own/$f" ]; then mv "$own/$f" ".keelokit/bin/"; fi
+          done
+          if [ -n "$made" ] && [ -d .keelokit/bin ]; then rmdir .keelokit/bin; fi
           exit $failed
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
