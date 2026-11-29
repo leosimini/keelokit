@@ -78,8 +78,8 @@ def git(cwd: Path, *args: str) -> None:
 
 @unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
 class MutationScriptTest(unittest.TestCase):
-    def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP) -> Path:
-        root = Path(tempfile.mkdtemp())
+    def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP, parent: Path | None = None) -> Path:
+        root = Path(tempfile.mkdtemp(dir=parent))
         self.addCleanup(shutil.rmtree, root, True)
         for rel, text in {
             "scripts/mutation.sh": (ROOT / "scripts/mutation.sh").read_text(),
@@ -235,6 +235,53 @@ class MutationScriptTest(unittest.TestCase):
         self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
 
 
+    def test_HARN_001_S2_breaker3_a_no_mutate_pragma_in_the_area_is_no_score_ESC_437(self):
+        """mutmut 2 makes no mutant on a line marked `# pragma: no mutate`: a comment-only edit dropped the survivors
+        of a weak suite, 57.1% failing to 75% passing, with nothing in the output but a smaller total."""
+        marked = CLAMP.replace('    if score >= mark:\n', '    if score >= mark:  # pragma: no mutate\n')
+        run = self.run_script(self.repo(WEAK, source=marked))
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*pragma: no mutate")
+
+    def test_HARN_001_S2_breaker3_a_killed_mutant_leaves_no_temporary_file_ESC_438(self):
+        """The runner kills the other workers when one fails: their tests never reach their cleanup, and each
+        killed mutant left their temporary repos behind."""
+        slow = STRONG + """\
+    def test_slow(self):
+        import tempfile, time, shutil
+        d = tempfile.mkdtemp(prefix="leak-")
+        try:
+            time.sleep(4)
+            clamp(9, 5)
+        finally:
+            shutil.rmtree(d)
+"""
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        run = self.run_script(self.repo(slow, mutation_break=0), env={**os.environ, "TMPDIR": str(tmp)})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertEqual(sorted(p.name for p in tmp.iterdir()), [], "files left in the run's TMPDIR")
+
+    def test_HARN_001_S2_breaker3_a_path_with_a_space_is_measured_ESC_439(self):
+        """mutmut split the baseline command on spaces: a checkout or TMPDIR with a space failed as 'mutmut did not
+        finish'."""
+        parent = Path(tempfile.mkdtemp()) / "sp ace"
+        parent.mkdir()
+        self.addCleanup(shutil.rmtree, parent.parent, True)
+        run = self.run_script(self.repo(STRONG, parent=parent), env={**os.environ, "TMPDIR": str(parent)})
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: 100\.0%")
+
+    def test_HARN_001_S2_breaker3_an_area_with_no_score_leaves_no_earlier_report_ESC_440(self):
+        """A report was written only with a score: an earlier run's survivors stayed beside a failed run."""
+        root = self.repo(BROKEN)
+        (root / "reports/mutation").mkdir(parents=True)
+        (root / "reports/mutation/clamp.txt").write_text("clamp: 3 survivors (an earlier run)\n")
+        run = self.run_script(root, "--report", "reports/mutation")
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertFalse((root / "reports/mutation/clamp.txt").exists(), "the earlier report is gone")
+
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -314,6 +361,30 @@ class MutationWorkflowTest(unittest.TestCase):
         matrix = re.search(r"area: \[([^\]]*)\]", jobs)
         self.assertIsNotNone(matrix)
         self.assertEqual({a.strip() for a in matrix[1].split(",")}, areas, "every critical area has its job")
+
+
+    def test_HARN_001_S3_breaker3_the_job_is_only_the_pinned_actions_and_the_score_ESC_436(self):
+        """`|| exit 0` or `; true` after the script, `AREA: guard` in place of the matrix, or a step that lowers
+        mutation_break before the score all left the job green unmeasured, past ESC-435's test and the doctor."""
+        jobs = self.TEXT.split("\njobs:\n", 1)[1]
+        clean = "\n".join(re.sub(r"\s+#.*$", "", line) for line in jobs.splitlines() if not line.lstrip().startswith("#"))
+        head, steps_text = clean.split("    steps:\n", 1)
+        self.assertNotRegex(head + self.head(), r"(?m)^\s*env:", "no env outside the score step")
+        steps = [s for s in re.split(r"(?m)^      - ", steps_text) if s.strip()]
+        score = ('name: Mutation score\n'
+                 '        env:\n'
+                 "          SAMPLE: ${{ inputs.sample || '20' }}\n"
+                 '          AREA: ${{ matrix.area }}\n'
+                 '        run: scripts/mutation.sh --area "$AREA" --sample "$SAMPLE" --report reports/mutation')
+        survivors = ('name: Survivors\n'
+                     '        if: always()\n'
+                     '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"')
+        runs = [s.rstrip() for s in steps if not s.startswith("uses: ")]
+        self.assertEqual(runs, [score, survivors], "the only steps that run anything are the score, then the survivors")
+        for s in steps:
+            if s.startswith("uses: "):
+                self.assertRegex(s.splitlines()[0], r"^uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}$", "an action pinned by sha")
+                self.assertNotRegex(s, r"(?m)^\s*(run|env|shell):", s)
 
 
 class DoctorMutationTest(unittest.TestCase):
