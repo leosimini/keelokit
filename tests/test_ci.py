@@ -423,7 +423,7 @@ class BaseJudgeTest(unittest.TestCase):
                 merge = clone.git("commit-tree", "origin/feature^{tree}", "-p", "origin/feature", "-p", "origin/main",
                                   "-m", "a merge onto the pull request's own commit").strip()
                 clone.git("checkout", "-q", "--detach", merge)
-                self.assert_closed(self.run_step(clone, rel), "is not on origin/main")
+                self.assert_closed(self.run_step(clone, rel), "is not on main")
 
     def test_HARN_026_S2_breaker1_a_pull_request_into_another_branch_takes_no_judge_from_it_ESC_422(self):
         """Cold breaker 1: a branch `evil` (main and a ledger and doctor that pass anything) as the pull request's
@@ -455,7 +455,65 @@ class BaseJudgeTest(unittest.TestCase):
                     repo.run(argv, ci)
                 clone = __import__("test_ledger").GitRepo(self.case.tmp, existing=ci)
                 clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
-                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "evil"}), "is not on origin/main")
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "evil"}), "targets 'evil', not main")
+
+    def pr_into(self, repo, target: str):
+        """GitHub's merge of `feature` into `target`, in a fresh clone fetched as actions/checkout does with
+        fetch-depth 0 (every branch and every tag), detached."""
+        repo.git("checkout", "-q", "--detach", f"origin/{target}")
+        repo.git("merge", "-q", "--no-ff", "-m", f"Merge feature into {target}", "origin/feature", when=repo.next_date())
+        self.prs = getattr(self, "prs", 0) + 1
+        ref = f"refs/pull/{self.prs}/merge"
+        repo.git("push", "-q", "origin", f"HEAD:{ref}")
+        repo.git("checkout", "-q", "main")
+        ci = self.case.tmp / f"ci-into-{self.prs}"
+        ci.mkdir()
+        for argv in (["git", "init", "-q"], ["git", "remote", "add", "origin", f"file://{repo.bare}"],
+                     ["git", "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*",
+                      f"+{ref}:{ref}"],
+                     ["git", "checkout", "-q", "--detach", ref]):
+            repo.run(argv, ci)
+        clone = __import__("test_ledger").GitRepo(self.case.tmp, existing=ci)
+        clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+        return clone
+
+    def unattributed_feature(self, repo, start: str) -> None:
+        repo.git("checkout", "-q", "-b", "feature", start)
+        repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+
+    def test_HARN_026_S2_breaker2_a_tag_named_origin_main_chooses_no_judge_ESC_423(self):
+        """Cold breaker 2: `origin/main` was a short name, and a tag refs/tags/origin/main (actions/checkout fetches
+        every tag with fetch-depth 0) comes before refs/remotes/origin/main: a tag at a branch with a weakened judge,
+        and a pull request into that branch, ran that judge, green."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "evil")
+                self.tb.harness(repo, "chore: weak\n\nNo-story: harness", {
+                    ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                    ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n"})
+                repo.git("push", "-q", "origin", "evil")
+                repo.git("tag", "origin/main", "evil")
+                repo.git("push", "-q", "origin", "refs/tags/origin/main")
+                repo.git("checkout", "-q", "main")
+                self.unattributed_feature(repo, "evil")
+                clone = self.pr_into(repo, "evil")
+                # Even claiming main as its base, the judge is never the tag's.
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "main"}), "is not on main")
+
+    def test_HARN_026_S2_breaker2_a_pull_request_into_a_branch_at_mains_tip_fails_closed_ESC_423(self):
+        """Cold breaker 2: a branch `old` at main's tip passed the ancestry check, and the trunk's real ledger, told
+        GITHUB_BASE_REF=old, judged it as no pull request into the trunk: green, and a retarget reruns nothing."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("push", "-q", "origin", "main:refs/heads/old")
+                repo.git("fetch", "-q", "origin")
+                self.unattributed_feature(repo, "main")
+                clone = self.pr_into(repo, "old")
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "old"}), "targets 'old', not main")
 
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
