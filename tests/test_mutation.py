@@ -221,6 +221,42 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(tested[0].groups(), tested[1].groups())
 
 
+    def test_HARN_001_S2_breaker2_a_test_module_that_does_not_import_is_no_score_ESC_434(self):
+        """The test listing dropped unittest's _FailedTest: an area test file that did not import was left out and
+        the area scored on the rest, its baseline green."""
+        root = self.repo(STRONG)
+        (root / "tests/test_extra.py").write_text("import no_such_module_harn_001\n")
+        toml = root / ".keelokit/critical.toml"
+        toml.write_text(toml.read_text().replace('tests = ["tests/test_clamp.py"]',
+                                                 'tests = ["tests/test_clamp.py", "tests/test_extra.py"]'))
+        git(root, "add", "-A")
+        run = self.run_script(root)
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
+
+
+class RunTestsTest(unittest.TestCase):
+    def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
+        """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
+        one in the same pass read as passed, a killed mutant scored as a survivor, more often with more --jobs."""
+        from unittest import mock
+
+        class Done:
+            def __init__(self, pid, rc):
+                self.pid, self.returncode = pid, rc
+
+            def poll(self):
+                return self.returncode
+
+            def wait(self, timeout=None):
+                return self.returncode
+
+        made = iter([Done(1, 1), Done(2, 0)])
+        mutation = runpy.run_path(str(ROOT / "scripts/mutation.py"), run_name="mutation")
+        with mock.patch("subprocess.Popen", lambda *a, **k: next(made)), mock.patch("os.killpg"):
+            self.assertEqual(mutation["run_tests"]("tests", 2, 60, ["t.A.test_fails", "t.B.test_passes"]), 1)
+
+
 class CriticalAreasTest(unittest.TestCase):
     def test_HARN_001_S1_the_guard_and_the_doctor_both_copies_are_critical_areas(self):
         data = tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())
@@ -259,6 +295,21 @@ class MutationWorkflowTest(unittest.TestCase):
         self.assertNotRegex(jobs, r"\|\|\s*true")
         self.assertRegex(jobs, r"(?m)^\s+persist-credentials: false\s*$")
         self.assertNotIn("${{ inputs", jobs.split("env:", 1)[0], "an input reaches a step only through env")
+
+    def test_HARN_001_S3_breaker2_nothing_skips_the_score_step_or_lowers_its_floor_ESC_435(self):
+        """A step-level `if:` that never holds left the job green (its Survivors step echoes) with nothing measured,
+        and this test and the doctor both passed it."""
+        jobs = self.TEXT.split("\njobs:\n", 1)[1]
+        job_head = jobs.split("    steps:\n", 1)[0]
+        self.assertNotRegex(job_head, r"(?m)^    if:", "the job always runs")
+        steps = re.split(r"(?m)^      - ", jobs.split("    steps:\n", 1)[1])
+        score = [s for s in steps if "scripts/mutation.sh" in s]
+        self.assertEqual(len(score), 1, "one step runs the script")
+        self.assertNotRegex(score[0], r"(?m)^\s*if:", "the score step always runs")
+        self.assertRegex(score[0], r'scripts/mutation\.sh --area "\$AREA" --sample "\$SAMPLE"')
+        self.assertNotIn("--min-tested", jobs, "the job keeps the script's floor of tested mutants")
+        for s in steps:
+            self.assertNotRegex(s, r"(?m)^\s*(continue-on-error|working-directory):")
         areas = {a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]}
         matrix = re.search(r"area: \[([^\]]*)\]", jobs)
         self.assertIsNotNone(matrix)
