@@ -1532,41 +1532,43 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
 
 
 FRONT_MATTER_RAW = re.compile(rb"\+\+\+\r?\n(.*?)\r?\n\+\+\+(?:\r?\n|$)", re.S)
+RAW_ID_LINE = re.compile(rb'^id[ \t]*=[ \t]*"([^"\r\n]*)"[ \t]*\r?$', re.M)
 
 
 def raw_story_id(path: str, data: bytes, id_from: str) -> str | None:
-    """The story id of one story-file version, read from its raw bytes: the name with `id_from = "filename"`, else
-    the front matter's `id`, decoded strictly. A malformed or unreadable front matter gives None (ESC-404)."""
+    """The story id of one story-file version, read leniently from its raw bytes: the name with `id_from =
+    "filename"`, else an `id = "X"` line inside its `+++` block (no full TOML parse, so a front matter that does not
+    otherwise parse still names its story, ESC-405). No `+++` block, or no id line: None."""
     if id_from == "filename":
         m = STORY_ID.match(path.rsplit("/", 1)[-1])
         return m.group(0) if m else None
     m = FRONT_MATTER_RAW.match(data)
-    if not m:
-        return None
+    ids = RAW_ID_LINE.findall(m.group(1)) if m else []
     try:
-        meta = tomllib.loads(m.group(1).decode("utf-8").replace("\r\n", "\n"))
-    except (UnicodeDecodeError, ValueError):
+        sid = ids[0].decode("utf-8") if len(ids) == 1 else None
+    except UnicodeDecodeError:
         return None
-    sid = meta.get("id")
-    return sid if isinstance(sid, str) and STORY_ID.fullmatch(sid) else None
+    return sid if sid and STORY_ID.fullmatch(sid) else None
 
 
 def decision_adds(at: tuple, line: str, graph: dict) -> set[str]:
     """The commits that added `line` (a Decision line as story `sid`'s text has it) for that story, `at` = (tip, the
-    stories' glob, the file's path, the story id, id_from). No path is followed (ESC-404): a candidate is a commit (no
-    merge: a merge's own resolution adds none) that changes a story file whose new version is story `sid`'s (by its
-    raw front matter, or its name) and holds the line's raw bytes as a whole line, while that file's old version
-    (paired by `-M`, or none) does not. The adds are the minimal candidates, those no other candidate precedes in the
-    graph. Any extra or forged candidate is earlier (it narrows the cover) or later (not minimal, ignored): it never
-    widens it. Another story's file never counts, nothing is decoded but the front matter, no line text goes to git's
-    argv (ESC-403). No add found: the Decision covers no fix (fail closed)."""
+    stories' glob, the file's path, the story id, id_from). No path is followed (ESC-404): over every commit changing
+    the stories' glob (a merge by its diff against its first parent, so its own resolution counts, ESC-405), a
+    candidate is one whose changed file's new version is story `sid`'s (raw_story_id) and holds the line's raw bytes
+    as a whole line while its old version (paired by `-M`, or none) does not; the adds are the minimal candidates. A
+    Decision covers more than its round head's ancestry only when its line's history is clean and monotonic (ESC-405):
+    added under a readable id and never removed. So there is no add (fail closed) when any commit removes the line
+    from a version of the story's file, or when a version holding the line with no `+++` block or no id precedes (or
+    is) an add. Any extra or forged candidate is then earlier (it narrows the cover) or later (not minimal, ignored).
+    Another story's file never counts, nothing is decoded but the id, no line text goes to git's argv (ESC-403)."""
     tip, glob, path, sid, id_from = at
     current = git_read(["cat-file", "blob", f"{tip}:{path}"], ok=(0, 128))
     wanted = {raw.rstrip() for raw in current.split(b"\n") if raw.rstrip().decode(errors="replace") == line}
     if not wanted:
         return set()
-    out = git_read(["-c", "core.quotePath=false", "log", "--full-history", "--no-merges", "-M", "--raw",
-                    "--no-abbrev", "--format=%x00%H", tip, "--", f":(glob){glob}"]).decode(errors="replace")
+    out = git_read(["-c", "core.quotePath=false", "log", "--full-history", "--diff-merges=first-parent", "-M",
+                    "--raw", "--no-abbrev", "--format=%x00%H", tip, "--", f":(glob){glob}"]).decode(errors="replace")
     changes = []
     for chunk in out.split("\0")[1:]:
         sha, _, rest = chunk.partition("\n")
@@ -1575,17 +1577,31 @@ def decision_adds(at: tuple, line: str, graph: dict) -> set[str]:
         for entry in git_lines(rest):
             meta, tab, tail = entry.partition("\t")
             fields, paths = meta.split(), tail.split("\t")
-            if entry.startswith(":") and tab and len(fields) >= 5 and set(fields[3]) != {"0"}:
-                changes.append((sha, paths[-1], fields[2], fields[3]))
-    blobs = cat_blobs([b for _, _, old, new in changes for b in (old, new) if set(b) != {"0"}])
+            if entry.startswith(":") and tab and len(fields) >= 5:
+                changes.append((sha, paths[0], paths[-1], fields[2], fields[3]))
+    blobs = cat_blobs([b for *_, old, new in changes for b in (old, new) if set(b) != {"0"}])
+
+    def data(blob: str) -> bytes | None:
+        return blobs.get(blob) if set(blob) != {"0"} else None
 
     def holds(blob: str) -> bool:
-        data = blobs.get(blob) if set(blob) != {"0"} else None
-        return data is not None and any(raw.rstrip() in wanted for raw in data.split(b"\n"))
-    candidates = {sha for sha, new_path, old, new in changes
-                  if holds(new) and not holds(old) and raw_story_id(new_path, blobs.get(new) or b"", id_from) == sid}
+        content = data(blob)
+        return content is not None and any(raw.rstrip() in wanted for raw in content.split(b"\n"))
+    candidates, nameless = set(), set()
+    for sha, old_path, new_path, old, new in changes:
+        if holds(old) and not holds(new) and raw_story_id(old_path, data(old) or b"", id_from) == sid:
+            return set()  # the line was removed from the story's file: its history is not clean (ESC-405)
+        if holds(new) and not holds(old):
+            owner = raw_story_id(new_path, data(new) or b"", id_from)
+            if owner == sid:
+                candidates.add(sha)
+            elif owner is None:
+                nameless.add(sha)
     candidates &= set(graph)
-    return {c for c in candidates if not any(o != c and o in reach_until(graph, [c], set()) for o in candidates)}
+    adds = {c for c in candidates if not any(o != c and o in reach_until(graph, [c], set()) for o in candidates)}
+    if any(n in reach_until(graph, [a], set()) for a in adds for n in nameless & set(graph)):
+        return set()  # the line first appeared with no readable id (ESC-405)
+    return adds
 
 
 def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str], decision: str | None = None,

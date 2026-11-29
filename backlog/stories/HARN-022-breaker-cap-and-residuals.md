@@ -397,7 +397,7 @@ below.
   reads as BREAKER_STALE on the trunk and in the pull request. Held: CRLF and trailing whitespace on the Decision
   line, a Decision added after the close then the file moved, round 22's bare re-close control. The builder stops
   here: the coordinator decides.
-- Round 25 · head 6cd800bd2d9d9a9b5033e8f1b1841be71441988e · 1 finding (1 MEDIUM, blocking), not fixed
+- Round 25 · head 6cd800bd2d9d9a9b5033e8f1b1841be71441988e · 1 finding (1 MEDIUM, blocking), fixed (ESC-405)
   A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
   rules, HARN-023, HARN-024 and HARN-025; the finding run by the builder too. Reproduced: (MEDIUM, ESC-404's
   invariant holds only while the commit that really wrote the Decision line is a candidate) when it is not, because

@@ -269,11 +269,13 @@ round under `## Breaker rounds` in the story file. The last round decides, whate
 story is resolved, past the cap too; the cap is where the build must stop and ask, and a person's `Decision` line
 records their call when it is hit with findings left; it covers the fixes the close that brought it lands, never
 a later re-close, which needs its own round. The Decision line's add is found by the story's id over the whole
-stories glob, never by following a path (ESC-403, ESC-404): a commit, no merge, whose changed story file is the
-story's by its raw front matter and newly holds the line's raw bytes as a whole line; only the minimal such commits
-count. The invariant that keeps it honest: any extra or forged candidate is either earlier, which narrows the cover,
-or later, which is not minimal and is ignored, so no commit can widen what a Decision covers; no add found covers
-no fix. A round's head must be the head the breaker attacked, a commit
+stories glob, never by following a path (ESC-403, ESC-404, ESC-405): a commit (a merge by its diff against its
+first parent) whose changed story file is the story's by an `id = "X"` line in its raw `+++` block and newly holds
+the line's raw bytes as a whole line; only the minimal such commits count. The invariant: a Decision covers more
+than its round head's ancestry only when its line was added once, under a readable id, and never removed. A removal
+of the line from the story's file, or a first version holding it with no front matter or no id, leaves no add, so
+the cover is the head's ancestry only; with a clean history any extra or forged candidate is earlier, which narrows
+the cover, or later, which is not minimal and is ignored. A round's head must be the head the breaker attacked, a commit
 the close reaches (else `BREAKER_BAD_ENTRY`, not clean), and the last clean round's head must be at or after the
 story's last risky change, the `Story:` commit included (else `BREAKER_STALE`, an error): the rounds see the code that
 lands. So build-story merges `origin/main` after the rounds instead of rebasing, and a risky story lands with a merge
