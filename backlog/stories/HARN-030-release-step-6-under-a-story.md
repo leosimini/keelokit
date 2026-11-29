@@ -6,7 +6,7 @@ wave = 34
 depends_on = ["HARN-021"]
 touches = [".github/workflows/ci.yml", "docs/releasing.md", "scripts/release.sh", "tests/test_breaker.py", "backlog/stories/HARN-030-release-step-6-under-a-story.md"]
 dimensions = ["integrity"]
-invariants = []
+invariants = ["INV-007"]
 risky = true
 +++
 ## Context
@@ -40,3 +40,13 @@ Scenario: [S2] The same move under an open risky story is judged by the story's 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the row names v0.17.0 (DOC-2 passes),
 `Story: HARN-030` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds
+- Round 1 · head 2813a7ed4eaa8c4967c407f6a19203103e5de522 · clean
+  - Probes: /tmp/breaker1-HARN-030/probes/probe_harn030.py (a No-story release commit moving the row with and
+    without CHANGELOG.md, still RISKY_NO_STORY; the move with no trailer; risky.toml without `.github/workflows/**`
+    makes S1 fail, so the tests are not vacuous; the docs' steps followed exactly close clean; a risky change in the
+    Story: commit is BREAKER_STALE; a round on an unreachable head is BREAKER_BAD_ENTRY). DOC-2 fails before the move
+    and passes after it; v0.17.0 changed the template against v0.16.0; ci.yml's diff is the one row. Nit taken: step 6
+    now says the completing commit only records the round. Not attempted: verify.sh in full, the full test_breaker
+    suite, test-template.sh --update-from v0.17.0 (CI runs them).

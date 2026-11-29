@@ -66,7 +66,8 @@ Three facts shape the process:
    next release) until the row names a tag whose template matches the latest release's.
    The row is in `.github/workflows/`, a risky path (`.keelokit/risky.toml`), so its move goes under
    a small risky story of its own: the move in a `Part-of:` commit, one cold breaker round on that
-   head, recorded in the story's `## Breaker rounds`, and `Story:` on the completing commit. Never
+   head, recorded in the story's `## Breaker rounds`, and `Story:` on a completing commit that only
+   records the round (a risky change in it would need a round of its own). Never
    `No-story: release`: that trailer covers only the release files, so the ledger reports
    RISKY_NO_STORY. HARN-030 did it for 0.17.0.
 7. Review the sites, and take the chance to improve their wording:
