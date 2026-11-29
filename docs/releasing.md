@@ -34,8 +34,11 @@ Three facts shape the process:
 
 ## Cutting a release
 
-1. Check that CI is green on the tip of `main`, and that no story that blocks the release is open: today HARN-024
-   (a harness upgrade must land without RISKY_NO_STORY).
+1. Check that CI is green on the tip of `main`, and that no story that blocks the release is open: today HARN-026
+   (a pull request's CI must judge it with the base's ledger and doctor, not its own) and HARN-028 (no committed
+   `.gitmodules` setting may hide a change from the ledger's git reads). HARN-024 (a harness upgrade,
+   and an accepted correction, land without RISKY_NO_STORY: each gets an upkeep story) was the last one before it;
+   `python3 .keelokit/bin/ledger.py show HARN-024` says whether it is on the trunk.
 2. Pick the version:
    - **patch** (0.5.1): fixes and wording.
    - **minor** (0.6.0): new skills, agents or rules, template changes, anything with upgrade
