@@ -3668,14 +3668,128 @@ class HarnRound25Test(BreakerCase):
         repo, _, _ = self.decided("plant_merge", fixed_after=True)
         self.assertEqual(self.errors(repo, "--ci"), [])
 
-    def test_HARN_022_S3_breaker25_a_removal_poisons_the_decision_ESC_405(self):
+    def test_HARN_022_S1_breaker25_a_removed_and_restored_decision_still_lands_its_close_ESC_405_ESC_406(self):
+        # ESC-406: the line's history is never read; the Decision covers its first close, the fix included
         repo, without, rec = self.decided("control", fixed_after=True)
         self.assertEqual(self.errors(repo, "--ci"), [])
         repo.commit("docs: tidy X\n\nPart-of: X-001", {path_of("X-001"): without})
         repo.commit("docs: tidy X back\n\nPart-of: X-001", {path_of("X-001"): rec})
         repo.publish()
-        self.assertIn("BREAKER_STALE", self.errors(repo, "--ci"))
+        self.assertEqual(self.errors(repo, "--ci"), [])
 
-    def test_HARN_022_S3_breaker25_a_decision_first_written_without_front_matter_is_poisoned_ESC_405(self):
+    def test_HARN_022_S1_breaker25_a_decision_first_written_without_front_matter_lands_its_close_ESC_405_ESC_406(self):
         repo, _, _ = self.decided("bare", fixed_after=True)
-        self.assertIn("BREAKER_STALE", self.errors(repo, "--ci"))
+        self.assertEqual(self.errors(repo, "--ci"), [])
+
+
+class HarnRound26Test(BreakerCase):
+    """HARN-022 cold breaker, round 26 (ESC-406): from the round's probes. A decided round covers what its head saw
+    and what the earliest live closes after it reach, by the commit graph alone; the Decision line's history is never
+    read, so no text elsewhere, stories-glob move or id typo changes what it covers."""
+
+    MIG = HarnRound21Test.MIG
+    DEC = "- Decision · Leo · 2026-11-28 · land as it is\n"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def test_HARN_022_S1_breaker26_a_readme_quoting_a_decision_never_reddens_its_story_ESC_406(self):
+        x = story("X-001", touches=(self.MIG,))
+        readme = "# Stories\n\nA decided story ends its rounds with a line such as:\n\n" + self.DEC
+        number = 470
+        for when in ("before", "during"):
+            for pull_request in (False, True):
+                number += 1
+                with self.subTest(when=when, pull_request=pull_request):
+                    repo, _ = self.new(files={path_of("X-001"): x})
+                    if when == "before":
+                        repo.commit("docs: stories readme\n\nNo-story: docs", {"backlog/stories/README.md": readme})
+                        repo.publish()
+                    repo.git("checkout", "-q", "-b", "x")
+                    h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                    repo.commit("fix: x round 3\n\nPart-of: X-001", {self.MIG: "create table a(id int);\n"})
+                    if when == "during":
+                        repo.git("checkout", "-q", "main")
+                        repo.commit("docs: stories readme\n\nNo-story: docs", {"backlog/stories/README.md": readme})
+                        repo.publish()
+                        repo.git("checkout", "-q", "x")
+                    repo.git("fetch", "-q", "origin")
+                    repo.git("merge", "-q", "--no-ff", "-m", "Merge origin/main", "origin/main", when=repo.next_date())
+                    rounds = "\n## Breaker rounds\n" + "".join(round_line(n, h, f"1 finding: ESC-{n} · fixed after")
+                                                              for n in (1, 2, 3))
+                    repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): x + rounds + self.DEC})
+                    repo.git("push", "-q", "origin", "x")
+                    repo.git("checkout", "-q", "main")
+                    if pull_request:
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "x", number=number)
+                        self.assertEqual(self.errors(clone, "--ci", env=PR_ENV), [])
+                    else:
+                        repo.git("merge", "-q", "--no-ff", "-m", "Merge x", "origin/x", when=repo.next_date())
+                        repo.publish()
+                        self.assertEqual(self.errors(repo, "--ci"), [])
+
+    def test_HARN_022_S3_breaker26_moving_the_stories_glob_never_widens_a_decision_ESC_406(self):
+        x = story("X-001", touches=(self.MIG,))
+        for variant in ("no_move", "move_before", "move_after"):
+            with self.subTest(variant=variant):
+                self.repos = getattr(self, "repos", 0) + 1
+                repo = GitRepo(self.tmp, name=f"g{self.repos}")
+                repo.commit("docs: plan\n\nNo-story: docs", {path_of("X-001"): x})
+                since = repo.commit("chore: adopt\n\nNo-story: harness")
+                repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+                repo.git("add", "-f", ".keelokit/state.toml")
+                repo.commit("chore: state\n\nNo-story: harness")
+                harness(repo, "chore: risky\n\nNo-story: harness", {RISKY: RISKY_TOML})
+                repo.publish()
+                h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                rounds = "\n## Breaker rounds\n" + "".join(round_line(n, h, f"1 finding: ESC-{n} · not fixed")
+                                                          for n in (1, 2, 3))
+                repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): x + rounds + self.DEC})
+                repo.publish()
+
+                def move() -> None:
+                    repo.git("mv", "backlog/stories", "backlog/s")
+                    repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\nstories = "backlog/s/*.md"\n')
+                    repo.git("add", "-f", ".keelokit/state.toml")
+                    repo.commit("chore: move stories\n\nPart-of: X-001")
+                if variant == "move_before":
+                    move()
+                repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                if variant == "move_after":
+                    move()
+                repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {"NOTES.md": "again\n"})
+                repo.publish()
+                self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S3_breaker26_a_decision_written_under_another_id_never_widens_ESC_406(self):
+        x = story("X-001", touches=(self.MIG,))
+        number = 480
+        for typo in (False, True):
+            for pull_request in (False, True):
+                number += 1
+                with self.subTest(typo=typo, pull_request=pull_request):
+                    repo, _ = self.new(files={path_of("X-001"): x})
+                    h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+                    rounds = "\n## Breaker rounds\n" + "".join(round_line(n, h, f"1 finding: ESC-{n} · not fixed")
+                                                              for n in (1, 2, 3))
+                    rec = x + rounds + self.DEC
+                    if typo:
+                        repo.commit("docs: X rounds\n\nPart-of: X-001",
+                                    {path_of("X-001"): rec.replace('id = "X-001"', 'id = "X-002"')})
+                    repo.commit("feat: X\n\nDone.\n\nStory: X-001", {path_of("X-001"): rec})
+                    repo.publish()
+                    if pull_request:
+                        repo.git("checkout", "-q", "-b", "later")
+                    repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                    literal = rec.replace('id = "X-001"', "id = 'X-001'")
+                    repo.commit("docs: X id style\n\nPart-of: X-001", {path_of("X-001"): literal})
+                    repo.commit("docs: tidy X\n\nPart-of: X-001", {path_of("X-001"): literal.replace(self.DEC, "")})
+                    repo.commit("docs: tidy X back\n\nPart-of: X-001", {path_of("X-001"): rec})
+                    repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {"NOTES.md": "again\n"})
+                    if pull_request:
+                        repo.git("push", "-q", "origin", "later")
+                        repo.git("checkout", "-q", "main")
+                        clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=number)
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                    else:
+                        repo.publish()
+                        self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
