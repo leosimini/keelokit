@@ -62,7 +62,9 @@ they exist.
    `Co-Authored-By:`/`Claude-Session:` lines.
    The upgrade's commits carry only what the template renders (its files, `.keelokit/state.toml`, `pnpm-lock.yaml`)
    and the story file: a change to product code (a new rule met in `apps/*/src`, a migration) goes in a story of its
-   own. Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why): it is an ordinary risky story,
+   own. A new file Copier creates under a product path (`_skip_if_exists`: `docs/prelaunch-debt-ledger.md` from a
+   version before 0.10.0, a new `docs/` page) is the product's from then on: commit it apart, before the upgrade,
+   with `No-story: docs` (it is no risky path). Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why): it is an ordinary risky story,
    so it needs scenarios with their tests (the doctor's TRACE-1) and a breaker round. Moving the product change to a
    story of its own keeps the upgrade an upkeep story.
 7. Close the story, one of two ways, and report: rules added/changed, conflicts resolved, the story's id, and

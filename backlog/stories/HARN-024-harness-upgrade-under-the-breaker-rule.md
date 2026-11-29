@@ -123,3 +123,9 @@ Built as the coordinator directed, with what the direction left open decided her
   - LOW, in scope (ESC-416): the answers reader took a line inside a multi-line quoted value as a key, so a hidden
     `mode: project` widened an adopted project's footprint; an unindented line inside an open quote now reads the file
     as unreadable. Probe: /tmp/breaker8-HARN-024/probes/test_p1_answers_yaml_mismatch.py.
+- Round 9 · head 263e424a8da238adabc36aff5839005163e9f54f · 2 findings (1 MEDIUM, 1 LOW): ESC-417 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-417): a flow collection spread over lines hid a `mode: project` line from YAML that the answers
+    reader read, widening an adopted project's footprint; any top-level value YAML reads as structure now makes the file
+    unreadable. Probe: /tmp/breaker9-HARN-024/probes/test_probe9_flow_answers.py.
+  - LOW, in scope: an upgrade from before 0.10.0 brings docs/prelaunch-debt-ledger.md, a product path outside the
+    footprint (fails closed); the skill now says to commit such a new product file apart with `No-story: docs`.

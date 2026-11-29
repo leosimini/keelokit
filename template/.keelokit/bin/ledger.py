@@ -4731,7 +4731,9 @@ NO_API_DROPS = ("docker-compose.yml", "apps/web/e2e/stack", "apps/web/.env.examp
 
 def parse_answers(content: bytes | None) -> dict | None:
     """The answers Copier wrote (`to_nice_yaml`: top-level `key: scalar` and `key:` then `- item` lines) that the
-    footprint depends on: mode, apps, credit. None when it is absent or reads otherwise (no YAML parser here)."""
+    footprint depends on: mode, apps, credit. None when it is absent or reads otherwise (no YAML parser here): a value
+    YAML reads as structure (ESC-417) or a quote whose next line is not indented (ESC-416), so no key YAML does not
+    see is ever read; None is the narrowest footprint."""
     if content is None:
         return None
     found: dict = {}
@@ -4757,6 +4759,8 @@ def parse_answers(content: bytes | None) -> dict | None:
         item = re.fullmatch(r"[ \t]*-[ \t]+(.*?)[ \t]*", raw)
         if m:
             key, value = m.group(1), m.group(2)
+            if value and value != "[]" and value[0] in "[{|>&*!?%@`":
+                return None  # YAML structure (a flow collection, a block scalar, an anchor, a tag…): read no further
             if value and value[0] in "'\"" and not closes(value[1:], value[0]):
                 open_quote = value[0]
             found[key] = [] if value is None or value == "[]" else value.strip("'\"")
