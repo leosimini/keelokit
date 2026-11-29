@@ -4,7 +4,7 @@ epic = "HARN"
 title = "A harness upgrade, and an accepted correction, land without RISKY_NO_STORY"
 wave = 28
 depends_on = ["HARN-022"]
-touches = ["skills/harness-upgrade/SKILL.md", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/risky.toml", "tests/test_breaker.py", "tests/test_doctor.py", "docs/ledger.md", "docs/design.md", "docs/releasing.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-024-harness-upgrade-under-the-breaker-rule.md"]
+touches = ["skills/harness-upgrade/SKILL.md", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/risky.toml", "tests/test_breaker.py", "tests/test_doctor.py", "docs/ledger.md", "docs/design.md", "docs/releasing.md", "docs/escapes.md", "CHANGELOG.md", "workflows/ledger-review-flow.js", "backlog/stories/HARN-023-breaker-low-residuals.md", "backlog/stories/HARN-024-harness-upgrade-under-the-breaker-rule.md"]
 dimensions = ["logic", "dx"]
 invariants = []
 risky = true
@@ -88,3 +88,10 @@ Built as the coordinator directed, with what the direction left open decided her
     beside another risky story; `review --reject-sample` committed as it says; an upgrade that brings risky.toml; a close
     that also changes CI). Read, not findings: duplicate upkeep files can only add a false RISKY_AFTER_CLOSE; a project
     whose critical.toml lists `.keelokit` gets a doctor error on an open upkeep story.
+  - The coordinator's own final cold breaker, on head 4cd7917e94683074c8ba12f8b59a9b239e2e8ca3 after this round: 2 MEDIUM
+    (ESC-412), one root cause: nothing tied the upkeep label to what an upkeep story may touch. A labelled feature story
+    closed on a Decision alone (also with the label added only while closing, or by a second file), and the doctor
+    skipped TRACE-1/INV-1 for any labelled story. Fixed by the coordinator's rule: one `upkeep_kinds` in the ledger (id
+    prefix, a sticky label with `risky = true`, every commit in the kind's footprint), asked by the doctor through
+    `ledger.py upkeep --json`, with a parity test. Its LOW (accept appended rows before writing the story) is fixed; the
+    workflow's stale-COR pick-up went to HARN-023. HARN-024 re-closes after round 4.

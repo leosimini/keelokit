@@ -327,7 +327,11 @@ paths, a harness upgrade and an accepted correction, get no `No-story:` exemptio
 **upkeep story** (`upkeep = "harness-upgrade" | "ledger-correction"`, `risky = true`), written by
 `ledger.py upkeep harness-upgrade` or by the command that accepts the rows, and closed by a cold round or by a
 decider's Decision alone, which the person writes (the skill and the commands never do) and which accepts the story
-as its first close has it. Only upkeep stories close without a round; the doctor skips TRACE-1 for them. A touch that names a directory meets every glob
+as its first close has it. Only upkeep stories close without a round; the doctor skips TRACE-1 for them. The label
+alone widens nothing (the coordinator's final breaker): one rule in the ledger (`upkeep_kinds`), which the doctor asks,
+holds a story to be one only when its id prefix is its kind's, every version of every file of the id carries the label
+with `risky = true` (never opted into while closing, ESC-327's mirror), and every commit naming it stays in its kind's
+footprint (for an upgrade, what the template renders); anything else is an ordinary story. A touch that names a directory meets every glob
 beneath it. A revert counts only when its change is the reverted commit's inverted.
 
 ## Lifecycle

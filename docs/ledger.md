@@ -291,8 +291,27 @@ a Decision, and the story stays open until a decider closes it (an open story's 
 Ids come from what the branch sees: two branches that each write an upkeep story from the same trunk pick the same
 id, which the story file's add/add conflict shows; renumber one before it lands (known, low: it fails closed).
 
+**What makes a story an upkeep story** is one rule, `upkeep_kinds` in the ledger, which the doctor asks through
+`ledger.py upkeep --json` (over HEAD's history; a shallow one fails closed). All of these must hold, else it is an
+ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSING`'s detail and the doctor's warning):
+
+1. its id's prefix is its kind's (`UPG-` for `harness-upgrade`, `COR-` for `ledger-correction`) and it says
+   `risky = true`;
+2. the label is sticky the other way round from risk (ESC-327's mirror): every committed version of every file with
+   that id, and every copy, carries the same kind and `risky = true`. It cannot be added while closing, nor by a
+   second file;
+3. every commit naming the story (`Part-of:`/`Story:`; a merge by its whole change against its first parent, so a
+   rename counts both paths) changes only the kind's footprint, exact paths: its own story files, plus
+   - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;
+   - `harness-upgrade`: `UPGRADE_FOOTPRINT`, every path the template renders that Copier updates (its files with
+     `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the `.keelokit/` choices kept), plus
+     `.keelokit/state.toml` and `pnpm-lock.yaml`. A test keeps it equal to `template/` and `copier.yml`.
+
+So an upgrade commit carries only the upgrade: product changes a new rule asks for go in a story of their own, and an
+upgrade that deletes a file the template dropped needs a round (the path is no longer rendered).
+
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
-to test), but only on a known kind with `risky = true`. Upkeep stories all have wave 0 and their kind's touches, and
+to test), but only on a story the ledger holds valid. Upkeep stories all have wave 0 and their kind's touches, and
 wait for a person, not a builder: two open at once are no wave clash, and the doctor never offers one as next.
 
 ### Corrections file

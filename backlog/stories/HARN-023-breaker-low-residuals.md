@@ -12,6 +12,11 @@ risky = true
 ## Context
 HARN-022's cold breaker rounds 6 and 7 left LOW findings, which the coordinator asked to keep out of HARN-022 (2026-11-28):
 
+- (From HARN-024's final coordinator breaker, 2026-11-29.) workflows/ledger-review-flow.js, resumed after its accept
+  step ("decided earlier"), takes an untracked `COR-<n>-ledger-corrections.md` by its name: a stale COR story left by an
+  earlier run would be committed with this run. It fails closed (the ledger's upkeep rule judges the commit), but the
+  step should pick the story the run's own accept wrote.
+
 - A person's `Decision` after a squash landing (the remedy `BREAKER_UNRESOLVED` offers) turns the squash's warnings
   into `BREAKER_STALE`: the decided round's head names no commit here, so it reaches nothing. Probe:
   /tmp/breaker7-HARN-022/probe_squash_decision.py (round 7).

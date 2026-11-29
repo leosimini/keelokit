@@ -1452,9 +1452,28 @@ def wave_clashes(pending: list[str], stories: dict, areas: list[dict]) -> list[t
     return sorted(pairs, key=lambda p: (order[p[0]], order[p[1]]))
 
 
-def upkeep_story(meta: dict) -> bool:
-    """An upkeep story (HARN-024): a known `upkeep` kind on a story with `risky = true`, which the ledger judges."""
-    return meta.get("upkeep") in UPKEEP and meta.get("risky") is True
+def ledger_upkeep() -> tuple[dict[str, str | None], dict[str, str]]:
+    """(id -> its upkeep kind or None, id -> why not) from `ledger.py upkeep --json`: the ledger's one rule for what an
+    upkeep story is (HARN-024: id prefix, a label every version carries, commits only in the kind's footprint), over
+    HEAD's history. Anything the ledger cannot answer counts as no upkeep story: the doctor fails closed."""
+    try:
+        out = subprocess.run([*sibling("ledger.py"), "upkeep", "--json"], cwd=ROOT, capture_output=True, text=True,
+                             timeout=120)
+        data = json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        data = None
+    kinds = data.get("upkeep") if isinstance(data, dict) and data.get("schema") == 1 else None
+    why = data.get("why") if isinstance(data, dict) and isinstance(data.get("why"), dict) else {}
+    if not isinstance(kinds, dict):
+        return {}, {}
+    return ({k: v for k, v in kinds.items() if isinstance(k, str) and (v is None or isinstance(v, str))},
+            {k: v for k, v in why.items() if isinstance(k, str) and isinstance(v, str)})
+
+
+def upkeep_story(meta: dict, valid: dict[str, str | None]) -> bool:
+    """An upkeep story (HARN-024): a known `upkeep` kind on a story with `risky = true` that the ledger holds valid
+    (ledger_upkeep). The doctor never decides it from the label alone."""
+    return meta.get("upkeep") in UPKEEP and meta.get("risky") is True and valid.get(meta.get("id")) == meta["upkeep"]
 
 
 def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
@@ -1476,6 +1495,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
         meta["_path"] = rel.as_posix()
         stories[sid] = meta
     records, gap = ledger_states() if stories else ({}, None)
+    # The ledger decides which stories are upkeep stories (HARN-024, breaker: the label alone skips nothing)
+    valid, refused = ledger_upkeep() if any("upkeep" in m for m in stories.values()) else ({}, {})
     if records is None:  # no trunk for the ledger, and no main: as before, nothing counts as done
         errors.append(NO_MAIN.format(what="count done stories from"))
         records = {}
@@ -1503,10 +1524,13 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             errors.append(f"story {sid}: list its impact 'dimensions' ({', '.join(sorted(DIMENSIONS))})")
         elif unknown := set(dims) - DIMENSIONS:
             errors.append(f"story {sid}: unknown dimensions {', '.join(sorted(unknown))}")
-        if "upkeep" in meta and not upkeep_story(meta):
+        if "upkeep" in meta and (meta["upkeep"] not in UPKEEP or meta.get("risky") is not True):
             errors.append(f"story {sid}: upkeep is one of {', '.join(UPKEEP)}, on a story with risky = true "
                           "(`ledger.py upkeep` writes it; docs/ledger.md, \"Upkeep stories\")")
-        if not meta["_scenarios"] and not upkeep_story(meta):
+        elif "upkeep" in meta and not upkeep_story(meta, valid):
+            warnings.append(f"story {sid}: not an upkeep story, so it is checked as any other "
+                            f"({refused.get(sid) or 'the ledger does not hold its upkeep label valid'})")
+        if not meta["_scenarios"] and not upkeep_story(meta, valid):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
         invs = meta.get("invariants", [])
         if unknown := [i for i in invs if i not in invariants]:
@@ -1530,7 +1554,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             warnings.append(f"invariant {iid} ({invariants[iid]}) is kept by no story yet")
     # Upkeep stories (HARN-024) all share wave 0 and their touches, and wait for a person, not a builder: two open at
     # once are no wave clash, and none is offered as the next story to build (breaker round 2)
-    pending = [s for s in stories if s not in done and not upkeep_story(stories[s])]
+    pending = [s for s in stories if s not in done and not upkeep_story(stories[s], valid)]
     clashes = warnings if gap else errors  # pending may include done stories: only a warning then
     maybe = " (done state unknown: shallow clone)" if gap else ""
     for a, b in wave_clashes(pending, stories, areas):
@@ -1545,7 +1569,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     # Upkeep stories (HARN-024: a harness upgrade, an accepted correction) carry no product behaviour to test: they
     # skip both too, and are judged as risky changes by the ledger instead (a breaker round or a person's Decision).
     checked = {sid for sid in done if rec[sid].get("reconstructed") is not True
-               and not upkeep_story(stories[sid])}
+               and not upkeep_story(stories[sid], valid)}
     corpus = cited_titles() if checked else ""
     # One pass over the titles, not one search per done story (NFR-1): every `<text>.S<n>` citation
     # (.S1 must not match .S10), keyed by the text's last characters at each length a done id has.
@@ -1566,7 +1590,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     waves = {sid: m.get("wave", 99) for sid, m in stories.items()}
     ready = [] if gap else [
         sid for sid, m in stories.items()
-        if not upkeep_story(m)
+        if not upkeep_story(m, valid)
         and (rec[sid]["state"] == "ready" if rec[sid] else all(d in on_trunk for d in m.get("depends_on", [])))
     ]
     for i, r in ([] if gap else records.items()):  # ready on the trunk, its file not checked out here

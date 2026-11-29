@@ -60,6 +60,9 @@ they exist.
    `## Breaker rounds`) in `[ledger] stories`, numbered after the last UPG one; it needs no scenarios or tests (the
    doctor skips them for upkeep stories). Keep the `Part-of:` in the message's last paragraph, with any
    `Co-Authored-By:`/`Claude-Session:` lines.
+   The upgrade's commits carry only what the template renders (its files, `.keelokit/state.toml`, `pnpm-lock.yaml`)
+   and the story file: a change to product code (a new rule met in `apps/*/src`, a migration) goes in a story of its
+   own. Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why) and needs a breaker round.
 7. Close the story, one of two ways, and report: rules added/changed, conflicts resolved, the story's id, and
    anything the user must decide.
    - **The person decides** (the usual way: the upgrade is Keelokit's released code). Ask the person to write,

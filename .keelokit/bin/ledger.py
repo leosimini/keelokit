@@ -57,6 +57,8 @@
     python3 .keelokit/bin/ledger.py upkeep harness-upgrade <from> <to>
                                                        write the upgrade's own risky story (HARN-024) and print
                                                        its id; a decider's Decision or a breaker round closes it
+    python3 .keelokit/bin/ledger.py upkeep --json      which stories at HEAD are valid upkeep stories (the doctor's
+                                                       source for its upkeep skips); exit 0
 
 Any other command line prints the usage and exits 2.
 
@@ -523,6 +525,33 @@ ALWAYS_RISKY = (RISKY_FILE, STATE_FILE, CORRECTIONS, ATTRIBUTES_GLOB)
 # exemption for `No-story:`: it closes with a cold breaker round, or with a decider's Decision alone (a person's,
 # written by that person, never by an agent), which accepts the story as its first close has it.
 UPKEEP = {"harness-upgrade": ("UPG", ".keelokit"), "ledger-correction": ("COR", CORRECTIONS)}
+# What a harness upgrade may change and still be an upkeep story (HARN-024): every path the template renders that
+# Copier updates (its files, `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths; the `.keelokit/`
+# choices kept, since an upgrade may bring them new), plus state.toml (harness-upgrade step 5) and pnpm-lock.yaml
+# (`pnpm install`). tests/test_breaker.py checks it against template/ and copier.yml (HARN_024 footprint parity).
+UPGRADE_FOOTPRINT = frozenset((
+    ".gitattributes", ".githooks/commit-msg", ".githooks/pre-commit", ".githooks/pre-push",
+    ".githooks/prepare-commit-msg", ".github/workflows/ci.yml", ".github/workflows/release.yml", ".gitignore",
+    ".keelokit/answers.yml", ".keelokit/bin/audit.py", ".keelokit/bin/ci.py", ".keelokit/bin/doctor.py",
+    ".keelokit/bin/flaky.sh", ".keelokit/bin/guard.py", ".keelokit/bin/ledger.py", ".keelokit/bin/run-local.sh",
+    ".keelokit/bin/status.py", ".keelokit/bin/ux_gate.py", ".keelokit/bin/verify_tools.py",
+    ".keelokit/critical.toml", ".keelokit/exceptions.toml", ".keelokit/guard-allow.toml",
+    ".keelokit/harness/agent-brief.md", ".keelokit/harness/execution-protocol.md", ".keelokit/harness/rules.toml",
+    ".keelokit/harness/stack.md", ".keelokit/profile.toml", ".keelokit/red-causes.toml", ".keelokit/risky.toml",
+    ".keelokit/rules.local.toml", ".keelokit/state.toml", ".keelokit/ux.toml", ".keelokit/verify-clock.toml",
+    ".keelokit/verify-map.toml", ".keelokit/verify-routing.toml", ".nvmrc", ".prettierignore", ".prettierrc",
+    "AGENTS.md", "CLAUDE.md", "apps/api/.gitignore", "apps/api/Dockerfile", "apps/api/Dockerfile.dockerignore",
+    "apps/api/prisma.config.ts", "apps/api/tsconfig.build.json", "apps/api/tsconfig.json",
+    "apps/api/vitest.config.ts", "apps/api/vitest.integration.config.ts", "apps/mobile/.gitignore",
+    "apps/mobile/playwright.config.ts", "apps/mobile/playwright.stack.config.ts",
+    "apps/mobile/src/i18n/i18n.test.ts", "apps/mobile/tsconfig.json", "apps/site/tsconfig.json",
+    "apps/web/playwright.config.ts", "apps/web/playwright.stack.config.ts", "apps/web/src/i18n/i18n.test.ts",
+    "apps/web/tsconfig.json", "apps/web/vite.config.ts", "docker-compose.yml", "docs/assets/built-with-keelokit.svg",
+    "docs/ci.md", "docs/decisions/README.md", "docs/ux-quality.md", "docs/verify.md", "eslint.config.mjs",
+    "package.json", "packages/shared/tsconfig.build.json", "packages/shared/tsconfig.json",
+    "packages/ui-tokens/tsconfig.build.json", "packages/ui-tokens/tsconfig.json", "pnpm-lock.yaml",
+    "pnpm-workspace.yaml", "scripts/mutation.sh", "scripts/verify.sh", "tsconfig.base.json",
+))
 # What a `No-story: release` commit may change and still not be RISKY_NO_STORY (scripts/release.sh, ship-release).
 RELEASE_FILES = ("CHANGELOG.md", ".claude-plugin/plugin.json", "package.json")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -2690,9 +2719,10 @@ def cmd_accept(state: dict) -> int:
     if answer.strip().lower() not in ("y", "yes"):
         print("Keelokit: nothing accepted.")
         return 1
+    # The upkeep story first: when it cannot be written (LedgerError), no row is appended and the proposal stays
+    steps = correction_story(state, ctx, user, f"accepted by {user} on {today}", CORRECTIONS)
     append_corrections(current_text, kept)
     source.unlink()
-    steps = correction_story(state, ctx, user, f"accepted by {user} on {today}", CORRECTIONS)
     print(f"Keelokit: {len(kept)} row(s) added to {CORRECTIONS}. Commit them yourself with "
           "`git -c keelokit.allowTamper=true commit`, saying why in the message.")
     for line in steps:
@@ -2775,6 +2805,24 @@ def cmd_upkeep(state: dict, kind: str, versions: tuple[str, str]) -> int:
     print(terminal_line(f"Keelokit: wrote {rel}. Commit the upgrade with it and `Part-of: {sid}`; a decider closes "
                         f"{sid} with a Decision line they write themselves under `## Breaker rounds`, or a cold breaker "
                         f"round does, then a `Story: {sid}` commit with a body (skills/harness-upgrade, step 6)."))
+    return 0
+
+
+def cmd_upkeep_json(state: dict) -> int:
+    """`upkeep --json`: which stories at HEAD are upkeep stories, by upkeep_kinds over HEAD's own history (the doctor's
+    one source for its upkeep skips, HARN-024). A shallow or cut history fails closed: no story is one. Exit 0."""
+    cfg = read_config(state)
+    head = git_out("rev-parse", "--verify", "-q", "HEAD^{commit}")[1]
+    result: dict[str, tuple[str | None, str]] = {}
+    if head:
+        stories = read_stories(head, cfg)[0]
+        claimed = [s["id"] for s in stories if any(v.get("upkeep") for v in [s, *s.get("copies", [])])]
+        if claimed and is_shallow() is not False:
+            result = {sid: (None, "the history is shallow, so the upkeep label cannot be checked") for sid in claimed}
+        elif claimed:
+            result = upkeep_kinds(head, cfg, stories, read_trunk_log(head))
+    print(json.dumps({"schema": 1, "upkeep": {sid: k for sid, (k, _) in sorted(result.items())},
+                      "why": {sid: w for sid, (k, w) in sorted(result.items()) if w}}, ensure_ascii=False))
     return 0
 
 
@@ -3218,6 +3266,9 @@ def cmd_accept_delegated(state: dict, run: str) -> int:
                           local_delegation(ctx, current + new, {run: review}))
     if [i for i in bad if i > len(current)]:
         return refuse("; ".join(d["detail"] for i, d in zip(bad, diffs) if i > len(current)))
+    # The upkeep story first: when it cannot be written (LedgerError), neither the review file nor a row is written
+    steps = correction_story(state, ctx, None, f"of delegated review {run}", f"{CORRECTIONS}, {REVIEWS}/{run}.json",
+                             delegated=True) if new else []
     path.write_text(json.dumps(review, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
     if new:
         append_corrections(current_text, new)
@@ -3243,10 +3294,8 @@ def cmd_accept_delegated(state: dict, run: str) -> int:
         print(f"  A wrong one sends the whole run back: `python3 .keelokit/bin/ledger.py review --reject-sample {run}`"
               " (a person, in their terminal).")
     print(f"Commit {CORRECTIONS} and {REVIEWS}/{run}.json together.")
-    if new:
-        for line in correction_story(state, ctx, None, f"of delegated review {run}", f"{CORRECTIONS}, {REVIEWS}/{run}.json",
-                                     delegated=True):
-            print(terminal_line(line))
+    for line in steps:
+        print(terminal_line(line))
     return 0
 
 
@@ -3286,6 +3335,8 @@ def cmd_reject_sample(state: dict, run: str) -> int:
         print("Keelokit: nothing retracted.")
         return 1
     today = datetime.now().date().isoformat()
+    # The upkeep story first: when it cannot be written (LedgerError), nothing is retracted
+    steps = correction_story(state, ctx, user, f"retracting delegated run {run}, by {user} on {today}", CORRECTIONS)
     append_corrections(current_text, [{"story": r["story"], "commit": r["commit"], "kind": "retract",
                                        "evidence": f"sample of delegated run {run} rejected", "approver": user,
                                        "date": today} for r in mine])
@@ -3297,7 +3348,7 @@ def cmd_reject_sample(state: dict, run: str) -> int:
         encoding="utf-8")
     print(f"Keelokit: {len(mine)} row(s) of run {run} retracted in {CORRECTIONS} and proposed again in {PROPOSED}. "
           "Commit the retractions yourself with `git -c keelokit.allowTamper=true commit`, then review them again.")
-    for line in correction_story(state, ctx, user, f"retracting delegated run {run}, by {user} on {today}", CORRECTIONS):
+    for line in steps:
         print(terminal_line(line))
     return 0
 
@@ -4011,7 +4062,7 @@ def missing_story(sid: str) -> dict:
 
 def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], graph: dict, stories: list[dict],
                   config_diffs: bool = True, hits: set = frozenset(), earlier: list[dict] = (),
-                  merges: set = frozenset()) -> list[dict]:
+                  merges: set = frozenset(), upkeep: dict | None = None) -> list[dict]:
     """BREAKER_* for the stories a live Story: commit of `in_range` closes (story files as `stories` has them, every
     copy of an id). What makes a story risky also comes from `earlier` versions of its file (the trunk's before the
     change under judgment: rewriting the front matter while closing opts nothing out, ESC-327) and from every commit
@@ -4062,8 +4113,10 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                 f"{sid}: {len(current)} story files have this id ({', '.join(v['path'] for v in current)}); each is "
                 "read for its risk, the rounds from the one that records them")})
         with_rounds = [v for v in current if any(e[0] == "round" for e in v["breaker"]["entries"])]
-        # An upkeep story a decider's Decision closes with no round (HARN-024): the copy that records it
-        alone = [v for v in current if v.get("upkeep")
+        # An upkeep story a decider's Decision closes with no round (HARN-024): the copy that records it; only a story
+        # upkeep_kinds holds valid is one
+        kind, not_upkeep = (upkeep or {}).get(sid, (None, ""))
+        alone = [v for v in current if kind
                  and any(e[0] == "decision" and is_decider(e[1], rules) for e in v["breaker"]["entries"])]
         story = with_rounds[0] if with_rounds else alone[0] if alone else story
         record = story["breaker"]
@@ -4097,7 +4150,7 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                     and x not in seen
                     and not descends(x)]
 
-        if not rounds and story.get("upkeep") and decisions:
+        if not rounds and kind and decisions:
             # An upkeep story (HARN-024) a decider's Decision accepts with no round: it covers the story as its first
             # close has it (decision_cover), never a later re-close, never a commit beside that close.
             late = stale(decision_cover(graph, every_close[sid], ever_close.get(sid, [])))
@@ -4108,13 +4161,13 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                     "code that lands, and record its head")})
             continue
         if not rounds:
-            upkeep = (" (an upkeep story closes with a decider's Decision instead: "
-                      "`- Decision · <person> · <YYYY-MM-DD> · <what>`, written by that person)" if story.get("upkeep")
-                      else "")
+            upkeep_note = (" (an upkeep story closes with a decider's Decision instead: "
+                           "`- Decision · <person> · <YYYY-MM-DD> · <what>`, written by that person)" if kind
+                           else f" (it is no upkeep story: {not_upkeep})" if not_upkeep else "")
             diffs.append({"level": "error", "code": "BREAKER_MISSING", "detail": (
                 f"{sid} is risky ({reason}) and {short(sha)} closed it with no breaker round recorded; fix: run the "
                 f"cold breaker rounds (/keelokit:build-story, step 5) and record each under `## Breaker rounds` in "
-                f"{story['path']}: {ROUND_FORMAT}{upkeep}")})
+                f"{story['path']}: {ROUND_FORMAT}{upkeep_note}")})
             continue
         # A round counts as clean only when its head is a commit the close reaches: the head the breaker attacked, on
         # the branch that closes the story (ESC-371). Any other head is a bad entry, and the round is not clean.
@@ -4532,7 +4585,8 @@ def breaker_resolved(record: dict, rules: dict) -> bool:
 
 
 def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: set, merges: set,
-                      stories: list[dict] = (), rules: dict | None = None, known: set | None = None) -> list[dict]:
+                      stories: list[dict] = (), rules: dict | None = None, known: set | None = None,
+                      upkeep: dict | None = None) -> list[dict]:
     """RISKY_AFTER_CLOSE (HARN-022): a commit of `in_range` (after the rule's start) that changes a risky path, or a
     merge whose own resolution does, under Story:/Part-of: of stories that all have a live Story: commit in `log`, none
     of which reaches it: the commit graph decides, never the order commits arrived on the trunk (ESC-398). The closed story's rounds never saw the change, and
@@ -4557,7 +4611,8 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             record = v.get("breaker") or {"entries": []}
             if rules is not None and not v.get("unreadable") and breaker_resolved(record, rules):
                 last_round.setdefault(s["id"], last_entry(record))
-            elif rules is not None and not v.get("unreadable") and decided_alone(record, rules, v.get("upkeep")):
+            elif rules is not None and not v.get("unreadable") and decided_alone(
+                    record, rules, (upkeep or {}).get(s["id"], (None, ""))[0]):
                 last_round.setdefault(s["id"], ("alone",))
     before: dict[str, set] = {}
     covered: dict[str, set] = {}
@@ -4654,6 +4709,61 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
     return found
 
 
+def in_footprint(kind: str, path: str, own: set[str]) -> bool:
+    """Whether an upkeep story of `kind` may change `path` (HARN-024): its own story files, and the corrections file and
+    a delegated review's file for a correction, or UPGRADE_FOOTPRINT for an upgrade. Exact paths, never a glob."""
+    if path in own:
+        return True
+    if kind == "ledger-correction":
+        name = path[len(REVIEWS) + 1:-5] if path.startswith(REVIEWS + "/") and path.endswith(".json") else ""
+        return path == CORRECTIONS or bool(RUN_ID.fullmatch(name))
+    return path in UPGRADE_FOOTPRINT
+
+
+def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict]) -> dict[str, tuple[str | None, str]]:
+    """The one rule for what an upkeep story is (HARN-024; the doctor asks it through `ledger.py upkeep --json`): id ->
+    (its kind, "") when every condition holds, else (None, why); only ids whose file at `tip` carries a known label.
+    1. the id's prefix is the kind's (UPG-, COR-) and the story says `risky = true`;
+    2. the label is sticky the other way round from risk (ESC-327's mirror): every committed version of every file of
+       that id `tip` reaches, and every copy, carries the same kind and `risky = true`, so it is never opted into
+       while closing, nor through a second file;
+    3. every commit of `log` naming the story (Story:/Part-of:; a merge by its whole change against its first parent)
+       changes only the kind's footprint (in_footprint).
+    Anything else is an ordinary story: it fails closed, never open."""
+    claims = {s["id"]: [s, *s.get("copies", [])] for s in stories
+              if not s.get("unreadable") and any(v.get("upkeep") for v in [s, *s.get("copies", [])])}
+    if not claims:
+        return {}
+    paths = {v["path"] for vs in claims.values() for v in vs}
+    versions = story_versions(tip, paths, cfg, set(claims))
+    naming = {sid: [c["sha"] for c in log if sid in c["story"] + c["part_of"]] for sid in claims}
+    changed = changed_paths([sha for shas in naming.values() for sha in shas])
+    found: dict[str, tuple[str | None, str]] = {}
+    for sid, current in sorted(claims.items()):
+        kind = current[0].get("upkeep") or next(v["upkeep"] for v in current if v.get("upkeep"))
+        every = current + [v for v in versions if v["id"] == sid]
+        if sid.split("-", 1)[0] != UPKEEP[kind][0]:
+            found[sid] = (None, f"its id is not {UPKEEP[kind][0]}-NNN, as an upkeep story of kind {kind} is")
+            continue
+        odd = next((v for v in every if v.get("unreadable") or v.get("over_cap") or v.get("upkeep") != kind
+                    or v.get("risky") is not True), None)
+        if odd is not None:
+            found[sid] = (None, f"a version of {odd.get('path') or 'its file'} does not say upkeep = \"{kind}\" with "
+                                "risky = true (the label is never added later, nor by another file)")
+            continue
+        own = {v["path"] for v in every if v.get("path")}
+        outside = next(((sha, path) for sha in naming[sid] for path in sorted(changed.get(sha, set()))
+                        if not in_footprint(kind, path, own)), None)
+        if outside is None and any(sha not in changed for sha in naming[sid]):
+            outside = (next(sha for sha in naming[sid] if sha not in changed), "(a change git could not list)")
+        if outside is not None:
+            found[sid] = (None, f"{short(outside[0])} changes {terminal_line(outside[1])[:120]}, outside what an upkeep "
+                                f"story of kind {kind} may change")
+            continue
+        found[sid] = (kind, "")
+    return found
+
+
 def closed_ids(in_range: list[dict]) -> set[str]:
     return {sid for c in in_range for sid in c["story"]}
 
@@ -4742,14 +4852,15 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] if not reverted.get(c["sha"], False)
                                                 for sid in c["story"]}
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
-    diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known)
+    upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx["stories"], ctx["log"])
+    diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, upkeep)
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
         earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
     earlier += story_versions(ctx["trunk_sha"], closed_paths(in_range, ctx["stories"], earlier), ctx["cfg"],
                               closed_ids(in_range))
     return diffs0 + diffs + breaker_diffs(rules, in_range, ctx["log"], ctx["graph"], ctx["stories"], hits=hits,
-                                          earlier=earlier, merges=own)
+                                          earlier=earlier, merges=own, upkeep=upkeep)
 
 
 def stories_folder(cfg: dict) -> str:
@@ -6638,6 +6749,8 @@ def parse_command(argv: list[str]) -> tuple | None:
         return "accept-delegated", argv[3]
     if argv == ["review", "--filter"]:
         return "filter", None
+    if argv == ["upkeep", "--json"]:
+        return "upkeep-json", None
     if argv[:2] == ["upkeep", "harness-upgrade"] and len(argv) == 4:
         return "upkeep", ("harness-upgrade", (argv[2], argv[3]))
     if argv[:2] == ["review", "--reject-sample"] and len(argv) == 3:
@@ -6695,6 +6808,8 @@ def run_command(state: dict, command: str, args) -> int:
             return cmd_reject_sample(state, args)
         if command == "upkeep":
             return cmd_upkeep(state, *args)
+        if command == "upkeep-json":
+            return cmd_upkeep_json(state)
         return cmd_accept(state)
     except LedgerError as e:
         print(f"Keelokit: {e}", file=sys.stderr)
