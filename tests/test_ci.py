@@ -149,7 +149,9 @@ class LedgerStepTest(unittest.TestCase):
                 job = jobs[with_step[0]]
                 self.assertIn("python3 .keelokit/bin/doctor.py --ci", job, "the doctor's job")
                 self.assertRegex(job, r"(?m)^\s+fetch-depth: 0\b")
-                self.assertLess(job.index("doctor.py --ci"), job.index("ledger.py check --ci"))
+                # The trunk's own steps (HARN-026's judge step, which runs its ledger first, comes before them).
+                self.assertLess(job.index("python3 .keelokit/bin/doctor.py --ci"),
+                                job.index("python3 .keelokit/bin/ledger.py check --ci"))
 
     def test_LEDGER_010_S5_the_workflows_run_on_pull_requests_and_on_pushes_to_main(self):
         for rel in self.FILES:
@@ -256,3 +258,427 @@ class LedgerSnapshotJobTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def step_of(text: str, name: str) -> tuple[str, str]:
+    """(its `if:`, its `run:` script) of the step called `name` in a workflow's text, read as GitHub reads a block
+    scalar: the lines under `run: |`, less their common indent."""
+    lines = text.splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.strip() == f"- name: {name}")
+    indent = len(lines[at]) - len(lines[at].lstrip()) + 2
+    cond, script, i = "", [], at + 1
+    while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) >= indent):
+        line = lines[i].strip()
+        if line.startswith("if:"):
+            cond = line[3:].strip()
+        if line == "run: |":
+            i += 1
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
+                script.append(lines[i])
+                i += 1
+            continue
+        i += 1
+    return cond, textwrap.dedent("\n".join(script).rstrip()) + "\n"
+
+
+JUDGE_STEP = "The base's judge"
+PR_MARK = "THE-PULL-REQUESTS-OWN-COPY-RAN"
+
+
+class BaseJudgeTest(unittest.TestCase):
+    """HARN-026: in a pull request, CI's ledger and doctor are the base's (the trunk commit GitHub merged it into),
+    never the pull request's own copies, and a base with no runnable copy fails the check closed. Real git, a bare
+    origin, GitHub's merge checked out detached as actions/checkout does, and the workflow's own step run by bash
+    the way GitHub runs it (`bash --noprofile --norc -eo pipefail`)."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+    FILES = (".github/workflows/ci.yml", "template/.github/workflows/ci.yml.jinja")
+
+    def setUp(self):
+        import test_breaker
+        self.tb = test_breaker
+        self.case = test_breaker.BreakerPullRequestTest()
+        self.case.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.case.tmp, True)
+
+    def script(self, rel: str) -> str:
+        return step_of((self.ROOT / rel).read_text(), JUDGE_STEP)[1]
+
+    def base(self, bin_files: dict):
+        """A published trunk with risky.toml and the base's .keelokit/bin (`bin_files`, committed)."""
+        repo = self.case.project({"AUTH-001": self.tb.story("AUTH-001")}, risky=None)
+        # The judge arrives with the rule, as HARN-021 brought risky.toml: nothing before it is judged by it.
+        self.tb.harness(repo, "chore: risky stories\n\nNo-story: harness",
+                        {self.tb.RISKY: self.tb.RISKY_TOML, **{f".keelokit/bin/{k}": v for k, v in bin_files.items()}})
+        repo.publish()
+        return repo
+
+    def weaken(self, repo, files: dict | None = None):
+        """A pull request that brings a ledger and a doctor that pass anything, unattributed (`No-story:` on risky
+        paths), as GitHub's merge checked out in a fresh clone."""
+        repo.git("checkout", "-q", "-b", "feature")
+        own = files if files is not None else {
+            ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+            ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n",
+        }
+        self.tb.harness(repo, "chore: a faster judge\n\nNo-story: harness", own)
+        repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        clone = self.pr(repo)
+        # GitRepo puts the test's ledger in the work tree: put the pull request's own copies back.
+        clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+        return clone
+
+    def pr(self, repo):
+        self.prs = getattr(self, "prs", 0) + 1
+        return self.case.pull_request(repo, "feature", number=self.prs)
+
+    def run_step(self, clone, rel: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        script = self.case.tmp / "step.sh"
+        script.write_text(self.script(rel))
+        full = {**__import__("test_ledger").clean_env(self.case.tmp), **self.tb.PR_ENV, **(env or {})}
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=clone.path,
+                              env=full, capture_output=True, text=True, timeout=300)
+
+    STUB_DOCTOR = "print('the base doctor ran')\n"
+
+    def real_bin(self) -> dict:
+        return {"ledger.py": __import__("test_ledger").LEDGER.read_text(), "doctor.py": self.STUB_DOCTOR}
+
+    def test_HARN_026_S1_a_pull_request_that_weakens_the_ledger_is_judged_by_the_bases(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                # What the pull request's own copy says, the attack this story closes.
+                own = subprocess.run(["python3", ".keelokit/bin/ledger.py", "check", "--ci"], cwd=clone.path,
+                                     capture_output=True, text=True)
+                self.assertEqual(own.returncode, 0)
+                r = self.run_step(clone, rel)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("RISKY_NO_STORY", r.stdout + r.stderr)
+                self.assertIn("the base doctor ran", r.stdout)
+                self.assertNotIn(PR_MARK, r.stdout + r.stderr)
+
+    def test_HARN_026_S1_a_clean_pull_request_passes_the_bases_judge(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("docs: a note\n\nNo-story: docs", {"docs/a.md": "a\n"})
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+                clone = self.pr(repo)
+                r = self.run_step(clone, rel)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("the base doctor ran", r.stdout)
+
+    def assert_closed(self, r: subprocess.CompletedProcess, why: str) -> None:
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn(why, out)
+        self.assertNotIn(PR_MARK, out)
+
+    def test_HARN_026_S2_a_base_without_a_ledger_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"doctor.py": self.STUB_DOCTOR}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin/ledger.py")
+
+    def test_HARN_026_S2_a_base_without_a_doctor_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": self.real_bin()["ledger.py"]}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin/doctor.py")
+
+    def test_HARN_026_S2_a_base_without_a_keelokit_bin_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin")
+
+    def test_HARN_026_S2_a_base_ledger_that_crashes_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": "raise SystemExit(3)\n", "doctor.py": self.STUB_DOCTOR}))
+                self.assert_closed(self.run_step(clone, rel), "could not run (exit 3)")
+
+    def test_HARN_026_S2_a_base_doctor_that_crashes_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": self.real_bin()["ledger.py"],
+                                               "doctor.py": "import sys\nsys.exit(-9)\n"}))
+                self.assert_closed(self.run_step(clone, rel), "could not run (exit 247)")
+
+    def test_HARN_026_S2_a_head_that_is_no_merge_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                clone.git("checkout", "-q", "--detach", "origin/feature")
+                self.assert_closed(self.run_step(clone, rel), "is not GitHub's merge")
+
+    def test_HARN_026_S2_a_first_parent_off_the_base_branch_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                # A merge whose first parent is the pull request's own commit: never a judge to take.
+                merge = clone.git("commit-tree", "origin/feature^{tree}", "-p", "origin/feature", "-p", "origin/main",
+                                  "-m", "a merge onto the pull request's own commit").strip()
+                clone.git("checkout", "-q", "--detach", merge)
+                self.assert_closed(self.run_step(clone, rel), "is not on main")
+
+    def test_HARN_026_S2_breaker1_a_pull_request_into_another_branch_takes_no_judge_from_it_ESC_422(self):
+        """Cold breaker 1: a branch `evil` (main and a ledger and doctor that pass anything) as the pull request's
+        base gave the step evil's copies, green on the head, and a retarget to main reruns nothing. The judge comes
+        from the trunk only: a base off main fails closed."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "evil")
+                self.tb.harness(repo, "chore: weak\n\nNo-story: harness", {
+                    ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                    ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n"})
+                repo.git("push", "-q", "origin", "evil")
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+                repo.git("push", "-q", "origin", "feature")
+                # GitHub's merge of feature into evil, checked out as actions/checkout does.
+                repo.git("checkout", "-q", "--detach", "evil")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge feature into evil", "feature", when=repo.next_date())
+                self.prs = getattr(self, "prs", 0) + 1
+                ref = f"refs/pull/{self.prs}/merge"
+                repo.git("push", "-q", "origin", f"HEAD:{ref}")
+                repo.git("checkout", "-q", "main")
+                ci = self.case.tmp / f"ci-evil-{self.prs}"
+                ci.mkdir()
+                for argv in (["git", "init", "-q"], ["git", "remote", "add", "origin", f"file://{repo.bare}"],
+                             ["git", "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", f"+{ref}:{ref}"],
+                             ["git", "checkout", "-q", "--detach", ref]):
+                    repo.run(argv, ci)
+                clone = __import__("test_ledger").GitRepo(self.case.tmp, existing=ci)
+                clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "evil"}), "targets 'evil', not main")
+
+    def pr_into(self, repo, target: str):
+        """GitHub's merge of `feature` into `target`, in a fresh clone fetched as actions/checkout does with
+        fetch-depth 0 (every branch and every tag), detached."""
+        repo.git("checkout", "-q", "--detach", f"origin/{target}")
+        repo.git("merge", "-q", "--no-ff", "-m", f"Merge feature into {target}", "origin/feature", when=repo.next_date())
+        self.prs = getattr(self, "prs", 0) + 1
+        ref = f"refs/pull/{self.prs}/merge"
+        repo.git("push", "-q", "origin", f"HEAD:{ref}")
+        repo.git("checkout", "-q", "main")
+        ci = self.case.tmp / f"ci-into-{self.prs}"
+        ci.mkdir()
+        for argv in (["git", "init", "-q"], ["git", "remote", "add", "origin", f"file://{repo.bare}"],
+                     ["git", "fetch", "-q", "origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*",
+                      f"+{ref}:{ref}"],
+                     ["git", "checkout", "-q", "--detach", ref]):
+            repo.run(argv, ci)
+        clone = __import__("test_ledger").GitRepo(self.case.tmp, existing=ci)
+        clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+        return clone
+
+    def unattributed_feature(self, repo, start: str) -> None:
+        repo.git("checkout", "-q", "-b", "feature", start)
+        repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+
+    def test_HARN_026_S2_breaker2_a_tag_named_origin_main_chooses_no_judge_ESC_423(self):
+        """Cold breaker 2: `origin/main` was a short name, and a tag refs/tags/origin/main (actions/checkout fetches
+        every tag with fetch-depth 0) comes before refs/remotes/origin/main: a tag at a branch with a weakened judge,
+        and a pull request into that branch, ran that judge, green."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "evil")
+                self.tb.harness(repo, "chore: weak\n\nNo-story: harness", {
+                    ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                    ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n"})
+                repo.git("push", "-q", "origin", "evil")
+                repo.git("tag", "origin/main", "evil")
+                repo.git("push", "-q", "origin", "refs/tags/origin/main")
+                repo.git("checkout", "-q", "main")
+                self.unattributed_feature(repo, "evil")
+                clone = self.pr_into(repo, "evil")
+                # Even claiming main as its base, the judge is never the tag's.
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "main"}), "is not on main")
+
+    def test_HARN_026_S2_breaker2_a_pull_request_into_a_branch_at_mains_tip_fails_closed_ESC_423(self):
+        """Cold breaker 2: a branch `old` at main's tip passed the ancestry check, and the trunk's real ledger, told
+        GITHUB_BASE_REF=old, judged it as no pull request into the trunk: green, and a retarget reruns nothing."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("push", "-q", "origin", "main:refs/heads/old")
+                repo.git("fetch", "-q", "origin")
+                self.unattributed_feature(repo, "main")
+                clone = self.pr_into(repo, "old")
+                self.assert_closed(self.run_step(clone, rel, env={"GITHUB_BASE_REF": "old"}), "targets 'old', not main")
+
+    def test_HARN_026_S1_breaker3_no_code_of_the_pull_request_runs_before_the_judge_in_its_job_ESC_424(self):
+        """Cold breaker 3: in the template's checks job, `pnpm install`, `pnpm lint` and the rest ran the pull
+        request's own scripts before the judge, in the same checkout, and could move HEAD and refs/remotes/origin/main
+        to a base it wrote. Before the judge, only actions, the trunk-only steps (skipped in a pull request) and
+        `git config core.hooksPath .githooks` may run."""
+        allowed_runs = {"git config core.hooksPath .githooks"}
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                text = (self.ROOT / rel).read_text()
+                job = next(t for t in jobs_of(text).values() if f"- name: {JUDGE_STEP}" in t)
+                before = job.split(f"- name: {JUDGE_STEP}")[0]
+                steps = re.split(r"(?m)^      - ", before)[1:]
+                for step in steps:
+                    first = step.splitlines()[0].strip()
+                    if first.startswith("uses:"):
+                        continue
+                    cond = re.search(r"(?m)^\s+if: (.*)$", step)
+                    if cond and cond.group(1).strip() == self.TRUNK_ONLY:
+                        continue
+                    run_line = re.search(r"(?m)(?:^|\s)run: (.*)$", step)
+                    self.assertTrue(run_line and run_line.group(1).strip() in allowed_runs,
+                                    f"a step runs before the judge: {step.strip()[:120]}")
+
+    def test_HARN_026_S1_breaker4_what_an_old_doctor_runs_cannot_replace_the_bases_ledger_ESC_425(self):
+        """Cold breaker 4: a base doctor older than HARN-026 (v0.16.0) runs the pull request's own ux_gate.py and
+        ledger.py, and the step ran the doctor before the ledger from the same .git/keelokit-judge, so that code could
+        overwrite the judge's ledger.py with one that passes. The ledger runs first now, the doctor last. The base's
+        doctor here does what such code could: replaces the judge's ledger.py."""
+        rewriting_doctor = ("import pathlib\n"
+                            "pathlib.Path(__file__).with_name('ledger.py').write_text(\"print('replaced')\\n\")\n"
+                            "print('the base doctor ran')\n")
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({**self.real_bin(), "doctor.py": rewriting_doctor}))
+                r = self.run_step(clone, rel)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("RISKY_NO_STORY", r.stdout + r.stderr)
+
+    OLD_DOCTOR = ("import pathlib, subprocess, sys\n"
+                  "root = pathlib.Path(__file__).resolve().parents[2]\n"
+                  "for name in ('ledger.py', 'ux_gate.py'):\n"
+                  "    path = root / '.keelokit/bin' / name\n"
+                  "    if path.exists():\n"
+                  "        out = subprocess.run([sys.executable, str(path), '--json'], cwd=root, capture_output=True,\n"
+                  "                             text=True)\n"
+                  "        print(name, 'ran:', out.stdout[:60].replace('\\n', ' '))\n"
+                  "print('the base doctor ran')\n")
+
+    def test_HARN_026_S1_breaker5_an_old_doctor_runs_no_code_of_the_pull_request_ESC_426(self):
+        """Cold breaker 5: a doctor older than HARN-026 (v0.16.0) runs `<root>/.keelokit/bin/ledger.py` and
+        `ux_gate.py`, the pull request's own, inside the step, where it can rewrite the step's script and choose its
+        exit. While the doctor runs, the work tree's .keelokit/bin is the base's; the pull request's comes back after.
+        The base's doctor here runs those paths as v0.16.0's does."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                own = {".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                       ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n",
+                       ".keelokit/bin/ux_gate.py": f"print('{PR_MARK}')\n"}
+                clone = self.weaken(self.base({**self.real_bin(), "doctor.py": self.OLD_DOCTOR}), files=own)
+                r = self.run_step(clone, rel)
+                out = r.stdout + r.stderr
+                self.assertNotEqual(r.returncode, 0, out)
+                self.assertIn("RISKY_NO_STORY", out)
+                self.assertIn("ledger.py ran:", out)
+                self.assertIn("the base doctor ran", out)
+                self.assertNotIn(PR_MARK, out)
+                self.assertNotIn("ux_gate.py ran:", out)
+                for name, text in own.items():
+                    self.assertEqual((clone.path / name).read_text(), text, f"{name} is the pull request's again")
+
+    def test_HARN_026_S2_breaker5_a_keelokit_bin_that_is_a_symlink_fails_closed_ESC_426(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "feature")
+                (repo.path / ".keelokit/bin").rename(repo.path / "elsewhere")
+                (repo.path / ".keelokit/bin").symlink_to("../elsewhere")
+                repo.git("add", "-A")
+                repo.git("add", "-f", ".keelokit/bin", "elsewhere")
+                repo.git("commit", "-q", "-m", "chore: move\n\nNo-story: harness", when=repo.next_date())
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+                clone = self.pr(repo)
+                clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+                self.assert_closed(self.run_step(clone, rel), "is a symlink")
+
+    @staticmethod
+    def presence_doctor(path: str, new: bool) -> str:
+        """A base doctor that fails when `path` is missing from the tree; `new`: it has sibling(), as every doctor
+        from HARN-026's base on does, so it runs nothing of the tree."""
+        return (("def sibling(name):\n    return name\n\n" if new else "") +
+                "import pathlib, sys\nroot = pathlib.Path(__file__).resolve().parents[2]\n"
+                f"missing = not (root / {path!r}).exists()\n"
+                f"print({path!r} + (' is missing' if missing else ' is there'))\n"
+                "sys.exit(1 if missing else 0)\n")
+
+    def feature(self, repo, files: dict, deletes: tuple = ()):
+        repo.git("checkout", "-q", "-b", "feature")
+        for rel in deletes:
+            repo.git("rm", "-q", rel)
+        self.tb.harness(repo, "feat: the harness\n\nPart-of: AUTH-001", files) if files else \
+            repo.git("commit", "-q", "-m", "feat: the harness\n\nPart-of: AUTH-001", when=repo.next_date())
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        clone = self.pr(repo)
+        clone.git("checkout", "-q", "HEAD", "--", ".")
+        return clone
+
+    def test_HARN_026_S1_breaker6_the_doctor_sees_the_pull_requests_own_keelokit_bin_ESC_427(self):
+        """Cold breaker 6: swapping the whole .keelokit/bin for the base's hid from the doctor what the pull request
+        did to it (deleting guard.py read as healthy). A doctor with sibling() gets no swap; an older one only its
+        ledger.py and ux_gate.py, so either sees guard.py gone."""
+        for rel in self.FILES:
+            for new in (True, False):
+                with self.subTest(workflow=rel, new_doctor=new):
+                    bin_files = {**self.real_bin(), "guard.py": "# the guard\n",
+                                 "doctor.py": self.presence_doctor(".keelokit/bin/guard.py", new)}
+                    clone = self.feature(self.base(bin_files), {}, deletes=(".keelokit/bin/guard.py",))
+                    r = self.run_step(clone, rel)
+                    self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                    self.assertIn(".keelokit/bin/guard.py is missing", r.stdout)
+
+    def test_HARN_026_S1_breaker6_a_new_tool_in_keelokit_bin_is_no_false_red_ESC_427(self):
+        """Cold breaker 6: a pull request adding a .keelokit/bin tool (and a rule that needs it) read as missing it."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                bin_files = {**self.real_bin(), "doctor.py": self.presence_doctor(".keelokit/bin/lint_story.py", True)}
+                clone = self.feature(self.base(bin_files), {".keelokit/bin/lint_story.py": "print('lint')\n"})
+                r = self.run_step(clone, rel)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn(".keelokit/bin/lint_story.py is there", r.stdout)
+
+    def test_HARN_026_S1_breaker7_no_module_of_the_pull_request_shadows_the_bases_imports_ESC_428(self):
+        """Cold breaker 7: an older doctor runs `python3 <root>/.keelokit/bin/ledger.py` without -I, so Python put the
+        pull request's .keelokit/bin first on sys.path and its hashlib.py ran inside the step, in place of the stdlib
+        module the base's ledger imports. The step runs with PYTHONSAFEPATH=1, which every Python it starts inherits."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                own = {".keelokit/bin/hashlib.py": f"print('{PR_MARK}')\nfrom _hashlib import *\n"}
+                clone = self.feature(self.base({**self.real_bin(), "doctor.py": self.OLD_DOCTOR}), own)
+                r = self.run_step(clone, rel)
+                out = r.stdout + r.stderr
+                self.assertIn("ledger.py ran:", out)
+                self.assertNotIn(PR_MARK, out)
+
+    TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
+    ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
+
+    def test_HARN_026_the_trunks_own_steps_run_only_on_main_and_the_bases_everywhere_else(self):
+        """A run by hand (`ci.py dispatch --ref <branch>`) or a schedule on a branch is no pull request, and its
+        check runs land on the branch's head too: only main runs its own copies; every other run takes the base's
+        judge, which fails closed where there is no merge to take a base from (HARN-026's dispatch case)."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                text = (self.ROOT / rel).read_text()
+                self.assertEqual(step_of(text, "Harness doctor")[0], self.TRUNK_ONLY)
+                self.assertEqual(step_of(text, "Ledger attribution")[0], self.TRUNK_ONLY)
+                self.assertEqual(step_of(text, JUDGE_STEP)[0], self.ELSEWHERE)
+                job = jobs_of(text)
+                with_judge = [n for n, t in job.items() if f"- name: {JUDGE_STEP}" in t]
+                self.assertEqual(len(with_judge), 1)
+                self.assertIn("python3 .keelokit/bin/ledger.py check --ci", job[with_judge[0]])
+
+    def test_HARN_026_the_template_and_this_repo_run_the_same_step(self):
+        self.assertEqual(self.script(self.FILES[0]), self.script(self.FILES[1]))

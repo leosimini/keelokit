@@ -81,3 +81,7 @@ they exist.
      the diff only), record `- Round 1 · head <full sha> · clean` (or its findings; fixes go in more `Part-of:`
      commits and a new round), then the `Story: UPG-001` commit.
    The Decision accepts the story as its first close has it; anything risky after that close needs a new story.
+   In a pull request the CI judges the upgrade with the base's ledger and doctor, the version you upgrade from, never
+   the upgrade's own (HARN-026); the new ones judge from the first push to main. A base whose ledger has the breaker
+   rule but predates HARN-024 (an unreleased commit between them; no released version is one) knows no upkeep story:
+   there a Decision alone is `BREAKER_MISSING`, so close the story with the cold breaker round.

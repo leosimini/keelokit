@@ -73,11 +73,79 @@ jobs:
           python-version: '3.12'
       # What `git config core.hooksPath .githooks` does once in a clone (AGENTS.md), so the git-hook checks see the hooks.
       - run: git config core.hooksPath .githooks
-      - run: python3 .keelokit/bin/doctor.py --ci
+      - name: Harness doctor
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: python3 .keelokit/bin/doctor.py --ci
       # LEDGER-010 (INV-007): nothing unattributed reaches the trunk. On a pull request, its commits (GitHub's merge
       # of it stands for the merge to come); on a push to main, main since [ledger] since. Needs fetch-depth 0.
       - name: Ledger attribution
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: python3 .keelokit/bin/ledger.py check --ci
+      # HARN-026: a pull request is judged by the base's doctor and ledger, never by its own copies, which it may have
+      # changed; so is every run that is not on main (one that is no pull request into main fails closed). The base is
+      # the first parent of GitHub's merge (the trunk commit the ledger judges the merge against, ESC-402), on main.
+      # Its whole .keelokit/bin goes to .git/keelokit-judge, two levels
+      # under the repository root, so each script finds the project as it does from .keelokit/bin, and runs from there.
+      # What keeps it from running fails the check: the pull request's copies never run. Changing this file is the
+      # way around it that CI cannot close (docs/ledger.md, "The base's judge").
+      - name: The base's judge
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: |
+          judge=.git/keelokit-judge
+          # No Python this step starts puts its script's directory on sys.path, so no module of the pull request (one
+          # beside a script an older doctor runs from the tree) can stand in for a stdlib one (ESC-428). All stdlib.
+          export PYTHONSAFEPATH=1
+          fail() { echo "::error title=The base's judge::$*"; exit 1; }
+          [ -d .git ] || fail "the checkout has no .git directory to hold the base's judge"
+          for p in .keelokit .keelokit/bin; do
+            [ ! -L "$p" ] || fail "$p is a symlink in the pull request: the judge does not swap it for the base's"
+          done
+          # Only a pull request into main is judged here: the trunk's ledger judges no other as a pull request, and a
+          # retarget to main reruns nothing (ESC-422, ESC-423). Every ref below is spelled in full: a tag can shadow a short name.
+          [ "${GITHUB_BASE_REF:-}" = main ] ||
+            fail "this run targets '${GITHUB_BASE_REF:-}', not main: nothing judges it (a pull request into another branch is judged once it targets main)"
+          git rev-parse -q --verify 'HEAD^2' >/dev/null ||
+            fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge): no base to take the judge from"
+          base=$(git rev-parse --verify 'HEAD^1^{commit}')
+          git merge-base --is-ancestor "$base" refs/remotes/origin/main ||
+            fail "the merge's first parent $base is not on main (refs/remotes/origin/main): no judge to take from it"
+          [ "$(git cat-file -t "$base:.keelokit/bin" 2>/dev/null)" = tree ] ||
+            fail "the base $base has no .keelokit/bin: nothing can judge the pull request (its own copy never does)"
+          rm -rf "$judge"
+          mkdir "$judge"
+          git archive "$base:.keelokit/bin" | tar -x -C "$judge" || fail "the base's .keelokit/bin ($base) could not be read"
+          for f in doctor.py ledger.py; do
+            [ -f "$judge/$f" ] ||
+              fail "the base $base has no .keelokit/bin/$f: nothing can judge the pull request (its own copy never does)"
+          done
+          echo "The judge: .keelokit/bin of the base $base"
+          failed=0
+          judged() { # exit 1 is the script's verdict; any other exit means it could not run
+            if [ "$1" -eq 1 ]; then echo "::error title=The base's judge::the base's $2 reports errors (above)"
+            else echo "::error title=The base's judge::the base's $2 could not run (exit $1)"; fi
+            failed=1
+          }
+          # The ledger first, then the doctor (ESC-425). No code of the pull request may run in this step, where it could
+          # rewrite the script or its exit (ESC-426). A doctor with sibling() runs only the copies next to it; an older
+          # one runs <root>/.keelokit/bin/ledger.py and ux_gate.py, so for it just those two are the base's while it
+          # runs (plain mv and cp, no git); the rest of the tree, .keelokit/bin included, stays the pull request's (ESC-427).
+          if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
+          swap=; grep -q '^def sibling(' "$judge/doctor.py" || swap="ledger.py ux_gate.py"
+          own=.git/keelokit-own-bin
+          rm -rf "$own"
+          mkdir "$own"
+          made=; [ -d .keelokit/bin ] || made=1
+          for f in $swap; do
+            if [ -e ".keelokit/bin/$f" ] || [ -L ".keelokit/bin/$f" ]; then mv ".keelokit/bin/$f" "$own/"; fi
+            if [ -f "$judge/$f" ]; then mkdir -p .keelokit/bin && cp "$judge/$f" ".keelokit/bin/$f"; fi
+          done
+          if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
+          for f in $swap; do
+            rm -f ".keelokit/bin/$f"
+            if [ -e "$own/$f" ] || [ -L "$own/$f" ]; then mv "$own/$f" ".keelokit/bin/"; fi
+          done
+          if [ -n "$made" ] && [ -d .keelokit/bin ]; then rmdir .keelokit/bin; fi
+          exit $failed
 
   # SAST-1: static analysis of the Python the plugin runs on people's machines, and of secrets.
   sast:
