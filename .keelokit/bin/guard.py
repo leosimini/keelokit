@@ -447,6 +447,25 @@ def committed_scoped() -> list[dict]:
     return active_scoped(out.stdout) if out.returncode == 0 else []
 
 
+EXCEPTIONS_WHY = (f"QA-4: that edit changes an exception with paths in {EXCEPTIONS} (where QA-4 lets a skipped test "
+                  "or a silenced check through), which is the human's: ask in chat; they edit it and commit with "
+                  "`git -c keelokit.allowTamper=true commit`")
+EXCEPTIONS_SHELL_WHY = (f"QA-4: don't write {EXCEPTIONS} from the shell: edit it with the Edit tool (an exception with "
+                        "paths is the human's)")
+
+
+def exceptions_problem(tool: str, args: dict) -> str | None:
+    """Why this edit of the exceptions file is the person's: it changes the entries with `paths` (or can't be read)."""
+    try:
+        current = read_data(ROOT / EXCEPTIONS).decode("utf-8")
+    except (OSError, UnicodeDecodeError):
+        current = None
+    after = state_after(tool, args, EXCEPTIONS)
+    if after is None or scoped_entries(after) != scoped_entries(current):
+        return EXCEPTIONS_WHY
+    return None
+
+
 def scoped_allowed(entries: list[dict], path: str) -> bool:
     """Whether QA-4's patterns may go into this path: an active scoped exception lists it, as typed and as really
     written alike (no symlink leads in or out), and it is no hard link (writing it would write another file)."""
@@ -1350,6 +1369,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return CORRECTIONS_WHY
     if named_write(cmd, Path(STATE).name):
         return STATE_SHELL_WHY
+    if named_write(cmd, Path(EXCEPTIONS).name):
+        return EXCEPTIONS_SHELL_WHY
     for segment in re.split(r"&&|\|\||;|(?<!>)\|", bare):
         words = segment.split()
         if not words:
@@ -1403,7 +1424,7 @@ def real_rel(path: str) -> str | None:
     try:
         real = ((ROOT / path) if not Path(path).is_absolute() else Path(path)).resolve()
         if real.is_file():
-            for protected in (STATE, CORRECTIONS, REGISTRY):
+            for protected in (STATE, CORRECTIONS, REGISTRY, EXCEPTIONS):
                 target = ROOT / protected
                 if target.is_file() and os.path.samefile(real, target):
                     return protected
@@ -1434,6 +1455,8 @@ def tool_problem(tool: str, args: dict) -> str | None:
     if CORRECTIONS in {n.lower() for n in names}:
         return CORRECTIONS_WHY
     if STATE in {n.lower() for n in names} and (why := state_problem(tool, args, STATE)):
+        return why
+    if EXCEPTIONS in {n.lower() for n in names} and (why := exceptions_problem(tool, args)):
         return why
     if path and is_env_file(path) and not allowed(allow, "SEC-2", path):
         return "SEC-2: real values go in the secret store; edit .env.example instead"
@@ -1494,6 +1517,26 @@ def gitleaks(allow: list[dict]) -> int:
         return subprocess.run([*cmd, "--config", name], cwd=ROOT).returncode
     finally:
         os.unlink(name)
+
+
+def staged_additions() -> dict[str, list[str]]:
+    """Each staged file (its index path) → its added lines. One diff per file, so no header is parsed: an added line
+    that looks like one (`++ b/<path>` shows as `+++ b/<path>`) can't move the lines after it to another file, and no
+    path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a scoped exception's
+    paths adds its patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
+    names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
+                           capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
+    added: dict[str, list[str]] = {}
+    for path in filter(None, names):
+        diff = subprocess.run(["git", "-c", "diff.noprefix=false", "diff", "--cached", "-U0", "--no-renames",
+                               "--no-ext-diff", "--no-textconv", "--no-color", "--", f":(literal){path}"],
+                              cwd=ROOT, capture_output=True).stdout.decode("utf-8", "replace")
+        lines = diff.split("\n")
+        start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
+        plus = [line[1:] for line in lines[start:] if line.startswith("+")]
+        if plus:
+            added[path] = plus
+    return added
 
 
 def git_bytes_staged(path: str) -> bytes | None:
@@ -1596,16 +1639,7 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
             problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
-    # No rename detection: a file moved out of a scoped exception's paths adds its patterns where it lands (HARN-003).
-    diff = subprocess.run(["git", "diff", "--cached", "-U0", "--no-renames"], cwd=ROOT, capture_output=True,
-                          text=True).stdout
-    added: dict[str, list[str]] = {}
-    current = ""
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else ""
-        elif line.startswith("+"):
-            added.setdefault(current, []).append(line[1:])
+    added = staged_additions()
     # Secrets: the whole staged file, not only its added lines, so one split over two edits or two
     # commits is still whole here.
     for line in staged:

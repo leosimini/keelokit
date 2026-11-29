@@ -2146,6 +2146,7 @@ def scoped(**fields) -> str:
 class ScopedExceptionTest(unittest.TestCase):
     tearDown = GuardTest.tearDown
     claude = GuardTest.claude
+    bash = GuardTest.bash
 
     def setUp(self):
         GuardTest.setUp(self)
@@ -2234,6 +2235,7 @@ class ScopedExceptionTest(unittest.TestCase):
         code = self.run_pre_commit().returncode
         sh(self.repo, "git", "reset", "-q")
         sh(self.repo, "git", "checkout", "-q", "--", ".")
+        sh(self.repo, "git", "clean", "-qfd")
         return code
 
     def test_HARN_003_S3_an_expired_or_incomplete_scoped_exception_exempts_nothing(self):
@@ -2305,6 +2307,61 @@ class ScopedExceptionTest(unittest.TestCase):
         self.commit("tests with the pattern")
         sh(self.repo, "git", "mv", LISTED, "src/app.test.ts")
         self.assertEqual(self.run_pre_commit().returncode, 1)
+
+    def test_HARN_003_S5_ESC_breaker1_an_agent_cannot_write_a_scoped_exception(self):
+        """Breaker round 1: the Claude hook let an agent rewrite the exceptions file, and `git stash` plus
+        `git cherry-pick` carried it onto HEAD with no pre-commit. An edit that changes the entries with `paths`
+        is a person's, and so is any write of the file from the shell."""
+        unscoped = scoped(paths=None, rule='"MUT-1"')
+        self.except_(unscoped + scoped())
+        target = str(self.repo / EXCEPTIONS)
+        wider = scoped(paths=f'["{LISTED}", "src/app.ts"]')
+        for tool, args in [("Write", {"content": unscoped + wider}), ("Write", {"content": unscoped}),
+                           ("Edit", {"old_string": f'["{LISTED}"]', "new_string": f'["{LISTED}", "src/app.ts"]'}),
+                           ("Edit", {"old_string": "", "new_string": scoped(rule='"QA-2"')}),
+                           ("MultiEdit", {"edits": [{"old_string": '"2999-01-01"\npaths', "new_string": '"2999-02-01"\npaths'}]}),
+                           ("NotebookEdit", {"new_source": "x"})]:
+            with self.subTest(tool=tool, args=args):
+                self.assertEqual(self.claude(tool, file_path=target, **args), 2)
+                self.assertEqual(self.claude(tool, file_path=EXCEPTIONS, **args), 2)
+        self.assertEqual(self.claude("Write", file_path=target, content=scoped(paths=None, rule='"UI-1"') + unscoped + scoped()), 0,
+                         "an exception without paths is not the guard's")
+        self.assertEqual(self.claude("Edit", file_path=target, old_string='"MUT-1"', new_string='"UI-1"'), 0)
+        os.link(self.repo / EXCEPTIONS, self.repo / "notes.toml")
+        self.assertEqual(self.claude("Write", file_path=str(self.repo / "notes.toml"), content=unscoped + wider), 2)
+        for cmd in [f"sed -i 's/x/y/' {EXCEPTIONS}", f"echo '{wider}' >> {EXCEPTIONS}", f"cp /tmp/x {EXCEPTIONS}",
+                    f"python3 -c 'open(\"{EXCEPTIONS}\", \"a\")'", f"tee -a .keelokit/EXCEPTIONS.toml < x"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash(f"cat {EXCEPTIONS}"), 0)
+
+    def test_HARN_003_S1_ESC_breaker1_a_forged_diff_header_moves_no_line(self):
+        """Breaker round 1: an added line `++ b/<listed>` read as `+++ b/<listed>` in the -U0 diff, and the lines
+        after it, in an unlisted file, counted as the listed file's."""
+        self.except_(scoped())
+        content = "/*\n++ b/" + LISTED + "\n*/\n" + SKIP
+        self.assertEqual(self.pre_commit_of("src/app.test.ts", content), 1)
+        self.assertEqual(self.pre_commit_of("src/app.test.ts", "diff --git a/x b/x\n+++ b/" + LISTED + "\n@@ -0,0 +1 @@\n" + SKIP), 1)
+        self.assertEqual(self.pre_commit_of("docs/a.md", "x\n++ b/src/app.test.ts\n" + SKIP), 0, "prose, as before")
+        self.assertEqual(self.pre_commit_of(LISTED, "x\n++ b/src/app.test.ts\n" + SKIP), 0)
+
+    def test_HARN_003_S5_ESC_breaker1_any_listed_path_and_diff_config(self):
+        """Breaker round 1: a listed path with a space or a non-ASCII letter, or a person's diff.noprefix or
+        diff.mnemonicPrefix, made the pre-commit hook block the listed file the Claude hook let through."""
+        spaced, accented = "tests/a b.test.ts", "tests/r\u00e9gle.test.ts"
+        self.except_(scoped(paths=json.dumps([LISTED, spaced, accented], ensure_ascii=False)))
+        for rel in (spaced, accented):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write(rel), 0)
+                self.assertEqual(self.pre_commit_of(rel), 0)
+        for key in ("diff.noprefix", "diff.mnemonicPrefix", "diff.external", "color.diff"):
+            with self.subTest(config=key):
+                sh(self.repo, "git", "config", key, "/bin/true" if key == "diff.external" else "true")
+                self.assertEqual(self.pre_commit_of(LISTED), 0)
+                self.assertEqual(self.pre_commit_of("src/app.ts"), 1)
+                sh(self.repo, "git", "config", "--unset", key)
+        sh(self.repo, "git", "config", "color.diff", "always")
+        self.assertEqual(self.pre_commit_of("src/app.ts"), 1)
 
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}

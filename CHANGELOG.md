@@ -5,12 +5,14 @@
 - **An exception can cover QA-4 in some files only (HARN-003).** A rule's own tests must contain what the rule
   forbids; an `[[exception]]` in `.keelokit/exceptions.toml` with `rule = "QA-4"` and `paths = [...]` (exact files)
   now lets the guard, in Claude's hook and in the git pre-commit hook, take a skipped test or a silenced check into
-  those files, and still blocks it everywhere else. The guard reads the file as of HEAD, and a commit that adds,
-  changes or removes a scoped entry needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
+  those files, and still blocks it everywhere else. The guard reads the file as of HEAD; an agent's edit that adds,
+  changes or removes a scoped entry is blocked, so is any write of the file from the shell, and a commit that
+  changes one needs `keelokit.allowTamper`, a person's. The doctor validates a scoped exception
   like any other (reason, approver, expiry), lists it with its paths and still requires QA-4's enforcers; any other
   rule with `paths` is an error and exempts nothing. An exception without `paths` means what it did. The pre-commit
-  hook now reads the staged diff without rename detection, so a file moved elsewhere carries its patterns with it:
-  renaming a file that holds one needs `keelokit.allowTamper` too.
+  hook now reads the staged diff file by file, without rename detection, external diff, textconv or colour: a file
+  moved elsewhere carries its patterns with it (renaming a file that holds one needs `keelokit.allowTamper` too),
+  and an added line shaped like a diff header no longer moves the lines after it to another file.
 
 ## 0.17.0 — 2026-11-29
 

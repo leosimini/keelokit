@@ -60,3 +60,17 @@ The guard still only blocks or lets a call through (INV-002).
 trailer on the completing commit, addendum if the result differs.
 
 ## Breaker rounds
+- Round 1 · head 07b3bd78fd9cdd20e6a4bf351295a981b27e8eaf · 3 findings (2 MEDIUM, 1 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope: the Claude hook let an agent rewrite `.keelokit/exceptions.toml` (widen `paths`, any
+    approver), and `git stash` + `git cherry-pick -m 1 stash@{0}` (no pre-commit) carried it onto HEAD, where the
+    hook honoured it. Now an Edit/Write/MultiEdit (a hard link too) that changes the entries with `paths` is
+    blocked, and so is any shell write of the file. Probe: /tmp/breaker1-HARN-003/probes/p3_stash_cherrypick.sh.
+    Residual, as for guard-allow.toml: hookless commits from a file written another way (python, commit-tree).
+  - MEDIUM, in scope (the parser is older): an added line `++ b/<listed>` read as a `+++` header in the -U0 diff,
+    so the lines after it in an unlisted file counted as the listed file's. The pre-commit hook now diffs file by
+    file and reads no header. Probe: /tmp/breaker1-HARN-003/probes/p2_fake_diff_header.sh.
+  - LOW, in scope: a listed path with a space or a non-ASCII letter, or `diff.noprefix`/`diff.mnemonicPrefix`, made
+    the pre-commit hook block a listed file (false block). Fixed by the same per-file read, which also takes
+    `--no-ext-diff --no-textconv --no-color` (a `diff.external` or `color.diff=always` emptied or garbled the diff).
+    Probes: /tmp/breaker1-HARN-003/probes/p1_space_unicode_paths.sh, p4_diff_prefix_config.sh.
+    Residual, older: a `binary`/`-diff` attribute hides added lines from the pre-commit check.
