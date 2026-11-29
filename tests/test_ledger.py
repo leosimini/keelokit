@@ -6073,3 +6073,40 @@ class LedgerWalkTest(unittest.TestCase):
         for needle in ("ledger.py take", "Story:", "ledger.py snapshot", "git push", "ledger.py deploy production",
                        "ledger.py show", "in-production"):
             self.assertIn(needle, walk, f"the walk has {needle!r}")
+
+
+class Harn028RevertSubmoduleTest(LedgerCase):
+    """HARN-028 S2: a committed `.gitmodules` that tells git to ignore a submodule never makes a "revert" that also
+    bumps its gitlink read as a true revert (change_ids reads every gitlink)."""
+
+    GITMODULES = '[submodule "m"]\n\tpath = vendor/m\n\turl = ./m\n\tignore = all\n'
+
+    def revert_with_gitlink(self, repo: GitRepo, sha: str) -> str:
+        repo.git("revert", "--no-commit", sha)
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{sha},vendor/m")
+        repo.git("commit", "-q", "-m", f"Revert\n\nThis reverts commit {sha}.\n\nNo-story: docs", when=repo.next_date())
+        return repo.sha()
+
+    def test_HARN_028_S2_a_hidden_gitlink_never_makes_a_revert(self):
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-001")
+        repo.commit("docs: submodule\n\nNo-story: docs", {".gitmodules": self.GITMODULES})
+        close = repo.commit("feat: AUTH-001\n\nWhy.\n\nStory: AUTH-001")
+        self.revert_with_gitlink(repo, close)
+        repo.publish()
+        self.assertNotIn("vendor/m", repo.git("diff-tree", "-r", "--name-only", "HEAD~1", "HEAD"),
+                         "fixture: plain git hides the gitlink")
+        s = self.stories(repo)["AUTH-001"]
+        self.assertEqual(s["state"], "on-trunk")
+        self.assertIs(s["reverted"], False)
+
+    def test_HARN_028_S2_a_true_revert_beside_the_same_gitmodules_still_reverts(self):
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-001")
+        repo.commit("docs: submodule\n\nNo-story: docs", {".gitmodules": self.GITMODULES})
+        close = repo.commit("feat: AUTH-001\n\nWhy.\n\nStory: AUTH-001")
+        repo.revert(close)
+        repo.publish()
+        s = self.stories(repo)["AUTH-001"]
+        self.assertEqual(s["state"], "ready")
+        self.assertIs(s["reverted"], True)

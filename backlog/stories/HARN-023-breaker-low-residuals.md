@@ -74,6 +74,13 @@ HARN-022's cold breaker rounds 6 and 7 left LOW findings, which the coordinator 
   RISKY_AFTER_CLOSE on the trunk (false error only; round lines written by build-story carry the full sha). Resolve
   heads against the trunk's own ancestry, or require a full sha (HARN-022 round 29, LOW). Probe:
   /tmp/breaker29-HARN-022/probes/p4_abbrev_collision.py.
+- (From the coordinator's final breaker on HARN-026, 2026-11-29.) In the template, a by-hand `ci.py dispatch --ref
+  <branch>` run now fails `checks` (the base's judge fails closed with no merge to take a base from), so `unit`, `e2e`
+  and `build`, which need `checks`, are skipped too. docs/ledger.md ("The base's judge") mentions the red run but not
+  the skipped downstream jobs, and template/docs/ci.md's audit-only setup (nightly and by hand, no `pull_request`) is
+  affected: its runs by hand on a branch are red with nothing tested. Say so in both, or let a dispatch on a branch run
+  the trunk's judge (LOW, fails closed). Its sibling, doctor.py `main_ref()` resolving the short name `origin/main`
+  that a tag `refs/tags/origin/main` shadows, is fixed in HARN-028 (S4).
 
 Does NOT do: anything HARN-022's open HIGH and MEDIUM findings need (they are HARN-022's, by the coordinator's call).
 

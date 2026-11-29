@@ -220,8 +220,14 @@ def git_env() -> dict:
 # What every git read pins over any config git still reads (the repository's own): explicit values beat config (ESC-396).
 # No `merge.default`: a pinned driver name is one a user-defined driver of that name shadows (ESC-397); merge_config
 # fails closed on any config that names a driver instead.
+# `diff.ignoreSubmodules` and `diff.submodule` pinned too: the repository's config hides or reshapes no gitlink (HARN-028).
 READ_PINS = (("log.diffMerges", "separate"), ("merge.renormalize", "false"), ("core.autocrlf", "false"),
-             ("diff.renames", "true"), ("core.quotePath", "true"), ("trailer.separators", ":"))
+             ("diff.renames", "true"), ("core.quotePath", "true"), ("trailer.separators", ":"),
+             ("diff.ignoreSubmodules", "none"), ("diff.submodule", "short"))
+# The git commands whose output is a diff: each read of one gets `--ignore-submodules=none` (HARN-028). No config
+# switches off `submodule.<name>.ignore`, which git takes from the work tree's (else HEAD's) committed .gitmodules for
+# every commit it diffs: only the option does, so a gitlink change is always a change at its path.
+DIFF_COMMANDS = ("log", "show", "diff", "diff-tree", "diff-index", "diff-files", "whatchanged")
 # Variables that steer what git reads or how a pathspec matches; the hermetic environment drops them (ESC-396).
 HERMETIC_DROP = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS",
                  "GIT_ATTR_SOURCE", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_REPLACE_REF_BASE", "GIT_GRAFT_FILE")
@@ -598,12 +604,23 @@ class LedgerError(Exception):
     """A fact could not be read: the run ends with exit 2 and this reason, never a partial answer."""
 
 
+def submodules_seen(args: list[str]) -> list[str]:
+    """`args` with `--ignore-submodules=none` right after the subcommand when it is one of DIFF_COMMANDS (HARN-028);
+    global options before it (`-c key=value`, `--attr-source=...`) are skipped."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] == "-c" else 1
+    if i < len(args) and args[i] in DIFF_COMMANDS:
+        return [*args[:i + 1], "--ignore-submodules=none", *args[i + 1:]]
+    return args
+
+
 def git_read(args: list[str], data: bytes | None = None, ok: tuple = (0,), env: dict | None = None) -> bytes:
     """stdout of one git call (LC_ALL=C, no prompts); LedgerError when it cannot run or exits outside `ok`. `env`:
     extra variables (the snapshot's temporary index and identity)."""
     kwargs = {"input": data} if data is not None else {"stdin": subprocess.DEVNULL}
     try:
-        r = subprocess.run(["git", *NOPROMPT, *READ_CONFIG, *args], cwd=ROOT,
+        r = subprocess.run(["git", *NOPROMPT, *READ_CONFIG, *submodules_seen(args)], cwd=ROOT,
                            env={**hermetic_env(), "GIT_NO_LAZY_FETCH": "1", **(env or {})},  # reading never fetches
                            capture_output=True, **kwargs)
     except OSError as e:

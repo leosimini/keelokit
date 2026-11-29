@@ -4509,3 +4509,106 @@ class Harn024ValidityTest(BreakerCase):
         repo = self.project({})
         sid = self.gitlink(repo, ".keelokit/vendor", gitmodules=False)
         self.missing(repo, sid)
+
+
+class Harn028SubmoduleTest(BreakerCase):
+    """HARN-028: no committed `.gitmodules` setting (`submodule.<name>.ignore = all`) and no `diff.ignoreSubmodules`
+    hides a gitlink change from the ledger's reads: a gitlink stays a change at its path."""
+
+    LINK = "apps/api/db/migrations/vendor"
+
+    def gitmodules(self, repo: GitRepo, path: str | None = None) -> None:
+        repo.write(".gitmodules", f'[submodule "m"]\n\tpath = {path or self.LINK}\n\turl = ./m\n\tignore = all\n')
+        story_commit(repo, "docs: submodule\n\nNo-story: docs", ".gitmodules")
+
+    def release(self, repo: GitRepo, version: str) -> str:
+        """A `No-story: release` commit: CHANGELOG.md and a gitlink bump at LINK, nothing else."""
+        repo.write("CHANGELOG.md", f"## {version}\n")
+        repo.git("add", "CHANGELOG.md")
+        repo.git("update-index", "--add", "--cacheinfo", f"160000,{repo.sha()},{self.LINK}")
+        repo.git("commit", "-q", "-m", f"release: {version}\n\nNo-story: release", when=repo.next_date())
+        return repo.sha()
+
+    def test_HARN_028_S1_a_hidden_gitlink_in_a_release_commit_is_a_risky_change(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        self.gitmodules(repo)
+        self.release(repo, "1.2.3")
+        repo.publish()
+        self.assertNotIn(self.LINK, repo.git("show", "--name-only", "--format=", "HEAD"),
+                         "fixture: plain git hides the gitlink")
+        code, diffs = self.check(repo)
+        self.assertEqual(code, 1)
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in diffs if d["level"] == "error"])
+
+    def test_HARN_028_S1_a_hidden_gitlink_in_a_release_commit_is_a_risky_change_in_a_pull_request(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        repo.git("checkout", "-q", "-b", "feature")
+        self.gitmodules(repo)
+        self.release(repo, "1.2.3")
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(BreakerPullRequestTest.pull_request(self, repo, "feature", number=81), "--ci",
+                                 env=PR_ENV)
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in diffs if d["level"] == "error"])
+
+    def test_HARN_028_S1_a_gitmodules_added_later_does_not_hide_an_earlier_release_gitlink(self):
+        """git reads `.gitmodules` from the work tree (else HEAD) for every commit it diffs, not from the commit."""
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        self.release(repo, "1.2.3")
+        self.gitmodules(repo)
+        repo.publish()
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in self.check(repo)[1] if d["level"] == "error"])
+
+    def test_HARN_028_S1_a_local_diff_ignore_submodules_hides_nothing(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        self.release(repo, "1.2.3")
+        repo.publish()
+        repo.git("config", "diff.ignoreSubmodules", "all")
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in self.check(repo)[1] if d["level"] == "error"])
+
+    def test_HARN_028_S1_a_release_commit_of_release_files_alone_still_passes_beside_the_gitmodules(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")}, risky=RISKY_TOML.replace(
+            'paths = [', 'paths = ["CHANGELOG.md", '))
+        self.gitmodules(repo)
+        harness(repo, "release: 1.2.3\n\nNo-story: release", {"CHANGELOG.md": "## 1.2.3\n"})
+        repo.publish()
+        self.assertNotIn("RISKY_NO_STORY", [d["code"] for d in self.check(repo)[1]])
+
+    def test_HARN_028_every_diff_family_read_ignores_no_submodule(self):
+        """Every git read of the diff family carries `--ignore-submodules=none` right after its subcommand, and
+        `diff.ignoreSubmodules=none` is pinned over the repository's config."""
+        import importlib.util
+        import sys
+        spec = importlib.util.spec_from_file_location("keelokit_ledger_harn028", LEDGER)
+        module = importlib.util.module_from_spec(spec)
+        argv, sys.argv = sys.argv, ["ledger.py"]
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.argv = argv
+        seen = []
+
+        class Done:
+            returncode, stdout, stderr = 0, b"", b""
+
+        real = module.subprocess.run
+        module.subprocess.run = lambda argv, **kw: seen.append(argv) or Done()
+        try:
+            module.HERMETIC["trusted"] = True
+            for args in (["log", "--raw"], ["-c", "core.quotePath=false", "log", "--name-only"],
+                         ["diff-tree", "-r"], ["diff", "--name-only"], ["show", "x"], ["whatchanged"],
+                         ["--attr-source=x", "-c", "k=v", "diff-tree", "-p"], ["diff-index", "HEAD"],
+                         ["diff-files"], ["cat-file", "--batch"], ["merge-tree", "--stdin"], ["ls-tree", "x"]):
+                seen.clear()
+                module.git_read(args)
+                cmd = seen[0]
+                sub = next(a for a in args if not a.startswith("-") and "=" not in a)
+                at = cmd.index(sub)
+                diffing = sub in ("log", "diff-tree", "diff", "show", "whatchanged", "diff-index", "diff-files")
+                with self.subTest(args=args):
+                    self.assertEqual(cmd[at + 1] == "--ignore-submodules=none", diffing, cmd)
+            env = module.hermetic_env()
+        finally:
+            module.subprocess.run = real
+        pins = {env[f"GIT_CONFIG_KEY_{i}"]: env[f"GIT_CONFIG_VALUE_{i}"] for i in range(int(env["GIT_CONFIG_COUNT"]))}
+        self.assertEqual(pins.get("diff.ignoreSubmodules"), "none")
