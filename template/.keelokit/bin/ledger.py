@@ -1531,7 +1531,7 @@ def unattributed(cfg: dict, log: list[dict], graph: dict, arrival_of: dict, corr
     return {**base, "commits": loose, "ratio": loose / len(in_range) if in_range else 0.0}
 
 
-def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str]) -> set:
+def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[str], ever_closes: list[str] = ()) -> set:
     """What a story's last resolved round covers, by the commit graph alone (ESC-373, ESC-406): its head and everything
     before it, when a live close reaches that head (else nothing). A round a person decided covers, besides, what the
     earliest live closes after it reach: the minimal closes among those that descend from its head (no other such
@@ -1539,17 +1539,23 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
     Decision accepts the story as it stands at its first close after the decided round, the fixes between that
     round's head and that close included; a later re-close descends from that close and is never covered. The
     Decision line's history is never read (rounds 23 to 26 attacked reading it): only that a decider's Decision
-    follows the last round in the story file as it is now. One helper for RISKY_AFTER_CLOSE and BREAKER_STALE."""
+    follows the last round in the story file as it is now. The first close is taken among every close ever made
+    (`ever_closes`, reverted ones included, as a reverted close still orders, ESC-400): when one of the earliest is
+    reverted, the Decision's wider cover is void and reopening needs a new round (ESC-407). One helper for
+    RISKY_AFTER_CLOSE and BREAKER_STALE."""
     if head is None or head not in graph:
         return set()
     seen = reach_until(graph, [head], set())
-    ancestry = {c: reach_until(graph, [c], set()) for c in live_closes}
-    after = [c for c in live_closes if head in ancestry[c]]
-    if not after:
+    every = list(dict.fromkeys([*live_closes, *ever_closes]))
+    ancestry = {c: reach_until(graph, [c], set()) for c in every}
+    if not any(head in ancestry[c] for c in live_closes):
         return set()
     if not clean:
+        after = [c for c in every if head in ancestry[c]]
         earliest = [c for c in after if not any(o != c and o in ancestry[c] for o in after)]
-        seen |= set.intersection(*(ancestry[c] for c in earliest))
+        live = set(live_closes)
+        if all(c in live for c in earliest):
+            seen |= set.intersection(*(ancestry[c] for c in earliest))
     return seen
 
 
@@ -3979,7 +3985,8 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # reaches, and what runs beside it, a parallel delivery (ESC-379). A merge counts by its own resolution
             # (ESC-376); the close itself is one of them (ESC-377). What descends from the close is RISKY_AFTER_CLOSE's.
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
-            seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid])
+            seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid],
+                               ever_close.get(sid, []))
             # A reverted close still orders what came after it (ESC-400)
             minimal, ancestors = first_closes(graph, ever_close[sid])
             firsts = set(minimal)
@@ -4421,7 +4428,7 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             # everything before it (ESC-373). A round line never covers a change its head does not reach.
             entry = last_round.get(sid)
             head = resolve_head(entry[2], graph) if entry else None
-            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []))
+            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), ever.get(sid, []))
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known

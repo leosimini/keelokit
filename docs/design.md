@@ -271,7 +271,9 @@ records their call when it is hit with findings left. What a Decision covers is 
 (ESC-406): it accepts the story as it stands at its first close after the decided round (the minimal live closes
 that descend from that round's head; concurrent ones give their common ancestry), the fixes between that round's
 head and that close included (round 20's semantics). A later re-close descends from that close and is never covered
-by an earlier Decision: it needs its own valid round. The Decision line's history is never read, only that a
+by an earlier Decision: it needs its own valid round. The first close is taken among every close ever made, a
+reverted one included (ESC-407): reverting a story's first close after a Decision voids the Decision's wider cover,
+and reopening the story needs a new round. The Decision line's history is never read, only that a
 decider's Decision follows the last round in the story file as it is now; forging or editing a Decision line there
 stays a person's record nobody verifies (as a round line is). Reading that history (ESC-402 to ESC-405: the commit
 that added the line, by path, then by id, then with poison rules) is superseded: four breaker rounds in a row broke

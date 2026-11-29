@@ -423,7 +423,7 @@ below.
   (poisoned), moves out of the glob and back, `id_from = "filename"`, CRLF and trailing whitespace, every
   remove-and-re-add while the real add is a candidate, the full test_breaker suite. The builder stops here: the
   coordinator decides.
-- Round 27 · head da11daef5c4e9400f07c2fefc1ffa4814956ac41 · 1 finding (1 MEDIUM, blocking), not fixed
+- Round 27 · head da11daef5c4e9400f07c2fefc1ffa4814956ac41 · 1 finding (1 MEDIUM, blocking), fixed (ESC-407)
   A new agent, cold, scratch clones only, told the accepted limitations (ESC-406's Decision semantics among them),
   the threat model, the severity and scope rules, HARN-023, HARN-024 and HARN-025; the finding run by the builder
   too. Reproduced: (MEDIUM, a regression of ESC-406) `round_cover` takes the earliest closes after the decided round
