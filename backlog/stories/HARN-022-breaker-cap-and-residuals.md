@@ -409,3 +409,17 @@ below.
   Decision in a re-close at the cap, a Decision added later while main renames the file, a Decision written in the
   renaming commit, `id_from = "filename"`, CRLF and BOM front matter, moving the stories glob in state.toml, a flood
   of 800 candidates (1.6 s). The builder stops here: the coordinator decides.
+- Round 26 · head 4c000ad45c6824c6f68e3b0ac7ce7f8547af2473 · 3 findings (3 MEDIUM, blocking), not fixed
+  A new agent, cold, scratch clones only, told the accepted limitations, the threat model, the severity and scope
+  rules, HARN-023, HARN-024 and HARN-025; all three findings run by the builder too. Reproduced: (MEDIUM, a regression
+  of ESC-403's guarantee through ESC-405) the `nameless` poison counts any file in the stories glob, so a README with
+  no front matter that quotes X's Decision line, landed before X's add, makes build-story's correct close at the cap
+  BREAKER_STALE on the trunk and in the pull request; (MEDIUM, ESC-404/405) the add is read only under the current
+  `[ledger] stories` glob, so after a decided close, unreviewed work, then a commit moving the stories folder and the
+  committed glob, and a bare re-close, land with exit 0 on the trunk (the pull request, judged by the base's
+  state.toml, is red); (MEDIUM, ESC-405) the real add written under another valid id (a typo fixed by the close) is
+  neither a candidate nor poisoned, so an id-style change, a removal and a restore (net zero) widen the Decision again,
+  exit 0 on the trunk and in the pull request. Held: first-parent merge diffs, two id lines and quoted keys
+  (poisoned), moves out of the glob and back, `id_from = "filename"`, CRLF and trailing whitespace, every
+  remove-and-re-add while the real add is a candidate, the full test_breaker suite. The builder stops here: the
+  coordinator decides.
