@@ -213,3 +213,11 @@ trailer on the completing commit, addendum if the result differs.
     /tmp/breaker13-HARN-003/probes/p8_doctor_loop.sh.
   - LOW, older shape: alias spellings of `git am` that `-n` shared already (punctuation, config-env); part of the
     hookless-commit residual now. Probes: /tmp/breaker13-HARN-003/probes/p10_alias_am_punct.sh, p9_config_env_alias.sh.
+  - Past the cap: round 14 run by the coordinator's call (2026-11-29)
+- Round 14 · head f350fc44f63e1abf8c7441e0f9ed29eba2b61293 · clean
+  - Briefed with hookless commits out of scope (Residuals) and over-blocking in scope. Held: S1 to S5; no secret or
+    .env through a QA-4 entry; a legitimate entry in a packed, sha256, worktree and 2 MB-commit repo; no widening
+    through links, case or `..`; no forgery through the hooks' own reads; guard and doctor bounds byte-identical;
+    no route past the 60 s hook timeout. Not a finding, older: a QA-4 (or SEC-1, as on main) path component past
+    NAME_MAX makes the doctor raise on Python 3.11 (ENAMETOOLONG from lstat; origin/main's doctor already did for
+    SEC-1). Probes: /tmp/breaker14-HARN-003/probes/p01_basic.sh, p02_legit_variants.sh, p03_doctor_longname.py.
