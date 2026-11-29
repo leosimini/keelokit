@@ -1507,7 +1507,9 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     if stories:
         for iid in sorted(set(invariants) - kept):
             warnings.append(f"invariant {iid} ({invariants[iid]}) is kept by no story yet")
-    pending = [s for s in stories if s not in done]
+    # Upkeep stories (HARN-024) all share wave 0 and their touches, and wait for a person, not a builder: two open at
+    # once are no wave clash, and none is offered as the next story to build (breaker round 2)
+    pending = [s for s in stories if s not in done and not upkeep_story(stories[s])]
     clashes = warnings if gap else errors  # pending may include done stories: only a warning then
     maybe = " (done state unknown: shallow clone)" if gap else ""
     for a, b in wave_clashes(pending, stories, areas):
@@ -1543,7 +1545,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     waves = {sid: m.get("wave", 99) for sid, m in stories.items()}
     ready = [] if gap else [
         sid for sid, m in stories.items()
-        if (rec[sid]["state"] == "ready" if rec[sid] else all(d in on_trunk for d in m.get("depends_on", [])))
+        if not upkeep_story(m)
+        and (rec[sid]["state"] == "ready" if rec[sid] else all(d in on_trunk for d in m.get("depends_on", [])))
     ]
     for i, r in ([] if gap else records.items()):  # ready on the trunk, its file not checked out here
         if r["state"] == "ready" and i not in matched:

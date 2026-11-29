@@ -76,3 +76,10 @@ Built as the coordinator directed, with what the direction left open decided her
     commits the story with `Part-of:`. Reproduced: /tmp/breaker1-HARN-024/probes/p1_delegated_workflow.py.
   - LOW, in scope: two branches cut from the same trunk both get UPG-001 (fails closed: add/add conflict, then red).
     Documented in docs/ledger.md ("Upkeep stories"), not fixed. Probe: /tmp/breaker1-HARN-024/probes/p2_concurrent_upkeep_ids.py.
+- Round 2 · head b274c57b5ec9832e5e4edfccefc520f33a355f94 · 2 findings (1 MEDIUM, 1 LOW): ESC-410, ESC-411 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-410): two open upkeep stories (wave 0, same touches) were a doctor wave clash, red in CI;
+    the doctor now leaves upkeep stories out of the wave clash and its next list. Probe:
+    /tmp/breaker2-HARN-024/probes/p2_two_open_upkeep_stories.sh.
+  - LOW, in scope (ESC-411): the review workflow resumed after its accept step committed `No-story: harness`; step 4 now
+    takes the untracked COR story too. Probe: /tmp/breaker2-HARN-024/probes/p1_workflow_resume.py.
+  - Not fixed (LOW, noted): `ledger.py next` still lists an open upkeep story among the ready ones.

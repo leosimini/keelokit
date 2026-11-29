@@ -292,7 +292,8 @@ Ids come from what the branch sees: two branches that each write an upkeep story
 id, which the story file's add/add conflict shows; renumber one before it lands (known, low: it fails closed).
 
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
-to test), but only on a known kind with `risky = true`.
+to test), but only on a known kind with `risky = true`. Upkeep stories all have wave 0 and their kind's touches, and
+wait for a person, not a builder: two open at once are no wave clash, and the doctor never offers one as next.
 
 ### Corrections file
 
