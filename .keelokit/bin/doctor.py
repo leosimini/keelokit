@@ -332,8 +332,9 @@ NO_MAIN = "no main or origin/main to {what}; fetch it (CI: fetch-depth: 0)"
 
 def main_ref() -> str | None:
     """origin/main, else main; None when neither resolves (a shallow CI checkout, a detached HEAD).
-    Never HEAD: a branch's own `Story:` trailers would count as done and its diffs come out empty."""
-    for ref in ("origin/main", "main"):
+    Never HEAD: a branch's own `Story:` trailers would count as done and its diffs come out empty. Spelled in full: a
+    tag `origin/main` shadows the short name (HARN-028)."""
+    for ref in ("refs/remotes/origin/main", "refs/heads/main"):
         if git("rev-parse", "--verify", "--quiet", ref).strip():
             return ref
     return None
@@ -1609,7 +1610,8 @@ def check_scope(sid: str) -> int:
     if (base := main_base()) is None:
         print(f"{sid}: " + NO_MAIN.format(what="compare this branch with"))
         return 2
-    changed = git("diff", "--name-only", base, "HEAD").split()
+    # --ignore-submodules=none: no committed .gitmodules hides a gitlink change (HARN-028)
+    changed = git("diff", "--ignore-submodules=none", "--name-only", base, "HEAD").split()
     status = 0
     outside = [f for f in changed if not any(overlaps(f, t) or f.startswith(t.rstrip("/") + "/") for t in touches)
                and not f.startswith(("backlog/", "docs/"))]
@@ -1629,12 +1631,12 @@ def check_scope(sid: str) -> int:
     marker = f"test({sid.lower()})"
     first = next((i for i, line in enumerate(log) if line.partition("\t")[2].lower().startswith(marker)), None)
     if first is not None:
-        tests = set(git("show", "--name-only", "--format=", log[first].split("\t")[0]).split())
+        tests = set(git("show", "--ignore-submodules=none", "--name-only", "--format=", log[first].split("\t")[0]).split())
         for line in log[first + 1:]:
             sha, _, subject = line.partition("\t")
             if subject.lower().startswith(marker):
                 continue
-            if edited := tests & set(git("show", "--name-only", "--format=", sha).split()):
+            if edited := tests & set(git("show", "--ignore-submodules=none", "--name-only", "--format=", sha).split()):
                 print(f"{sid}: acceptance tests changed outside a 'test({sid}): …' commit — {sha[:9]} "
                       f"\"{subject}\" edits {', '.join(sorted(edited))}")
                 status = 1
@@ -1680,7 +1682,7 @@ def main() -> int:
             # Unknown base: every critical file counts as changed (fail safe, like `pnpm verify`).
             print(NO_MAIN.format(what="diff against") + "; taking every critical file", file=sys.stderr)
         elif "--changed" in args:
-            changed = set(git("diff", "--name-only", base).split())
+            changed = set(git("diff", "--ignore-submodules=none", "--name-only", base).split())
             changed |= set(git("ls-files", "--others", "--exclude-standard").split())
             files = [f for f in files if f in changed]
         print("\n".join(files))
