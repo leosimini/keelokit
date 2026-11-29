@@ -106,3 +106,9 @@ Built as the coordinator directed, with what the direction left open decided her
     compose file and CI changed under an upkeep story closed on a Decision alone; the footprint now follows copier.yml's
     `_exclude` for the answers at each commit and its parent. Probe: /tmp/breaker5-HARN-024/probes/probe_adopted_footprint.py.
     Clean besides: the committed flows on the trunk and in a pull request (/tmp/breaker5-HARN-024/probes/probe_flows.py).
+- Round 6 · head e640cd90198a660fdb14d4820c4ec0b857ba2b7d · 2 findings (1 MEDIUM, 1 LOW): ESC-415 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-415): a later template dropping a file would turn earlier, correctly closed upgrade stories
+    into BREAKER_MISSING; the footprint now keeps every path the template ever rendered (RETIRED_FOOTPRINT), checked
+    against template/'s whole history. Probe: /tmp/breaker6-HARN-024/probes/test_probe_retro.py.
+  - LOW, in scope (ESC-415): the answers were narrowed commit by commit, so an earlier commit of the story could widen
+    them; now narrowed over the whole story. Probe: /tmp/breaker6-HARN-024/probes/test_probe_widen.py.

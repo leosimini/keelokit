@@ -4451,8 +4451,9 @@ class Harn024ValidityTest(BreakerCase):
         shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True,
                                  text=True).stdout.strip()
         self.assertEqual(shallow, "false", "this test reads template/'s whole history: run it in a full clone")
-        ever = subprocess.run(["git", "log", "--all", "--name-only", "--format=", "--", "template/"], cwd=ROOT,
-                              capture_output=True, text=True).stdout.split()
+        ever = [x.strip("\n") for x in subprocess.run(
+            ["git", "-c", "core.quotePath=false", "log", "--all", "--name-only", "-z", "--format=", "--", "template/"],
+            cwd=ROOT, capture_output=True, text=True).stdout.split("\0") if x.strip("\n")]
         block = (ROOT / "copier.yml").read_text().split("_skip_if_exists:", 1)[1].split("\n_", 1)[0]
         patterns = [x.strip()[2:].strip().strip('"') for x in block.splitlines() if x.strip().startswith("- ")]
 

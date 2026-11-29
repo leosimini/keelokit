@@ -307,15 +307,17 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
    - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;
    - `harness-upgrade`: what Copier renders for this project. `UPGRADE_FOOTPRINT` is every path the template renders
      that Copier updates (its files with `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the
-     `.keelokit/` choices kept), plus `.keelokit/state.toml` and `pnpm-lock.yaml`; `upgrade_footprint` drops from it
+     `.keelokit/` choices kept), plus `.keelokit/state.toml` and `pnpm-lock.yaml`, plus every path an earlier
+     template rendered (`RETIRED_FOOTPRINT`: it never shrinks, so a later template never turns an earlier, correctly
+     closed upgrade into an error, and deleting a dropped file is an upgrade); `upgrade_footprint` drops from it
      what copier.yml's `_exclude` drops for the project's `.keelokit/answers.yml` (mode harness: only `.keelokit/`;
      an app not chosen: its folder, and without the API the compose file and the stack pieces; credit off: the
-     badge), read at the commit and at its parent, the narrower of the two, so an upgrade never widens itself. No
+     badge), read at every commit of the story and at each one's parent, the narrowest of all, so an upgrade never
+     widens itself, in one commit or across several. No
      answers file, or one it cannot read, counts as mode harness. Tests keep both equal to `template/` and
      `copier.yml`.
 
-So an upgrade commit carries only the upgrade: product changes a new rule asks for go in a story of their own, and an
-upgrade that deletes a file the template dropped needs a round (the path is no longer rendered).
+So an upgrade commit carries only the upgrade: product changes a new rule asks for go in a story of their own.
 
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
 to test), but only on a story the ledger holds valid. Upkeep stories all have wave 0 and their kind's touches, and

@@ -529,7 +529,7 @@ UPKEEP = {"harness-upgrade": ("UPG", ".keelokit"), "ledger-correction": ("COR", 
 # Copier updates (its files, `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths; the `.keelokit/`
 # choices kept, since an upgrade may bring them new), plus state.toml (harness-upgrade step 5) and pnpm-lock.yaml
 # (`pnpm install`). tests/test_breaker.py checks it against template/ and copier.yml (HARN_024 footprint parity).
-UPGRADE_FOOTPRINT = frozenset((
+RENDERED_FOOTPRINT = frozenset((
     ".gitattributes", ".githooks/commit-msg", ".githooks/pre-commit", ".githooks/pre-push",
     ".githooks/prepare-commit-msg", ".github/workflows/ci.yml", ".github/workflows/release.yml", ".gitignore",
     ".keelokit/answers.yml", ".keelokit/bin/audit.py", ".keelokit/bin/ci.py", ".keelokit/bin/doctor.py",
@@ -552,6 +552,14 @@ UPGRADE_FOOTPRINT = frozenset((
     "packages/ui-tokens/tsconfig.build.json", "packages/ui-tokens/tsconfig.json", "pnpm-lock.yaml",
     "pnpm-workspace.yaml", "scripts/mutation.sh", "scripts/verify.sh", "tsconfig.base.json",
 ))
+# The paths an earlier template rendered and the current one dropped (breaker round 6, ESC-415): the footprint never
+# shrinks, so a later template never turns an earlier, correctly closed upgrade into an error, and an upgrade that
+# deletes a dropped file stays upkeep. A path the template drops moves here; a test reads template/'s whole history.
+RETIRED_FOOTPRINT = frozenset((
+    ".keelokit/bin/coord.py", ".keelokit/bin/escapes.py", ".keelokit/bin/report.py", ".keelokit/bin/review.py",
+    ".keelokit/risk.toml", "docs/convoys.md",
+))
+UPGRADE_FOOTPRINT = RENDERED_FOOTPRINT | RETIRED_FOOTPRINT
 # What a `No-story: release` commit may change and still not be RISKY_NO_STORY (scripts/release.sh, ship-release).
 RELEASE_FILES = ("CHANGELOG.md", ".claude-plugin/plugin.json", "package.json")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -4845,11 +4853,16 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
                                 "risky = true (the label is never added later, nor by another file)")
             continue
         outside = None
+        # The answers at every commit of the story and at each one's parent, the narrowest of all (breaker round 6):
+        # the upgrade never widens itself, in one commit or across several
+        upgrade = UPGRADE_FOOTPRINT
+        for sha in naming[sid]:
+            parents = (by_sha.get(sha) or {}).get("parents") or []
+            for rev in (sha, parents[0] if parents else None):
+                upgrade = upgrade & upgrade_footprint(answers_at(rev))
         for sha in naming[sid]:
             parents = (by_sha.get(sha) or {}).get("parents") or []
             parent = parents[0] if parents else None
-            # The answers at the commit and at its parent, the narrower of the two: the upgrade never widens itself
-            upgrade = upgrade_footprint(answers_at(sha)) & upgrade_footprint(answers_at(parent))
             rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p, upgrade))
             if not rest:
                 continue
