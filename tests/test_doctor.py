@@ -477,6 +477,23 @@ class DoctorTest(unittest.TestCase):
             self.assertIn(f"story {sid}: upkeep is one of harness-upgrade, ledger-correction", out)
             self.assertIn(f"story {sid}: acceptance criteria need scenario ids", out)
 
+    def test_HARN_024_S1_breaker2_two_open_upkeep_stories_never_clash_nor_come_next(self):
+        """Breaker round 2: every upkeep story has wave 0 and the same touches; two open at once (a second delegated
+        review before the person decides, an upgrade left open) are no wave clash, and none is offered as next."""
+        self.rules()
+        for sid in ("COR-001", "COR-002"):
+            self.write(f"backlog/stories/{sid}-ledger-corrections.md",
+                       f'+++\nid = "{sid}"\nepic = "COR"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
+                       'touches = ["backlog/ledger-corrections.toml"]\ndimensions = ["logic"]\ninvariants = []\n'
+                       'risky = true\nupkeep = "ledger-correction"\n+++\nx\n\n## Breaker rounds\n')
+        self.write("backlog/stories/AUTH-001-a.md", STORY.format(id="AUTH-001", wave=1, touches='"apps/api/"'))
+        self.commit("chore(ledger): delegated reviews\n\nPart-of: COR-001, COR-002")
+        out = self.doctor()
+        self.assertNotIn("share wave", out)
+        self.assertIn("next: AUTH-001", out)
+        self.assertNotIn("COR-00", out)
+        self.assertIn("harness healthy", out)
+
     def test_python_tests_that_do_not_really_run_cite_nothing(self):
         """Expected failures, a skipping pytestmark, a skipTest() first, installed code, a JS test under
         tests/ (outside the folders JS titles come from) and a file too deep to parse: none cite, none crash."""

@@ -4155,6 +4155,15 @@ class Harn024DelegatedTest(test_ledger.LedgerDelegatedAcceptCase):
         self.assertIn("Part-of: <its id>", step)
         self.assertIn("never write a Decision", step)
 
+    def test_HARN_024_S2_breaker2_a_resumed_review_still_commits_its_upkeep_story(self):
+        """Breaker round 2: resumed after step 3 ("decided earlier"), step 3's output is gone; step 4 still finds the
+        upkeep story ledger.py left untracked, and never falls back to a bare No-story: line for it."""
+        text = (ROOT / "workflows/ledger-review-flow.js").read_text()
+        step = text[text.index("4. Commit .keelokit/ledger-reviews/"):].split("\n", 1)[0]
+        self.assertIn("decided earlier", step)
+        self.assertIn("untracked", step)
+        self.assertIn("COR-", step)
+
     def test_HARN_024_S2_breaker1_a_rejected_sample_names_its_upkeep_story(self):
         repo, c = test_ledger.LedgerDelegatedRejectSampleTest.build(self)
         self.rule(repo)
