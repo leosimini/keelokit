@@ -156,3 +156,9 @@ Built as the coordinator directed, with what the direction left open decided her
     (ESC-421): a gitlink bump at a risky path hidden by `.gitmodules` `ignore = all` was invisible to the footprint;
     paths are now read blind to submodule settings and any gitlink makes the story ordinary. The same blind spot in older
     reads (release_only, change_ids) is HARN-028; its LOWs went to HARN-023. HARN-024 re-closes after round 14.
+- Round 14 · head 6d3ffa6eaf02c489b0fab9b3a2c27da5a7799100 · clean
+  - Probes: /tmp/breaker14-HARN-024/probes/test_probe14.py (a mode-only change outside the footprint; the story file
+    turned into a symlink after the close; a clean sync merge in a pull request). Read, LOW by design: a valid upkeep
+    story's own invariants and touches leave the doctor's INV-1 and clash checks (warnings only); a later commit naming a
+    closed UPG story outside the footprint turns its close red (fails closed); the delegated review's COR story may stay
+    open, HARN-027's gap.
