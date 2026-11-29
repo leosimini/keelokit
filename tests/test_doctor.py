@@ -449,6 +449,34 @@ class DoctorTest(unittest.TestCase):
         self.assertNotIn("TRACE-1", out)
         self.assertIn("harness healthy", out)
 
+    def test_HARN_024_S1_a_done_upkeep_story_needs_no_scenario_nor_test(self):
+        """An upgrade's upkeep story, as `ledger.py upkeep` writes it, carries no scenario; done, TRACE-1 skips it."""
+        self.rules()
+        self.write("backlog/stories/UPG-001-keelokit-upgrade.md",
+                   '+++\nid = "UPG-001"\nepic = "UPG"\ntitle = "Keelokit upgrade 0.16.0 → 0.17.0"\nwave = 0\n'
+                   'depends_on = []\ntouches = [".keelokit"]\ndimensions = ["logic"]\ninvariants = []\n'
+                   'risky = true\nupkeep = "harness-upgrade"\n+++\n## Context\nx\n\n## Breaker rounds\n'
+                   '- Decision · Leo · 2026-11-29 · accepted\n')
+        self.commit("chore: upgrade\n\nPart-of: UPG-001")
+        self.commit("chore: close UPG-001\n\nAccepted.\n\nStory: UPG-001")
+        out = self.doctor()
+        self.assertIn("Backlog: 1/1 done", out)
+        self.assertNotIn("UPG-001", out.replace("Backlog", ""))
+        self.assertIn("harness healthy", out)
+
+    def test_HARN_024_S1_upkeep_is_a_known_kind_on_a_risky_story(self):
+        """`upkeep` never lets a story that is not risky, or an unknown kind, skip its scenarios and TRACE-1."""
+        self.rules()
+        for sid, extra in (("UPG-001", 'upkeep = "harness-upgrade"\n'), ("UPG-002", 'risky = true\nupkeep = "chore"\n')):
+            self.write(f"backlog/stories/{sid}-u.md",
+                       f'+++\nid = "{sid}"\nepic = "UPG"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
+                       f'touches = [".keelokit"]\ndimensions = ["logic"]\n{extra}+++\nx\n')
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        for sid in ("UPG-001", "UPG-002"):
+            self.assertIn(f"story {sid}: upkeep is one of harness-upgrade, ledger-correction", out)
+            self.assertIn(f"story {sid}: acceptance criteria need scenario ids", out)
+
     def test_python_tests_that_do_not_really_run_cite_nothing(self):
         """Expected failures, a skipping pytestmark, a skipTest() first, installed code, a JS test under
         tests/ (outside the folders JS titles come from) and a file too deep to parse: none cite, none crash."""

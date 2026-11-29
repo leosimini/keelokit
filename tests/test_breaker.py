@@ -3912,3 +3912,200 @@ class HarnRound28Test(BreakerCase):
         repo.git("merge", "-q", "--no-ff", "-m", "Merge y", "y", when=repo.next_date())
         repo.publish()
         self.assertEqual(self.errors(repo, "--ci"), [])
+
+
+UPGRADE_FILE = ".keelokit/bin/guard.py"
+
+
+class Harn024UpkeepTest(BreakerCase):
+    """HARN-024: a harness upgrade, and an accepted correction, land without RISKY_NO_STORY. Each gets an upkeep story
+    of its own (`ledger.py upkeep`, `backfill --accept`), risky, closed by a cold breaker round or by a decider's
+    Decision alone; `No-story: harness` on a risky path stays RISKY_NO_STORY (no blanket exemption)."""
+
+    pull_request = BreakerPullRequestTest.pull_request
+
+    def upgrade(self, repo: GitRepo, guard: str = "# guard 0.17.0\n") -> tuple[str, str]:
+        """harness-upgrade's steps 2 to 6: the upkeep story, then the upgrade commit with `Part-of:` (story included)."""
+        r = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        sid = r.stdout.split()[0]
+        [rel] = [p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md")]
+        harness(repo, f"chore: upgrade Keelokit 0.16.0 → 0.17.0\n\nPart-of: {sid}", {UPGRADE_FILE: guard})
+        return sid, rel
+
+    def close_upkeep(self, repo: GitRepo, sid: str, rel: str, line: str) -> str:
+        """The person writes `line` under `## Breaker rounds` and commits the close as the skill says."""
+        path = repo.path / rel
+        path.write_text(path.read_text() + line)
+        return repo.commit(f"chore: close {sid}\n\nThe upgrade is accepted as Copier merged it.\n\nStory: {sid}")
+
+    def assert_lands(self, diffs: list[dict]) -> None:
+        self.assertEqual([d for d in diffs if d["code"] == "RISKY_NO_STORY" or d["code"].startswith("BREAKER_")
+                          or d["code"] == "RISKY_AFTER_CLOSE" or d["level"] == "error"], [], diffs)
+
+    def test_HARN_024_S1_an_upgrade_closed_by_a_persons_decision_lands_green(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.assertRegex(sid, r"^UPG-001$")
+        text = (repo.path / rel).read_text()
+        self.assertIn('upkeep = "harness-upgrade"', text)
+        self.assertIn("risky = true", text)
+        self.assertTrue(text.rstrip().endswith("## Breaker rounds"), "no Decision is written for the person")
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assert_lands(diffs)
+        self.assertEqual(code, 0)
+
+    def test_HARN_024_S1_an_upgrade_closed_by_a_clean_breaker_round_lands_green(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, round_line(1, repo.sha()))
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assert_lands(diffs)
+
+    def test_HARN_024_S1_an_upgrade_closed_in_a_pull_request_lands_green(self):
+        repo = self.project({})
+        repo.git("checkout", "-q", "-b", "feature")
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
+        self.assert_lands(diffs)
+
+    def test_HARN_024_S1_the_old_no_story_harness_upgrade_is_still_risky_no_story(self):
+        repo = self.project({})
+        harness(repo, "chore: upgrade Keelokit 0.16.0 → 0.17.0\n\nNo-story: harness", {UPGRADE_FILE: "# new\n"})
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in diffs if d["level"] == "error"])
+        self.assertEqual(code, 1)
+
+    def test_HARN_024_S1_an_upkeep_story_closed_with_no_decision_is_breaker_missing(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs))
+        self.assertIn("upkeep story closes with a decider's Decision", json.dumps(diffs, ensure_ascii=False))
+
+    def test_HARN_024_S1_an_agents_decision_never_closes_an_upkeep_story(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Claude · 2026-11-29 · upgrade accepted\n")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs))
+        self.assertIn(("warning", "BREAKER_BAD_ENTRY", sid), self.breaker(diffs))
+
+    def test_HARN_024_S1_only_a_listed_decider_closes_an_upkeep_story(self):
+        repo = self.project({}, risky=RISKY_TOML + 'deciders = ["Ana"]\n')
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted\n")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs))
+
+    def test_HARN_024_S1_a_decision_alone_never_closes_a_story_that_is_no_upkeep(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", risky="true")})
+        repo.commit("feat: AUTH-001 work\n\nPart-of: AUTH-001")
+        text = (repo.path / path_of("AUTH-001")).read_text()
+        repo.commit("feat: AUTH-001\n\nWhat was decided.\n\nStory: AUTH-001", {path_of("AUTH-001"): text +
+                    "\n## Breaker rounds\n- Decision · Leo · 2026-11-29 · no rounds\n"})
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn(("error", "BREAKER_MISSING", "AUTH-001"), self.breaker(diffs))
+
+    def test_HARN_024_S1_a_decision_covers_the_first_close_never_later_upkeep_work(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        harness(repo, f"fix: more harness\n\nPart-of: {sid}", {UPGRADE_FILE: "# changed after the close\n"})
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn("RISKY_AFTER_CLOSE", [d["code"] for d in diffs if d["level"] == "error"])
+
+    def test_HARN_024_S1_a_reclose_after_a_decision_is_never_covered_by_it(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        harness(repo, f"fix: more harness\n\nWhat changed.\n\nStory: {sid}", {UPGRADE_FILE: "# re-closed\n"})
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertEqual(code, 1, diffs)
+        self.assertTrue({"RISKY_AFTER_CLOSE", "BREAKER_STALE"} & {d["code"] for d in diffs if d["level"] == "error"},
+                        diffs)
+
+    def test_HARN_024_S1_a_second_upgrade_gets_the_next_upkeep_id(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        r = repo.ledger("upkeep", "harness-upgrade", "0.17.0", "0.18.0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(r.stdout.split()[0], "UPG-002")
+
+    def test_HARN_024_S1_upkeep_refuses_a_version_that_is_no_word(self):
+        repo = self.project({})
+        r = repo.ledger("upkeep", "harness-upgrade", "0.16.0\nStory: X-1", "0.17.0")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertEqual(list((repo.path / "backlog/stories").glob("UPG-*")), [])
+
+
+class Harn024CorrectionTest(BreakerCase):
+    """HARN-024 S2: the corrections `backfill --accept` writes are always risky (ESC-331); with the rule on the trunk
+    it writes their upkeep story and says how a person closes it."""
+
+    def repo(self) -> tuple[GitRepo, str]:
+        repo = GitRepo(self.tmp)
+        repo.plan("UXC-113", "UXC-114")
+        c = repo.commit("feat: login form for UXC-113")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.publish()
+        return repo, c
+
+    def test_HARN_024_S2_an_accepted_correction_committed_as_accept_says_lands_green(self):
+        repo, c = self.repo()
+        test_ledger.propose(self, repo)
+        code, out = test_ledger.run_in_pty(repo, "backfill", "--accept", answer="y\n")
+        self.assertNotIn("Traceback", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("COR-001", out)
+        self.assertIn("Story: COR-001", out)
+        [rel] = [p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob("COR-001-*.md")]
+        text = (repo.path / rel).read_text()
+        self.assertIn('upkeep = "ledger-correction"', text)
+        self.assertTrue(text.rstrip().endswith("## Breaker rounds"), "accept writes no Decision for the person")
+        (repo.path / rel).write_text(text + "- Decision · T · 2026-11-29 · the UXC-113 row is right\n")
+        repo.git("add", test_ledger.CORR, rel)
+        repo.git("-c", "keelokit.allowTamper=true", "commit", "-q", "-m",
+                 "chore: ledger corrections\n\nUXC-113's login form, by its evidence.\n\nStory: COR-001")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
+        self.assertIs(test_ledger.by_id(test_ledger.read_json(self, repo))["UXC-113"]["reconstructed"], True)
+
+    def test_HARN_024_S2_a_correction_with_no_story_is_still_risky_no_story(self):
+        repo, c = self.repo()
+        test_ledger.propose(self, repo)
+        code, out = test_ledger.run_in_pty(repo, "backfill", "--accept", answer="y\n")
+        self.assertEqual(code, 0, out)
+        repo.git("add", test_ledger.CORR)
+        repo.git("-c", "keelokit.allowTamper=true", "commit", "-q", "-m", "chore: corrections\n\nNo-story: harness")
+        repo.publish()
+        code, diffs = self.check(repo)
+        self.assertIn("RISKY_NO_STORY", [d["code"] for d in diffs if d["level"] == "error"])
+
+    def test_HARN_024_S2_without_the_rule_accept_writes_no_upkeep_story(self):
+        repo = GitRepo(self.tmp)
+        repo.plan("UXC-113")
+        repo.commit("feat: login form for UXC-113")
+        repo.publish()
+        test_ledger.propose(self, repo)
+        code, out = test_ledger.run_in_pty(repo, "backfill", "--accept", answer="y\n")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("COR-", out)
+        self.assertEqual(list((repo.path / "backlog/stories").glob("COR-*")), [])
