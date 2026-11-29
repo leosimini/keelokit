@@ -14,11 +14,12 @@ Run it through scripts/mutation.sh, which provides mutmut and coverage (uv). For
    non-zero when one is below `mutation_break` or an area can't be measured.
 
 A full run of the guard or the doctor is thousands of mutants of a suite that takes minutes, so
-`--sample N` tests one mutant in N, chosen by a hash of the mutant itself (its line's text and its
-index on the line): the same mutants each run while the code is the same, and a score that is an
-estimate of the whole one. `--sample 1` tests them all.
+`--sample N` tests one mutant in N, chosen by a hash of the mutant itself (its line's code, comments
+left out, and its index on the line): the same mutants each run while the code is the same, and a score
+that is an estimate of the whole one. `--sample 1` tests them all; an area with fewer than `--min-tested`
+mutants tested (default 30) has no score. Nothing of an earlier run (a `.mutmut-cache`) is reused.
 
-    scripts/mutation.sh [--area NAME]... [--sample N] [--jobs N] [--report DIR]
+    scripts/mutation.sh [--area NAME]... [--sample N] [--min-tested N] [--jobs N] [--report DIR]
 
 An area in critical.toml names, besides `name`, `why` and `paths` (what the doctor checks):
   mutate = the copy the unit tests run (one file); the area's other paths are reported as the same
