@@ -131,3 +131,10 @@ trailer on the completing commit, addendum if the result differs.
     hook timeout, which lets the call through. The blob itself is now held to MAX_DATA (1 MB) and a larger one exempts
     nothing; only the commit and trees get the larger bound. Probe:
     /tmp/breaker6-HARN-003/probes/p1_huge_exceptions_timeout.sh.
+  - Past the cap: round 7 run by the coordinator's call (2026-11-29)
+- Round 7 · head 30903acf84afd8db5e359fa2929a33bfcc039adc · 1 finding (1 MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, in scope (round 4's property, on the staged side): an agent staged a blob with a scoped entry, rewrote its
+    loose object in place (same name and size, no entry) so the pre-commit gate saw no change, committed, then put the
+    object back: HEAD held a genuine blob no person approved. The gate now reads the staged exceptions file only
+    through a blob that hashes to the name the index gives it (and is a regular file within MAX_DATA); anything else
+    reads as unreadable, a change. Probe: /tmp/breaker7-HARN-003/probes/p1_staged_loose_forgery.sh.

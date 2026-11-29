@@ -2497,6 +2497,23 @@ class ScopedExceptionTest(unittest.TestCase):
         self.except_(scoped())
         self.assertEqual(self.write(LISTED), 0, "the same entry in a small file")
 
+    def test_HARN_003_S5_ESC_breaker7_a_rewritten_staged_object_hides_no_change(self):
+        """Breaker round 7: an agent staged a blob with a scoped entry, rewrote its loose object in place (same name and
+        size, no scoped entry) for the commit, so the gate saw no change, then put it back: HEAD held a genuine blob
+        no person approved. The gate reads the staged file only through an object that hashes to its name."""
+        unscoped = scoped(paths=None, rule='"MUT-1"')
+        self.except_(unscoped)
+        wanted = (unscoped + scoped(paths='["src/app.ts"]')).encode()
+        oid = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=wanted,
+                             capture_output=True).stdout.decode().strip()
+        sh(self.repo, "git", "update-index", "--cacheinfo", f"100644,{oid},{EXCEPTIONS}")
+        decoy = unscoped.encode() + b"#" * (len(wanted) - len(unscoped.encode()) - 1) + b"\n"
+        self.assertEqual(len(decoy), len(wanted))
+        self.forge_object(oid, "blob", decoy)
+        run = self.run_pre_commit()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("keelokit.allowTamper", run.stderr)
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

@@ -1614,10 +1614,33 @@ def staged_additions() -> dict[str, list[str]]:
     return added
 
 
-def git_bytes_staged(path: str) -> bytes | None:
-    """The staged blob of a path, or None."""
-    out = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True)
-    return out.stdout if out.returncode == 0 else None
+def staged_blob(path: str) -> bytes | None:
+    """The staged file at `path`, read only when its blob hashes to the name the index gives it (breaker round 7: an
+    agent rewrote a staged loose object in place for the commit and put it back after). None when it is not staged;
+    FORGED when the object doesn't match, isn't a blob, or passes MAX_DATA."""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
+    entries = [e for e in listed.stdout.split(b"\0") if e]
+    if listed.returncode != 0 or not entries:
+        return None
+    meta, _, name = entries[0].partition(b"\t")
+    fields = meta.decode("ascii", "replace").split(" ")
+    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
+            or fields[0] not in ("100644", "100755"):
+        return FORGED  # a conflict, a link or a submodule: nothing honest to read
+    oid = fields[1]
+    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    batch = plain_git("cat-file", "--batch", stdin=f"{oid}\n".encode())
+    head, nl, body = batch.stdout.partition(b"\n")
+    kind = head.decode("ascii", "replace").split(" ")
+    if batch.returncode != 0 or not nl or len(kind) != 3 or kind[:2] != [oid, "blob"] or not kind[2].isdigit() \
+            or int(kind[2]) > MAX_DATA or algo not in ("sha1", "sha256"):
+        return FORGED
+    body = body[:int(kind[2])]
+    if len(body) != int(kind[2]) or hashlib.new(algo, f"blob {len(body)}\0".encode() + body).hexdigest() != oid:
+        return FORGED
+    return body
 
 
 def staged_rows(path: str) -> bool:
@@ -1706,7 +1729,7 @@ def git_pre_commit() -> int:
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
         if path == EXCEPTIONS and not allow_tamper and scoped_entries(head_exceptions) != \
-                scoped_entries(None if status == "D" else git_bytes_staged(path)):
+                scoped_entries(None if status == "D" else staged_blob(path)):
             problems.append(f"QA-4: {path} changes an exception with paths (what QA-4 lets through, and where). "
                             "If a human decided this, commit with `git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):
