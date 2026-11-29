@@ -301,7 +301,9 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
    that id, and every copy, carries the same kind and `risky = true`. It cannot be added while closing, nor by a
    second file;
 3. every commit naming the story (`Part-of:`/`Story:`; a merge by its whole change against its first parent, so a
-   rename counts both paths) changes only the kind's footprint, exact paths: its own story files, plus
+   rename counts both paths) changes only the kind's footprint, exact paths: its own story file (a path under
+   `[ledger] stories`, never a risky one, whose version at that commit is a story file of that id, or, for a deletion,
+   whose parent's version was), plus
    - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;
    - `harness-upgrade`: `UPGRADE_FOOTPRINT`, every path the template renders that Copier updates (its files with
      `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the `.keelokit/` choices kept), plus

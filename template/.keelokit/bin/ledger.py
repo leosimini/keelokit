@@ -2820,7 +2820,8 @@ def cmd_upkeep_json(state: dict) -> int:
         if claimed and is_shallow() is not False:
             result = {sid: (None, "the history is shallow, so the upkeep label cannot be checked") for sid in claimed}
         elif claimed:
-            result = upkeep_kinds(head, cfg, stories, read_trunk_log(head))
+            rules = read_trunk_files(head, read_tree(head))["risky"]
+            result = upkeep_kinds(head, cfg, stories, read_trunk_log(head), rules)
     print(json.dumps({"schema": 1, "upkeep": {sid: k for sid, (k, _) in sorted(result.items())},
                       "why": {sid: w for sid, (k, w) in sorted(result.items()) if w}}, ensure_ascii=False))
     return 0
@@ -4709,18 +4710,46 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
     return found
 
 
-def in_footprint(kind: str, path: str, own: set[str]) -> bool:
-    """Whether an upkeep story of `kind` may change `path` (HARN-024): its own story files, and the corrections file and
-    a delegated review's file for a correction, or UPGRADE_FOOTPRINT for an upgrade. Exact paths, never a glob."""
-    if path in own:
-        return True
+def in_footprint(kind: str, path: str) -> bool:
+    """Whether an upkeep story of `kind` may change `path` (HARN-024): the corrections file and a delegated review's
+    file for a correction, or UPGRADE_FOOTPRINT for an upgrade. Exact paths, never a glob. Its own story file is
+    story_path_at's call, commit by commit."""
     if kind == "ledger-correction":
         name = path[len(REVIEWS) + 1:-5] if path.startswith(REVIEWS + "/") and path.endswith(".json") else ""
         return path == CORRECTIONS or bool(RUN_ID.fullmatch(name))
     return path in UPGRADE_FOOTPRINT
 
 
-def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict]) -> dict[str, tuple[str | None, str]]:
+def story_path_at(sid: str, sha: str, parent: str | None, path: str, cfg: dict, risky: set[str]) -> bool:
+    """Whether a commit's change to `path` is a change to story `sid`'s own file (breaker round 4, ESC-413): the path is
+    no risky one (at the commit or its first parent, by git's pathspec: `risky`) and is under `[ledger] stories`, and
+    the commit's version there is a story file of that id, or, when the commit deletes it, the parent's was. A path git
+    prints otherwise than it stores, or any read that fails, is not."""
+    if path in risky or "\n" in path or not glob_regex(cfg["stories"]).fullmatch(path):
+        return False
+
+    def blob(rev: str | None) -> str | None:
+        if rev is None:
+            return None
+        out = git_read(["ls-tree", "-z", "--full-tree", rev, "--", f":(literal){path}"], ok=(0, 128))
+        meta, _, name = out.decode(errors="replace").rstrip("\0").partition("\t")
+        fields = meta.split()
+        return fields[2] if len(fields) == 3 and fields[1] == "blob" and fields[0] != "120000" and name == path else None
+
+    here = blob(sha)
+    version = here if here is not None else blob(parent)
+    if version is None:
+        return False
+    content = read_blobs([version], sha).get(version)
+    try:
+        story = build_story(path, content, cfg["id_from"]) if content is not None else None
+    except LedgerError:
+        story = None
+    return bool(story) and story["id"] == sid
+
+
+def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
+                 rules: dict | None = None) -> dict[str, tuple[str | None, str]]:
     """The one rule for what an upkeep story is (HARN-024; the doctor asks it through `ledger.py upkeep --json`): id ->
     (its kind, "") when every condition holds, else (None, why); only ids whose file at `tip` carries a known label.
     1. the id's prefix is the kind's (UPG-, COR-) and the story says `risky = true`;
@@ -4728,7 +4757,8 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict]) -> d
        that id `tip` reaches, and every copy, carries the same kind and `risky = true`, so it is never opted into
        while closing, nor through a second file;
     3. every commit of `log` naming the story (Story:/Part-of:; a merge by its whole change against its first parent)
-       changes only the kind's footprint (in_footprint).
+       changes only the kind's footprint (in_footprint) or the story's own file at that commit (story_path_at: a
+       story file of that id there, never a risky path by `rules`, else the always-risky ones).
     Anything else is an ordinary story: it fails closed, never open."""
     claims = {s["id"]: [s, *s.get("copies", [])] for s in stories
               if not s.get("unreadable") and any(v.get("upkeep") for v in [s, *s.get("copies", [])])}
@@ -4737,6 +4767,8 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict]) -> d
     paths = {v["path"] for vs in claims.values() for v in vs}
     versions = story_versions(tip, paths, cfg, set(claims))
     naming = {sid: [c["sha"] for c in log if sid in c["story"] + c["part_of"]] for sid in claims}
+    by_sha = {c["sha"]: c for c in log}
+    spec = [f":(glob){p}" for p in (rules["paths"] if rules else ALWAYS_RISKY)]
     changed = changed_paths([sha for shas in naming.values() for sha in shas])
     found: dict[str, tuple[str | None, str]] = {}
     for sid, current in sorted(claims.items()):
@@ -4751,9 +4783,18 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict]) -> d
             found[sid] = (None, f"a version of {odd.get('path') or 'its file'} does not say upkeep = \"{kind}\" with "
                                 "risky = true (the label is never added later, nor by another file)")
             continue
-        own = {v["path"] for v in every if v.get("path")}
-        outside = next(((sha, path) for sha in naming[sid] for path in sorted(changed.get(sha, set()))
-                        if not in_footprint(kind, path, own)), None)
+        outside = None
+        for sha in naming[sid]:
+            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p))
+            if not rest:
+                continue
+            parents = (by_sha.get(sha) or {}).get("parents") or []
+            parent = parents[0] if parents else None
+            risky = risky_paths_of({sha: [sha] + ([parent] if parent else [])}, spec).get(sha, set())
+            bad = next((p for p in rest if not story_path_at(sid, sha, parent, p, cfg, risky)), None)
+            if bad is not None:
+                outside = (sha, bad)
+                break
         if outside is None and any(sha not in changed for sha in naming[sid]):
             outside = (next(sha for sha in naming[sid] if sha not in changed), "(a change git could not list)")
         if outside is not None:
@@ -4852,7 +4893,7 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     known = {s["id"] for s in ctx["stories"]} | {sid for c in ctx["log"] if not reverted.get(c["sha"], False)
                                                 for sid in c["story"]}
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
-    upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx["stories"], ctx["log"])
+    upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx["stories"], ctx["log"], rules)
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, upkeep)
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):

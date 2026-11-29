@@ -95,3 +95,9 @@ Built as the coordinator directed, with what the direction left open decided her
     prefix, a sticky label with `risky = true`, every commit in the kind's footprint), asked by the doctor through
     `ledger.py upkeep --json`, with a parity test. Its LOW (accept appended rows before writing the story) is fixed; the
     workflow's stale-COR pick-up went to HARN-023. HARN-024 re-closes after round 4.
+- Round 4 · head 773fd23eb9e67dca61dbcfd468260936abf70d54 · 2 findings (2 LOW): ESC-413 · fixed in the commit that records this round
+  - LOW, in scope (ESC-413): with a stories glob reaching a risky path, an upkeep commit could write a risky file that
+    once held a copy of the story, and close on a Decision alone; a path is now the story's own only when it is no risky
+    path and the commit's version there is a story file of that id. Probe: /tmp/breaker4-HARN-024/probes/test_probe_ownpath.py.
+  - LOW, in scope (ESC-413): a pure rename of the story file read as outside the footprint (fails closed); fixed by the
+    same commit-by-commit check. Probe: /tmp/breaker4-HARN-024/probes/test_probe_rename.py.
