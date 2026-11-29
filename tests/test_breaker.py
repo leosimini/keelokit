@@ -4095,6 +4095,19 @@ class Harn024CorrectionTest(BreakerCase):
         self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
         self.assertIs(test_ledger.by_id(test_ledger.read_json(self, repo))["UXC-113"]["reconstructed"], True)
 
+    def test_HARN_024_S2_breaker_final_accept_writes_nothing_when_its_upkeep_story_cannot_be_written(self):
+        """The upkeep story is written before any row: a `[ledger] stories` glob it cannot fit leaves the corrections
+        untouched and the proposal in place."""
+        repo, c = self.repo()
+        test_ledger.propose(self, repo)
+        repo.state('[ledger]\nstories = "backlog/stories/UXC-*.md"\n')
+        code, out = test_ledger.run_in_pty(repo, "backfill", "--accept", answer="y\n")
+        self.assertNotIn("Traceback", out)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("would not be a story of [ledger] stories", out)
+        self.assertFalse((repo.path / test_ledger.CORR).exists(), "no row is appended")
+        self.assertTrue((repo.path / test_ledger.PROPOSED).exists(), "the proposal is kept")
+
     def test_HARN_024_S2_a_correction_with_no_story_is_still_risky_no_story(self):
         repo, c = self.repo()
         test_ledger.propose(self, repo)
