@@ -555,6 +555,54 @@ class BaseJudgeTest(unittest.TestCase):
                 self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
                 self.assertIn("RISKY_NO_STORY", r.stdout + r.stderr)
 
+    OLD_DOCTOR = ("import pathlib, subprocess, sys\n"
+                  "root = pathlib.Path(__file__).resolve().parents[2]\n"
+                  "for name in ('ledger.py', 'ux_gate.py'):\n"
+                  "    path = root / '.keelokit/bin' / name\n"
+                  "    if path.exists():\n"
+                  "        out = subprocess.run([sys.executable, str(path), '--json'], cwd=root, capture_output=True,\n"
+                  "                             text=True)\n"
+                  "        print(name, 'ran:', out.stdout[:60].replace('\\n', ' '))\n"
+                  "print('the base doctor ran')\n")
+
+    def test_HARN_026_S1_breaker5_an_old_doctor_runs_no_code_of_the_pull_request_ESC_426(self):
+        """Cold breaker 5: a doctor older than HARN-026 (v0.16.0) runs `<root>/.keelokit/bin/ledger.py` and
+        `ux_gate.py`, the pull request's own, inside the step, where it can rewrite the step's script and choose its
+        exit. While the doctor runs, the work tree's .keelokit/bin is the base's; the pull request's comes back after.
+        The base's doctor here runs those paths as v0.16.0's does."""
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                own = {".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+                       ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n",
+                       ".keelokit/bin/ux_gate.py": f"print('{PR_MARK}')\n"}
+                clone = self.weaken(self.base({**self.real_bin(), "doctor.py": self.OLD_DOCTOR}), files=own)
+                r = self.run_step(clone, rel)
+                out = r.stdout + r.stderr
+                self.assertNotEqual(r.returncode, 0, out)
+                self.assertIn("RISKY_NO_STORY", out)
+                self.assertIn("ledger.py ran:", out)
+                self.assertIn("the base doctor ran", out)
+                self.assertNotIn(PR_MARK, out)
+                self.assertNotIn("ux_gate.py ran:", out)
+                for name, text in own.items():
+                    self.assertEqual((clone.path / name).read_text(), text, f"{name} is the pull request's again")
+
+    def test_HARN_026_S2_breaker5_a_keelokit_bin_that_is_a_symlink_fails_closed_ESC_426(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "feature")
+                (repo.path / ".keelokit/bin").rename(repo.path / "elsewhere")
+                (repo.path / ".keelokit/bin").symlink_to("../elsewhere")
+                repo.git("add", "-A")
+                repo.git("add", "-f", ".keelokit/bin", "elsewhere")
+                repo.git("commit", "-q", "-m", "chore: move\n\nNo-story: harness", when=repo.next_date())
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+                clone = self.pr(repo)
+                clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+                self.assert_closed(self.run_step(clone, rel), "is a symlink")
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
