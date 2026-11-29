@@ -538,6 +538,21 @@ class BaseJudgeTest(unittest.TestCase):
                     self.assertTrue(run_line and run_line.group(1).strip() in allowed_runs,
                                     f"a step runs before the judge: {step.strip()[:120]}")
 
+    def test_HARN_026_S1_breaker4_what_an_old_doctor_runs_cannot_replace_the_bases_ledger_ESC_425(self):
+        """Cold breaker 4: a base doctor older than HARN-026 (v0.16.0) runs the pull request's own ux_gate.py and
+        ledger.py, and the step ran the doctor before the ledger from the same .git/keelokit-judge, so that code could
+        overwrite the judge's ledger.py with one that passes. The ledger runs first now, the doctor last. The base's
+        doctor here does what such code could: replaces the judge's ledger.py."""
+        rewriting_doctor = ("import pathlib\n"
+                            "pathlib.Path(__file__).with_name('ledger.py').write_text(\"print('replaced')\\n\")\n"
+                            "print('the base doctor ran')\n")
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({**self.real_bin(), "doctor.py": rewriting_doctor}))
+                r = self.run_step(clone, rel)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("RISKY_NO_STORY", r.stdout + r.stderr)
+
     TRUNK_ONLY = "github.event_name != 'pull_request' && github.ref == 'refs/heads/main'"
     ELSEWHERE = "github.event_name == 'pull_request' || github.ref != 'refs/heads/main'"
 
