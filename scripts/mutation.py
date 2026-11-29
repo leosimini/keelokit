@@ -33,6 +33,7 @@ import ast
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import signal
 import sqlite3
@@ -270,8 +271,14 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
     and leave the workers running (ESC-431)."""
     import time
     chunks = [ids[i::jobs] for i in range(min(jobs, len(ids)))]
-    procs = [subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir, start_new_session=True,
-                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for chunk in chunks]
+    # Each worker's own TMPDIR, removed with it: a killed test never reaches its cleanup (ESC-438).
+    tmp = Path(tempfile.mkdtemp(prefix="mutant-"))
+    procs = []
+    for n, chunk in enumerate(chunks):
+        (tmp / str(n)).mkdir()
+        procs.append(subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
+                                      start_new_session=True, env={**os.environ, "TMPDIR": str(tmp / str(n))},
+                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     groups = [p.pid for p in procs]
     end = time.monotonic() + deadline
     failed = False
@@ -297,6 +304,7 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
                 pass
         for p in procs:
             p.wait()
+        shutil.rmtree(tmp, ignore_errors=True)
     return 1 if failed else 0
 
 
@@ -319,14 +327,24 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
 
 def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
     """The area's score, or None and why not."""
+    report = Path(args.report) / f"{area['name']}.txt" if args.report else None
+    if report:
+        report.unlink(missing_ok=True)  # no earlier run's survivors beside this run's verdict (ESC-440)
+    # mutmut makes no mutant on such a line (its test, verbatim): a comment would drop survivors unseen (ESC-437).
+    marked = [n for n, line in enumerate((root / area["mutate"]).read_text().splitlines(), 1)
+              if "# pragma:" in line and "no mutate" in line.partition("# pragma:")[-1]]
+    if marked:
+        return None, (f"{area['mutate']} marks line{'s' if len(marked) > 1 else ''} {', '.join(map(str, marked))} "
+                      "`# pragma: no mutate`, which hides them from the score; remove the pragma")
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
         (work / "mutmut_config.py").write_text(HOOK)
         env = {**os.environ, "MUTATION_MAP": str(work / ".mutation/map.json")}
         me = Path(__file__).resolve()
-        baseline = (f"{sys.executable} {me} --root {work} --build-map {area['name']}"
-                    f" --sample {args.sample} --jobs {args.jobs}")
+        # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
+        baseline = shlex.join([sys.executable, str(me), "--root", str(work), "--build-map", area["name"],
+                               "--sample", str(args.sample), "--jobs", str(args.jobs)])
         run = subprocess.run([sys.executable, "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
                               "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
                              cwd=work, env=env, capture_output=not args.verbose, text=True)
@@ -343,8 +361,8 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         killed, survived, score = result
         total = sum(c.values())
         invalid = len((notes / "invalid").read_text().split()) if (notes / "invalid").exists() else 0
-        if args.report:
-            out = Path(args.report) / f"{area['name']}.txt"
+        if report:
+            out = report
             out.parent.mkdir(parents=True, exist_ok=True)
             with sqlite3.connect(work / ".mutmut-cache") as db:
                 ids = [i for (i,) in db.execute("SELECT id FROM Mutant WHERE status = 'bad_survived' ORDER BY id")]
