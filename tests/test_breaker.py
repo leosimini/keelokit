@@ -3983,6 +3983,32 @@ class Harn024UpkeepTest(BreakerCase):
         code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
         self.assert_lands(diffs)
 
+    def test_HARN_024_S1_breaker12_a_merge_naming_an_upkeep_story_makes_it_no_upkeep(self):
+        """Breaker round 12: a sync merge with `Part-of: UPG-001` that keeps the branch's side (`-s ours`) dropped
+        main's reviewed risky change with an empty first-parent diff, and a Decision alone covered it. No upkeep flow
+        puts a story trailer on a merge (the hook adds none, GitHub's merges carry none): a merge naming an upkeep story
+        makes it an ordinary story, on the trunk and in the pull request."""
+        repo = self.project({"CI-005": story("CI-005", touches=("scripts/verify.sh",), risky="true")})
+        repo.git("checkout", "-q", "-b", "upg")
+        sid, rel = self.upgrade(repo)
+        repo.git("checkout", "-q", "main")
+        self.close(repo, "CI-005", {"scripts/verify.sh": "#!/bin/sh\nrun-security-check\n"}, rounds=round_line(1, HEAD))
+        main_tip = repo.sha()
+        repo.git("checkout", "-q", "upg")
+        repo.git("checkout", main_tip, "--", "backlog", "changes")
+        repo.git("commit", "-q", "-m", "docs: sync story files\n\nNo-story: docs", when=repo.next_date())
+        repo.git("merge", "-q", "-s", "ours", "-m", f"Merge main into upg\n\nPart-of: {sid}", main_tip,
+                 when=repo.next_date())
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        repo.git("push", "-q", "origin", "upg")
+        code, diffs = self.check(self.pull_request(repo, "upg"), "--ci", env=PR_ENV)
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs), diffs)
+        repo.git("checkout", "-q", "main")
+        repo.merge("upg", "Merge branch upg")
+        repo.publish()
+        code, diffs = self.check(repo, "--ci")
+        self.assertIn(("error", "BREAKER_MISSING", sid), self.breaker(diffs), diffs)
+
     def test_HARN_024_S1_the_old_no_story_harness_upgrade_is_still_risky_no_story(self):
         repo = self.project({})
         harness(repo, "chore: upgrade Keelokit 0.16.0 → 0.17.0\n\nNo-story: harness", {UPGRADE_FILE: "# new\n"})
