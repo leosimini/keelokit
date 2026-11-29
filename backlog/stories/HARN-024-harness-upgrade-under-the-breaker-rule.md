@@ -143,3 +143,7 @@ Built as the coordinator directed, with what the direction left open decided her
     lines); upkeep commits are now listed with `git diff-tree -z`, never stripped. Probe:
     /tmp/breaker11b-HARN-024/probes/p1_whitespace_path.sh. Clean besides: an end-to-end pure harness upgrade on a
     clone of this repo, closed on a Decision.
+- Round 12 · head ba2470e2d025326a83dbd5a2078959e00a6a7462 · 1 finding (1 MEDIUM): ESC-420 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-420): a sync merge naming the upkeep story (`-s ours`) dropped main's reviewed risky change
+    with an empty first-parent diff and stayed upkeep; a merge naming an upkeep story now makes it an ordinary story.
+    Probe: /tmp/breaker12-HARN-024/probes/test_probe_sync_merge.py.

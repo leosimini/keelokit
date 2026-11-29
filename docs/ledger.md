@@ -300,8 +300,9 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
 2. the label is sticky the other way round from risk (ESC-327's mirror): every committed version of every file with
    that id, and every copy, carries the same kind and `risky = true`. It cannot be added while closing, nor by a
    second file;
-3. every commit naming the story (`Part-of:`/`Story:`; a merge by its whole change against its first parent, so a
-   rename counts both paths) changes only the kind's footprint, exact paths: its own story file (a path under
+3. no merge commit names the story (no upkeep flow puts a trailer on a merge, and a merge's own resolution can drop
+   the other side's change with no diff against its first parent, ESC-420), and every commit naming it
+   (`Part-of:`/`Story:`; a rename counts both paths) changes only the kind's footprint, exact paths: its own story file (a path under
    `[ledger] stories`, never a risky one, whose version at that commit is a story file of that id, or, for a deletion,
    whose parent's version was), plus
    - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;

@@ -4748,8 +4748,7 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     2. the label is sticky the other way round from risk (ESC-327's mirror): every committed version of every file of
        that id `tip` reaches, and every copy, carries the same kind and `risky = true`, so it is never opted into
        while closing, nor through a second file;
-    3. every commit of `log` naming the story (Story:/Part-of:; a merge by its whole change against its first parent)
-       changes only the kind's footprint (in_footprint) or the story's own file at that commit (story_path_at: a
+    3. no merge names the story (ESC-420), and every commit of `log` naming it changes only the kind's footprint (in_footprint) or the story's own file at that commit (story_path_at: a
        story file of that id there, never a risky path by `rules`, else the always-risky ones).
     Anything else is an ordinary story: it fails closed, never open."""
     claims = {s["id"]: [s, *s.get("copies", [])] for s in stories
@@ -4781,6 +4780,11 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
         outside = None
         for sha in naming[sid]:
             parents = (by_sha.get(sha) or {}).get("parents") or []
+            if len(parents) > 1:
+                # No upkeep flow puts a story trailer on a merge (the hook adds none, GitHub's merges carry none); a
+                # merge's own resolution can drop the other side's change with no first-parent diff (breaker round 12)
+                outside = (sha, "(a merge names it: an upkeep story's work is never a merge's)")
+                break
             parent = parents[0] if parents else None
             paths = commit_paths(sha, parent)
             if paths is None:
