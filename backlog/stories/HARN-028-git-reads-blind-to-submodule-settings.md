@@ -26,6 +26,40 @@ read that decides a verdict.
 
 Does NOT do: change what a gitlink is to the rule (it stays a change at its path).
 
+## Audit (2026-11-29)
+What git does, checked with git 2.43 in a scratch repo: `submodule.<name>.ignore` comes from the work tree's
+`.gitmodules` (else the index's, else HEAD's) and applies to every commit a diff reads, whatever that commit holds; a
+`-c diff.ignoreSubmodules=none` (or a GIT_CONFIG_COUNT pin) does NOT override it, only `--ignore-submodules=none`
+does. `diff.ignoreSubmodules` in the repository's config hides gitlinks from the porcelain (`log`, `diff`, `show`),
+not from `diff-tree`; the pin overrides it. The revision walk's pathspec pruning (`git log -- <pathspec>`,
+`rev-list -- <pathspec>`, the risky scan's commit selection) uses its own change callback and sees every gitlink,
+with or without `.gitmodules`. `merge-tree` has no such setting (it takes no `--ignore-submodules`). `status`,
+`status.submoduleSummary` and `submodule.recurse` steer nothing the ledger runs: it runs no `status`, `checkout`,
+`grep` or `ls-files --recurse-submodules`; its fetches reach only populated submodules (`fetch.recurseSubmodules`
+on-demand), and CI's clone populates none.
+
+The fix is one place: `git_read` (every hermetic read; `git_read_attr_free` goes through it) adds
+`--ignore-submodules=none` after the subcommand of a diff command (`submodules_seen`, DIFF_COMMANDS), and READ_PINS pin
+`diff.ignoreSubmodules=none` and `diff.submodule=short`. The reads it reaches:
+
+| Read | What it decides |
+|---|---|
+| `changed_paths` (`log --name-only`) | `release_only` (RISKY_NO_STORY's release exemption), the risky-touch scan's paths, the swarm's attribution |
+| `change_ids` (`log --raw`) | whether a "revert" is a true revert (states, closes, RISKY_AFTER_CLOSE) |
+| `commit_paths` (`diff-tree --raw`, ESC-421) | the upkeep footprint; it already carried the option |
+| the risky scan's `diff-tree --stdin --raw -- <spec>` and `raw_pair_states` | which risky paths a commit or a merge changes |
+| `log --merges --cc --name-only`, `log -m --diff-merges=separate --raw` | a merge's own risky change, with `merge-tree` and `merged_view` |
+| `diff-tree -r --name-only` / `-p`, `log -p` (patch ids) | the swarm's net change and cherry-pick matching |
+| `log --diff-filter=A --name-only`, `log --first-parent --raw`, `log --full-history --raw` | story file versions, risky.toml's adds, the trunk's risk history |
+| `diff --name-only` (snapshot), `log --name-only --stdin` | the snapshot's changed paths, story files named by a commit |
+| `log --format=...` with no diff output, `rev-list`, `cat-file`, `ls-tree`, `merge-tree`, `show <rev>:<path>` | no diff: unaffected (the option is harmless on `log`/`show`) |
+
+The ledger's `git_out` calls (config, rev-parse, `log -1 --format=%ct`, ls-remote) read no diff. In doctor.py the
+verdict of `--ci` reads no diff (rev-list, `log --format`, `show <ref>:moves.toml`); `--scope` (`diff --name-only`,
+`show --name-only`, the builder's local scope check) and `--critical --changed` (`diff --name-only`) did, and take the
+option now. A gitlink stays a change at its path (Does NOT): seen, it already fails a release-only commit and a
+look-alike revert, so no gitlink-specific rule is needed (ESC-421's upkeep rule stays as it is).
+
 ## User story
 As the person who owns the project, I want no committed `.gitmodules` setting to hide a change from the ledger, so that
 a risky change is judged whatever git is told to ignore.

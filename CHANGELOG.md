@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **No submodule setting hides a change from the ledger or the doctor (HARN-028).** git applies
+  `submodule.<name>.ignore = all` from a committed `.gitmodules` (and `diff.ignoreSubmodules`) to its diffs, so a
+  gitlink bumped at a risky path could make a `No-story: release` commit read as release-only, or a "revert" read as
+  a true one. Every diff the ledger reads now takes `--ignore-submodules=none`, and so do `doctor.py --scope` and
+  `--critical --changed`; the doctor reads main as `refs/remotes/origin/main` (else `refs/heads/main`), which no tag
+  named `origin/main` shadows.
 - **A pull request is judged by the base's ledger and doctor, never its own (HARN-026).** In a pull request, CI's
   checks job takes the whole `.keelokit/bin` of the base (the first parent of GitHub's merge, which must be on
   main) and runs its `doctor.py --ci` and `ledger.py check --ci` from the root, so a pull request that changes
