@@ -4109,3 +4109,55 @@ class Harn024CorrectionTest(BreakerCase):
         self.assertEqual(code, 0, out)
         self.assertNotIn("COR-", out)
         self.assertEqual(list((repo.path / "backlog/stories").glob("COR-*")), [])
+
+
+class Harn024DelegatedTest(test_ledger.LedgerDelegatedAcceptCase):
+    """HARN-024's breaker round 1: the delegated review (an agent runs `backfill --accept --delegated` from
+    workflows/ledger-review-flow.js) and `review --reject-sample` write the corrections too, so with the rule on the
+    trunk they name their upkeep story, and the workflow commits it with `Part-of:`, never a bare `No-story:`."""
+
+    def rule(self, repo: GitRepo) -> None:
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.publish()
+
+    def errors(self, repo: GitRepo) -> list[dict]:
+        r = repo.ledger("check", "--ci", "--json")
+        self.assertNotIn("Traceback", r.stderr)
+        return [d for d in json.loads(r.stdout)["diffs"] if d["level"] == "error" or d["code"].startswith("BREAKER_")]
+
+    def test_HARN_024_S2_breaker1_a_delegated_review_lands_with_its_upkeep_story(self):
+        repo, c = self.build(test_ledger.approval("delegated"))
+        self.rule(repo)
+        run = self.review(repo, {"UXC-301": c["UXC-301"]})
+        r = self.accept(repo, run)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        m = re.search(r"^Upkeep story: (COR-001) (\S+)$", r.stdout, re.M)
+        self.assertIsNotNone(m, r.stdout)
+        sid, rel = m.groups()
+        self.assertTrue((repo.path / rel).is_file())
+        # Decide step 4 of workflows/ledger-review-flow.js: the review file, the corrections and the upkeep story
+        repo.git("add", "-f", f"{test_ledger.REVIEWS}/{run}.json", test_ledger.CORR, rel)
+        repo.git("commit", "-q", "-m", f"chore(ledger): delegated review {run}\n\nPart-of: {sid}",
+                 when=repo.next_date())
+        repo.publish()
+        self.assertEqual(self.errors(repo), [])
+        # the person closes it later with their own Decision
+        path = repo.path / rel
+        path.write_text(path.read_text() + "- Decision · Leo · 2026-11-29 · the delegated rows are right\n")
+        repo.commit(f"chore: close {sid}\n\nThe delegated review's rows are accepted.\n\nStory: {sid}")
+        repo.publish()
+        self.assertEqual(self.errors(repo), [])
+
+    def test_HARN_024_S2_breaker1_the_review_workflow_commits_the_upkeep_story(self):
+        text = (ROOT / "workflows/ledger-review-flow.js").read_text()
+        step = text[text.index("4. Commit .keelokit/ledger-reviews/"):].split("\n", 1)[0]
+        self.assertIn("Upkeep story:", step)
+        self.assertIn("Part-of: <its id>", step)
+        self.assertIn("never write a Decision", step)
+
+    def test_HARN_024_S2_breaker1_a_rejected_sample_names_its_upkeep_story(self):
+        repo, c = test_ledger.LedgerDelegatedRejectSampleTest.build(self)
+        self.rule(repo)
+        code, out = test_ledger.run_in_pty(repo, "review", "--reject-sample", "rs", answer="y\n")
+        self.assertEqual(code, 0, out)
+        self.assertRegex(out, r"Upkeep story: COR-001 \S+")
