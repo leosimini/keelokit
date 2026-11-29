@@ -3844,3 +3844,71 @@ class HarnRound27Test(BreakerCase):
                         else:
                             repo.publish()
                             self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+
+class HarnRound28Test(BreakerCase):
+    """HARN-022 cold breaker, round 28 (ESC-408): from the round's probe. A Decision's wider cover needs every close
+    of the story to be ordered with the decided round's head: a close concurrent with it (a rebase or squash landing)
+    voids it; two concurrent closes that both descend from the head still give their common ancestry."""
+
+    MIG = HarnRound21Test.MIG
+    DEC = "- Decision · Leo · 2026-11-28 · land as it is\n"
+    errors = HarnRound21Test.errors
+    new = HarnRound21Test.new
+
+    def test_HARN_022_S3_breaker28_a_rebased_close_voids_a_decisions_wider_cover_ESC_408(self):
+        x = story("X-001", touches=(self.MIG,))
+        number = 500
+        for risky_work in (False, True):
+            for decided in (True, False):
+                for pull_request in (False, True):
+                    number += 1
+                    with self.subTest(risky_work=risky_work, decided=decided, pull_request=pull_request):
+                        repo, _ = self.new(files={path_of("X-001"): x})
+                        repo.git("checkout", "-q", "-b", "x")
+                        work = {self.MIG: "create table a();\n"} if risky_work else {"src/x.py": "x = 1\n"}
+                        h = repo.commit("feat: x\n\nPart-of: X-001", work)
+                        rounds = "\n## Breaker rounds\n" + "".join(round_line(
+                            k, h, "1 finding: ESC-%d · not fixed" % k if decided or k < 3 else "clean") for k in (1, 2, 3))
+                        repo.commit("docs: X rounds\n\nPart-of: X-001",
+                                    {path_of("X-001"): x + rounds + (self.DEC if decided else "")})
+                        repo.commit("feat: X\n\nDone.\n\nStory: X-001", {"NOTES.md": "closed\n"})
+                        repo.git("checkout", "-q", "main")
+                        repo.commit("docs: other\n\nNo-story: docs", {"README.md": "hi\n"})
+                        repo.git("checkout", "-q", "-b", "xr", "x")
+                        repo.git("rebase", "-q", "main")
+                        repo.git("checkout", "-q", "main")
+                        repo.git("merge", "-q", "--ff-only", "xr")
+                        repo.publish()
+                        if pull_request:
+                            repo.git("checkout", "-q", "-b", "later")
+                        repo.git("merge", "-q", "--no-ff", "-m", "Merge the reviewed head\n\nPart-of: X-001", h,
+                                 when=repo.next_date())
+                        repo.commit("feat: x unreviewed\n\nPart-of: X-001", {self.MIG: "drop table a;\n"})
+                        repo.commit("chore: re-close X\n\nRe-closed.\n\nStory: X-001", {"NOTES.md": "closed again\n"})
+                        if pull_request:
+                            repo.git("push", "-q", "origin", "later")
+                            repo.git("checkout", "-q", "main")
+                            clone = BreakerPullRequestTest.pull_request(self, repo, "later", number=number)
+                            self.assertIn("RISKY_AFTER_CLOSE", self.errors(clone, "--ci", env=PR_ENV))
+                        else:
+                            repo.publish()
+                            self.assertIn("RISKY_AFTER_CLOSE", self.errors(repo, "--ci"))
+
+    def test_HARN_022_S1_breaker28_two_concurrent_closes_after_a_decided_head_keep_their_common_cover_ESC_408(self):
+        x = story("X-001", touches=(self.MIG,))
+        repo, _ = self.new(files={path_of("X-001"): x})
+        repo.git("checkout", "-q", "-b", "x")
+        h = repo.commit("feat: x\n\nPart-of: X-001", {self.MIG: "create table a();\n"})
+        rounds = "\n## Breaker rounds\n" + "".join(round_line(k, h, f"1 finding: ESC-{k} · fixed after") for k in (1, 2, 3))
+        repo.commit("fix: round 3 finding\n\nPart-of: X-001",
+                    {self.MIG: "create table a(id int);\n", path_of("X-001"): x + rounds + self.DEC})
+        repo.git("checkout", "-q", "-b", "y")
+        repo.commit("feat: X (one delivery)\n\nDone.\n\nStory: X-001", {"NOTES.md": "closed by y\n"})
+        repo.git("checkout", "-q", "x")
+        repo.commit("feat: X (another delivery)\n\nDone.\n\nStory: X-001", {"NOTES2.md": "closed by x\n"})
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge x", "x", when=repo.next_date())
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge y", "y", when=repo.next_date())
+        repo.publish()
+        self.assertEqual(self.errors(repo, "--ci"), [])
