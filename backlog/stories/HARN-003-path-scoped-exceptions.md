@@ -30,8 +30,12 @@ what guard-allow.toml already accepted for SEC-1 and SEC-2 before this story; ch
 exceptions.toml means (it excepts a whole rule from the doctor's enforcer check, as always).
 
 Residuals (accepted limitations, older than this story; the guard is a speed bump, not a sandbox):
-- Hookless commits: `commit-tree`, `update-ref`, and a cherry-pick, revert or stash of content written some other way
-  (an interpreter) reach HEAD without the pre-commit, as they always could for guard-allow.toml.
+- Hookless commits: git makes commits without the pre-commit in many ways (`commit-tree` and `update-ref`; a stash
+  turned into a commit by a cherry-pick; a revert; a merge), and an agent can stage a registry change without naming
+  the file (`git apply --cached` of a patch it wrote, `update-index --index-info` from stdin). Together they put an
+  agent's registry change on HEAD, as they always could for guard-allow.toml's SEC entries. The guard blocks the
+  spellings that name the registry or are a plain hook bypass (`git am`, `update-index …guard-allow.toml`); the
+  backstop is a person's review of `.keelokit/` before it reaches the trunk (CODEOWNERS, branch protection).
 - A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked an entry, or
   `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed or
   not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the entry.
@@ -173,3 +177,13 @@ trailer on the completing commit, addendum if the result differs.
     through a merge. Probe: /tmp/breaker10-HARN-003/probes/p1_move_resurrects.sh.
   - The per-commit gate can't be made to compose; the coordinator moved the allow to guard-allow.toml, which agents
     can't change at all (Context). The exceptions.toml gate is gone.
+- Round 11 · head 58cb95fb9a3159b75b563668e9f88597c0ab0664 · 2 findings (1 MEDIUM, 1 LOW) · fixed or recorded in the commit that records this round
+  - MEDIUM, in scope (older, made worse): `git am` of a patch the agent wrote (git runs pre-applypatch, not
+    pre-commit), and `git update-index --cacheinfo …,.keelokit/guard-allow.toml` then `git stash` and a cherry-pick,
+    put an agent's registry change, with a QA-4 entry, on HEAD without allowTamper; the same worked on main for a
+    SEC-2 entry. A command that names the registry to write it is now blocked (update-index included) and `git am`
+    is a hook bypass like `commit -n`. The general class (a registry change staged without naming the file, then a
+    commit git makes without the pre-commit) is named under Residuals. Probes:
+    /tmp/breaker11-HARN-003/probes/p3_git_am.sh, p2_update_index.sh, p3b_git_am_sec_on_main.sh.
+  - LOW, in scope (S2): the doctor listed a QA-4 entry whose path was a committed symlink as active while the guard
+    refuses it; it now reports it as an error. Probe: /tmp/breaker11-HARN-003/probes/p4_symlink_entry.sh.

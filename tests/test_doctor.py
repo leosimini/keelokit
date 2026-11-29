@@ -322,6 +322,22 @@ class DoctorTest(unittest.TestCase):
                 self.assertRegex(out, rf"ERROR .*guard-allow\.toml: \[\[allow\]\] #1: {re.escape(why)}")
                 self.assertNotIn("guard allows QA-4", out)
 
+    def test_HARN_003_S2_ESC_breaker11_a_qa_4_entry_names_the_file_itself(self):
+        """Round 11: a QA-4 entry whose path was a committed symlink (or ran through a linked directory) read as active
+        to the doctor, while the guard refuses it. The doctor reports it as an error."""
+        self.write("src/app.ts", "\n")
+        self.qa4_allow()
+        (self.root / "tests/rule.test.ts").unlink()
+        (self.root / "tests/rule.test.ts").symlink_to(self.root / "src/app.ts")
+        out = self.doctor()
+        self.assertIn("tests/rule.test.ts is a link, or under one: a QA-4 entry names the file itself", out)
+        self.assertNotIn("guard allows QA-4", out)
+        (self.root / "tests/rule.test.ts").unlink()
+        shutil.rmtree(self.root / "tests")
+        (self.root / "tests").symlink_to(self.root / "src")
+        (self.root / "src/rule.test.ts").write_text("\n")
+        self.assertIn("a QA-4 entry names the file itself", self.doctor())
+
     def test_HARN_003_S4_a_qa_4_entry_does_not_except_the_rule(self):
         self.qa4_allow()
         out = self.doctor()

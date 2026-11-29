@@ -224,6 +224,9 @@ GIT_NO_HOOKS = [
     (rf"{GIT}commit\b{GIT_ARGS}\s-[aeiopqsvz]*n[aeinopqsvz]*([FmcCtSuU]\S*)?{BUNDLE_END}",
      "QA-2: `commit -n` skips the git hooks"),
     (r"(?i)keelokit\.allowtamper", "QA-4: only a human may allow a skipped test or silenced check"),
+    # `git am` commits each patch with no pre-commit (git runs pre-applypatch): a registry change no person made could
+    # land that way (HARN-003). Apply the patch with `git apply` and commit it.
+    (rf"{GIT}am\b", "QA-2: `git am` commits without the pre-commit hook; apply the patch with `git apply` and commit"),
     # Config names are case-insensitive: core.hookspath is core.hooksPath.
     (rf"(?i){GIT}(?:-c\s+|--config-env[=\s]\s*)core\.hookspath\b", "QA-2: don't override the hooks path"),
     # Reading it (--get, --get-all) is no change (ESC-301).
@@ -528,7 +531,7 @@ CORRECTIONS_NAME = Path(CORRECTIONS).name
 # Command words that write every file they name, or only their last argument (the destination).
 WRITE_ALL = {"tee", "mv", "rm", "truncate", "touch", "shred", "unlink", "patch"}
 WRITE_LAST = {"cp", "install", "ln", "rsync", "scp"}
-GIT_WRITES = {"checkout", "restore", "mv", "rm", "apply", "reset", "stash"}
+GIT_WRITES = {"checkout", "restore", "mv", "rm", "apply", "reset", "stash", "update-index"}
 INTERPRETERS = re.compile(r"(?:python[0-9.]*|perl|ruby|node|php|deno)")
 REDIRECT = re.compile(r"(?<![<>])(?:[0-9]|&)?>{1,2}\|?\s*['\"]?([^\s;&|<>()'\"]+)")
 PREFIXES = {"sudo", "env", "nohup", "command", "nice", "time"}
@@ -1384,6 +1387,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return CORRECTIONS_WHY
     if named_write(cmd, Path(STATE).name):
         return STATE_SHELL_WHY
+    if named_write(cmd, Path(REGISTRY).name):  # HARN-003: `git update-index --cacheinfo …,<registry>` too
+        return REGISTRY_WHY
     for segment in re.split(r"&&|\|\||;|(?<!>)\|", bare):
         words = segment.split()
         if not words:

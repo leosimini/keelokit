@@ -2410,5 +2410,23 @@ class QA4AllowTest(unittest.TestCase):
         sh(self.repo, "git", "mv", LISTED, "src/app.test.ts")
         self.assertEqual(self.pre_commit(), 1)
 
+    def test_HARN_003_S5_ESC_breaker11_no_command_commits_a_registry_change_past_the_hook(self):
+        """Round 11: `git am` of a patch the agent wrote (git runs pre-applypatch, not pre-commit), and
+        `git update-index --cacheinfo …,.keelokit/guard-allow.toml` then `git stash` and a cherry-pick, put an
+        agent's registry change on HEAD with no allowTamper. A command that names the registry to write it is blocked,
+        update-index included, and `git am` is a hook bypass like `commit -n`."""
+        self.registry(qa4())
+        oid = "0" * 40
+        for cmd in [f"git update-index --cacheinfo 100644,{oid},{REGISTRY}",
+                    f"git update-index --cacheinfo 100644 {oid} {REGISTRY}", f"git update-index --add {REGISTRY}",
+                    f"git -C . update-index --cacheinfo 100644,{oid},{REGISTRY}",
+                    "git am p.mbox", "git am --continue", "git -C . am < p.mbox", "git -c a.b=c am -3 p.mbox"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ["git apply p.patch", "git log --format='%an %am' -1", f"git update-index --refresh",
+                    f"git diff {REGISTRY}", "git log --oneline -3"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 if __name__ == "__main__":
     unittest.main()
