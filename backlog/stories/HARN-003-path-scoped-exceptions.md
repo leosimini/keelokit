@@ -34,8 +34,11 @@ Residuals (accepted limitations, older than this story; the guard is a speed bum
   turned into a commit by a cherry-pick; a revert; a merge), and an agent can stage a registry change without naming
   the file (`git apply --cached` of a patch it wrote, `update-index --index-info` from stdin). Together they put an
   agent's registry change on HEAD, as they always could for guard-allow.toml's SEC entries. The guard blocks the
-  spellings that name the registry or are a plain hook bypass (`git am`, `update-index …guard-allow.toml`); the
-  backstop is a person's review of `.keelokit/` before it reaches the trunk (CODEOWNERS, branch protection).
+  spellings that name the registry or are a plain hook bypass (`git am` by any name or alias, `update-index
+  …guard-allow.toml`); the backstop is a person's review of `.keelokit/` before it reaches the trunk (CODEOWNERS,
+  branch protection).
+- The shell-command patterns read heredoc text that isn't a commit or tag message as a command: a `git am` or
+  `--no-verify` written in a document or a PR body fed through a heredoc is blocked (a false block, never a pass).
 - A person's own commits replayed without the pre-commit: `git revert` of the commit that revoked an entry, or
   `git cherry-pick` of one that added it, brings the person's entry back with no hook and no force-push (pushed or
   not); `git reset --soft` drops an unpushed revocation; a branch cut before a revocation still carries the entry.
@@ -187,3 +190,13 @@ trailer on the completing commit, addendum if the result differs.
     /tmp/breaker11-HARN-003/probes/p3_git_am.sh, p2_update_index.sh, p3b_git_am_sec_on_main.sh.
   - LOW, in scope (S2): the doctor listed a QA-4 entry whose path was a committed symlink as active while the guard
     refuses it; it now reports it as an error. Probe: /tmp/breaker11-HARN-003/probes/p4_symlink_entry.sh.
+- Round 12 · head da17bdead856bb4727ebc4a217a44690f773fa05 · 4 findings (4 LOW) · fixed or recorded in the commit that records this round
+  - LOW, in scope: `git am` through an alias (`-c alias.ap=am`, `git config alias.ap am`) or by git-am's own name got
+    past round 11's block; both are now hook bypasses too. Probe: /tmp/breaker12-HARN-003/probes/p2_am_alias.sh.
+  - LOW, in scope: round 11's registry check, by file name, also blocked reads (`python3 -c` opening it) and writes of
+    other copies (`git checkout -- template/.keelokit/guard-allow.toml`); it now adds only `git update-index` naming
+    the registry to what the shell checks already blocked. Probe: /tmp/breaker12-HARN-003/probes/p1_named_write_overblock.sh.
+  - LOW, in scope: a hard-linked QA-4 file read as active to the doctor while the Claude hook refuses it; the doctor now
+    reports it. Probe: /tmp/breaker12-HARN-003/probes/p3_hardlink_disagree.sh.
+  - LOW, accepted (Residuals): `git am` written in a heredoc that isn't a commit message (a document, a PR body) is
+    blocked, as `--no-verify` already was. Probe: /tmp/breaker12-HARN-003/probes/p4_am_heredoc.sh.

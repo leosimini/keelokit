@@ -2428,5 +2428,22 @@ class QA4AllowTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_003_S5_ESC_breaker12_git_am_by_any_name_and_no_overblock(self):
+        """Round 12: `git am` through an alias (`-c alias.ap=am`, `git config alias.ap am`) or by git-am's own name got
+        past the round-11 block; and the round-11 registry check, by name, blocked reads (`python3 -c` that opens it) and
+        writes of other copies (`git checkout -- template/.keelokit/guard-allow.toml`). Only update-index naming the
+        registry is added to what the shell checks already blocked."""
+        for cmd in ["git -c alias.ap=am ap 0001.patch", "git -c alias.ap='am -3' ap 0001.patch",
+                    "git -c alias.ap='!git am' ap x", "git config alias.ap am && git ap 0001.patch",
+                    '"$(git --exec-path)"/git-am 0001.patch', "/usr/lib/git-core/git-am x", "git-am x"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ["git checkout -- template/.keelokit/guard-allow.toml",
+                    "python3 -c \"import tomllib;print(tomllib.load(open('.keelokit/guard-allow.toml','rb')))\"",
+                    "git -c alias.st=status st", "git config alias.co checkout", "git log --grep=am"]:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        self.assertEqual(self.bash(f"git update-index --cacheinfo 100644,{'0' * 40},{REGISTRY}"), 2)
+
 if __name__ == "__main__":
     unittest.main()

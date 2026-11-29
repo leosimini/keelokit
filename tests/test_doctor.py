@@ -338,6 +338,15 @@ class DoctorTest(unittest.TestCase):
         (self.root / "src/rule.test.ts").write_text("\n")
         self.assertIn("a QA-4 entry names the file itself", self.doctor())
 
+    def test_HARN_003_S2_ESC_breaker12_a_hard_linked_qa_4_file_is_an_error(self):
+        """Round 12: a QA-4 file with a second hard link read as active to the doctor while the Claude hook refuses it
+        (writing it would write the other file too)."""
+        self.qa4_allow()
+        os.link(self.root / "tests/rule.test.ts", self.root / "other.ts")
+        out = self.doctor()
+        self.assertIn("tests/rule.test.ts has another hard link: a QA-4 entry names the file itself", out)
+        self.assertNotIn("guard allows QA-4", out)
+
     def test_HARN_003_S4_a_qa_4_entry_does_not_except_the_rule(self):
         self.qa4_allow()
         out = self.doctor()
