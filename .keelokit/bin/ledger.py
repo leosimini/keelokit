@@ -4736,13 +4736,29 @@ def parse_answers(content: bytes | None) -> dict | None:
         return None
     found: dict = {}
     key = None
+    open_quote = None  # the quote a value opened and has not closed yet: its next lines must be indented
+
+    def closes(text: str, quote: str) -> bool:
+        """Whether `text` holds the end of a `quote`-quoted YAML scalar: an unescaped `"`, or a `'` not doubled."""
+        if quote == '"':
+            return re.search(r'(?<!\\)(?:\\\\)*"', text) is not None
+        return re.search(r"'(?!')", text.replace("''", "")) is not None
+
     for raw in content.decode("utf-8", errors="replace").splitlines():
+        if open_quote:
+            if not raw.startswith((" ", "\t")) and raw.strip():
+                return None  # a top-level line inside a quoted value: YAML reads it as text, never as a key
+            if closes(raw, open_quote):
+                open_quote = None
+            continue
         if not raw.strip() or raw.lstrip().startswith("#"):
             continue
         m = re.fullmatch(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ \t]+(.*?))?[ \t]*", raw)
         item = re.fullmatch(r"[ \t]*-[ \t]+(.*?)[ \t]*", raw)
         if m:
             key, value = m.group(1), m.group(2)
+            if value and value[0] in "'\"" and not closes(value[1:], value[0]):
+                open_quote = value[0]
             found[key] = [] if value is None or value == "[]" else value.strip("'\"")
         elif item and key and isinstance(found.get(key), list):
             found[key].append(item.group(1).strip("'\""))
@@ -4750,7 +4766,7 @@ def parse_answers(content: bytes | None) -> dict | None:
             continue  # a nested value of a key the footprint does not read
         else:
             return None
-    return found
+    return None if open_quote else found
 
 
 def upgrade_footprint(answers: dict | None) -> frozenset:

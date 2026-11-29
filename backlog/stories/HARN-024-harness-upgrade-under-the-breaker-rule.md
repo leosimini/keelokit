@@ -119,3 +119,7 @@ Built as the coordinator directed, with what the direction left open decided her
     Probe: /tmp/breaker7-HARN-024/probes/test_probe7.py.
   - Clean besides: an end-to-end upgrade with real Copier 9.18.2 between two tagged templates, project and harness
     mode, closed on a Decision (/tmp/breaker7-HARN-024/probes/e2e_upgrade.sh).
+- Round 8 · head ccd8aced5acc29e743db1c3cc3dedbc0d29b1c2d · 1 finding (1 LOW): ESC-416 · fixed in the commit that records this round
+  - LOW, in scope (ESC-416): the answers reader took a line inside a multi-line quoted value as a key, so a hidden
+    `mode: project` widened an adopted project's footprint; an unindented line inside an open quote now reads the file
+    as unreadable. Probe: /tmp/breaker8-HARN-024/probes/test_p1_answers_yaml_mismatch.py.
