@@ -2486,6 +2486,17 @@ class ScopedExceptionTest(unittest.TestCase):
         self.assertEqual(self.write(LISTED), 0)
         self.assertEqual(self.write("src/app.ts"), 2)
 
+    def test_HARN_003_S1_ESC_breaker6_a_huge_exceptions_file_exempts_nothing(self):
+        """Breaker round 6: under round 5's larger bound for HEAD's objects, a committed exceptions file of tens of
+        MB was parsed on every pattern-carrying edit, unbounded, past Claude Code's hook timeout (which lets the call
+        through). The file itself stays within MAX_DATA: a larger one exempts nothing, at once."""
+        self.except_(scoped() + "# padding\n" * 120000)
+        self.assertGreater((self.repo / EXCEPTIONS).stat().st_size, 1 << 20)
+        self.assertEqual(self.write(LISTED), 2)
+        self.assertEqual(self.pre_commit_of(LISTED), 1)
+        self.except_(scoped())
+        self.assertEqual(self.write(LISTED), 0, "the same entry in a small file")
+
 
 SCOPED_DEFAULTS = {"rule": '"QA-4"', "reason": '"r"', "approver": '"Leo"', "expires": '"2999-01-01"', "paths": f'["{LISTED}"]'}
 SCOPED_ENTRIES = [

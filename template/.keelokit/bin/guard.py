@@ -445,7 +445,8 @@ def active_scoped(text: str | bytes | None) -> list[dict]:
 
 
 # head_blob reads HEAD's commit and the trees down to the file whole, to hash them: a long commit message or a root
-# directory of tens of thousands of entries passes MAX_DATA (breaker round 5), so it gets a bound of its own.
+# directory of tens of thousands of entries passes MAX_DATA (breaker round 5), so they get a bound of their own. The
+# file itself stays within MAX_DATA (round 6).
 HEAD_OBJECTS_DATA = 64 << 20
 # HEAD's file whose objects don't hash to their names: it reads as unreadable (no exemption; any change to it differs).
 FORGED = b"\xff forged object"
@@ -482,6 +483,8 @@ def head_blob(path: str, run=None) -> bytes | None:
         if not nl or len(fields) != 3 or fields[0] != oid or not fields[2].isdigit():
             return FORGED
         size = int(fields[2])
+        if fields[1] == "blob" and size > MAX_DATA:  # the file itself is parsed on every call: no larger than this
+            return FORGED  # (breaker round 6: tens of MB of TOML took the hook past Claude Code's timeout)
         body, data = data[:size], data[size + 1:]
         if len(body) != size or hashlib.new(algo, f"{fields[1]} {size}\0".encode() + body).hexdigest() != oid:
             return FORGED

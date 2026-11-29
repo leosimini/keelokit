@@ -123,3 +123,11 @@ trailer on the completing commit, addendum if the result differs.
     with no pre-commit and no force-push, which the residual wrongly said a pushed revocation needed. The residual
     now says so; whether that stays accepted is the coordinator's call. Probe:
     /tmp/breaker5-HARN-003/probes/p1_revert_revocation.sh.
+  - Past the cap: round 6 run by the coordinator's call (2026-11-29)
+- Round 6 · head 519136db12783d3d1454415966ec4c2240edd355 · 1 finding (1 MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, in scope (a regression of round 5's fix): under the 64 MB bound for HEAD's objects, an agent could commit
+    an exceptions file padded with ~57 MB of slow TOML (written by a script that never names it; the scoped entries
+    unchanged, so the gate passed), and every pattern-carrying edit then parsed it unbounded, past Claude Code's 60 s
+    hook timeout, which lets the call through. The blob itself is now held to MAX_DATA (1 MB) and a larger one exempts
+    nothing; only the commit and trees get the larger bound. Probe:
+    /tmp/breaker6-HARN-003/probes/p1_huge_exceptions_timeout.sh.
