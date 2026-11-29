@@ -190,7 +190,11 @@ class MutationScriptTest(unittest.TestCase):
         loop = CLAMP.replace('    if score >= mark:\n', '    while score < mark:\n        score += 1\n    if score >= mark:\n')
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp, True)
-        run = self.run_script(self.repo(WEAK, mutation_break=0, source=loop), env={**os.environ, "TMPDIR": str(tmp)})
+        enters = TEST_HEAD + """\
+    def test_below(self):
+        self.assertEqual(clamp(4, 5), "pass")  # the loop runs: its `score -= 1` mutant never ends
+"""
+        run = self.run_script(self.repo(enters, mutation_break=0, source=loop), env={**os.environ, "TMPDIR": str(tmp)})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         left = []
         for proc in Path("/proc").glob("[0-9]*"):
@@ -205,7 +209,7 @@ class MutationScriptTest(unittest.TestCase):
         """--sample 4 on a weak suite tested 2 mutants, both killed: 100%, a pass."""
         run = self.run_script(self.repo(WEAK), "--sample", "4", floor=True)
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — only \d+ mutants? tested, fewer than --min-tested 30")
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: only \d+ mutants? tested, fewer than --min-tested 30")
 
     def test_HARN_001_S2_breaker1_a_comment_does_not_steer_the_sample_ESC_432(self):
         """The sample hashed each line's text: a trailing comment moved mutants in or out of it."""

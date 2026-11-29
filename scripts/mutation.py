@@ -46,7 +46,7 @@ DEFAULT_BREAK = 70  # the doctor's default too (load_critical)
 
 # The hook mutmut imports from its working directory (the scratch copy): which tests a mutant runs.
 HOOK = '''
-import functools, hashlib, json, os, shlex, traceback
+import functools, hashlib, io, json, os, shlex, tokenize, traceback
 
 # parso, mutmut 2's parser, refuses a few constructs Python takes (an rf-string with `\\{`, `f(x := y)`). In
 # recovery mode it still round-trips the file byte for byte; a mutant that then does not compile is skipped.
@@ -86,10 +86,22 @@ def pre_mutation(context):
         context.skip = True
 
 
+def code_of(line):
+    """The line's tokens without its comment, so a comment edit moves no mutant in or out of the sample (ESC-432)."""
+    kept = []
+    try:
+        for t in tokenize.generate_tokens(io.StringIO(line.strip() + "\\n").readline):
+            if t.type not in (tokenize.COMMENT, tokenize.NL, tokenize.NEWLINE, tokenize.ENDMARKER):
+                kept.append(t.string)
+    except (tokenize.TokenError, SyntaxError):  # a line inside a bracket or a string: the tokens read so far
+        pass
+    return " ".join(kept) or line.strip()
+
+
 def choose(context):
     MAP = load()
     line_no = context.current_line_index + 1
-    line = context.current_source_line.strip()
+    line = code_of(context.current_source_line)
     key = f"{line}\\0{context.mutation_id.index}".encode()
     if int(hashlib.sha256(key).hexdigest(), 16) % MAP["sample"]:
         context.skip = True
@@ -105,7 +117,7 @@ def choose(context):
         return
     # mutmut runs the command without a shell (shlex.split) and counts exit status 1, and only 1, as killed.
     context.config.test_command = shlex.join([MAP["python"], MAP["script"], "--jobs", str(MAP["jobs"]),
-                                              "--run-tests", MAP["tests_dir"], *tests])
+                                              "--deadline", str(MAP["deadline"]), "--run-tests", MAP["tests_dir"], *tests])
 '''
 
 KILLED = {"ok_killed", "bad_timeout", "ok_suspicious"}
@@ -156,6 +168,11 @@ def scratch_copy(root: Path, dest: Path) -> None:
         elif src.is_symlink():
             (dest / f).parent.mkdir(parents=True, exist_ok=True)
             os.symlink(os.readlink(src), dest / f)
+    # mutmut 2 trusts its cache before the hook runs (a killed mutant stays killed), so a .mutmut-cache that came
+    # with the checkout, committed or not, would decide the score (ESC-429). Nothing of an earlier run comes along.
+    for leftover in (".mutmut-cache", "mutmut_config.py", ".mutation"):
+        path = dest / leftover
+        shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
 
 
 def statement_starts(source: str) -> dict[int, int]:
@@ -185,6 +202,8 @@ def test_ids(work: Path, tests: list[str]) -> list[str]:
 
 def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
     """mutmut's baseline: every test of the area under coverage; fails if one fails."""
+    import time
+    started = time.monotonic()
     mutate = work / area["mutate"]
     others = {str((work / p).resolve()) for p in area["paths"] if p != area["mutate"]}
     cov = work / ".mutation/cov"
@@ -230,21 +249,32 @@ def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
                 for n in data.lines(measured) or []:
                     lines.setdefault(n, set()).add(tid)
     (work / ".mutation/map.json").write_text(json.dumps({
-        "sample": sample, "jobs": jobs, "python": sys.executable, "script": str(Path(__file__).resolve()),
+        "sample": sample, "jobs": jobs, "deadline": round(5 * (time.monotonic() - started), 1), "python": sys.executable, "script": str(Path(__file__).resolve()),
         "tests_dir": str(work / "tests"),
         "tests": {str(n): sorted(t) for n, t in lines.items()}, "everywhere": everywhere,
         "stmt": {str(n): s for n, s in statement_starts(mutate.read_text()).items()},
     }))
 
 
-def run_tests(tests_dir: str, jobs: int, ids: list[str]) -> int:
-    """One mutant's tests, fail-fast across `jobs` workers: 1 when one fails (mutmut's "killed"), else 0."""
+def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int:
+    """One mutant's tests, fail-fast across `jobs` workers: 1 when one fails (mutmut's "killed"), else 0.
+
+    Each worker leads its own process group, and every group is killed when this returns: what a test started (the
+    copy of the guard it runs) goes too. A mutant still running at `deadline` seconds is a timeout, counted killed as
+    mutmut counts its own; the deadline sits under mutmut's (10x the baseline), which would kill only this process
+    and leave the workers running (ESC-431)."""
+    import time
     chunks = [ids[i::jobs] for i in range(min(jobs, len(ids)))]
-    procs = [subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
+    procs = [subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir, start_new_session=True,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) for chunk in chunks]
+    groups = [p.pid for p in procs]
+    end = time.monotonic() + deadline
     failed = False
     try:
         while procs and not failed:
+            if time.monotonic() > end:
+                failed = True
+                break
             for p in list(procs):
                 if p.poll() is not None:
                     procs.remove(p)
@@ -255,8 +285,12 @@ def run_tests(tests_dir: str, jobs: int, ids: list[str]) -> int:
                 except subprocess.TimeoutExpired:
                     pass
     finally:
+        for g in groups:
+            try:
+                os.killpg(g, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass
         for p in procs:
-            p.kill()
             p.wait()
     return 1 if failed else 0
 
@@ -268,14 +302,18 @@ def counts(cache: Path) -> dict[str, int]:
         return dict(db.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall())
 
 
-def score_of(c: dict[str, int]) -> tuple[int, int, float | None]:
+def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None:
+    """(killed, survived, score) of a finished run, or None: mutmut failed or was killed (its exit status has bit 1,
+    or a signal), a mutant was never tested (the run stopped part way, ESC-430) or none was tested at all."""
     killed = sum(v for k, v in c.items() if k in KILLED)
     survived = sum(v for k, v in c.items() if k in SURVIVED)
-    tested = killed + survived
-    return killed, survived, (100.0 * killed / tested if tested else None)
+    if returncode < 0 or returncode & 1 or c.get("untested") or not killed + survived:
+        return None
+    return killed, survived, 100.0 * killed / (killed + survived)
 
 
-def run_area(root: Path, area: dict, args: argparse.Namespace) -> float | None:
+def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
+    """The area's score, or None and why not."""
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
@@ -288,17 +326,18 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> float | None:
                               "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
                              cwd=work, env=env, capture_output=not args.verbose, text=True)
         c = counts(work / ".mutmut-cache")
-        if run.returncode and not c:
-            print((run.stdout or "")[-3000:] + (run.stderr or "")[-3000:], file=sys.stderr)
-            return None
-        killed, survived, score = score_of(c)
-        total = sum(c.values())
         notes = work / ".mutation"
-        invalid = len((notes / "invalid").read_text().split()) if (notes / "invalid").exists() else 0
         if (notes / "errors").exists():
             print((notes / "errors").read_text()[-3000:], file=sys.stderr)
-            print(f"{area['name']}: the mutant hook failed (above)", file=sys.stderr)
-            return None
+            return None, "the mutant hook failed (above)"
+        result = verdict(run.returncode, c)
+        if result is None:
+            print((run.stdout or "")[-3000:] + (run.stderr or "")[-3000:], file=sys.stderr)
+            return None, (f"mutmut did not finish (exit status {run.returncode}; {c.get('untested', 0)} mutants untested)"
+                          if run.returncode < 0 or run.returncode & 1 or c.get("untested") else "no mutant tested")
+        killed, survived, score = result
+        total = sum(c.values())
+        invalid = len((notes / "invalid").read_text().split()) if (notes / "invalid").exists() else 0
         if args.report:
             out = Path(args.report) / f"{area['name']}.txt"
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -307,7 +346,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> float | None:
             shows = [subprocess.run([sys.executable, "-m", "mutmut", "show", str(i)], cwd=work, env=env,
                                     capture_output=True, text=True).stdout for i in ids]
             out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {args.sample})\n\n" + "\n".join(shows))
-        print(f"{area['name']}: {'n/a' if score is None else f'{score:.1f}%'} — {killed} killed, {survived} survived, "
+        print(f"{area['name']}: {score:.1f}% — {killed} killed, {survived} survived, "
               f"{killed + survived} of {total} mutants of {area['mutate']} tested (sample 1 in {args.sample}"
               + (f"; {invalid} sampled did not compile, not counted" if invalid else "") + ")")
         for p in area["paths"]:
@@ -316,7 +355,10 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> float | None:
             same = (root / p).is_file() and (root / p).read_bytes() == (root / area["mutate"]).read_bytes()
             print(f"  {p}: " + ("same bytes as the mutated copy" if same else
                                 "differs from the mutated copy; no unit test runs it, so it is not mutated"))
-        return score
+        if killed + survived < args.min_tested:  # ESC-432: two mutants, both killed, is no estimate of 1935
+            n = killed + survived
+            return None, f"only {n} mutant{'s' if n != 1 else ''} tested, fewer than --min-tested {args.min_tested}"
+        return score, ""
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -326,19 +368,21 @@ def main() -> int:
     ap.add_argument("--area", action="append", help="only this area (repeatable)")
     ap.add_argument("--sample", type=int, default=1, help="test one mutant in N (default 1: all)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2, help="parallel tests while mapping coverage")
+    ap.add_argument("--min-tested", type=int, default=30, help="fail an area with fewer mutants tested (default 30)")
     ap.add_argument("--report", help="write each area's survivors to DIR/<area>.txt")
     ap.add_argument("--verbose", action="store_true", help="show mutmut's own output")
     ap.add_argument("--root", help=argparse.SUPPRESS)
     ap.add_argument("--build-map", help=argparse.SUPPRESS)
     ap.add_argument("--run-tests", nargs="+", help=argparse.SUPPRESS)
+    ap.add_argument("--deadline", type=float, default=3600.0, help=argparse.SUPPRESS)
     args = ap.parse_args()
     # mutmut starts the tests with SIGINT ignored, which every child would inherit: a test that interrupts a hook
     # would then see it carry on. Python's own handler instead, reset to the default in each child.
     signal.signal(signal.SIGINT, signal.default_int_handler)
     if args.run_tests:
-        return run_tests(args.run_tests[0], args.jobs, args.run_tests[1:])
-    if args.sample < 1 or args.jobs < 1:
-        die("--sample and --jobs are whole numbers from 1")
+        return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
+    if args.sample < 1 or args.jobs < 1 or args.min_tested < 1:
+        die("--sample, --jobs and --min-tested are whole numbers from 1")
     root = Path(args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
                                             text=True, check=True).stdout.strip())
     areas, threshold = load_areas(root)
@@ -355,9 +399,9 @@ def main() -> int:
     status = 0
     for area in areas:
         print(f"▶ Mutating {area['name']} ({area['mutate']}; break under {threshold}%)", flush=True)
-        score = run_area(root, area, args)
+        score, why = run_area(root, area, args)
         if score is None:
-            print(f"{area['name']}: FAILED — no score (see above)")
+            print(f"{area['name']}: FAILED — no score: {why}")
             status = 1
         elif score < threshold:
             print(f"{area['name']}: BELOW mutation_break ({score:.1f}% < {threshold}%)")
