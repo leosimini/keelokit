@@ -4398,10 +4398,27 @@ class Harn024ValidityTest(BreakerCase):
                                    "docker-compose.yml": "services: {}\n"})
         self.missing(repo, sid)
 
-    def test_HARN_024_S1_breaker5_a_generated_projects_upgrade_of_its_apps_stays_upkeep(self):
+    def test_HARN_024_S1_static_footprint_an_upgrade_of_rendered_project_files_needs_its_rounds(self):
+        """The coordinator's simplification (after rounds 5 to 10): the upgrade footprint is fixed, `.keelokit/**` and
+        `.githooks/**`; an upgrade that also changes rendered project files (CI, a Dockerfile, compose) is an ordinary
+        risky story, whatever the answers say, and needs its rounds."""
         repo, sid = self.answered("_commit: v0.16.0\nmode: project\napps:\n- api\n- web\n",
                                   {"docker-compose.yml": "services: {}\n", "apps/api/Dockerfile": "FROM x\n",
                                    ".github/workflows/ci.yml": "on: push\n", UPGRADE_FILE: "# new\n"})
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_static_footprint_a_pure_harness_upgrade_stays_upkeep(self):
+        """`.keelokit/**` and `.githooks/**` alone, with no answers file at all: an upkeep story, green on a Decision."""
+        repo = self.project({})
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        for path, text in {UPGRADE_FILE: "# new\n", ".keelokit/harness/rules.toml": "x = 1\n",
+                           ".githooks/pre-push": "#!/bin/sh\nexit 0\n"}.items():
+            repo.write(path, text)
+        story_commit(repo, f"chore: upgrade\n\nPart-of: {sid}", rel, UPGRADE_FILE, ".keelokit/harness/rules.toml",
+                     ".githooks/pre-push")
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
         repo.publish()
         code, diffs = self.check(repo, "--ci")
         self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
