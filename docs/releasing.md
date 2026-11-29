@@ -29,7 +29,10 @@ Three facts shape the process:
   (`## Unreleased — <title>` if the release has a theme). Changes to Keelokit's own tooling
   (its CI, its tests, this document) don't go in.
 - If a change needs manual steps in existing projects, add an `### Upgrading from X.Y.x`
-  subsection, as 0.5.0 does. `scripts/test-template.sh --update-from` runs those steps.
+  subsection, as 0.5.0 does. `scripts/test-template.sh --update-from` runs those steps. It commits the
+  update as `/keelokit:harness-upgrade` does (HARN-031): the copier update with the upkeep story
+  `ledger.py upkeep harness-upgrade` writes, under `Part-of:` of it, then the hand-applied steps apart,
+  with `No-story: harness`, so the tag's judge sees the upgrade a project makes.
 - Don't touch `version` in `plugin.json`, and don't push to `release` or create tags.
 
 ## Cutting a release
