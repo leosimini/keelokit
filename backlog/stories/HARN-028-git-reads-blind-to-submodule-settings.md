@@ -44,7 +44,7 @@ The fix is one place: `git_read` (every hermetic read; `git_read_attr_free` goes
 
 | Read | What it decides |
 |---|---|
-| `changed_paths` (`log --name-only`) | `release_only` (RISKY_NO_STORY's release exemption), the risky-touch scan's paths, the swarm's attribution |
+| `changed_paths` (`log --name-only`) | `release_only` (RISKY_NO_STORY's release exemption), and the paths a delegated or reviewed correction's commit touched |
 | `change_ids` (`log --raw`) | whether a "revert" is a true revert (states, closes, RISKY_AFTER_CLOSE) |
 | `commit_paths` (`diff-tree --raw`, ESC-421) | the upkeep footprint; it already carried the option |
 | the risky scan's `diff-tree --stdin --raw -- <spec>` and `raw_pair_states` | which risky paths a commit or a merge changes |
@@ -98,3 +98,13 @@ Scenario: [S4] No tag shadows the doctor's main
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,
 `Story: HARN-028` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds
+- Round 1 · head 11310bc4b8c373a22fcc1aba1f4417c77f255c95 · clean
+  - Probes: /tmp/breaker1-HARN-028/probes/p1.sh (every diff read the ledger uses, with and without the option, on a
+    committed `.gitmodules` `ignore = all` and an evil merge bumping the gitlink itself) and probe_diff.py (verdicts
+    with and without the hiding `.gitmodules`, identical: a No-story gitlink bump, an evil trunk merge, the same in a
+    pull request with `--ci`, a Part-of bump after the close, a revert that also bumps a hidden gitlink). Read, not
+    findings: no read outside git_read diffs; `diff.submodule=short` is git's default; the ledger never diffs against
+    the work tree, so a populated, dirty submodule adds no path. Not attempted, LOW at most: doctor --scope's rename
+    detection may show an outside file moved into docs/ under its exempt name only (local check, pre-existing).
