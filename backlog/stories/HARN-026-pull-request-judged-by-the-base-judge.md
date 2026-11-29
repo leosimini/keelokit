@@ -106,3 +106,8 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
     Probe: /tmp/breaker6-HARN-026/probes/p3_false_red_new_bin_tool.sh. Now a doctor with sibling() gets no swap, an
     older one only ledger.py and ux_gate.py. Held: no hook fires, only actions and git config before the judge, both
     workflows identical, the v0.16.0 update walk green.
+- Round 7 · head 8eb9f2cc5b0289189094a4eb97272f2d4ad4a2c5 · 1 finding (1 MEDIUM): ESC-428 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-428): an older doctor runs the base's ledger.py from the pull request's .keelokit/bin without
+    -I; the pull request's hashlib.py there shadowed the stdlib one, ran in the step and rewrote its exit. The step now
+    exports PYTHONSAFEPATH=1. Probe: /tmp/breaker7-HARN-026/probes/attack-shadow.sh. Held: no hook fires, only actions
+    and git config before the judge, both workflows identical, no false red (a docs pull request, the v0.16.0 walk).

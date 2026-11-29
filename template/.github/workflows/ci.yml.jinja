@@ -67,6 +67,9 @@ jobs:
         if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
         run: |
           judge=.git/keelokit-judge
+          # No Python this step starts puts its script's directory on sys.path, so no module of the pull request (one
+          # beside a script an older doctor runs from the tree) can stand in for a stdlib one (ESC-428). All stdlib.
+          export PYTHONSAFEPATH=1
           fail() { echo "::error title=The base's judge::$*"; exit 1; }
           [ -d .git ] || fail "the checkout has no .git directory to hold the base's judge"
           for p in .keelokit .keelokit/bin; do

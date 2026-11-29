@@ -396,8 +396,10 @@ there (no merge to take a base from):
    `sibling()` (this change on) runs only the copies next to it, and judges the pull request's whole tree,
    `.keelokit/bin` included. An older doctor runs `<root>/.keelokit/bin/ledger.py` and `ux_gate.py`, so while it
    runs just those two are the base's (plain `mv` and `cp`, no git; a missing one stays missing), and the pull
-   request's come back after; the ledger runs before it (ESC-425 to ESC-427). A `.keelokit` or `.keelokit/bin` that
-   is a symlink fails closed. Exit 1 is the script's verdict (its errors are printed above);
+   request's come back after; the ledger runs before it (ESC-425 to ESC-427). The step exports `PYTHONSAFEPATH=1`, so
+   no Python it starts puts its script's directory on `sys.path`: a module the pull request puts beside a script an
+   older doctor runs from the tree cannot stand in for a stdlib one (ESC-428; the scripts are stdlib only). A
+   `.keelokit` or `.keelokit/bin` that is a symlink fails closed. Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
 The step runs **first in its job**, before any of the pull request's own code (in a generated project, `pnpm install`
