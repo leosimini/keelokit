@@ -58,7 +58,7 @@ What was built differs from the text above in these points:
   are not counted). Earlier, on the first sample key: guard 55.3% (63/114) and doctor 59.2% (87/147) at 1
   in 20, guard 52.9% (99/187) at 1 in 10. `mutation_break` goes from the template's 70 to 45, seven points
   under the lower score: the tests meet it today, and the margin absorbs the sample moving when the guard's
-  lines change (the score moved three points between two sample keys). Raising it as survivors are killed
+  lines change (the score moved three points between two sample keys). Measured again after breaker round 2's runner fix (ESC-433): the same scores. Raising it as survivors are killed
   is follow-up work (most change an error message's text, a string the tests do not compare whole, or a
   branch only an edge case reaches).
 - **Scoped, because a full run takes days.** test_guard + test_guard_corrections take ~3.5 min and
@@ -82,3 +82,4 @@ What was built differs from the text above in these points:
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
+- Round 2 · head 7223f4eb9c49ce6fd7b81ae8b68918bffee1316b · 3 findings: ESC-433, ESC-434, ESC-435 · fixed in 7c53683, 5534108
