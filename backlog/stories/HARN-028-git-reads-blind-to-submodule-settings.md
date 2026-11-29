@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The ledger's git reads ignore no submodule setting"
 wave = 32
 depends_on = ["HARN-024"]
-touches = ["template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_breaker.py", "tests/test_ledger.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-028-git-reads-blind-to-submodule-settings.md"]
+touches = ["template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_breaker.py", "tests/test_ledger.py", "tests/test_doctor.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-028-git-reads-blind-to-submodule-settings.md"]
 dimensions = ["security", "logic"]
 invariants = []
 risky = true
@@ -41,6 +41,16 @@ Scenario: [S2] A hidden gitlink never makes a revert
   Given the same .gitmodules
   When a commit says it reverts a risky commit and also bumps the gitlink
   Then it is no revert
+
+Scenario: [S3] The doctor's scope sees a hidden gitlink
+  Given a committed .gitmodules with ignore = all for a submodule outside a story's touches
+  When the story's branch bumps that gitlink
+  Then doctor --scope names it as a change outside the touches
+
+Scenario: [S4] No tag shadows the doctor's main
+  Given origin/main fetched and a tag named origin/main on another commit
+  When the doctor compares a branch with main
+  Then it reads refs/remotes/origin/main, never the tag
 ```
 
 ## Testable units
@@ -48,6 +58,8 @@ Scenario: [S2] A hidden gitlink never makes a revert
 |---|---|---|
 | release_only and changed_paths blind to submodule settings | integration (real git) | tests/test_breaker.py |
 | change_ids blind to submodule settings | integration (real git) | tests/test_ledger.py |
+| every diff-family read carries `--ignore-submodules=none` | unit (git_read's argv) | tests/test_breaker.py |
+| doctor --scope blind to submodule settings; main ref in full | integration (real git) | tests/test_doctor.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,

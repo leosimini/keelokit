@@ -3030,3 +3030,43 @@ class DoctorRootTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Harn028DoctorTest(unittest.TestCase):
+    """HARN-028 S3 and S4: the doctor's diff reads ignore no submodule setting, and its main ref is spelled in full."""
+
+    setUp, tearDown, write, rules = DoctorTest.setUp, DoctorTest.tearDown, DoctorTest.write, DoctorTest.rules
+    commit, doctor, invoke = DoctorTest.commit, DoctorTest.doctor, DoctorTest.invoke
+
+    def scope_story(self) -> None:
+        self.rules()
+        self.write("backlog/stories/AUTH-001-a.md", STORY.format(id="AUTH-001", wave=1, touches='"apps/api/"'))
+        self.write(".gitmodules", '[submodule "m"]\n\tpath = vendor/m\n\turl = ./m\n\tignore = all\n')
+        self.commit("init")
+
+    def test_HARN_028_S3_scope_sees_a_gitlink_git_is_told_to_ignore(self):
+        self.scope_story()
+        sh(self.root, "git", "checkout", "-q", "-b", "auth-001")
+        self.write("apps/api/a.ts", "export {}\n")
+        sh(self.root, "git", "add", "-A")
+        head = sh(self.root, "git", "rev-parse", "HEAD").strip()
+        sh(self.root, "git", "update-index", "--add", "--cacheinfo", f"160000,{head},vendor/m")
+        sh(self.root, "git", "commit", "-qm", "feat: auth")
+        self.assertNotIn("vendor/m", sh(self.root, "git", "diff", "--name-only", "main", "HEAD"),
+                         "fixture: plain git hides the gitlink")
+        out = self.doctor("--scope", "AUTH-001")
+        self.assertIn("changed files outside its touches: vendor/m", out)
+        self.assertEqual(self.invoke("--scope", "AUTH-001").returncode, 1)
+
+    def test_HARN_028_S4_a_tag_named_origin_main_shadows_no_main(self):
+        """`origin/main` as a short name resolves refs/tags/origin/main before refs/remotes/origin/main."""
+        self.scope_story()
+        sh(self.root, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.root, "git", "checkout", "-q", "-b", "auth-001")
+        self.write("apps/web/b.ts", "export {}\n")
+        self.commit("feat: out of scope")
+        sh(self.root, "git", "tag", "origin/main", "HEAD")
+        self.assertEqual(sh(self.root, "git", "rev-parse", "origin/main").strip(),
+                         sh(self.root, "git", "rev-parse", "HEAD").strip(), "fixture: the tag shadows the remote ref")
+        out = self.doctor("--scope", "AUTH-001")
+        self.assertIn("changed files outside its touches: apps/web/b.ts", out)
