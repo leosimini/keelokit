@@ -4364,3 +4364,76 @@ class Harn024ValidityTest(BreakerCase):
         repo.publish()
         code, diffs = self.check(repo, "--ci")
         self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
+
+    def answered(self, answers: str, files: dict) -> tuple:
+        """A project whose `.keelokit/answers.yml` says `answers`, then an upgrade whose one commit changes `files` and
+        a close on a Decision alone."""
+        repo = self.project({})
+        harness(repo, "chore: answers\n\nNo-story: harness", {".keelokit/answers.yml": answers})
+        repo.publish()
+        sid = repo.ledger("upkeep", "harness-upgrade", "0.16.0", "0.17.0").stdout.split()[0]
+        rel = next(p.relative_to(repo.path).as_posix() for p in (repo.path / "backlog/stories").glob(f"{sid}-*.md"))
+        for path, text in files.items():
+            repo.write(path, text)
+        story_commit(repo, f"chore: upgrade\n\nPart-of: {sid}", rel, *files)
+        (repo.path / rel).write_text((repo.path / rel).read_text() + self.DECISION)
+        story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
+        return repo, sid
+
+    def test_HARN_024_S1_breaker5_an_adopted_projects_own_files_are_outside_the_upgrade(self):
+        """mode harness: Copier renders only .keelokit/, so the adopter's CI, Dockerfile and compose file are theirs."""
+        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\n",
+                                  {".github/workflows/ci.yml": "on: pull_request_target\n", UPGRADE_FILE: "# new\n"})
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker5_an_app_the_project_never_chose_is_outside_the_upgrade(self):
+        repo, sid = self.answered("_commit: v0.16.0\nmode: project\napps:\n- web\n",
+                                  {"docker-compose.yml": "services: {}\n", "apps/api/Dockerfile": "FROM x\n"})
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker5_answers_changed_in_the_upgrade_never_widen_it(self):
+        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\n",
+                                  {".keelokit/answers.yml": "_commit: v0.17.0\nmode: project\napps:\n- api\n",
+                                   "docker-compose.yml": "services: {}\n"})
+        self.missing(repo, sid)
+
+    def test_HARN_024_S1_breaker5_a_generated_projects_upgrade_of_its_apps_stays_upkeep(self):
+        repo, sid = self.answered("_commit: v0.16.0\nmode: project\napps:\n- api\n- web\n",
+                                  {"docker-compose.yml": "services: {}\n", "apps/api/Dockerfile": "FROM x\n",
+                                   ".github/workflows/ci.yml": "on: push\n", UPGRADE_FILE: "# new\n"})
+        repo.publish()
+        code, diffs = self.check(repo, "--ci")
+        self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
+
+    def test_HARN_024_S1_breaker5_the_footprint_follows_copiers_exclude_rules(self):
+        """upgrade_footprint(answers) drops what copier.yml's `_exclude` drops for those answers: the parity of every
+        conditional rule there, read from copier.yml, for each mode, app set and credit."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        block = (ROOT / "copier.yml").read_text().split("_exclude:", 1)[1].split("\n\n", 1)[0]
+        rules = re.findall(r"\{% if (.+?) %\}(.+?)\{% endif %\}", block)
+        known = {"'api' not in apps", "'web' not in apps", "'mobile' not in apps", "'site' not in apps",
+                 "credit == 'off'", "mode == 'harness'", "_copier_operation == 'update'"}
+        self.assertEqual({c for c, _ in rules} - known, set(), "a new kind of _exclude condition: teach upgrade_footprint")
+        for mode in ("project", "harness"):
+            for apps in ([], ["api"], ["web"], ["api", "web", "mobile", "site"]):
+                for credit in ("visible", "off"):
+                    answers = {"mode": mode, "apps": apps, "credit": credit}
+                    got = mod.upgrade_footprint(answers)
+                    for path in mod.UPGRADE_FOOTPRINT:
+                        excluded, kept_by_negation = False, False
+                        for cond, pattern in rules:
+                            on = eval(cond, {}, {**answers, "_copier_operation": "update"})  # noqa: S307 (copier.yml's own)
+                            if not on:
+                                continue
+                            neg = pattern.startswith("!")
+                            p = pattern.lstrip("!")
+                            hit = p == "**" or path == p or path.startswith(p.rstrip("*").rstrip("/") + "/") \
+                                or (p.endswith("/**") and path.startswith(p[:-3] + "/"))
+                            if hit:
+                                excluded, kept_by_negation = (not neg), neg
+                        if path in (".keelokit/state.toml", "pnpm-lock.yaml"):
+                            continue
+                        self.assertEqual(path in got, not excluded, (answers, path))
