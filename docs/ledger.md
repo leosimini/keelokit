@@ -305,20 +305,14 @@ ordinary story and gets no exception (fail closed, the reason in `BREAKER_MISSIN
    `[ledger] stories`, never a risky one, whose version at that commit is a story file of that id, or, for a deletion,
    whose parent's version was), plus
    - `ledger-correction`: `backlog/ledger-corrections.toml` and `.keelokit/ledger-reviews/<run>.json`;
-   - `harness-upgrade`: what Copier renders for this project. `UPGRADE_FOOTPRINT` is every path the template renders
-     that Copier updates (its files with `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths, the
-     `.keelokit/` choices kept), plus `.keelokit/state.toml` and `pnpm-lock.yaml`, plus every path an earlier
-     template rendered (`RETIRED_FOOTPRINT`: it never shrinks, so a later template never turns an earlier, correctly
-     closed upgrade into an error, and deleting a dropped file is an upgrade); `upgrade_footprint` drops from it
-     what copier.yml's `_exclude` drops for the project's `.keelokit/answers.yml` (mode harness: only `.keelokit/`;
-     an app not chosen: its folder, and without the API the compose file and the stack pieces; credit off: the
-     badge), read at every commit of the story and at each one's parent, the narrowest of all, so an upgrade never
-     widens itself, in one commit or across several. The answers are read only in the shape Copier writes them
-     (top-level `key: value`, `key:` then column-0 `- item` lines); anything else counts as unreadable. No
-     answers file, or one it cannot read, counts as mode harness. Tests keep both equal to `template/` and
-     `copier.yml`.
+   - `harness-upgrade`: a path under `.keelokit/` or `.githooks/` (`UPGRADE_FOOTPRINT`), a fixed list. Nothing is
+     derived from copier.yml, the answers or the template's history: breaker rounds 5 to 10 broke such a derivation
+     five times (ESC-414 to ESC-418, superseded by ESC-419).
 
-So an upgrade commit carries only the upgrade: product changes a new rule asks for go in a story of their own.
+The upkeep exception covers only harness files and correction rows. An upgrade that also changes anything else (CI,
+scripts, base configs, rendered project files) is an ordinary risky story: it closes with breaker rounds, and the
+doctor asks it for scenarios and their tests like any story. `ledger.py upkeep --json` says which, and why.
+
 
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
 to test), but only on a story the ledger holds valid. Upkeep stories all have wave 0 and their kind's touches, and

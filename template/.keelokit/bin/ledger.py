@@ -525,41 +525,11 @@ ALWAYS_RISKY = (RISKY_FILE, STATE_FILE, CORRECTIONS, ATTRIBUTES_GLOB)
 # exemption for `No-story:`: it closes with a cold breaker round, or with a decider's Decision alone (a person's,
 # written by that person, never by an agent), which accepts the story as its first close has it.
 UPKEEP = {"harness-upgrade": ("UPG", ".keelokit"), "ledger-correction": ("COR", CORRECTIONS)}
-# What a harness upgrade may change and still be an upkeep story (HARN-024): every path the template renders that
-# Copier updates (its files, `.jinja` dropped, less copier.yml's `_skip_if_exists` product paths; the `.keelokit/`
-# choices kept, since an upgrade may bring them new), plus state.toml (harness-upgrade step 5) and pnpm-lock.yaml
-# (`pnpm install`). tests/test_breaker.py checks it against template/ and copier.yml (HARN_024 footprint parity).
-RENDERED_FOOTPRINT = frozenset((
-    ".gitattributes", ".githooks/commit-msg", ".githooks/pre-commit", ".githooks/pre-push",
-    ".githooks/prepare-commit-msg", ".github/workflows/ci.yml", ".github/workflows/release.yml", ".gitignore",
-    ".keelokit/answers.yml", ".keelokit/bin/audit.py", ".keelokit/bin/ci.py", ".keelokit/bin/doctor.py",
-    ".keelokit/bin/flaky.sh", ".keelokit/bin/guard.py", ".keelokit/bin/ledger.py", ".keelokit/bin/run-local.sh",
-    ".keelokit/bin/status.py", ".keelokit/bin/ux_gate.py", ".keelokit/bin/verify_tools.py",
-    ".keelokit/critical.toml", ".keelokit/exceptions.toml", ".keelokit/guard-allow.toml",
-    ".keelokit/harness/agent-brief.md", ".keelokit/harness/execution-protocol.md", ".keelokit/harness/rules.toml",
-    ".keelokit/harness/stack.md", ".keelokit/profile.toml", ".keelokit/red-causes.toml", ".keelokit/risky.toml",
-    ".keelokit/rules.local.toml", ".keelokit/state.toml", ".keelokit/ux.toml", ".keelokit/verify-clock.toml",
-    ".keelokit/verify-map.toml", ".keelokit/verify-routing.toml", ".nvmrc", ".prettierignore", ".prettierrc",
-    "AGENTS.md", "CLAUDE.md", "apps/api/.gitignore", "apps/api/Dockerfile", "apps/api/Dockerfile.dockerignore",
-    "apps/api/prisma.config.ts", "apps/api/tsconfig.build.json", "apps/api/tsconfig.json",
-    "apps/api/vitest.config.ts", "apps/api/vitest.integration.config.ts", "apps/mobile/.gitignore",
-    "apps/mobile/playwright.config.ts", "apps/mobile/playwright.stack.config.ts",
-    "apps/mobile/src/i18n/i18n.test.ts", "apps/mobile/tsconfig.json", "apps/site/tsconfig.json",
-    "apps/web/playwright.config.ts", "apps/web/playwright.stack.config.ts", "apps/web/src/i18n/i18n.test.ts",
-    "apps/web/tsconfig.json", "apps/web/vite.config.ts", "docker-compose.yml", "docs/assets/built-with-keelokit.svg",
-    "docs/ci.md", "docs/decisions/README.md", "docs/ux-quality.md", "docs/verify.md", "eslint.config.mjs",
-    "package.json", "packages/shared/tsconfig.build.json", "packages/shared/tsconfig.json",
-    "packages/ui-tokens/tsconfig.build.json", "packages/ui-tokens/tsconfig.json", "pnpm-lock.yaml",
-    "pnpm-workspace.yaml", "scripts/mutation.sh", "scripts/verify.sh", "tsconfig.base.json",
-))
-# The paths an earlier template rendered and the current one dropped (breaker round 6, ESC-415): the footprint never
-# shrinks, so a later template never turns an earlier, correctly closed upgrade into an error, and an upgrade that
-# deletes a dropped file stays upkeep. A path the template drops moves here; a test reads template/'s whole history.
-RETIRED_FOOTPRINT = frozenset((
-    ".keelokit/bin/coord.py", ".keelokit/bin/escapes.py", ".keelokit/bin/report.py", ".keelokit/bin/review.py",
-    ".keelokit/risk.toml", "docs/convoys.md",
-))
-UPGRADE_FOOTPRINT = RENDERED_FOOTPRINT | RETIRED_FOOTPRINT
+# What a harness upgrade may change and still be an upkeep story (HARN-024): the harness's own folders, a fixed list,
+# nothing derived from copier.yml, the answers or the template's history (the coordinator's decision after breaker
+# rounds 5 to 10, which all attacked such a derivation). An upgrade that changes anything else (CI, scripts, rendered
+# project files) is an ordinary risky story and closes with breaker rounds.
+UPGRADE_FOOTPRINT = (".keelokit/", ".githooks/")
 # What a `No-story: release` commit may change and still not be RISKY_NO_STORY (scripts/release.sh, ship-release).
 RELEASE_FILES = ("CHANGELOG.md", ".claude-plugin/plugin.json", "package.json")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -4718,124 +4688,14 @@ def story_versions(tip: str, paths: set[str], cfg: dict, ids: set[str] = frozens
     return found
 
 
-ANSWERS_FILE = ".keelokit/answers.yml"
-APPS = ("api", "web", "mobile", "site")
-# copier.yml's `_exclude` for an update, as upgrade_footprint applies it (tests/test_breaker.py checks the parity):
-# with mode harness only .keelokit/ is rendered, less these; an app not chosen drops its folder and these.
-HARNESS_DROPS = (".keelokit/verify-map.toml", ".keelokit/verify-routing.toml", ".keelokit/red-causes.toml",
-                 ".keelokit/verify-clock.toml")
-NO_API_DROPS = ("docker-compose.yml", "apps/web/e2e/stack", "apps/web/.env.example", "apps/web/playwright.stack.config.ts",
-                "apps/web/src/env.d.ts", "apps/mobile/e2e/stack", "apps/mobile/.env.example",
-                "apps/mobile/playwright.stack.config.ts")
-
-
-ANSWER_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_]*):(?:[ ]+(.*?))?[ ]*")
-ANSWER_ITEM = re.compile(r"-[ ]+(.*?)[ ]*")
-
-
-def answer_scalar(value: str) -> tuple[str | None, str | None]:
-    """(the text, an open quote) of one scalar as Copier writes it: plain (no character YAML reads as structure, no
-    `: ` nor ` #` inside), or quoted; (None, None) for anything else. A quote still open at the end of the line is
-    returned for the caller to follow onto indented lines."""
-    if not value:
-        return None, None
-    if value[0] in "'\"":
-        q = value[0]
-        body = value[1:]
-        if q == '"':
-            m = re.match(r'((?:[^"\\]|\\.)*)"(.*)', body)
-        else:
-            m = re.match(r"((?:[^']|'')*)'(.*)", body)
-        if m is None:
-            return body, q  # opened, not closed on this line
-        return (m.group(1), None) if not m.group(2).strip() else (None, None)
-    if value[0] in "[]{}|>&*!?%@`#,-" or ": " in value or " #" in value or value.endswith(":"):
-        return None, None
-    return value, None
-
-
-def parse_answers(content: bytes | None) -> dict | None:
-    """The answers Copier wrote, read only in the shape Copier writes them (`to_nice_yaml`): column-0 comments, top-level
-    `key: scalar` (a quoted one may go on over indented lines, a plain one too), `key: []`, and `key:` then column-0
-    `- scalar` items (one line each). Anything else (a flow collection, a block scalar, an anchor or tag, nested
-    mappings, an item anywhere else, a quote whose next line is not indented) reads the whole file as None, the
-    narrowest footprint (ESC-416, ESC-417, ESC-418): no key or item YAML does not see is ever read."""
-    if content is None:
-        return None
-    found: dict = {}
-    key = None
-    state = "top"  # top | items (after `key:`) | quote (inside an open quote) | plain (a plain value may go on)
-    open_quote = None
-    for raw in content.decode("utf-8", errors="replace").split("\n"):
-        line = raw[:-1] if raw.endswith("\r") else raw
-        if "\t" in line or "\r" in line:
-            return None
-        if state == "quote":
-            if not line.startswith(" ") or not line.strip():
-                return None
-            rest = line.strip()
-            closed = re.match(r'(?:[^"\\]|\\.)*"(.*)' if open_quote == '"' else r"(?:[^']|'')*'(.*)", rest)
-            if closed is not None:
-                if closed.group(1).strip():
-                    return None
-                state, open_quote = "top", None
-            continue
-        if not line.strip():
-            continue
-        if line.startswith("#"):
-            continue
-        if line.startswith(" "):
-            if state == "plain":
-                continue  # a plain value folded onto the next line, as YAML reads it
-            return None
-        item = ANSWER_ITEM.fullmatch(line) if line.startswith("-") else None
-        if item:
-            if state != "items":
-                return None
-            text, opened = answer_scalar(item.group(1))
-            if text is None or opened:
-                return None
-            found[key].append(text)
-            continue
-        m = ANSWER_KEY.fullmatch(line)
-        if not m:
-            return None
-        key, value = m.group(1), m.group(2)
-        if value is None:
-            found[key], state = [], "items"
-        elif value == "[]":
-            found[key], state = [], "top"
-        else:
-            text, opened = answer_scalar(value)
-            if text is None:
-                return None
-            found[key] = text
-            state, open_quote = ("quote", opened) if opened else ("plain" if value[0] not in "'\"" else "top", None)
-    return None if state == "quote" else found
-
-
-def upgrade_footprint(answers: dict | None) -> frozenset:
-    """What a harness upgrade may change in a project with these answers (HARN-024, breaker round 5): UPGRADE_FOOTPRINT
-    less what copier.yml's `_exclude` drops for them. Unknown or unreadable answers read as mode harness, the
-    narrowest (only .keelokit/ is rendered): it fails closed."""
-    answers = answers if isinstance(answers, dict) else {}
-    apps = answers.get("apps") if isinstance(answers.get("apps"), list) else []
-    if answers.get("mode") != "project":
-        return frozenset(p for p in UPGRADE_FOOTPRINT if p.startswith(".keelokit/") and p not in HARNESS_DROPS)
-    drops = [f"apps/{a}" for a in APPS if a not in apps] + (list(NO_API_DROPS) if "api" not in apps else [])
-    if answers.get("credit") == "off":
-        drops.append("docs/assets/built-with-keelokit.svg")
-    return frozenset(p for p in UPGRADE_FOOTPRINT if not any(p == d or p.startswith(d + "/") for d in drops))
-
-
-def in_footprint(kind: str, path: str, upgrade: frozenset = UPGRADE_FOOTPRINT) -> bool:
+def in_footprint(kind: str, path: str) -> bool:
     """Whether an upkeep story of `kind` may change `path` (HARN-024): the corrections file and a delegated review's
-    file for a correction, or `upgrade` (upgrade_footprint for the project's answers) for an upgrade. Exact paths,
-    never a glob. Its own story file is story_path_at's call, commit by commit."""
+    file for a correction; a path under `.keelokit/` or `.githooks/` for an upgrade (UPGRADE_FOOTPRINT). Its own story
+    file is story_path_at's call, commit by commit."""
     if kind == "ledger-correction":
         name = path[len(REVIEWS) + 1:-5] if path.startswith(REVIEWS + "/") and path.endswith(".json") else ""
         return path == CORRECTIONS or bool(RUN_ID.fullmatch(name))
-    return path in upgrade
+    return path.startswith(UPGRADE_FOOTPRINT) and "\n" not in path
 
 
 def story_path_at(sid: str, sha: str, parent: str | None, path: str, cfg: dict, risky: set[str]) -> bool:
@@ -4887,18 +4747,6 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     naming = {sid: [c["sha"] for c in log if sid in c["story"] + c["part_of"]] for sid in claims}
     by_sha = {c["sha"]: c for c in log}
     spec = [f":(glob){p}" for p in (rules["paths"] if rules else ALWAYS_RISKY)]
-    answers_cache: dict = {}
-
-    def answers_at(rev: str | None) -> dict | None:
-        """The project's answers at `rev` (None for none, or unreadable: the narrowest footprint)."""
-        if rev is None:
-            return None
-        if rev not in answers_cache:
-            out = git_read(["ls-tree", "-z", "--full-tree", rev, "--", f":(literal){ANSWERS_FILE}"], ok=(0, 128))
-            fields = out.decode(errors="replace").split("\t", 1)[0].split()
-            blob = fields[2] if len(fields) == 3 and fields[1] == "blob" and fields[0] != "120000" else None
-            answers_cache[rev] = parse_answers(read_blobs([blob], rev).get(blob)) if blob else None
-        return answers_cache[rev]
     changed = changed_paths([sha for shas in naming.values() for sha in shas])
     found: dict[str, tuple[str | None, str]] = {}
     for sid, current in sorted(claims.items()):
@@ -4918,17 +4766,10 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
                                 "risky = true (the label is never added later, nor by another file)")
             continue
         outside = None
-        # The answers at every commit of the story and at each one's parent, the narrowest of all (breaker round 6):
-        # the upgrade never widens itself, in one commit or across several
-        upgrade = UPGRADE_FOOTPRINT
-        for sha in naming[sid]:
-            parents = (by_sha.get(sha) or {}).get("parents") or []
-            for rev in (sha, parents[0] if parents else None):
-                upgrade = upgrade & upgrade_footprint(answers_at(rev))
         for sha in naming[sid]:
             parents = (by_sha.get(sha) or {}).get("parents") or []
             parent = parents[0] if parents else None
-            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p, upgrade))
+            rest = sorted(p for p in changed.get(sha, set()) if not in_footprint(kind, p))
             if not rest:
                 continue
             risky = risky_paths_of({sha: [sha] + ([parent] if parent else [])}, spec).get(sha, set())

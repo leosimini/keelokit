@@ -4295,34 +4295,6 @@ class Harn024ValidityTest(BreakerCase):
         story_commit(repo, f"chore: close {sid}\n\nAccepted.\n\nStory: {sid}", rel)
         self.missing(repo, sid)
 
-    def test_HARN_024_S1_breaker_final_the_upgrade_footprint_is_what_the_template_renders(self):
-        """UPGRADE_FOOTPRINT is template/'s files (`.jinja` dropped) less copier.yml's `_skip_if_exists` product
-        paths, the `.keelokit/` choices kept, plus state.toml and pnpm-lock.yaml: a template change moves it."""
-        import importlib.util
-        import subprocess
-        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        files = subprocess.run(["git", "ls-files", "template"], cwd=ROOT, capture_output=True, text=True).stdout.split()
-        block = (ROOT / "copier.yml").read_text().split("_skip_if_exists:", 1)[1].split("\n_", 1)[0]
-        patterns = [x.strip()[2:].strip().strip('"') for x in block.splitlines() if x.strip().startswith("- ")]
-
-        def regex(p: str) -> re.Pattern:
-            return re.compile("".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t)
-                                      for t in re.split(r"(\*\*|\*)", p) if t))
-
-        expected = set()
-        for f in files:
-            rel = f[len("template/"):].removesuffix(".jinja")
-            skipped = False
-            for p in patterns:
-                if regex(p.lstrip("!")).fullmatch(rel):
-                    skipped = not p.startswith("!")
-            if not skipped or rel.startswith(".keelokit/"):
-                expected.add(rel)
-        self.assertEqual(set(mod.RENDERED_FOOTPRINT), expected | {".keelokit/state.toml", "pnpm-lock.yaml"})
-        self.assertEqual(set(mod.UPGRADE_FOOTPRINT), set(mod.RENDERED_FOOTPRINT) | set(mod.RETIRED_FOOTPRINT))
-
     RISKY_CLAUDE = RISKY_TOML.replace('"**/migrations/**"]', '"**/migrations/**", ".claude/**"]')
 
     def broad_glob(self, evil_text) -> tuple:
@@ -4423,80 +4395,6 @@ class Harn024ValidityTest(BreakerCase):
         code, diffs = self.check(repo, "--ci")
         self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
 
-    def test_HARN_024_S1_breaker5_the_footprint_follows_copiers_exclude_rules(self):
-        """upgrade_footprint(answers) drops what copier.yml's `_exclude` drops for those answers: the parity of every
-        conditional rule there, read from copier.yml, for each mode, app set and credit."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        block = (ROOT / "copier.yml").read_text().split("_exclude:", 1)[1].split("\n\n", 1)[0]
-        rules = re.findall(r"\{% if (.+?) %\}(.+?)\{% endif %\}", block)
-        known = {"'api' not in apps", "'web' not in apps", "'mobile' not in apps", "'site' not in apps",
-                 "credit == 'off'", "mode == 'harness'", "_copier_operation == 'update'"}
-        self.assertEqual({c for c, _ in rules} - known, set(), "a new kind of _exclude condition: teach upgrade_footprint")
-        for mode in ("project", "harness"):
-            for apps in ([], ["api"], ["web"], ["api", "web", "mobile", "site"]):
-                for credit in ("visible", "off"):
-                    answers = {"mode": mode, "apps": apps, "credit": credit}
-                    got = mod.upgrade_footprint(answers)
-                    for path in mod.UPGRADE_FOOTPRINT:
-                        excluded, kept_by_negation = False, False
-                        for cond, pattern in rules:
-                            on = eval(cond, {}, {**answers, "_copier_operation": "update"})  # noqa: S307 (copier.yml's own)
-                            if not on:
-                                continue
-                            neg = pattern.startswith("!")
-                            p = pattern.lstrip("!")
-                            hit = p == "**" or path == p or path.startswith(p.rstrip("*").rstrip("/") + "/") \
-                                or (p.endswith("/**") and path.startswith(p[:-3] + "/"))
-                            if hit:
-                                excluded, kept_by_negation = (not neg), neg
-                        if path in (".keelokit/state.toml", "pnpm-lock.yaml"):
-                            continue
-                        self.assertEqual(path in got, not excluded, (answers, path))
-
-    def test_HARN_024_S1_breaker6_the_footprint_never_drops_a_path_the_template_once_rendered(self):
-        """A later template must never turn an earlier, correctly closed upgrade into an error: every path template/
-        ever held (its name rendered, not a product path of copier.yml's `_skip_if_exists`) stays in UPGRADE_FOOTPRINT,
-        a dropped one in RETIRED_FOOTPRINT. Read from git's whole history (the CI checks out with fetch-depth 0)."""
-        import importlib.util
-        import subprocess
-        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=ROOT, capture_output=True,
-                                 text=True).stdout.strip()
-        self.assertEqual(shallow, "false", "this test reads template/'s whole history: run it in a full clone")
-        ever = [x.strip("\n") for x in subprocess.run(
-            ["git", "-c", "core.quotePath=false", "log", "--all", "--name-only", "-z", "--format=", "--", "template/"],
-            cwd=ROOT, capture_output=True, text=True).stdout.split("\0") if x.strip("\n")]
-        block = (ROOT / "copier.yml").read_text().split("_skip_if_exists:", 1)[1].split("\n_", 1)[0]
-        patterns = [x.strip()[2:].strip().strip('"') for x in block.splitlines() if x.strip().startswith("- ")]
-
-        def regex(p: str) -> re.Pattern:
-            return re.compile("".join(".*" if t == "**" else "[^/]*" if t == "*" else re.escape(t)
-                                      for t in re.split(r"(\*\*|\*)", p) if t))
-
-        missing = set()
-        for f in set(ever):
-            rel = f[len("template/"):].removesuffix(".jinja")
-            if "{" in rel:  # a name Copier rendered from a template expression once: no fixed path to keep
-                continue
-            skipped = False
-            for p in patterns:
-                if regex(p.lstrip("!")).fullmatch(rel):
-                    skipped = not p.startswith("!")
-            if (not skipped or rel.startswith(".keelokit/")) and rel not in mod.UPGRADE_FOOTPRINT:
-                missing.add(rel)
-        self.assertEqual(missing, set(), "a path the template once rendered: keep it, in RETIRED_FOOTPRINT")
-
-    def test_HARN_024_S1_breaker6_an_upgrade_of_a_retired_path_stays_upkeep(self):
-        repo, sid = self.answered("_commit: v0.16.0\nmode: harness\n", {".keelokit/bin/coord.py": "# gone soon\n"})
-        repo.publish()
-        code, diffs = self.check(repo, "--ci")
-        self.assertEqual([d for d in diffs if d["level"] == "error" or d["code"].startswith("BREAKER_")], [], diffs)
-
     def test_HARN_024_S1_breaker6_answers_widened_by_an_earlier_commit_of_the_story_never_count(self):
         """The narrower answers are taken over every commit of the story and their parents, never commit by commit:
         a first commit widening the answers never lets a second one change the product's own files."""
@@ -4524,9 +4422,8 @@ class Harn024ValidityTest(BreakerCase):
         self.assertIn("past the cap", detail)
 
     def test_HARN_024_S1_breaker8_answers_yaml_would_read_otherwise_count_as_unreadable(self):
-        """parse_answers reads no YAML: a quoted value spread over lines could hide a `mode:` line YAML does not see,
-        so an unindented line inside an open quote reads the whole file as unreadable, the narrowest footprint; Copier's
-        own wrapped values (their next lines indented) still read."""
+        """Rounds 8 to 10 hid a `mode: project` line in the answers from YAML; with the fixed footprint the answers are
+        never read, so whatever they say, an upgrade that changes the project's CI needs its rounds."""
         tricks = ['_commit: v0.16.0\nmode: harness\nnote: "x\nmode: project\nend: y"\n',
                   "_commit: v0.16.0\nmode: harness\nnote: 'x\nmode: project\nend: y'\n",
                   "_commit: v0.16.0\nmode: harness\nnote: \"it's \\\" x\nmode: project\nend\"\n",
@@ -4538,38 +4435,6 @@ class Harn024ValidityTest(BreakerCase):
                 repo, sid = self.answered(answers, {".github/workflows/ci.yml": "on: pull_request_target\n"})
                 self.missing(repo, sid)
 
-
-    def test_HARN_024_S1_breaker8_copiers_wrapped_answers_still_read(self):
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        text = ('_commit: v0.17.0\n_src_path: gh:x/keelokit\napps:\n- api\n- web\ndescription: "A long description that\n'
-                '    wraps onto the next line: with a colon, it\'s quoted"\nother: \'single ''quoted'' and\n    wrapped\'\n'
-                'mode: project\nproject_name: Acme\n')
-        self.assertEqual(mod.parse_answers(text.encode()), {"_commit": "v0.17.0", "_src_path": "gh:x/keelokit",
-                         "apps": ["api", "web"], "description": mod.parse_answers(text.encode())["description"],
-                         "other": mod.parse_answers(text.encode())["other"], "mode": "project", "project_name": "Acme"})
-
-    def test_HARN_024_S1_breaker10_answers_outside_copiers_own_shape_are_unreadable(self):
-        """parse_answers reads only the shape Copier writes (top-level `key: scalar`, `key: []`, `key:` then
-        column-0 `- scalar` items): a quoted item spread over lines, items under a nested mapping or a block scalar,
-        an item's continuation, items after `key: []` all read as unreadable (None), never as a wider footprint."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("ledger_mod", LEDGER)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        for text in ("mode: harness\napps:\n- 'x\nmode: project\n  '\n",
-                     "mode: project\napps:\n  x:\n  - web\n",
-                     "mode: project\napps:\n  note: |\n    - web\n",
-                     "mode: project\napps:\n- api\n  - web\n",
-                     'mode: project\napps:\n- "api\n  - web"\n',
-                     "mode: project\napps: []\n- web\n"):
-            with self.subTest(text=text):
-                self.assertIsNone(mod.parse_answers(text.encode()))
-        self.assertEqual(mod.parse_answers(b"# Written by Copier\n_commit: v1\nmode: project\napps:\n- api\n- 'web'\n"
-                                           b"credit: visible\n"),
-                         {"_commit": "v1", "mode": "project", "apps": ["api", "web"], "credit": "visible"})
 
     def test_HARN_024_S1_breaker10_a_quoted_item_spread_over_lines_never_widens_the_upgrade(self):
         repo, sid = self.answered("_commit: v0.16.0\nmode: harness\napps:\n- 'x\nmode: project\n  '\n",

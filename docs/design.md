@@ -331,7 +331,9 @@ as its first close has it. Only upkeep stories close without a round; the doctor
 alone widens nothing (the coordinator's final breaker): one rule in the ledger (`upkeep_kinds`), which the doctor asks,
 holds a story to be one only when its id prefix is its kind's, every version of every file of the id carries the label
 with `risky = true` (never opted into while closing, ESC-327's mirror), and every commit naming it stays in its kind's
-footprint (for an upgrade, what the template renders); anything else is an ordinary story. A touch that names a directory meets every glob
+footprint; anything else is an ordinary story. The upkeep exception covers only harness files (`.keelokit/**`,
+`.githooks/**`, a fixed list) and correction rows: anything broader goes through breaker rounds. Deriving the upgrade's
+footprint from copier.yml, the answers and the template's history broke five rounds in a row and is superseded. A touch that names a directory meets every glob
 beneath it. A revert counts only when its change is the reverted commit's inverted.
 
 ## Lifecycle

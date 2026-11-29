@@ -133,3 +133,8 @@ Built as the coordinator directed, with what the direction left open decided her
   - MEDIUM, in scope (ESC-418): list items in the answers were read by indentation and a quoted item's quote was not
     tracked, so several YAML shapes widened the footprint; parse_answers is now a whitelist of Copier's own shape, and
     anything else is unreadable (the narrowest footprint). Probe: /tmp/breaker10-HARN-024/probes/test_probe10_item_quote.py.
+  - The coordinator's decision after this round (2026-11-29, under Leo's standing autonomy grant): rounds 5 to 10 all
+    attacked the upgrade footprint derived from copier.yml, answers.yml and template history, so it is deleted, not
+    patched again (ESC-419). The footprint is fixed: `.keelokit/**`, `.githooks/**` and the story file; an upgrade that
+    changes anything else is an ordinary risky story with its rounds. A round 11 started on the old mechanism was
+    stopped before it reported; the next round is numbered 11.

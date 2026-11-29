@@ -10,8 +10,9 @@
   the rows. One closes with a cold breaker round, or with a Decision line that a decider writes in their own name
   (never an agent), which accepts the story as its first close has it. Only upkeep stories close on a Decision
   alone, and only one the ledger holds valid: its id prefix is its kind's, every version of its file carries the
-  label with `risky = true`, and its commits change only what its kind may (for an upgrade, the files the template
-  renders); `ledger.py upkeep --json` says which and why. `No-story:` on a risky path is still an error. The doctor
+  label with `risky = true`, and its commits change only what its kind may (for an upgrade, `.keelokit/` and
+  `.githooks/`; one that also changes CI, scripts or other rendered files is an ordinary risky story and closes with
+  breaker rounds); `ledger.py upkeep --json` says which and why. `No-story:` on a risky path is still an error. The doctor
   asks valid upkeep stories for no scenarios and no tests.
 - **The last breaker round decides** (HARN-022): a risky story whose last recorded round is clean is resolved,
   whatever its number; past the cap no `Decision` is needed after a clean round. A last round with findings is still

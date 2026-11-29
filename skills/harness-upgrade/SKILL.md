@@ -60,16 +60,18 @@ they exist.
    `## Breaker rounds`) in `[ledger] stories`, numbered after the last UPG one; it needs no scenarios or tests (the
    doctor skips them for upkeep stories). Keep the `Part-of:` in the message's last paragraph, with any
    `Co-Authored-By:`/`Claude-Session:` lines.
-   The upgrade's commits carry only what the template renders (its files, `.keelokit/state.toml`, `pnpm-lock.yaml`)
-   and the story file: a change to product code (a new rule met in `apps/*/src`, a migration) goes in a story of its
-   own. A new file Copier creates under a product path (`_skip_if_exists`: `docs/prelaunch-debt-ledger.md` from a
-   version before 0.10.0, a new `docs/` page) is the product's from then on: commit it apart, before the upgrade,
-   with `No-story: docs` (it is no risky path). Otherwise the story is no upkeep story (`ledger.py upkeep --json` says why): it is an ordinary risky story,
-   so it needs scenarios with their tests (the doctor's TRACE-1) and a breaker round. Moving the product change to a
-   story of its own keeps the upgrade an upkeep story.
+   Then ask the ledger whether it is an upkeep story: `python3 .keelokit/bin/ledger.py upkeep --json`. It is one
+   only when the upgrade's commits change nothing outside `.keelokit/` and `.githooks/` (and the story file). A new
+   file Copier creates under a product path (`docs/prelaunch-debt-ledger.md` from a version before 0.10.0, a `docs/`
+   page) is the product's from then on: commit it apart, before the upgrade, with `No-story: docs`. When the upgrade
+   also changes CI, scripts, base configs or other rendered files (most generated projects), `upkeep --json` shows
+   the story as `null` with the reason: it is an ordinary risky story. Run the cold breaker round
+   (`/keelokit:build-story` step 5b) and give it a scenario and its test as the doctor asks; do not ask for a
+   Decision alone.
 7. Close the story, one of two ways, and report: rules added/changed, conflicts resolved, the story's id, and
    anything the user must decide.
-   - **The person decides** (the usual way: the upgrade is Keelokit's released code). Ask the person to write,
+   - **The person decides** (only when `upkeep --json` names the story's kind: a pure harness upgrade). Ask the
+     person to write,
      themselves, under `## Breaker rounds` in the story file:
      `- Decision · <their name> · <YYYY-MM-DD> · <what they accepted>`. Their name must be one of `risky.toml`'s
      `deciders` when it lists any. **Never write that line yourself, nor suggest its text as theirs**: a Decision is a
