@@ -137,6 +137,8 @@ VAGUE = [
 GAP_RE = re.compile(r"\[(GAP-\d+)\]")  # inline marker in a context file
 GAP_ROW_RE = re.compile(r"^\|\s*(GAP-\d+)\s*\|")  # row in gaps.md
 STORY_ID_RE = re.compile(r"^[A-Z][A-Z0-9]*-\d{3}$")
+# Upkeep stories (HARN-024): `upkeep = "<kind>"` in the front matter, written by `ledger.py upkeep` / `backfill --accept`
+UPKEEP = ("harness-upgrade", "ledger-correction")
 # What a story may touch; each one pulls its checks into the story's contract (skills/build).
 DIMENSIONS = {
     "data", "api", "contract", "logic", "integrity", "auth", "ux", "ui", "web", "mobile", "i18n",
@@ -219,7 +221,8 @@ SHAPES = {
     ".keelokit/verify-map.toml": ({"ci_only": "texts", "jobs": "table"}, {}),
     # Story front matter (backlog/README.md).
     "backlog/stories/*.md": ({"id": "text", "epic": "text", "title": "text", "wave": "whole", "depends_on": "texts",
-                              "touches": "texts", "dimensions": "texts", "invariants": "texts", "origin": "text"}, {}),
+                              "touches": "texts", "dimensions": "texts", "invariants": "texts", "origin": "text",
+                              "upkeep": "text"}, {}),
 }
 
 # The [local] table of .keelokit/profile.toml, which bin/run-local.sh reads: key → the kinds it accepts.
@@ -1449,6 +1452,11 @@ def wave_clashes(pending: list[str], stories: dict, areas: list[dict]) -> list[t
     return sorted(pairs, key=lambda p: (order[p[0]], order[p[1]]))
 
 
+def upkeep_story(meta: dict) -> bool:
+    """An upkeep story (HARN-024): a known `upkeep` kind on a story with `risky = true`, which the ledger judges."""
+    return meta.get("upkeep") in UPKEEP and meta.get("risky") is True
+
+
 def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     stories = {}
     for path in sorted((ROOT / "backlog/stories").glob("*.md")):
@@ -1495,7 +1503,10 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             errors.append(f"story {sid}: list its impact 'dimensions' ({', '.join(sorted(DIMENSIONS))})")
         elif unknown := set(dims) - DIMENSIONS:
             errors.append(f"story {sid}: unknown dimensions {', '.join(sorted(unknown))}")
-        if not meta["_scenarios"]:
+        if "upkeep" in meta and not upkeep_story(meta):
+            errors.append(f"story {sid}: upkeep is one of {', '.join(UPKEEP)}, on a story with risky = true "
+                          "(`ledger.py upkeep` writes it; docs/ledger.md, \"Upkeep stories\")")
+        if not meta["_scenarios"] and not upkeep_story(meta):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
         invs = meta.get("invariants", [])
         if unknown := [i for i in invs if i not in invariants]:
@@ -1529,7 +1540,10 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             clashes.append(f"stories {a} and {b} share wave {stories[a].get('wave')} and critical area {', '.join(sorted(shared))} — critical work goes one story at a time" + maybe)
     # Reconstructed stories (done by an approved correction row) predate TRACE-1 and INV-1: they skip both
     # and are listed apart (docs/ledger.md, decision 5).
-    checked = {sid for sid in done if rec[sid].get("reconstructed") is not True}
+    # Upkeep stories (HARN-024: a harness upgrade, an accepted correction) carry no product behaviour to test: they
+    # skip both too, and are judged as risky changes by the ledger instead (a breaker round or a person's Decision).
+    checked = {sid for sid in done if rec[sid].get("reconstructed") is not True
+               and not upkeep_story(stories[sid])}
     corpus = cited_titles() if checked else ""
     # One pass over the titles, not one search per done story (NFR-1): every `<text>.S<n>` citation
     # (.S1 must not match .S10), keyed by the text's last characters at each length a done id has.

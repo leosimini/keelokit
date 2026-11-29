@@ -322,7 +322,12 @@ The files that decide what is judged (`risky.toml`, `state.toml`, the correction
 which steers how git merges and diffs) are always risky, so loosening
 them is work of a story with its own rounds; `RISKY_NO_STORY` refuses a risky change that names no story, in a commit
 or in a merge's own resolution, and `RISKY_AFTER_CLOSE` one under the trailer of stories already closed by an
-earlier landing (it is new work: an open story with its own rounds). A touch that names a directory meets every glob
+earlier landing (it is new work: an open story with its own rounds). The harness's own chores that change risky
+paths, a harness upgrade and an accepted correction, get no `No-story:` exemption either (HARN-024): each gets an
+**upkeep story** (`upkeep = "harness-upgrade" | "ledger-correction"`, `risky = true`), written by
+`ledger.py upkeep harness-upgrade` or by the command that accepts the rows, and closed by a cold round or by a
+decider's Decision alone, which the person writes (the skill and the commands never do) and which accepts the story
+as its first close has it. Only upkeep stories close without a round; the doctor skips TRACE-1 for them. A touch that names a directory meets every glob
 beneath it. A revert counts only when its change is the reverted commit's inverted.
 
 ## Lifecycle

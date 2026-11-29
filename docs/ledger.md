@@ -128,7 +128,8 @@ A story has one state: the most advanced one the facts prove. From lowest to hig
 | `ledger.py --json` | Everything, for the dashboard, the coordinator, Harbor and the CI |
 | `ledger.py --release vX.Y.Z` | The stories that entered that version |
 | `ledger.py history --ensure` | Completes the trunk's history (SessionStart) |
-| `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only) |
+| `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only); with the breaker rule on the trunk, accepting also writes the rows' upkeep story (below) and says how a person closes it |
+| `ledger.py upkeep harness-upgrade <from> <to>` | Writes a harness upgrade's upkeep story and prints its id (HARN-024, "Upkeep stories"); `harness-upgrade` runs it |
 | `ledger.py correct <commit> --story <ID> --evidence "…"` | Proposes a late attribution |
 | `ledger.py review --filter` / `backfill --accept --delegated <run>` / `review --reject-sample <run>` | The delegated review's mechanical filter / writing its approved rows / sending a run back (a person) |
 | `ledger.py attribution <a>..<b> [--json]` | Whether every commit of a range is attributed, as `check` attributes it (Harbor's `convoy add` calls it; contract below) |
@@ -165,8 +166,8 @@ Exit 0: no difference. 1: differences or a refusal. 2: the environment (no git, 
 | `CORRECTION_UNCHECKED` (a partial clone lacks earlier versions of the corrections file, so append-only is checked in CI only) | warning | `check`, the doctor |
 | `HISTORY_INCOMPLETE` | error in CI, warning in a session | every reader |
 | `STALE_BRANCH`, `SNAPSHOT_BEHIND`, `DONE_TWICE`, `PENDING_REVIEW` | warning | `check` |
-| `BREAKER_MISSING` (a risky story closed with no breaker round recorded), `BREAKER_CONFIG` (a `.keelokit/risky.toml` it cannot use: every closed story counts as risky) | error | `check` (a pull request too) |
-| `RISKY_NO_STORY` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path and names no story; a `No-story: release` commit touching only the release files excepted) | error | `check` (a pull request too) |
+| `BREAKER_MISSING` (a risky story closed with no breaker round recorded; an upkeep story a decider's Decision closes with no round excepted, HARN-024), `BREAKER_CONFIG` (a `.keelokit/risky.toml` it cannot use: every closed story counts as risky) | error | `check` (a pull request too) |
+| `RISKY_NO_STORY` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path and names no story; a `No-story: release` commit touching only the release files excepted; a harness upgrade or an accepted correction names its upkeep story instead, HARN-024) | error | `check` (a pull request too) |
 | `RISKY_AFTER_CLOSE` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path under `Story:`/`Part-of:` of stories all closed by a live `Story:` commit of an earlier landing; commits the close reaches, commits the commit recording the resolved story's last round reaches, and reverts excepted) | error | `check` (a pull request too) |
 | `BREAKER_STALE` (a risky commit of the story that does not come after its close — every minimal close reaches it, or it runs beside the close — is not reached by the head of its last clean round; a last round a person decided covers, besides its head's ancestry, what its first close after the decided round reaches, never a later re-close) | error | `check` (a pull request too) |
 | `BREAKER_UNRESOLVED` (the last round left findings with no person's Decision after it; the last round decides, past the cap too), `BREAKER_BAD_ENTRY` (a line under `## Breaker rounds` that is neither a round nor a Decision) | warning | `check` (a pull request too) |
@@ -185,7 +186,7 @@ closes only with its cold breaker rounds recorded in its file:
 ## Breaker rounds
 - Round 1 · head <full sha> · 2 findings: ESC-312, ESC-313 · fixed in a1b2c3d, e4f5a6b
 - Round 2 · head <full sha> · clean
-- Decision · <person> · <YYYY-MM-DD> · <what was decided>      (only when the last round left findings)
+- Decision · <person> · <YYYY-MM-DD> · <what was decided>      (when the last round left findings; or alone, on an upkeep story)
 ```
 
 The last round decides, whatever its number (HARN-022): a clean last round resolves the story, past the cap too. A
@@ -246,6 +247,46 @@ clone), a "revert" of a sha that is no commit reverts nothing, and a change git 
 message's word (it fails closed, ESC-374); a shallow or partial clone keeps the message's word for its states, and the
 CI's full clone decides. The line is a record, as a trailer is: `check` asks that it is there and well
 formed, not that the round happened.
+
+### Upkeep stories (HARN-024)
+
+Two chores of the harness itself change risky paths: a harness upgrade (`.keelokit/bin/**`, `.keelokit/harness/**`,
+CI, hooks, `state.toml`) and an accepted correction (`backlog/ledger-corrections.toml`, always risky). A `No-story:`
+commit there is `RISKY_NO_STORY`, in warn mode too, and no category is exempt: each gets a small risky story of its
+own, an **upkeep story**, judged like any risky change. `ledger.py upkeep harness-upgrade <from> <to>`
+(`harness-upgrade`, step 6) and `backfill --accept`, `backfill --accept --delegated` and `review --reject-sample`
+(when the trunk holds the breaker rule) write it in `[ledger] stories` as `UPG-NNN` or `COR-NNN`, the next number
+of that prefix:
+
+```toml
++++
+id = "UPG-001"
+epic = "UPG"
+title = "Keelokit upgrade 0.16.0 → 0.17.0"
+wave = 0
+depends_on = []
+touches = [".keelokit"]          # COR: ["backlog/ledger-corrections.toml"]
+dimensions = ["logic"]
+invariants = []
+risky = true
+upkeep = "harness-upgrade"       # or "ledger-correction"
++++
+```
+
+followed by a short context and an empty `## Breaker rounds`. The work is committed with `Part-of: <ID>` (the story
+file in the same commit), and a `Story: <ID>` commit with a body closes it, after either:
+
+- a cold breaker round on the work, recorded as any round is (`- Round 1 · head <full sha> · clean`), or
+- **a decider's Decision alone**: `- Decision · <person> · <YYYY-MM-DD> · <what>`, one of `risky.toml`'s `deciders`
+  (else a name that is no agent's or model's), written by that person. The skill and the commands print the line
+  for the person and never write it; the ledger cannot tell who typed it, so, like a round line, it is a record
+  the person answers for. It accepts the story as its first close has it (every earliest close's ancestry, a
+  reverted earliest close voiding it, as a decided round's wider cover does); a risky commit beside that close is
+  `BREAKER_STALE`, and one after it `RISKY_AFTER_CLOSE` or, under a re-close, `BREAKER_STALE`. Only a story whose
+  front matter says `upkeep` with a known kind gets this; any other risky story still needs its rounds.
+
+The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
+to test), but only on a known kind with `risky = true`.
 
 ### Corrections file
 

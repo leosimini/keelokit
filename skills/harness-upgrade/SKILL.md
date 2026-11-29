@@ -49,6 +49,26 @@ they exist.
    An adopted project (`mode: harness` in `.keelokit/answers.yml`) whose `[ledger]` has no `enforce` gets
    `enforce = "warn"` written in the same change: absent means `block`, which a repo used to commits without
    trailers isn't ready for.
-6. Commit `git commit -m "chore: upgrade Keelokit <from> → <to>" -m "No-story: harness"` (the trailer the
-   commit-msg hook asks for) and report: rules added/changed, conflicts
-   resolved, and anything the user must decide.
+6. Give the upgrade its own story, then commit it. The upgrade changes risky paths (`.keelokit/bin/**`,
+   `.keelokit/harness/**`, CI, hooks, `state.toml`), so once `.keelokit/risky.toml` is on the trunk a
+   `No-story:` commit is `RISKY_NO_STORY`, an error in warn mode too; it is judged like any risky change instead:
+   ```bash
+   python3 .keelokit/bin/ledger.py upkeep harness-upgrade <from> <to>   # prints the id, e.g. UPG-001
+   git add -A && git commit -m "chore: upgrade Keelokit <from> → <to>" -m "Part-of: UPG-001"
+   ```
+   `upkeep` writes a small risky story (`upkeep = "harness-upgrade"`, touches `.keelokit`, an empty
+   `## Breaker rounds`) in `[ledger] stories`, numbered after the last UPG one; it needs no scenarios or tests (the
+   doctor skips them for upkeep stories). Keep the `Part-of:` in the message's last paragraph, with any
+   `Co-Authored-By:`/`Claude-Session:` lines.
+7. Close the story, one of two ways, and report: rules added/changed, conflicts resolved, the story's id, and
+   anything the user must decide.
+   - **The person decides** (the usual way: the upgrade is Keelokit's released code). Ask the person to write,
+     themselves, under `## Breaker rounds` in the story file:
+     `- Decision · <their name> · <YYYY-MM-DD> · <what they accepted>`. Their name must be one of `risky.toml`'s
+     `deciders` when it lists any. **Never write that line yourself, nor suggest its text as theirs**: a Decision is a
+     person's record, and an agent's name is refused. Then commit the story file with a body and
+     `Story: UPG-001` (`git commit -m "chore: close UPG-001" -m "<what was accepted>" -m "Story: UPG-001"`).
+   - **A cold breaker round**: run one on the upgrade commit as `/keelokit:build-story` step 5 does (a new breaker,
+     the diff only), record `- Round 1 · head <full sha> · clean` (or its findings; fixes go in more `Part-of:`
+     commits and a new round), then the `Story: UPG-001` commit.
+   The Decision accepts the story as its first close has it; anything risky after that close needs a new story.

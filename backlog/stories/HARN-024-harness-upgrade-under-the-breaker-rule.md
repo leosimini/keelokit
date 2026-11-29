@@ -4,7 +4,7 @@ epic = "HARN"
 title = "A harness upgrade, and an accepted correction, land without RISKY_NO_STORY"
 wave = 28
 depends_on = ["HARN-022"]
-touches = ["skills/harness-upgrade/SKILL.md", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_breaker.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-024-harness-upgrade-under-the-breaker-rule.md"]
+touches = ["skills/harness-upgrade/SKILL.md", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/risky.toml", "tests/test_breaker.py", "tests/test_doctor.py", "docs/ledger.md", "docs/design.md", "docs/releasing.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-024-harness-upgrade-under-the-breaker-rule.md"]
 dimensions = ["logic", "dx"]
 invariants = []
 risky = true
@@ -52,3 +52,21 @@ Scenario: [S2] An accepted correction lands green
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,
 `Story: HARN-024` on the completing commit, its breaker rounds recorded below.
+
+## Addendum — 2026-11-29
+Built as the coordinator directed, with what the direction left open decided here:
+- **Upkeep stories.** `ledger.py upkeep harness-upgrade <from> <to>` writes `UPG-NNN` (risky, `upkeep =
+  "harness-upgrade"`, touches `.keelokit`, an empty `## Breaker rounds`); `backfill --accept`, `--accept --delegated`
+  and `review --reject-sample` write `COR-NNN` (`upkeep = "ledger-correction"`) when the trunk holds the breaker
+  rule (risky.toml, or a deleted one: ESC-331), since all three write the always-risky corrections file and named no
+  trailer. Ids are the prefix plus the next number among the trunk's, staged and work-tree stories.
+- **A Decision alone closes only an upkeep story.** Before, a Decision counted only after a round with findings, so
+  "closed by a Decision" needed a ledger change; it is scoped to stories whose front matter says a known `upkeep`
+  kind, so every other risky story still needs its rounds. It covers the story as its first close has it
+  (`decision_cover`: the earliest closes' common ancestry, void when one is reverted, as ESC-407 reads a decided
+  round), so later work is RISKY_AFTER_CLOSE and a re-close BREAKER_STALE.
+- **The doctor** asks an upkeep story for no scenario and skips TRACE-1/INV-1 for it, only on a known kind with
+  `risky = true`; without it every upgrade's story would redden the doctor once closed.
+- Nothing writes a Decision: the skill asks the person to, and the commands print the line for them to write.
+
+## Breaker rounds

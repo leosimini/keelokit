@@ -54,6 +54,9 @@
                                                        write the rows a delegated review approved
     python3 .keelokit/bin/ledger.py review --reject-sample <run>
                                                        a person, in their terminal: send a run back to review
+    python3 .keelokit/bin/ledger.py upkeep harness-upgrade <from> <to>
+                                                       write the upgrade's own risky story (HARN-024) and print
+                                                       its id; a decider's Decision or a breaker round closes it
 
 Any other command line prints the usage and exits 2.
 
@@ -514,6 +517,12 @@ MAX_ROUNDS = 20
 # to a story, which then needs its rounds. A `.gitattributes` at any depth steers how git merges and diffs (ESC-394).
 ATTRIBUTES_GLOB = "**/.gitattributes"
 ALWAYS_RISKY = (RISKY_FILE, STATE_FILE, CORRECTIONS, ATTRIBUTES_GLOB)
+# Upkeep stories (HARN-024): the harness's own chores that change risky paths, a Keelokit upgrade
+# (skills/harness-upgrade) and an accepted correction (`backfill --accept`, `--delegated`, `review --reject-sample`).
+# Each gets a small risky story of its own (`ledger.py upkeep`, its front matter `upkeep = "<kind>"`), never a blanket
+# exemption for `No-story:`: it closes with a cold breaker round, or with a decider's Decision alone (a person's,
+# written by that person, never by an agent), which accepts the story as its first close has it.
+UPKEEP = {"harness-upgrade": ("UPG", ".keelokit"), "ledger-correction": ("COR", CORRECTIONS)}
 # What a `No-story: release` commit may change and still not be RISKY_NO_STORY (scripts/release.sh, ship-release).
 RELEASE_FILES = ("CHANGELOG.md", ".claude-plugin/plugin.json", "package.json")
 RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -929,7 +938,7 @@ def build_story(path: str, content: bytes | None, id_from: str) -> dict | None:
             raise LedgerError(f"the story file {path} cannot be read and its name has no EPIC-NNN id")
         sid = m.group(0)
         return {"id": sid, "title": sid, "epic": sid.split("-")[0], "wave": None, "depends_on": [], "path": path,
-                "unreadable": True, "touches": [], "dimensions": [], "risky": False, "breaker": None}
+                "unreadable": True, "touches": [], "dimensions": [], "risky": False, "upkeep": None, "breaker": None}
     meta, body = front_matter(content.decode("utf-8", errors="replace"))
     if id_from == "filename":
         m = STORY_ID.match(base)
@@ -949,6 +958,7 @@ def build_story(path: str, content: bytes | None, id_from: str) -> dict | None:
             "depends_on": [d for d in deps if isinstance(d, str)] if isinstance(deps, list) else [],
             "path": path, "unreadable": False, "touches": text_list(meta.get("touches")),
             "dimensions": text_list(meta.get("dimensions")), "risky": meta.get("risky") is True,
+            "upkeep": meta["upkeep"] if isinstance(meta.get("upkeep"), str) and meta["upkeep"] in UPKEEP else None,
             "risk_dims": [d.lower() for d in text_list(meta["dimensions"] if isinstance(meta.get("dimensions"), list)
                                                        else [meta.get("dimensions")])],
             "breaker": breaker_record(body)}
@@ -1560,6 +1570,21 @@ def round_cover(graph: dict, head: str | None, clean: bool, live_closes: list[st
         if ordered and all(c in live for c in earliest):
             seen |= set.intersection(*(ancestry[c] for c in earliest))
     return seen
+
+
+def decision_cover(graph: dict, live_closes: list[str], ever_closes: list[str] = ()) -> set:
+    """What a decider's Decision with no round before it covers on an upkeep story (HARN-024): the story as its first
+    close has it, the commits every earliest close reaches (concurrent ones leave their common ancestry), as a decided
+    round's wider cover reads its first close after the round (round_cover). The first close is taken among every close
+    ever made: when one of the earliest is reverted the cover is void, and reopening needs a round or a new close the
+    Decision never covers (ESC-407's rule). A later re-close descends from the first close and is never covered."""
+    every = list(dict.fromkeys([*live_closes, *ever_closes]))
+    if not every:
+        return set()
+    earliest, ancestry = first_closes(graph, every)
+    if not all(c in set(live_closes) for c in earliest):
+        return set()
+    return set.intersection(*(ancestry[c] for c in earliest))
 
 
 def first_closes(graph: dict, closes: list[str]) -> tuple[list[str], dict[str, set]]:
@@ -2667,9 +2692,90 @@ def cmd_accept(state: dict) -> int:
         return 1
     append_corrections(current_text, kept)
     source.unlink()
+    steps = correction_story(state, ctx, user, f"accepted by {user} on {today}", CORRECTIONS)
     print(f"Keelokit: {len(kept)} row(s) added to {CORRECTIONS}. Commit them yourself with "
           "`git -c keelokit.allowTamper=true commit`, saying why in the message.")
+    for line in steps:
+        print(terminal_line(line))
     return 0
+
+
+UPKEEP_TEXT = {
+    "harness-upgrade": ("Keelokit upgrade {what}", "skills/harness-upgrade",
+                        "The harness upgrade {what}: the template's new harness files (`.keelokit/`, CI, hooks, "
+                        "scripts) merged by Copier, with the conflicts resolved."),
+    "ledger-correction": ("Ledger corrections {what}", "`ledger.py backfill --accept`",
+                          "The rows {what} added to `backlog/ledger-corrections.toml`."),
+}
+VERSION_WORD = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]{0,39}")
+
+
+def upkeep_story(state: dict, cfg: dict, kind: str, what: str, slug: str) -> tuple[str, str]:
+    """Write a new upkeep story file (HARN-024) for `kind` in `[ledger] stories`; (its id, its path). The id is the
+    kind's prefix and the next number no story here (the trunk's, staged or in the work tree) has. It is risky, and it
+    holds an empty `## Breaker rounds`: a cold breaker round, or a decider's Decision written by that person, closes it."""
+    prefix, touch = UPKEEP[kind]
+    ids, _ = known_story_ids(state, cfg)
+    ids |= {s["id"] for s in work_tree_stories(cfg)}
+    taken = [int(i.split("-", 1)[1]) for i in ids if i.startswith(prefix + "-") and i.split("-", 1)[1].isdigit()]
+    sid = f"{prefix}-{max(taken, default=0) + 1:03d}"
+    folder = stories_folder(cfg)
+    rel = f"{folder + '/' if folder else ''}{sid}-{slug}.md"
+    if not glob_regex(cfg["stories"]).fullmatch(rel):
+        raise LedgerError(f"{rel} would not be a story of [ledger] stories ({cfg['stories']}): write the upkeep story "
+                          f"by hand, with `upkeep = \"{kind}\"` and `risky = true` in its front matter")
+    title, source, context = UPKEEP_TEXT[kind]
+    path = Path(ROOT) / rel
+    if path.exists():
+        raise LedgerError(f"{rel} already exists")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'+++\nid = "{sid}"\nepic = "{prefix}"\ntitle = {json.dumps(title.format(what=what))}\nwave = 0\n'
+        f'depends_on = []\ntouches = [{json.dumps(touch)}]\ndimensions = ["logic"]\ninvariants = []\nrisky = true\n'
+        f'upkeep = "{kind}"\n+++\n## Context\n{context.format(what=what)} Written by {source}.\n\n'
+        "An upkeep story (docs/ledger.md, \"Upkeep stories\"): it changes risky paths, so it is judged like any risky "
+        "change. It closes with a cold breaker round on its work, recorded below, or with a Decision a decider writes "
+        "below in their own name (a person, never an agent): "
+        "`- Decision · <person> · <YYYY-MM-DD> · <what was decided>`. Then a commit with `Story: "
+        f"{sid}` and a body closes it.\n\n## Breaker rounds\n", encoding="utf-8")
+    return sid, rel
+
+
+def upkeep_steps(sid: str, rel: str, user: str | None, files: str) -> list[str]:
+    """How a person closes an upkeep story (HARN-024): the lines every command that writes one prints."""
+    who = user or "<your name>"
+    return [f"{sid} ({rel}) is the upkeep story for this change: it is risky, so a bare No-story: commit would be "
+            "RISKY_NO_STORY.",
+            f"To land it, a decider (one of {RISKY_FILE}'s deciders, else a person) writes this line under "
+            f"`## Breaker rounds` in {rel}, themselves:",
+            f"    - Decision · {who} · {datetime.now().date().isoformat()} · <what was accepted, and why>",
+            f"then commits {files} and {rel} together, with a body and `Story: {sid}` in the last paragraph "
+            "(`git -c keelokit.allowTamper=true commit`). Or a cold breaker round on a `Part-of: "
+            f"{sid}` commit, recorded there, closes it instead (/keelokit:build-story, step 5)."]
+
+
+def cmd_upkeep(state: dict, kind: str, versions: tuple[str, str]) -> int:
+    """`upkeep harness-upgrade <from> <to>`: the upgrade's own risky story (HARN-024), written for the upgrade commit
+    to name (`Part-of: <ID>`) and for a person's Decision, or a breaker round, to close."""
+    cfg = read_config(state)
+    if not all(VERSION_WORD.fullmatch(v) for v in versions):
+        print("Keelokit: the versions are words like 0.16.0 or v0.17.0", file=sys.stderr)
+        return 2
+    sid, rel = upkeep_story(state, cfg, kind, f"{versions[0]} → {versions[1]}", "keelokit-upgrade")
+    print(sid)
+    print(terminal_line(f"Keelokit: wrote {rel}. Commit the upgrade with it and `Part-of: {sid}`; a decider closes "
+                        f"{sid} with a Decision line they write themselves under `## Breaker rounds`, or a cold breaker "
+                        f"round does, then a `Story: {sid}` commit with a body (skills/harness-upgrade, step 6)."))
+    return 0
+
+
+def correction_story(state: dict, ctx: dict, user: str | None, what: str, files: str) -> list[str]:
+    """With the breaker rule on the trunk (risky.toml), the corrections an accept writes are risky (ESC-331): write
+    their upkeep story (HARN-024) and say how a person closes it; without the rule, nothing."""
+    if ctx.get("risky") is None and not rule_adds(ctx.get("base_sha", ctx["trunk_sha"])):
+        return []  # a deleted risky.toml never turns the rule off (ESC-331)
+    sid, rel = upkeep_story(state, read_config(state), "ledger-correction", what, "ledger-corrections")
+    return upkeep_steps(sid, rel, user, files)
 
 
 def append_corrections(current_text: str, rows: list[dict]) -> None:
@@ -3127,6 +3233,9 @@ def cmd_accept_delegated(state: dict, run: str) -> int:
         print(f"  A wrong one sends the whole run back: `python3 .keelokit/bin/ledger.py review --reject-sample {run}`"
               " (a person, in their terminal).")
     print(f"Commit {CORRECTIONS} and {REVIEWS}/{run}.json together.")
+    if new:
+        for line in correction_story(state, ctx, None, f"of delegated review {run}", f"{CORRECTIONS}, {REVIEWS}/{run}.json"):
+            print(terminal_line(line))
     return 0
 
 
@@ -3177,6 +3286,8 @@ def cmd_reject_sample(state: dict, run: str) -> int:
         encoding="utf-8")
     print(f"Keelokit: {len(mine)} row(s) of run {run} retracted in {CORRECTIONS} and proposed again in {PROPOSED}. "
           "Commit the retractions yourself with `git -c keelokit.allowTamper=true commit`, then review them again.")
+    for line in correction_story(state, ctx, user, f"retracting delegated run {run}, by {user} on {today}", CORRECTIONS):
+        print(terminal_line(line))
     return 0
 
 
@@ -3940,17 +4051,59 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                 f"{sid}: {len(current)} story files have this id ({', '.join(v['path'] for v in current)}); each is "
                 "read for its risk, the rounds from the one that records them")})
         with_rounds = [v for v in current if any(e[0] == "round" for e in v["breaker"]["entries"])]
-        story = with_rounds[0] if with_rounds else story
+        # An upkeep story a decider's Decision closes with no round (HARN-024): the copy that records it
+        alone = [v for v in current if v.get("upkeep")
+                 and any(e[0] == "decision" and is_decider(e[1], rules) for e in v["breaker"]["entries"])]
+        story = with_rounds[0] if with_rounds else alone[0] if alone else story
         record = story["breaker"]
         if record["bad"]:
             diffs.append({"level": "warning", "code": "BREAKER_BAD_ENTRY",
                           "detail": f"{sid} ({story['path']}): {record['bad'][0]}"})
         rounds = [(i, e) for i, e in enumerate(record["entries"]) if e[0] == "round"]
+        decisions = [i for i, e in enumerate(record["entries"]) if e[0] == "decision" and is_decider(e[1], rules)]
+        refused = [e for e in record["entries"] if e[0] == "decision" and not is_decider(e[1], rules)]
+        if refused:
+            who = (f"one of {RISKY_FILE}'s deciders ({', '.join(rules['deciders'])})" if rules["deciders"]
+                   else "a person, never an agent or a model")
+            diffs.append({"level": "warning", "code": "BREAKER_BAD_ENTRY",
+                          "detail": f"{sid} ({story['path']}): {refused[0][2]!r}: a Decision is taken by {who}"})
+        # A reverted close still orders what came after it (ESC-400)
+        minimal, ancestors = first_closes(graph, ever_close[sid])
+        firsts = set(minimal)
+        before_firsts = set().union(*(ancestors[c] for c in minimal))
+        stop = before_firsts - firsts
+
+        def descends(x: str) -> bool:
+            """x comes after a first close in the graph (that close is its ancestor): RISKY_AFTER_CLOSE's."""
+            return x not in before_firsts and bool(reach_until(graph, [x], stop) & firsts)
+
+        def stale(seen: set) -> list[str]:
+            """The story's risky commits (a merge by its own resolution, ESC-376; the close itself, ESC-377) that do
+            not come after its first close and that `seen` lacks (ESC-371, ESC-379, ESC-380)."""
+            return [x for x in naming.get(sid, ())
+                    if not reverted.get(x, False)
+                    and (x in merges if len(graph.get(x, ())) > 1 else x in hits)
+                    and x not in seen
+                    and not descends(x)]
+
+        if not rounds and story.get("upkeep") and decisions:
+            # An upkeep story (HARN-024) a decider's Decision accepts with no round: it covers the story as its first
+            # close has it (decision_cover), never a later re-close, never a commit beside that close.
+            late = stale(decision_cover(graph, every_close[sid], ever_close.get(sid, [])))
+            if late:
+                diffs.append({"level": "error", "code": "BREAKER_STALE", "detail": (
+                    f"{sid}: risky commit {short(late[0])}{f' (and {len(late) - 1} more)' if len(late) > 1 else ''} "
+                    f"is not reached by the first close the Decision in {story['path']} accepted; run a round on the "
+                    "code that lands, and record its head")})
+            continue
         if not rounds:
+            upkeep = (" (an upkeep story closes with a decider's Decision instead: "
+                      "`- Decision · <person> · <YYYY-MM-DD> · <what>`, written by that person)" if story.get("upkeep")
+                      else "")
             diffs.append({"level": "error", "code": "BREAKER_MISSING", "detail": (
                 f"{sid} is risky ({reason}) and {short(sha)} closed it with no breaker round recorded; fix: run the "
                 f"cold breaker rounds (/keelokit:build-story, step 5) and record each under `## Breaker rounds` in "
-                f"{story['path']}: {ROUND_FORMAT}")})
+                f"{story['path']}: {ROUND_FORMAT}{upkeep}")})
             continue
         # A round counts as clean only when its head is a commit the close reaches: the head the breaker attacked, on
         # the branch that closes the story (ESC-371). Any other head is a bad entry, and the round is not clean.
@@ -3971,13 +4124,6 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                 f"{sid} ({story['path']}): round {e[1]}'s head {e[2][:12]} {why}"
                 f"{f', and {more} more round(s) too' if more else ''}; a round's head is the head the breaker "
                 "attacked, on the branch that closes the story, so that round counts as not clean")})
-        decisions = [i for i, e in enumerate(record["entries"]) if e[0] == "decision" and is_decider(e[1], rules)]
-        refused = [e for e in record["entries"] if e[0] == "decision" and not is_decider(e[1], rules)]
-        if refused:
-            who = (f"one of {RISKY_FILE}'s deciders ({', '.join(rules['deciders'])})" if rules["deciders"]
-                   else "a person, never an agent or a model")
-            diffs.append({"level": "warning", "code": "BREAKER_BAD_ENTRY",
-                          "detail": f"{sid} ({story['path']}): {refused[0][2]!r}: a Decision is taken by {who}"})
         # The last round decides, whatever its number (HARN-022): clean, the story is resolved, past the cap too. The
         # cap is where the build stops and asks: findings left there wait for a person's Decision.
         last_at, last = rounds[-1]
@@ -3990,21 +4136,7 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
             # The graph decides, never the order commits arrived on the trunk, which a fast-forward reorders (ESC-398).
             seen = round_cover(graph, last[2] if last[2] in graph else None, last[3], every_close[sid],
                                ever_close.get(sid, []))
-            # A reverted close still orders what came after it (ESC-400)
-            minimal, ancestors = first_closes(graph, ever_close[sid])
-            firsts = set(minimal)
-            before_firsts = set().union(*(ancestors[c] for c in minimal))
-            stop = before_firsts - firsts
-
-            def descends(x: str) -> bool:
-                """x comes after a first close in the graph (that close is its ancestor): RISKY_AFTER_CLOSE's."""
-                return x not in before_firsts and bool(reach_until(graph, [x], stop) & firsts)
-
-            late = [x for x in naming.get(sid, ())
-                    if not reverted.get(x, False)
-                    and (x in merges if len(graph.get(x, ())) > 1 else x in hits)
-                    and x not in seen
-                    and not descends(x)]
+            late = stale(seen)
             if late:
                 what = "the last clean round" if last[3] else "the last round, which a person decided"
                 diffs.append({"level": "error", "code": "BREAKER_STALE", "detail": (
@@ -4372,6 +4504,12 @@ def last_entry(record: dict) -> tuple:
     return [e for e in record["entries"] if e[0] == "round"][-1]
 
 
+def decided_alone(record: dict, rules: dict, upkeep) -> bool:
+    """An upkeep story (HARN-024) a decider's Decision resolves with no round before it, as breaker_diffs judges it."""
+    return bool(upkeep) and not any(e[0] == "round" for e in record["entries"]) \
+        and any(e[0] == "decision" and is_decider(e[1], rules) for e in record["entries"])
+
+
 def breaker_resolved(record: dict, rules: dict) -> bool:
     """A story's rounds as breaker_diffs judges them: some round, the last clean or a decider's Decision after it."""
     rounds = [i for i, e in enumerate(record["entries"]) if e[0] == "round"]
@@ -4408,6 +4546,8 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             record = v.get("breaker") or {"entries": []}
             if rules is not None and not v.get("unreadable") and breaker_resolved(record, rules):
                 last_round.setdefault(s["id"], last_entry(record))
+            elif rules is not None and not v.get("unreadable") and decided_alone(record, rules, v.get("upkeep")):
+                last_round.setdefault(s["id"], ("alone",))
     before: dict[str, set] = {}
     covered: dict[str, set] = {}
 
@@ -4430,8 +4570,12 @@ def risky_after_close(in_range: list[dict], log: list[dict], graph: dict, hits: 
             # What the last valid round saw: its head (a commit a live close reaches, so a re-close records it) and
             # everything before it (ESC-373). A round line never covers a change its head does not reach.
             entry = last_round.get(sid)
-            head = resolve_head(entry[2], graph) if entry else None
-            covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []), ever.get(sid, []))
+            if entry == ("alone",):  # an upkeep story's Decision with no round: its first close (HARN-024)
+                covered[sid] = decision_cover(graph, closes.get(sid, []), ever.get(sid, []))
+            else:
+                head = resolve_head(entry[2], graph) if entry else None
+                covered[sid] = round_cover(graph, head, bool(entry and entry[3]), closes.get(sid, []),
+                                           ever.get(sid, []))
         return sha in covered[sid]
 
     known = {s["id"] for s in stories} if known is None else known
@@ -4597,14 +4741,20 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
                                           earlier=earlier, merges=own)
 
 
-def work_tree_story(cfg: dict, sid: str) -> dict | None:
-    """The story <ID> as the work tree's file has it (the branch may have just written it), else None."""
+def stories_folder(cfg: dict) -> str:
+    """The folder `[ledger] stories` names before its first wildcard ("" for the root)."""
+    return cfg["stories"].split("*", 1)[0].rsplit("/", 1)[0] if "/" in cfg["stories"].split("*", 1)[0] else ""
+
+
+def work_tree_stories(cfg: dict) -> list[dict]:
+    """The stories the work tree's files hold (the branch may have just written them), in path order."""
     pattern = glob_regex(cfg["stories"])
     base = Path(ROOT)
-    head = cfg["stories"].split("*", 1)[0].rsplit("/", 1)[0]
+    head = stories_folder(cfg)
     folder = base / head if head else base
+    found = []
     if not folder.is_dir():
-        return None
+        return found
     for path in sorted(folder.rglob("*")):
         rel = path.relative_to(base).as_posix()
         if path.is_file() and not path.is_symlink() and pattern.fullmatch(rel):
@@ -4612,9 +4762,14 @@ def work_tree_story(cfg: dict, sid: str) -> dict | None:
                 story = build_story(rel, path.read_bytes(), cfg["id_from"])
             except (OSError, LedgerError):
                 continue
-            if story and story["id"] == sid:
-                return story
-    return None
+            if story:
+                found.append(story)
+    return found
+
+
+def work_tree_story(cfg: dict, sid: str) -> dict | None:
+    """The story <ID> as the work tree's file has it (the branch may have just written it), else None."""
+    return next((s for s in work_tree_stories(cfg) if s["id"] == sid), None)
 
 
 def read_log_of(shas: list[str]) -> list[dict]:
@@ -6472,6 +6627,8 @@ def parse_command(argv: list[str]) -> tuple | None:
         return "accept-delegated", argv[3]
     if argv == ["review", "--filter"]:
         return "filter", None
+    if argv[:2] == ["upkeep", "harness-upgrade"] and len(argv) == 4:
+        return "upkeep", ("harness-upgrade", (argv[2], argv[3]))
     if argv[:2] == ["review", "--reject-sample"] and len(argv) == 3:
         return "reject-sample", argv[2]
     if argv[:2] == ["backfill", "--propose"]:
@@ -6525,6 +6682,8 @@ def run_command(state: dict, command: str, args) -> int:
             return cmd_accept_delegated(state, args)
         if command == "reject-sample":
             return cmd_reject_sample(state, args)
+        if command == "upkeep":
+            return cmd_upkeep(state, *args)
         return cmd_accept(state)
     except LedgerError as e:
         print(f"Keelokit: {e}", file=sys.stderr)

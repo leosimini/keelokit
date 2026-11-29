@@ -6,7 +6,9 @@
 # head, briefed with the story, the diff and the invariants only; reproduced findings only; each fix starts with a
 # test that fails before it; until a round is clean or `rounds` rounds have run. Each round is a line under
 # `## Breaker rounds` in the story file; when the last one left findings, a person decides and a
-# `- Decision · <person> · <YYYY-MM-DD> · <what>` line records it.
+# `- Decision · <person> · <YYYY-MM-DD> · <what>` line records it. A harness upgrade or an accepted ledger
+# correction gets its own upkeep story (`upkeep = "..."`, written by `ledger.py upkeep` or `backfill --accept`),
+# which a decider's Decision alone may close: the person writes it, never an agent.
 #
 # `python3 .keelokit/bin/ledger.py risky <ID>` says whether a story is risky and why. `ledger.py check` (CI)
 # reports a risky story closed with no round (BREAKER_MISSING, error) and one whose last round left findings

@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **A harness upgrade, and an accepted ledger correction, land green under the breaker rule (HARN-024).** Both
+  change risky paths, so their old `No-story:` commits were `RISKY_NO_STORY` once `.keelokit/risky.toml` reached the
+  trunk, in warn mode too. Each now gets a small risky **upkeep story** of its own: `ledger.py upkeep
+  harness-upgrade <from> <to>` writes `UPG-NNN` (`/keelokit:harness-upgrade` runs it and commits the upgrade with
+  `Part-of:`), and `backfill --accept` (also `--delegated`, and `review --reject-sample`) writes `COR-NNN` next to
+  the rows. One closes with a cold breaker round, or with a Decision line that a decider writes in their own name
+  (never an agent), which accepts the story as its first close has it. Only upkeep stories close on a Decision
+  alone; `No-story:` on a risky path is still an error. The doctor asks upkeep stories for no scenarios and no
+  tests.
 - **The last breaker round decides** (HARN-022): a risky story whose last recorded round is clean is resolved,
   whatever its number; past the cap no `Decision` is needed after a clean round. A last round with findings is still
   `BREAKER_UNRESOLVED`, and its detail says what comes next (the next round below the cap, a person at or past it).
