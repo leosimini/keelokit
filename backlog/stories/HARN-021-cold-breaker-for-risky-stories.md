@@ -160,3 +160,6 @@ What differs from the story as first written, all from the three cold breaker ro
   its id. Held: risky.toml as a directory, symlink or gitlink; partial clones; 16 odd configs across commands; 8000
   commits (1.6 s vs 0.6 s). Seen, not counted (outside the invariants as written): risky changes under `Part-of:` of a
   story closed before the rule, or of one already closed with rounds; a directory touch under `**/migrations/**`.
+- Round 7 · head e9149ac8bf072fe305955ae08e63c49833462d99 · clean
+  Covered by HARN-022 round 29, the same breaker implementation, coordinator decision 2026-11-28: HARN-022 reworked
+  this story's rule through rounds 1 to 29 and its last round, on this head, found no MEDIUM or HIGH finding.
