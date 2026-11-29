@@ -390,8 +390,10 @@ there (no merge to take a base from):
    doctor runs its siblings (`ledger.py`, `ux_gate.py`) from that copy too, with `--root` (HARN-004). What it reads
    is still the pull request's tree: some of its own switches too (`.keelokit/ux.toml`, whether `ux_gate.py` exists
    there), which HARN-029 moves to the trunk.
-3. It runs `python3 .git/keelokit-judge/doctor.py --ci` and `python3 .git/keelokit-judge/ledger.py check --ci`
-   from the root, both, and fails if either does. Exit 1 is the script's verdict (its errors are printed above);
+3. It runs `python3 .git/keelokit-judge/ledger.py check --ci`, then `python3 .git/keelokit-judge/doctor.py --ci`,
+   from the root, both, and fails if either does. The ledger comes first: a doctor older than this change runs code
+   of the pull request (below), which could rewrite the judge's directory, so nothing of the judge runs after it
+   (ESC-425). Exit 1 is the script's verdict (its errors are printed above);
    any other exit is "could not run (exit N)".
 
 The step runs **first in its job**, before any of the pull request's own code (in a generated project, `pnpm install`
@@ -411,9 +413,9 @@ What follows from it:
   an upgrade's upkeep story is no error in the pull request. A base whose ledger has the breaker rule but predates
   HARN-024 (an unreleased commit between them; no released version is one) does not know upkeep stories: one closed
   by a Decision alone is `BREAKER_MISSING` there, so close it with a cold breaker round (`harness-upgrade` says so).
-- A base whose **doctor predates this change** (v0.16.0 and older) runs `.keelokit/bin/ledger.py` for story states,
-  the pull request's copy. Its ledger check is the base's all the same; the doctor's story states are the pull
-  request's until the trunk carries 0.17.0. `scripts/test-template.sh --update-from v0.16.0` runs the generated
+- A base whose **doctor predates this change** (v0.16.0 and older) runs the pull request's own `.keelokit/bin/ledger.py`
+  for story states and its `ux_gate.py` for UX-3. Its ledger check is the base's all the same, run before that doctor
+  (ESC-425); the doctor's verdict is partly the pull request's until the trunk carries 0.17.0. `scripts/test-template.sh --update-from v0.16.0` runs the generated
   step on the update's pull request, judged by v0.16.0.
 - **Accepted residual: the workflow itself.** A `pull_request` run uses the pull request's own copy of the workflow,
   so a pull request that edits `ci.yml` can drop this step; CI cannot judge the file it runs from. It is a risky path

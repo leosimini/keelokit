@@ -83,4 +83,12 @@ step, `Story: HARN-026` on the completing commit, its breaker rounds recorded be
     commits it wrote and its own judge ran, green. The judge now runs first in its job. Probe:
     /tmp/breaker3-HARN-026/probes/probe_lint_rewrites_base.py. Held: a pull request's .gitattributes cannot change
     the archive, no hook from .githooks fires, a deleted ledger.py fails closed, the doctor's siblings come from the
-    judge's copy. The cap (3 rounds) is reached with this fix not yet attacked: a person decides.
+    judge's copy. The cap (3 rounds) is reached with this fix not yet attacked.
+- Rounds past the cap: the coordinator's call (2026-11-29), not a person's Decision
+- Round 4 · head c410bec277bb1fa65c0c176940a9b3b991545d21 · 1 finding (1 MEDIUM): ESC-425 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-425): the step ran the base's doctor before its ledger from the same directory; a v0.16.0
+    doctor runs the pull request's own ux_gate.py, which overwrote the judge's ledger.py, so a generated project's
+    upgrade pull request was green with an unattributed commit. The ledger runs first now. Probe:
+    /tmp/breaker4-HARN-026/probes/p4_v016_ux_gate.sh. Held: only actions and `git config core.hooksPath` before the
+    judge, no local action, GITHUB_ENV/GITHUB_PATH, cache or artifact; no hook fires; .gitattributes cannot change the
+    archive; both workflows identical; no false red on this repo or on the v0.16.0 update walk.

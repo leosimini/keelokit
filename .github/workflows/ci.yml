@@ -119,8 +119,10 @@ jobs:
             else echo "::error title=The base's judge::the base's $2 could not run (exit $1)"; fi
             failed=1
           }
-          if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
+          # The ledger first: a doctor older than HARN-026 runs the pull request's own ux_gate.py and ledger.py, which
+          # could rewrite this directory, so nothing of the judge runs after it (ESC-425).
           if python3 $judge/ledger.py check --ci; then :; else judged $? ledger.py; fi
+          if python3 $judge/doctor.py --ci; then :; else judged $? doctor.py; fi
           exit $failed
 
   # SAST-1: static analysis of the Python the plugin runs on people's machines, and of secrets.

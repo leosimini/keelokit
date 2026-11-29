@@ -149,7 +149,9 @@ class LedgerStepTest(unittest.TestCase):
                 job = jobs[with_step[0]]
                 self.assertIn("python3 .keelokit/bin/doctor.py --ci", job, "the doctor's job")
                 self.assertRegex(job, r"(?m)^\s+fetch-depth: 0\b")
-                self.assertLess(job.index("doctor.py --ci"), job.index("ledger.py check --ci"))
+                # The trunk's own steps (HARN-026's judge step, which runs its ledger first, comes before them).
+                self.assertLess(job.index("python3 .keelokit/bin/doctor.py --ci"),
+                                job.index("python3 .keelokit/bin/ledger.py check --ci"))
 
     def test_LEDGER_010_S5_the_workflows_run_on_pull_requests_and_on_pushes_to_main(self):
         for rel in self.FILES:
