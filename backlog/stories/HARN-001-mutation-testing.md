@@ -83,3 +83,4 @@ What was built differs from the text above in these points:
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
 - Round 2 · head 7223f4eb9c49ce6fd7b81ae8b68918bffee1316b · 3 findings: ESC-433, ESC-434, ESC-435 · fixed in 7c53683, 5534108
+- Round 3 · head bc51d6f708e53d42f20bf067f0610daa7290e3ef · 5 findings: ESC-436, ESC-437, ESC-438, ESC-439, ESC-440 · fixed in bea2e29, 876158c
