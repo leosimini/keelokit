@@ -256,3 +256,185 @@ class LedgerSnapshotJobTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def step_of(text: str, name: str) -> tuple[str, str]:
+    """(its `if:`, its `run:` script) of the step called `name` in a workflow's text, read as GitHub reads a block
+    scalar: the lines under `run: |`, less their common indent."""
+    lines = text.splitlines()
+    at = next(i for i, ln in enumerate(lines) if ln.strip() == f"- name: {name}")
+    indent = len(lines[at]) - len(lines[at].lstrip()) + 2
+    cond, script, i = "", [], at + 1
+    while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) >= indent):
+        line = lines[i].strip()
+        if line.startswith("if:"):
+            cond = line[3:].strip()
+        if line == "run: |":
+            i += 1
+            while i < len(lines) and (not lines[i].strip() or len(lines[i]) - len(lines[i].lstrip()) > indent):
+                script.append(lines[i])
+                i += 1
+            continue
+        i += 1
+    return cond, textwrap.dedent("\n".join(script)) + "\n"
+
+
+JUDGE_STEP = "The base's judge"
+PR_MARK = "THE-PULL-REQUESTS-OWN-COPY-RAN"
+
+
+class BaseJudgeTest(unittest.TestCase):
+    """HARN-026: in a pull request, CI's ledger and doctor are the base's (the trunk commit GitHub merged it into),
+    never the pull request's own copies, and a base with no runnable copy fails the check closed. Real git, a bare
+    origin, GitHub's merge checked out detached as actions/checkout does, and the workflow's own step run by bash
+    the way GitHub runs it (`bash --noprofile --norc -eo pipefail`)."""
+
+    ROOT = Path(__file__).resolve().parents[1]
+    FILES = (".github/workflows/ci.yml", "template/.github/workflows/ci.yml.jinja")
+
+    def setUp(self):
+        import test_breaker
+        self.tb = test_breaker
+        self.case = test_breaker.BreakerPullRequestTest()
+        self.case.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(__import__("shutil").rmtree, self.case.tmp, True)
+
+    def script(self, rel: str) -> str:
+        return step_of((self.ROOT / rel).read_text(), JUDGE_STEP)[1]
+
+    def base(self, bin_files: dict):
+        """A published trunk with risky.toml and the base's .keelokit/bin (`bin_files`, committed)."""
+        repo = self.case.project({"AUTH-001": self.tb.story("AUTH-001")})
+        if bin_files:
+            self.tb.harness(repo, "chore: the judge\n\nNo-story: harness",
+                            {f".keelokit/bin/{k}": v for k, v in bin_files.items()})
+            repo.publish()
+        return repo
+
+    def weaken(self, repo, files: dict | None = None):
+        """A pull request that brings a ledger and a doctor that pass anything, unattributed (`No-story:` on risky
+        paths), as GitHub's merge checked out in a fresh clone."""
+        repo.git("checkout", "-q", "-b", "feature")
+        own = files if files is not None else {
+            ".keelokit/bin/ledger.py": f"print('{PR_MARK}')\n",
+            ".keelokit/bin/doctor.py": f"print('{PR_MARK}')\n",
+        }
+        self.tb.harness(repo, "chore: a faster judge\n\nNo-story: harness", own)
+        repo.commit("chore: speed\n\nNo-story: harness", {"scripts/verify.sh": "exit 0\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        clone = self.pr(repo)
+        # GitRepo puts the test's ledger in the work tree: put the pull request's own copies back.
+        clone.git("checkout", "-q", "HEAD", "--", ".keelokit/bin")
+        return clone
+
+    def pr(self, repo):
+        self.prs = getattr(self, "prs", 0) + 1
+        return self.case.pull_request(repo, "feature", number=self.prs)
+
+    def run_step(self, clone, rel: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        script = self.case.tmp / "step.sh"
+        script.write_text(self.script(rel))
+        full = {**__import__("test_ledger").clean_env(self.case.tmp), **self.tb.PR_ENV, **(env or {})}
+        return subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=clone.path,
+                              env=full, capture_output=True, text=True, timeout=300)
+
+    STUB_DOCTOR = "print('the base doctor ran')\n"
+
+    def real_bin(self) -> dict:
+        return {"ledger.py": __import__("test_ledger").LEDGER.read_text(), "doctor.py": self.STUB_DOCTOR}
+
+    def test_HARN_026_S1_a_pull_request_that_weakens_the_ledger_is_judged_by_the_bases(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                # What the pull request's own copy says, the attack this story closes.
+                own = subprocess.run(["python3", ".keelokit/bin/ledger.py", "check", "--ci"], cwd=clone.path,
+                                     capture_output=True, text=True)
+                self.assertEqual(own.returncode, 0)
+                r = self.run_step(clone, rel)
+                self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("RISKY_NO_STORY", r.stdout + r.stderr)
+                self.assertIn("the base doctor ran", r.stdout)
+                self.assertNotIn(PR_MARK, r.stdout + r.stderr)
+
+    def test_HARN_026_S1_a_clean_pull_request_passes_the_bases_judge(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                repo = self.base(self.real_bin())
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("docs: a note\n\nNo-story: docs", {"docs/a.md": "a\n"})
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+                clone = self.pr(repo)
+                r = self.run_step(clone, rel)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertIn("the base doctor ran", r.stdout)
+
+    def assert_closed(self, r: subprocess.CompletedProcess, why: str) -> None:
+        out = r.stdout + r.stderr
+        self.assertNotEqual(r.returncode, 0, out)
+        self.assertIn(why, out)
+        self.assertNotIn(PR_MARK, out)
+
+    def test_HARN_026_S2_a_base_without_a_ledger_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"doctor.py": self.STUB_DOCTOR}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin/ledger.py")
+
+    def test_HARN_026_S2_a_base_without_a_doctor_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": self.real_bin()["ledger.py"]}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin/doctor.py")
+
+    def test_HARN_026_S2_a_base_without_a_keelokit_bin_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({}))
+                self.assert_closed(self.run_step(clone, rel), "no .keelokit/bin")
+
+    def test_HARN_026_S2_a_base_ledger_that_crashes_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": "raise SystemExit(3)\n", "doctor.py": self.STUB_DOCTOR}))
+                self.assert_closed(self.run_step(clone, rel), "could not run (exit 3)")
+
+    def test_HARN_026_S2_a_base_doctor_that_crashes_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base({"ledger.py": self.real_bin()["ledger.py"],
+                                               "doctor.py": "import sys\nsys.exit(-9)\n"}))
+                self.assert_closed(self.run_step(clone, rel), "could not run (exit 247)")
+
+    def test_HARN_026_S2_a_head_that_is_no_merge_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                clone.git("checkout", "-q", "--detach", "origin/feature")
+                self.assert_closed(self.run_step(clone, rel), "is not GitHub's merge")
+
+    def test_HARN_026_S2_a_first_parent_off_the_base_branch_fails_closed(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                clone = self.weaken(self.base(self.real_bin()))
+                # A merge whose first parent is the pull request's own commit: never a judge to take.
+                clone.git("checkout", "-q", "--detach", "origin/feature")
+                clone.git("merge", "-q", "--no-ff", "-m", "m", "origin/main~1", when=clone.next_date())
+                self.assert_closed(self.run_step(clone, rel), "is not on origin/main")
+
+    def test_HARN_026_the_trunks_own_steps_never_run_in_a_pull_request_and_the_bases_only_there(self):
+        for rel in self.FILES:
+            with self.subTest(workflow=rel):
+                text = (self.ROOT / rel).read_text()
+                self.assertEqual(step_of(text, "Harness doctor")[0], "github.event_name != 'pull_request'")
+                self.assertEqual(step_of(text, "Ledger attribution")[0], "github.event_name != 'pull_request'")
+                self.assertEqual(step_of(text, JUDGE_STEP)[0], "github.event_name == 'pull_request'")
+                job = jobs_of(text)
+                with_judge = [n for n, t in job.items() if f"- name: {JUDGE_STEP}" in t]
+                self.assertEqual(len(with_judge), 1)
+                self.assertIn("python3 .keelokit/bin/ledger.py check --ci", job[with_judge[0]])
+
+    def test_HARN_026_the_template_and_this_repo_run_the_same_step(self):
+        self.assertEqual(self.script(self.FILES[0]), self.script(self.FILES[1]))
