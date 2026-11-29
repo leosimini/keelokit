@@ -24,7 +24,7 @@ jobs:
   mutation:
     name: Mutation score (${{ matrix.area }})
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 180 # doctor ~60 min, guard ~45 min at 1 in 20 (HARN-001)
     strategy:
       fail-fast: false
       matrix:
