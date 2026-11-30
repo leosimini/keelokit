@@ -6,8 +6,9 @@
   the summary and the release gate judged every commit by the current `.keelokit/risky.toml`, so adding a path turned
   commits that had already landed into errors with no remedy (`RISKY_NO_STORY` on old `No-story:` commits,
   `RISKY_AFTER_CLOSE`, `BREAKER_MISSING` for a story closed while it was not risky), and removing one stopped judging
-  earlier work. Each commit is now judged by the risky.toml in force when it reached the trunk; a pull request's
-  commits stay judged by the base's. Also in `check`'s closed-story codes: a `[ledger] since` that exempts a
+  earlier work. Each commit is now judged by every risky.toml version in its ancestry, so a tightening reaches only
+  later work; a narrowing frees its paths only once a decider's Decision follows a round on it. A pull request's
+  commits stay judged by the base's rules too. Also in `check`'s closed-story codes: a `[ledger] since` that exempts a
   state.toml change or names a side-branch commit exempts nothing more than the trunk held, a "revert" made where its
   target never was reverts nothing, a clean sync merge no longer makes a story risky, and `--release` no longer lists
   a story whose close the version reverts.

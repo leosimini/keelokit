@@ -37,20 +37,17 @@ state.toml change (ESC-441) or names a side-branch commit (ESC-451), a revert ma
 (ESC-442), the partial-clone revert fallback (ESC-453), a story made risky by a merge read by its whole diff instead of
 its own resolution, and `--release` listing a story whose close was reverted.
 
-How it reads (built, after breaker round 1): a commit is judged by the risky.toml in its own tree (what it was made
-under), together with the last versions every parent's ancestry could read (a deleted or broken file keeps the paths
-it had) and, for what a pull request brings (or an off-trunk tag holds), the base's current rules (the stricter of the
-tag's and the trunk's for the gate). The coordinator's wording, the version at the commit's arrival on the trunk's
-first-parent chain, was built first; round 1 showed the chain is not a record of arrival: a fast-forward or a pull of
-origin/main pushed as it is rewrites it, so the same history got two verdicts (ESC-457) and landed trunk history was
-re-judged (ESC-458). A commit's tree is the one record no landing rewrites, so the trunk reads it, and the pull request
-also reads the base's. Consequence, noted for the coordinator: a branch forked before a widening is judged by the wider
-file in its pull request and by its own once landed; a narrowing branch's later commits are red in the pull request and
-green once landed. The rule's start stays the graph's (a commit no add reaches, with no file in its tree, takes the
-start's version), so a branch forked before the rule is judged however it lands. A closed story is judged by the rules
-in force at its live closes, together (front matter and every commit of it, ESC-325). Deciders and the round cap are
-the current file's. `[ledger] since` exempts for the closed-story codes only what both the commit it names and
-its point of the trunk reach (a side-branch commit stands for the first-parent commit before the one that brought it).
+How it reads (built, the union rule, after round 13): a commit is judged by the union of the risky paths and
+dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
+off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml (a
+branch forked before the rule, an orphan root) by every add's version and the current rules too. A narrowing frees what
+it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
+it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
+on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
+reading that followed kept a machinery for narrowings (cuts, put-backs, kept versions, start fallbacks) that rounds 6 to
+13 broke again and again; the union rule has no such machinery. A closed story is judged by the rules in force at its
+live closes, together. Deciders and the round cap are the current file's. `[ledger] since` exempts for the closed-story
+codes only what both the commit it names and its point of the trunk reach.
 
 Coordinator's note, 2026-11-30 (a plain note, not a Decision): the deviation from "the version at arrival on the
 first-parent chain" is accepted: judging each commit by its own tree's risky.toml, with what its parents' ancestry could
@@ -85,22 +82,19 @@ arithmetic that took brought changes' cuts off a merge's; it is replaced by the 
 its first parent, judged only by a round reaching the merge itself), with its fail-closed cost in the known limitations.
 Round 10 runs past the cap by the coordinator's call, narrow: fail-open through merges and reverts against this rule.
 
+Coordinator's note, 2026-11-30 (a plain note, not a Decision): rounds 6 to 13 each found a fail-open issue in the
+narrowing machinery (reverts, merges, forks, starts, roots), several of them regressions against main; it is replaced
+by the union rule (above), with one exception for narrowings a decider accepts. Round 14 runs past the cap by the
+coordinator's call: fail-open against the union rule, and false errors on documented flows.
+
 ## Known limitations (the story's contract)
 These are part of the rule as built, not findings (the coordinator, 2026-11-30):
+- Narrowing risky.toml frees nothing for later work until a decider's Decision follows a round on the narrowing (for an
+  upkeep story, the decider's Decision alone). A narrowing reviewed by a clean round only keeps judging its paths.
 - A branch forked before a widening is judged by the wider file only in its pull request (the base's rules); once
-  landed, by its own tree (consequence (a)). Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
-- A narrowing branch's later work is red in its pull request and green once landed: a narrowing is itself a risky
-  change with its own story and rounds (consequence (b)); so is narrow, commit, restore on one branch.
-- A story that reverts its own unjudged narrowing and then closes with a clean round whose head reaches it counts as
-  having judged it; the No-story work made under it in between is judged by the narrower file.
-- A revert counts only as the exact inverse of its target (ESC-335): a "revert" of a narrowing made after a later change
-  to risky.toml is no revert, so an unjudged narrowing undone that way keeps narrowing until a round judges it.
-- A merge whose `risky.toml` differs from its first parent's is judged only by a round that reaches the merge itself
-  (the coordinator's simplification, 2026-11-30): reverting the merge of a reviewed narrowing re-judges the work landed
-  under it (ESC-478's case, fail-closed). Remedy: land a narrowing as its own reviewed commit, or judge the merge.
-- An unjudged, reverted change's put-back is never stopped (round 10, ESC-484): work landed under a later reviewed
-  change that removes the same thing again is judged by it too (ESC-479's case, fail-closed). Remedy: a round on the
-  work, or a reviewed re-removal made after the unjudged change is reverted.
+  landed, by its own ancestry. Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
+- A revert counts only as the exact inverse of its target (ESC-335); under the union rule a revert can only put paths
+  back, never free any.
 - Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
   trunk commits' own trees.
 - Pre-existing, outside the story: `check`'s closed-story codes honour a later `[ledger] since` past the rule's start
@@ -121,7 +115,7 @@ Scenario: [S1] Adding a risky path judges what comes after it
 
 Scenario: [S2] Narrowing risky.toml never un-judges earlier work
   Given risky work that landed with no story, a story closed with no round, and a change after a close
-  When a story narrows risky.toml with a clean round
+  When a story narrows risky.toml with a clean round and a decider's Decision
   Then those keep their errors, and later work is judged by the narrower rules
   And a narrowing branch gives one verdict however it lands, its pull request judged by the base's rules
   And a pull of origin/main pushed as it is re-judges no landed trunk commit
@@ -244,6 +238,10 @@ Scenario: [S30] An extra add on an old branch judges its earlier work no looser
 Scenario: [S31] A root commit adding a narrower file, reverted, narrows nothing
   Given an orphan branch whose root adds a narrower risky.toml, work under it, the root reverted, merged
   Then the work is judged by the stricter rules
+
+Scenario: [S32] A narrowing frees nothing until a decider's Decision follows its round
+  Given a story narrowing risky.toml with a clean round, and No-story work on a path it removed
+  Then the work is judged by the wider rules, unless a decider's Decision follows that round
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

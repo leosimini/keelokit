@@ -4135,20 +4135,25 @@ def rules_at(sha: str) -> dict | None:
 
 
 def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dict] | None = None) -> dict:
-    """The rules each commit of `log` (the trunk's by default) is judged by (HARN-025): {"of": commit -> key,
-    "rules": key -> rules or None}. A commit's rules are the stricter (merge_rules) of its own tree's risky.toml, the
-    last versions every parent's ancestry could read (a deleted file fails closed, removed_rules, and keeps those
-    paths; so does a broken one, ESC-459), and, for a commit the trunk (`--rules-ref`'s commit when given, else the
-    pull request's base, else the trunk's tip) does not reach, `now`, the caller's current rules. With none of these and
-    a rule start (`starts`), the start's version (ESC-398). Fixed git calls: one path-limited `git log --raw`
-    (tree_versions), then an `ls-tree` and a `cat-file` per version."""
+    """The rules each commit of `log` (the trunk's by default) is judged by (HARN-025, the union rule): {"of": commit ->
+    key, "rules": key -> rules or None}. A commit C is judged by the union of the risky paths and dimensions of every
+    risky.toml version in its ancestry, its own tree's included: a tightening reaches only the commits that have it in
+    their ancestry, so landed history never turns red, and a narrowing never frees a path for its descendants, so
+    reverts, merges, forks, roots and starts cannot narrow anything. The one exception: a narrowing frees what it took
+    out (against its first parent) for its descendants, until a later version in their ancestry puts it back, when a
+    decider's Decision follows a round of a story it names that reaches it (an upkeep story: the decider's Decision
+    alone). A commit whose own tree has no readable file after one was in its ancestry fails closed (every closed story
+    risky); a commit the trunk (`--rules-ref`'s commit, else the pull request's base, else the trunk's tip) does not
+    reach takes `now`, the caller's current rules, too; one with no version anywhere in its ancestry is judged by every
+    add of risky.toml and `now` together (ESC-398). Fixed git calls: one path-limited `git log --raw` (tree_versions),
+    an `ls-tree` and a `cat-file` per version, and one `git log` for the adds."""
     base = ctx.get("rules_sha") or ctx.get("base_sha") or ctx["trunk_sha"]
-    # the trunk's graph, with the rules' commit's when no ref the ledger reads holds it: every commit keeps its own tree
-    # (ESC-464)
+    # the trunk's graph, with the rules' commit's when no ref the ledger reads holds it (ESC-464)
     graph = ctx["graph"] if base in ctx["graph"] else {**ctx["graph"], **read_graph([base])}
     same = base == ctx["trunk_sha"] and not ctx.get("merged") and graph is ctx["graph"] and "placed" in ctx
     on_trunk = ctx["placed"][0] if same else first_reach(graph, [base])
-    shas = [c["sha"] for c in (ctx["log"] if log is None else log)]
+    records = ctx["log"] if log is None else log
+    shas = [c["sha"] for c in records]
     blobs, changes = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
     reps: dict = {}  # a version -> one commit whose tree holds it
     for x, v in blobs.items():
@@ -4156,27 +4161,36 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             reps.setdefault(v, x)
     version = {v: rules_at(x) for v, x in reps.items()}
     version[None] = None
-    # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
-    # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
-    good: dict = {}
-    for x, _ in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
-        v = blobs.get(x)
+
+    def paths_of(v) -> frozenset:
         r = version.get(v)
-        good[x] = frozenset([v]) if r is not None and not r["problem"] else \
-            frozenset().union(*(good.get(p, frozenset()) for p in graph.get(x, ())))
-    # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
-    # nothing: every commit it is an ancestor of is judged by what it removed too, through merges and steps alike
-    # (ESC-470, S11 to S13), whatever later changes do (ESC-484). A reviewed one keeps
-    # judging the work landed under it, reverted or not (S15). A merge whose risky.toml differs from its first parent's
-    # is a change of its own on the trunk, judged only by a round that reaches the merge itself (below).
-    records = ctx["log"] if log is None else log
-    undone = revert_status(ancestral_reverts(records, graph), graph)
+        return frozenset() if r is None else frozenset(r["paths"])
+
+    def dims_of(v) -> frozenset:
+        r = version.get(v)
+        return frozenset() if r is None or r["problem"] else frozenset(r["dimensions"])
+
+    order = sorted(topo_index(graph).items(), key=lambda kv: kv[1])  # parents first
+    # every version in each commit's ancestry, its own included: the union of their paths and dimensions
+    anc_p: dict = {}
+    anc_d: dict = {}
+    seen_file: dict = {}
+    for x, _ in order:
+        ps = graph.get(x, ())
+        up = frozenset().union(*(anc_p.get(q, frozenset()) for q in ps))
+        ud = frozenset().union(*(anc_d.get(q, frozenset()) for q in ps))
+        v = blobs.get(x)
+        anc_p[x] = up | paths_of(v) if v is not None else up
+        anc_d[x] = ud | dims_of(v) if v is not None else ud
+        seen_file[x] = v is not None or any(seen_file.get(q, False) for q in ps)
+
+    # the narrowings a decider accepted: a change whose version lacks paths or dimensions its first parent's had
     by_sha = {c["sha"]: c for c in records}
     files = {st["id"]: st for st in ctx.get("stories", [])}
+    upkeep = None
 
-    def judged(n: str) -> bool:
-        """Some story n names records a round, clean or followed by a decider's Decision, whose head reaches n: once
-        judged, a later round with findings changes nothing (ESC-475)."""
+    def decided(n: str) -> bool:
+        nonlocal upkeep
         c = by_sha.get(n)
         for sid in dict.fromkeys((c["story"] + c["part_of"]) if c else []):
             st = files.get(sid)
@@ -4184,100 +4198,103 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 continue
             entries = (st.get("breaker") or {"entries": []})["entries"]
             for i, e in enumerate(entries):
-                if e[0] != "round" or not (e[3] or any(f[0] == "decision" and is_decider(f[1], now)
-                                                       for f in entries[i + 1:])):
-                    continue
-                head = resolve_head(e[2], graph)
-                if head in graph and n in reach_until(graph, [head], set()):
+                if e[0] == "round" and any(f[0] == "decision" and is_decider(f[1], now) for f in entries[i + 1:]):
+                    head = resolve_head(e[2], graph)
+                    if head in graph and n in reach_until(graph, [head], set()):
+                        return True
+            if not any(e[0] == "round" for e in entries) and any(e[0] == "decision" and is_decider(e[1], now)
+                                                                 for e in entries):
+                if upkeep is None:  # an upkeep story's Decision alone (HARN-024), only a valid one
+                    upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx.get("stories", []), records, now)
+                closes = [x["sha"] for x in records if sid in x["story"]]
+                if upkeep.get(sid, (None, ""))[0] and closes and n in reach_until(graph, closes, set()):
                     return True
         return False
 
-    # What judges a commit with nothing readable in its tree or ancestry (a branch forked before the rule, a root): the
-    # stricter of every add of risky.toml's version and the current rules, never one of them alone, so an unjudged first
-    # add (ESC-487) or an extra add on an old branch (ESC-488) narrows nothing (ESC-462, ESC-466, ESC-486).
-    floor_rules = now
-    for a in rule_adds(base):
-        if a in graph:
-            floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
-
-    def removed(n: str) -> set:
-        """What change n took out of risky.toml on its first-parent line: the paths and dimensions its first parent's
-        version had and its own lacks (a merge too: that is what it does to the trunk, ESC-480, ESC-481)."""
+    freed: dict = {}
+    children: dict = {}
+    for n in sorted(changes):
         ps = graph.get(n, ())
-        before = version.get(blobs.get(ps[0])) if ps else None
-        if before is None or before["problem"]:
-            # no readable file there (deleted, broken): the versions it kept, together (ESC-485)
-            for kept in sorted(good.get(ps[0], frozenset()) if ps else (), key=str):
-                before = merge_rules(before, version.get(kept))
-        if before is None:
-            # nothing kept either (a branch forked before the rule, a root commit, ESC-489): what judges such a commit
-            before = floor_rules
-        if before is None:
-            return set()
-        after = version.get(blobs.get(n))
-        paths = set(before["paths"]) - set(ALWAYS_RISKY)
-        dims = set(before["dimensions"])
-        if after is not None and not after["problem"]:
-            paths -= set(after["paths"])
-            dims -= set(after["dimensions"])
-        found = {("p", q) for q in paths} | {("d", d) for d in dims}
-        if before["all"] and not (after and after["all"]):
-            found.add(("all",))
-        return found
-
-    # every change on a first-parent line: a non-merge commit that changes risky.toml, or a merge whose file differs
-    # from its first parent's (its own resolution, a stale branch's file, a branch's changes); parents first
-    order = topo_index(graph)
-    candidates = sorted((n for n in changes if n in graph and (  # a root commit too (ESC-489)
-        len(graph[n]) < 2 or blobs.get(n) != blobs.get(graph[n][0]))), key=lambda n: order.get(n, 0))
-    is_judged = {n: judged(n) for n in candidates}
-    # A merge's cut is all it took out against its first parent, judged only by a round that reaches the merge itself:
-    # what it brings counts for nothing (the coordinator, 2026-11-30, after rounds 6 to 9 each broke a finer reading,
-    # ESC-474, ESC-478, ESC-480 to ESC-482). Reverting a merge that brought a reviewed narrowing re-judges the work
-    # under it (fail-closed, a known limitation): land a narrowing as its own reviewed commit, or judge the merge.
-    cut = {n: removed(n) for n in candidates}
-    bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]  # roots included
-    children: dict[str, list[str]] = {}
-    if bad:
-        for x, ps in graph.items():
-            for p_ in ps:
-                children.setdefault(p_, []).append(x)
-    before_bad: dict[str, set] = {}
-    for n in bad:
-        # every descendant, never stopped: a later judged change carrying the same removal (a sync merge that only
-        # brought n in, or a reviewed re-removal) judges nothing of n's (ESC-484; ESC-479's case is fail-closed, a
-        # known limitation)
-        stack, seen_n = [n], set()
+        if n not in graph or not ps or (len(ps) > 1 and blobs.get(n) == blobs.get(ps[0])):
+            continue
+        before, after = blobs.get(ps[0]), blobs.get(n)
+        if after is None or version.get(after) is None or version[after]["problem"]:
+            continue  # a deletion or a broken file frees nothing: it fails closed
+        cut_p, cut_d = paths_of(before) - paths_of(after), dims_of(before) - dims_of(after)
+        if not (cut_p or cut_d) or not decided(n):
+            continue
+        if not children:
+            for x, qs in graph.items():
+                for q in qs:
+                    children.setdefault(q, []).append(x)
+        # every descendant of n, less what a later version in its ancestry (a descendant of n) puts back
+        back_p: dict = {n: frozenset()}
+        back_d: dict = {n: frozenset()}
+        desc: set = set()
+        stack = [n]
         while stack:
             y = stack.pop()
-            if y in seen_n:
+            if y in desc:
                 continue
-            seen_n.add(y)
-            before_bad.setdefault(y, set()).update(cut[n])
+            desc.add(y)
             stack.extend(children.get(y, ()))
+        for y, _ in order:
+            if y not in desc or y == n:
+                continue
+            ps_y = [q for q in graph.get(y, ()) if q in desc]
+            v = blobs.get(y)
+            back_p[y] = frozenset().union(*(back_p.get(q, frozenset()) for q in ps_y)) | (paths_of(v) & cut_p)
+            back_d[y] = frozenset().union(*(back_d.get(q, frozenset()) for q in ps_y)) | (dims_of(v) & cut_d)
+        for y in desc:
+            fp, fd = cut_p - back_p.get(y, frozenset()), cut_d - back_d.get(y, frozenset())
+            if fp or fd:
+                old = freed.get(y, (frozenset(), frozenset()))
+                freed[y] = (old[0] | fp, old[1] | fd)
+
+    # A commit that does not descend from every add of risky.toml (a branch forked before the rule, an orphan root,
+    # however it lands) is judged by every add's version and the current rules too: its own ancestry holds no rule it
+    # landed under (ESC-398, ESC-462, ESC-486 to ESC-489)
+    adds = [a for a in rule_adds(base) if a in graph]
+    floor_rules = now
+    for a in adds:
+        floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
+    below_all: dict = {}
+    if adds:
+        down = [set() for _ in adds]
+        for i, a in enumerate(adds):
+            stack = [a]
+            while stack:
+                y = stack.pop()
+                if y in down[i]:
+                    continue
+                down[i].add(y)
+                if not children:
+                    for xx, qs in graph.items():
+                        for q in qs:
+                            children.setdefault(q, []).append(xx)
+                stack.extend(children.get(y, ()))
+        for x in shas:
+            below_all[x] = all(x in d for d in down)
     rules: dict = {}
     of: dict = {}
     for x in shas:
-        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()),
-               frozenset(before_bad.get(x, ())))
+        fp, fd = freed.get(x, (frozenset(), frozenset()))
+        own = blobs.get(x)
+        key = (RULES_NOW if x not in on_trunk else None, anc_p.get(x, frozenset()) - fp,
+               anc_d.get(x, frozenset()) - fd, own if own is None or version.get(own) is None else
+               bool(version[own]["problem"]), seen_file.get(x, False), below_all.get(x, True))
         if key not in rules:
-            own = version.get(key[1])
-            if own is None and key[2]:
-                own = removed_rules()  # deleting risky.toml never turns the rule off (ESC-331)
-            r = merge_rules(now if key[0] == RULES_NOW else None, own)
-            for kept in sorted(key[2], key=str):
-                r = merge_rules(r, version.get(kept))
-            if key[3]:  # what unjudged, reverted changes took out (ESC-476)
-                back = {**risky_config(b"", True),
-                        "paths": sorted({i[1] for i in key[3] if i[0] == "p"} | set(ALWAYS_RISKY)),
-                        "dimensions": sorted({i[1] for i in key[3] if i[0] == "d"}), "all": ("all",) in key[3]}
-                r = merge_rules(r, back)
-            # no file in its tree or its ancestry: the start's version too (a pull request's commit as the trunk will
-            # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
-            raw = version.get(key[1])
-            if not key[2] and (raw is None or raw["problem"]):  # nothing readable: a broken file fails closed (ESC-468)
-                r = merge_rules(r, floor_rules)
-            rules[key] = r
+            r = None
+            if key[4]:
+                r = {**risky_config(b"", True), "paths": sorted(key[1] | set(ALWAYS_RISKY)),
+                     "dimensions": sorted(key[2])}
+                if own is None:  # the file was in its ancestry and is gone: it fails closed (ESC-331)
+                    r = merge_rules(r, removed_rules())
+                elif version.get(own) is not None and version[own]["problem"]:
+                    r = merge_rules(r, version[own])
+            if not key[5] or not key[4]:
+                r = merge_rules(r, floor_rules)  # not below every add, or no version in its ancestry (ESC-398)
+            rules[key] = merge_rules(now if key[0] == RULES_NOW else None, r)
         of[x] = key
     return {"of": of, "rules": rules}
 
@@ -4294,8 +4311,9 @@ def in_force_groups(tl: dict) -> list[tuple[dict, set]]:
 
 
 def hits_in_force(tl: dict, tip: str, exclude: list[str]) -> set[str]:
-    """risky_commits, each commit by the rules in force for it (HARN-025)."""
-    return {x for rules, mine in in_force_groups(tl) for x in risky_commits(rules, tip, exclude) & mine}
+    """risky_commits, each commit by the rules in force for it (HARN-025): one `diff-tree --stdin` per set of paths,
+    asked of that set's commits only, so the cost is the commits, never the history times the sets."""
+    return touching_in_force(tl, list(tl["of"]))
 
 
 def own_in_force(tl: dict, tip: str, exclude: list[str]) -> set[str]:
@@ -4320,12 +4338,10 @@ def risky_under(rules: dict, tip: str, shas: list[str], graph_of: dict) -> set[s
     (one path-limited `git log` per set of paths, cached; merge_own_hits asked of these merges only)."""
     key = (tuple(rules["paths"]), tip)
     merges = {x for x in shas if len(graph_of.get(x, ())) > 1}
-    if key not in RISKY_UNDER:
-        RISKY_UNDER[key] = (risky_commits(rules, tip, []), None)
-    if merges and RISKY_UNDER[key][1] is None:  # every merge's own resolution once per set of paths (ESC-460)
-        RISKY_UNDER[key] = (RISKY_UNDER[key][0], merge_own_hits(rules, tip, []))
-    hits, own = RISKY_UNDER[key]
-    return {x for x in shas if (x in own if x in merges else x in hits)}
+    if merges and key not in RISKY_UNDER:  # every merge's own resolution once per set of paths (ESC-460)
+        RISKY_UNDER[key] = merge_own_hits(rules, tip, [])
+    hits = touching([x for x in shas if x not in merges], [f":(glob){p}" for p in rules["paths"]])
+    return {x for x in shas if (x in RISKY_UNDER.get(key, set()) if x in merges else x in hits)}
 
 
 def story_rules(tl: dict, closes: list[str]) -> dict | None:

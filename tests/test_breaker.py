@@ -5396,10 +5396,12 @@ class Harn025RulesInForceTest(BreakerCase):
     WIDE = RISKY_TOML.replace('"**/migrations/**"', '"**/migrations/**", "docs/guide/**"')
     NARROW = RISKY_TOML.replace('"scripts/verify.sh", ', "")
 
-    def rules_change(self, repo: GitRepo, sid: str, text: str) -> str:
-        """`sid` changes risky.toml to `text` and closes with a clean round on that change."""
+    def rules_change(self, repo: GitRepo, sid: str, text: str, decided: bool = True) -> str:
+        """`sid` changes risky.toml to `text` and closes with a clean round on that change, followed (`decided`) by a
+        decider's Decision: the union rule frees a narrowing's paths only then."""
         harness(repo, f"chore: risky paths\n\nPart-of: {sid}", {RISKY: text})
-        return self.close(repo, sid, rounds=round_line(1, HEAD))
+        decision = "- Decision · Leo · 2026-11-30 · accept the change to the risky paths\n" if decided else ""
+        return self.close(repo, sid, rounds=round_line(1, HEAD) + decision)
 
     @staticmethod
     def errors(diffs: list[dict]) -> list[tuple[str, str]]:
@@ -6099,9 +6101,9 @@ class Harn025Round6Test(BreakerCase):
         self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
 
     def test_HARN_025_S16_reverting_a_merge_re_judges_the_work_under_it_unless_the_merge_was_judged(self):
-        """Since the coordinator's simplification (2026-11-30): a merge's cut is judged only by a round that reaches the
-        merge itself. Reverting the merge of a reviewed narrowing re-judges the work landed under it (fail-closed, a
-        known limitation); a round on the merge itself keeps it judged."""
+        """Under the union rule: a narrowing frees its paths only when a decider's Decision follows a round that reaches
+        it. The merge of a narrowing reviewed only on its branch frees nothing for the work after the merge; a round on
+        the merge itself, followed by a decider's Decision, does."""
         for judged_merge in (False, True):
             with self.subTest(judged_merge=judged_merge):
                 repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
@@ -6111,7 +6113,9 @@ class Harn025Round6Test(BreakerCase):
                 repo.git("checkout", "-q", "main")
                 m = repo.merge("nar", "Merge pull request #7 from me/nar\n\nPart-of: NAR-001")
                 head = m if judged_merge else n
-                text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, head)
+                decision = "- Decision · Leo · 2026-11-30 · accept the narrowing\n" if judged_merge else ""
+                text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, head) \
+                    + decision
                 repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
                 w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
                 repo.git("revert", "--no-edit", "-m", "1", m)
@@ -6546,3 +6550,25 @@ class Harn025Round13Test(BreakerCase):
         repo.publish()
         self.close(repo, "Y-001", rounds=round_line(1, HEAD))
         self.assert_judged(repo, w)
+
+
+class Harn025UnionRuleTest(BreakerCase):
+    """HARN-025, the union rule (the coordinator, 2026-11-30, after rounds 6 to 13 each broke the narrowing machinery):
+    a commit is judged by the union of every risky.toml version in its ancestry; a narrowing frees its paths only when
+    a decider's Decision follows a round that reaches it."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S32_a_narrowing_frees_nothing_until_a_decider_s_decision_follows_its_round(self):
+        for decided in (False, True):
+            with self.subTest(decided=decided):
+                repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
+                self.rules_change(repo, "NAR-001", self.NARROW, decided=decided)
+                w = repo.commit("chore: plain now?\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+                repo.publish()
+                found = ("RISKY_NO_STORY", w[:12]) in self.errors(self.check(repo)[1])
+                gate = ("error RISKY_NO_STORY " + w[:12]) in self.gate(repo, "v1.0.0", "--tip").stdout
+                self.assertEqual((found, gate), (not decided, not decided))

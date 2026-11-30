@@ -225,50 +225,27 @@ recorded by a re-close (a later `Story:` commit); a revert counts only as the ex
 here, and a revert of a risky change is itself a risky change: it needs its own round, like any change after the close. A revert of a merge reverts
 a commit the merge brought only when it changes back exactly what that commit changed, path by path.
 
-**The rules in force (HARN-025).** Each commit is judged by the `risky.toml` in force for it, never by the current
-file alone: the version in its own tree (what it was made under), read together with the last versions every parent's ancestry
-could read (a deleted or broken file fails closed and keeps the paths it had, so work landed in that gap is
-judged once the file is back), and, for a commit the trunk does not reach yet (what a pull request brings), the base's
-current file too (ESC-312). Widening the file never re-judges landed history (an old `No-story:` commit, a closed
-story's past `Part-of:` commit, a story closed while it was not risky stay as they were judged) and narrowing it never
-un-judges it; a change to `risky.toml` is a risky change under every version, and a branch's own `risky.toml` only ever
-adds to what judges what it brings. The verdict never depends on how a branch lands: a fast-forward, a rebase or a pull
-of `origin/main` pushed as it is rewrites the trunk's first-parent chain, never a commit's tree (round 1, ESC-457,
-ESC-458). So a pull request is judged by the base's rules and its own trees; once it lands, its commits by the trees
-they were made under: a branch that narrows the file is red in its pull request for later work under the narrower file
-and green once landed (the narrowing itself had its round), and a branch forked before a widening is judged by the
-wider file in its pull request, by its own once landed (merge it after `origin/main`, or rebase it, for the trunk to
-judge it by the wider). A pull request that adds `risky.toml` first, to a base with no rule, is judged once it lands,
-as before. A commit with no file in its tree or its ancestry takes the start's version too, in a pull request as on
-the trunk (ESC-466), and so does one whose file cannot be read (broken, a directory, ESC-468). A change to `risky.toml`
-that is really reverted and that no round judged (no round of a story it names, clean or followed by a decider's
-Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
-judged by what it removed too, the paths and dimensions the version before it had (with no readable file there,
-the versions kept through the deletion or break, ESC-485, and with none kept, on a branch forked before the rule or
-a root commit, what judges such a commit, ESC-486, ESC-489) and its own lacks, however it landed
-and in however many steps (ESC-470, ESC-471, ESC-476), whatever later changes do: a later judged change carrying the
-same removal (a sync merge that only brought it in, or a reviewed re-removal) stops nothing (ESC-484; work under a
-reviewed re-removal is then judged too, fail-closed, a known limitation). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
-whose `risky.toml` differs from its first parent's is a change of its own on the trunk: all it took out against its
-first parent, judged only by a round that reaches the merge itself, whatever it brings (the coordinator's
-simplification, after rounds 6 to 9 each broke a finer reading: ESC-474, ESC-477, ESC-478, ESC-480 to ESC-482).
-Reverting it puts back that whole cut for the work landed under it, unless the merge was judged so; reverting the merge
-of a reviewed narrowing therefore re-judges the work under it (fail-closed, a known limitation): land a narrowing as its
-own reviewed commit, or judge the merge. A reviewed change keeps judging the work landed under it, reverted
-or not, so undoing a reviewed narrowing re-judges nothing (ESC-473). The release gate counts a closed story's commits that do not come
-after its first close by the rules it closed under, as check does (ESC-467, ESC-469). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
-lands matters more than reading "the version at arrival", which no landing records; and a narrowing is itself a risky
-change with its own story and rounds, so work under the narrowed file rests on a reviewed narrowing, while the pull
-request still shows it red. Known limitations: partial-clone edges, exotic `--rules-ref` targets, and `check`'s
-closed-story codes honouring a later `[ledger] since` past the rule's start (RISKY_OPEN and the gate do not;
-pre-existing). An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
-the graph's (ESC-398): a commit no add reaches, with no file in its tree or ancestry (closed on main beside the branch
-that brought it, or a branch forked before it however it lands), is judged by the stricter of every add of
-`risky.toml`'s version and the current rules, never one of them alone, so an unjudged first add or an extra add on an
-old branch narrows nothing (ESC-487, ESC-488). A closed story is
-judged by the rules in force at its live closes, together: its front matter (touches, dimensions) and what its commits
-change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`, the summary
-and the release gate read the same per-commit rules.
+**The rules in force (HARN-025): the union rule.** Each commit is judged by the union of the risky paths and
+dimensions of every `risky.toml` version in its ancestry, its own tree's included, never by the current file alone. A
+tightening reaches only the commits that have it in their ancestry, so widening the file never turns landed history red
+(an old `No-story:` commit, a closed story's past `Part-of:` commit, a story closed while it was not risky stay as they
+were judged), and the verdict never depends on how a branch lands (merge, fast-forward, rebase, a pull of `origin/main`
+pushed as it is). A narrowing never frees a path for its descendants, so reverts, merges, forks, orphan roots and the
+rule's start cannot narrow anything; a revert can only put paths back. **The one exception:** a narrowing (a change
+whose version lacks paths or dimensions its first parent's had) frees what it took out for its descendants, until a
+later version in their ancestry puts it back, when a decider's Decision (one of `risky.toml`'s `deciders`, else a
+person, never an agent) follows a round of a story it names whose head reaches it; for an upkeep story (HARN-024), the
+decider's Decision alone. So **narrowing `risky.toml` frees nothing for later work until a decider's Decision follows
+a round on the narrowing.** A commit whose own tree has no readable file after one was in its ancestry fails closed
+(every closed story risky, ESC-331). A commit the trunk does not reach yet (what a pull request brings) is judged by
+the base's current file too (ESC-312), so a pull request is judged by the base's rules and its own ancestry; one that
+adds `risky.toml` first, to a base with no rule, is judged once it lands, as before. A commit that does not descend
+from every add of `risky.toml` (a branch forked before the rule, an orphan root, however it lands) is judged by every
+add's version and the current rules too (ESC-398). An off-trunk tag's commits take the stricter of the tag's file and
+the trunk's too. A closed story is judged by the rules in force at its live closes, together: its front matter and what
+its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`,
+the summary and the release gate read the same per-commit rules. Rounds 1 to 13 broke every finer reading of
+narrowings (ESC-457 to ESC-489); the union rule replaced them (the coordinator, 2026-11-30).
 
 `check` reads the story file and `risky.toml` from the trunk's committed tree (`--rules-ref`'s with that flag, and
 that commit's history for the rules in force), and
