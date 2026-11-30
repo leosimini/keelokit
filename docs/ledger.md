@@ -126,7 +126,7 @@ A story has one state: the most advanced one the facts prove. From lowest to hig
 | `ledger.py drop <ID> --motivo "…"` | Records an abandoned attempt (see LEDGER-008) |
 | `ledger.py check [--ci] [--json]` | Every difference, with its code |
 | `ledger.py --json` | Everything, for the dashboard, the coordinator, Harbor and the CI |
-| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists); exit 1 when it ships risky work no valid round covers, an open story's (`RISKY_OPEN`) or a closed one's (`BREAKER_*`, `RISKY_AFTER_CLOSE`), or work naming no story (`RISKY_NO_STORY`): the release gate, HARN-027, "Risky work under an open story" |
+| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists; a close the version also reverts enters nothing, HARN-025); exit 1 when it ships risky work no valid round covers, an open story's (`RISKY_OPEN`) or a closed one's (`BREAKER_*`, `RISKY_AFTER_CLOSE`), or work naming no story (`RISKY_NO_STORY`): the release gate, HARN-027, "Risky work under an open story" |
 | `ledger.py history --ensure` | Completes the trunk's history (SessionStart) |
 | `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only); with the breaker rule on the trunk, accepting also writes the rows' upkeep story (below) and says how a person closes it |
 | `ledger.py upkeep harness-upgrade <from> <to>` | Writes a harness upgrade's upkeep story and prints its id (HARN-024, "Upkeep stories"); `harness-upgrade` runs it |
@@ -225,11 +225,38 @@ recorded by a re-close (a later `Story:` commit); a revert counts only as the ex
 here, and a revert of a risky change is itself a risky change: it needs its own round, like any change after the close. A revert of a merge reverts
 a commit the merge brought only when it changes back exactly what that commit changed, path by path.
 
-`check` reads the story file and `risky.toml` from the trunk's committed tree (`--rules-ref`'s with that flag), and
+**The rules in force (HARN-025).** Each commit is judged by the `risky.toml` in force when it reached the trunk,
+never by the current file alone: the stricter of the trunk's version just before the commit arrived (the first parent
+of the first-parent commit of the trunk that brought it) and the version in the commit's own tree (what it was made
+under). Widening the file never re-judges landed history (an old `No-story:` commit, a closed story's past `Part-of:`
+commit, a story closed while it was not risky stay as they were judged) and narrowing it never un-judges it; a change
+to `risky.toml` is a risky change under every version, and a branch's own `risky.toml` only ever adds to what judges
+its commits. So a pull request that narrows the file has what it brings judged by the base's rules, on the trunk as in
+its own check, and a commit made before a widening on its branch by the rules before it, merged or fast-forwarded alike.
+A commit no first-parent commit of the trunk brought, what a pull request brings, takes the base's current file in
+place of the trunk's, as before (ESC-312), together with its own tree's: a pull request that widens the file has its
+commits after the widening judged by the wider version in its own check as once it lands. One that adds `risky.toml`
+first, to a base with no rule, is judged once it lands (the trunk check), as before. An off-trunk tag's commits take the stricter of the tag's file and the trunk's. The rule's start stays the
+graph's (ESC-398): a commit no add reaches that would have no rule in force (closed on main beside the branch that
+brought the file, or a branch forked before it that lands by fast-forward) is judged by the version the start brought.
+A closed story is judged by the rules in force at its live closes, together: its front matter (touches, dimensions) and
+what its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. Once
+`risky.toml` was on the trunk's first-parent chain, its absence there fails closed. `RISKY_OPEN`, the summary and the
+release gate read the same per-commit rules. Known limitation: a fast-forward landing makes a branch's commits the
+trunk's first-parent chain, so the trunk's version before them is the branch's own: a branch forked before a widening
+that merges `origin/main` and lands by fast-forward is judged by the rules it was made under, not the wider ones (a
+merge landing, and a pull request's check, judge it by the wider); land with a merge commit.
+
+`check` reads the story file and `risky.toml` from the trunk's committed tree (`--rules-ref`'s with that flag, and
+that commit's history for the rules in force), and
 for a pull request the base's `risky.toml` and committed `[ledger]` with the pull request's story file. The rule holds
 for `Story:` commits that the first commit to bring `risky.toml` to the trunk does not reach (a later add moves
 nothing; its `since` key can only move the start later), and after `[ledger] since` when it is set: stories closed
-before are exempt by position, never by editing them. No `risky.toml` on the trunk: no rule. A `Decision` counts
+before are exempt by position, never by editing them. `[ledger] since` is a point of the trunk's history: one naming a
+commit off the trunk's first-parent chain (a side branch's) stands for the first-parent commit before the one that
+brought it, so it never exempts that branch's work merged later (ESC-451); a since that would exempt a change to
+`state.toml` the rule's start does not exempts nothing, so it never exempts the change that set it (ESC-441; HARN-025,
+as RISKY_OPEN and the gate read it). No `risky.toml` on the trunk: no rule. A `Decision` counts
 when it names one of `risky.toml`'s `deciders`, or, with none listed, a name that is no agent's or model's. A closed
 id whose story file is gone, moved or broken is still judged by what its commits change. An unknown key in
 `risky.toml` is `BREAKER_CONFIG`. In a pull request, `check --ci` reads the base branch's committed `state.toml` when
@@ -249,7 +276,10 @@ Reverts, ledger-wide: a commit reverts X only when its message says so and its c
 it (each path's modes and blob ids, gitlinks included whatever `.gitmodules` says: no whitespace rule, binary file or `.gitattributes` can fake it); a message-only or partial "revert" is an ordinary commit. With the whole history (the CI's
 clone), a "revert" of a sha that is no commit reverts nothing, and a change git cannot read counts no revert on a
 message's word (it fails closed, ESC-374); a shallow or partial clone keeps the message's word for its states, and the
-CI's full clone decides. The line is a record, as a trailer is: `check` asks that it is there and well
+CI's full clone decides. The breaker codes (`check`'s closed-story codes, RISKY_OPEN, the gate) read reverts
+stricter (HARN-025): a revert counts only when its target is among the reverter's ancestors (a "revert" made where its
+target never was reverts nothing, ESC-442), and in a clone that had to take any revert on its message's word none
+counts (ESC-453). The line is a record, as a trailer is: `check` asks that it is there and well
 formed, not that the round happened.
 
 ### Upkeep stories (HARN-024)
@@ -339,7 +369,7 @@ and into a release, with no round. So:
   `RISKY_AFTER_CLOSE` judge it, unchanged. An upkeep story's Decision alone covers what its first close reaches, so
   an open upkeep story stays `RISKY_OPEN` until a decider closes it. RISKY_OPEN reads `[ledger] since` and reverts
   as the gate does (below): a since that would exempt a `state.toml` change exempts nothing, and a revert counts only
-  when its target is among the reverter's ancestors (`check`'s closed-story codes keep their reading).
+  when its target is among the reverter's ancestors (`check`'s closed-story codes read reverts so too since HARN-025).
 - Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
   `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
@@ -353,8 +383,9 @@ and into a release, with no round. So:
   re-reading `check`'s verdicts (four breaker rounds broke every such reading, ESC-429 to ESC-440):
   - **what it ships**: every commit the version's commit reaches, earlier versions' too (it ships them again); a tag
     off the trunk (a hotfix branch) as much as one on it, read with the same refs as the trunk and the tag;
-  - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
-    `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
+  - **risky work**: a commit, or a merge by its own resolution, that changes a path of the `risky.toml` in force when
+    it reached the trunk (HARN-025; a commit only the tag holds: the stricter of the tag's file and the trunk's), after
+    the rule's start in the trunk's history (a branch forked before the rule gets
     no exemption; the first `risky.toml`'s own `since`, the documented adoption of work done on a branch that lands
     later, counts as `check` reads it: it is fixed as the file first reached the trunk and names a commit that
     existed then, so it exempts only work made before the rule) and after

@@ -26,6 +26,33 @@ which rules judge a commit.
 
 Does NOT do: loosen what a rule change itself is (a change to risky.toml stays a risky change).
 
+Coordinator's direction, 2026-11-30 (a plain note, not a Decision): judge each commit by the risky.toml in force when
+it reached the trunk — the version of `.keelokit/risky.toml` at the commit's arrival on the trunk's first-parent chain
+(its first reachable version), never the current file alone. Narrowing never un-judges earlier work; widening never
+re-judges it. A pull request's commits stay judged by the base's rules (ESC-312); a pull request that adds risky.toml
+first is judged by the rules once it lands (the trunk check), today's behaviour, unchanged. RISKY_OPEN and the release
+gate read the same per-commit rules. Also in this story, the same question: the holes HARN-027's breakers found in
+`check`'s closed-story codes (fixed there only for RISKY_OPEN and the gate): a `[ledger] since` that exempts a
+state.toml change (ESC-441) or names a side-branch commit (ESC-451), a revert made where its target never was
+(ESC-442), the partial-clone revert fallback (ESC-453), a story made risky by a merge read by its whole diff instead of
+its own resolution, and `--release` listing a story whose close was reverted.
+
+How it reads (built): a commit is judged by the stricter of the trunk's risky.toml just before it arrived (its
+arrival's first parent on the trunk's first-parent chain) and the risky.toml in its own tree; a commit no first-parent
+commit brought (a pull request's, an off-trunk tag's) takes the current rules in place of the trunk's (the base's; the
+stricter of the tag's and the trunk's for the gate). The version just before the arrival, not at it, and the commit's
+own tree keep one verdict however a branch lands (ESC-398): a fast-forward makes a branch's commits first-parent
+commits, so the arrival's own tree would judge a commit made before a widening on its branch by the wider file when
+merged and the narrower when fast-forwarded. The rule's start stays the graph's (a commit no add reaches, with no rule
+in force, takes the start's version), so a branch forked before the rule is judged however it lands. A pull request
+that widens risky.toml has its commits after the widening judged by the wider file in its own check, as on the trunk;
+one that adds risky.toml first to a base with no rule is judged once it lands (today's behaviour, unchanged). A closed story is judged by the rules in force at its live closes,
+together (front matter and every commit of it, ESC-325). Deciders and the round cap are the current file's.
+`[ledger] since` counts for the closed-story codes as a point of the trunk: a side-branch commit stands for the
+first-parent commit before the one that brought it. Known limitation: a branch forked before a widening that merges
+origin/main and lands by fast-forward is judged by the rules it was made under (its sync merge makes the trunk's
+version before it the branch's own); a merge landing and the pull request's check judge it by the wider file.
+
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
 rule grows with the product and still judges every change made under it.
@@ -36,13 +63,59 @@ Scenario: [S1] Adding a risky path judges what comes after it
   Given a trunk with landed history and a risky.toml
   When a story adds a path to risky.toml with a clean round
   Then commits that landed before the change are judged by the rules in force then, and later ones by the new rules
+  And a widening branch gives one verdict whether it lands by merge or by fast-forward
+
+Scenario: [S2] Narrowing risky.toml never un-judges earlier work
+  Given risky work that landed with no story, a story closed with no round, and a change after a close
+  When a story narrows risky.toml with a clean round
+  Then those keep their errors, and later work is judged by the narrower rules
+  And what a merge that narrows the file brings is judged by the rules before it, as its pull request was
+
+Scenario: [S3] A pull request is judged by the base's rules, and the trunk's history by its own
+  Given a trunk whose risky.toml was narrowed after an unjudged change
+  When a pull request is checked
+  Then the trunk's history keeps its verdict and the pull request's commits are judged by the base's rules
+  And a pull request that widens risky.toml has its commits after the widening judged by it, as the trunk will
+  And a pull request that adds risky.toml first is judged once it lands (today's behaviour)
+
+Scenario: [S4] RISKY_OPEN and the release gate read the same per-commit rules
+  Given open stories' commits before and after risky.toml widens one path and narrows another
+  Then RISKY_OPEN, the summary and `--release --tip` name only the work risky when it landed
+
+Scenario: [S5] A since that exempts a state.toml change exempts nothing in check
+  Given a `[ledger] since` past an unjudged state.toml change after the rule's start
+  Then `check` reports that change (RISKY_NO_STORY)
+
+Scenario: [S6] A revert made where its target never was reverts nothing in check
+  Given a risky change after a close and, on another branch, its twin and a "revert" of it
+  Then `check` still reports the change (RISKY_AFTER_CLOSE)
+
+Scenario: [S7] A partial clone counts no revert on its message's word in check
+  Given a message-only "revert" of a risky change after a close, in a blobless clone
+  Then `check` still reports the change (RISKY_AFTER_CLOSE)
+
+Scenario: [S8] A since on a side branch exempts nothing after the rule in check
+  Given a `[ledger] since` naming a side-branch commit merged after risky.toml reached the trunk
+  Then `check` reports that branch's unjudged risky work
+
+Scenario: [S9] A closed story's merge counts by its own resolution
+  Given a story whose only merge is a clean sync of main, and one whose only risky change is a merge's resolution
+  Then only the second is BREAKER_MISSING
+
+Scenario: [S10] `--release` lists no story whose close the version reverts
+  Given a version that ships a story's close and its revert
+  Then `--release` does not list that story
 ```
 
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
 | a tightened rule and the history before it | integration (real git) | tests/test_breaker.py |
+| a narrowed rule, a pull request, RISKY_OPEN and the gate | integration (real git) | tests/test_breaker.py |
+| check's closed-story holes and `--release`'s list | integration (real git) | tests/test_breaker.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,
 `Story: HARN-025` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds

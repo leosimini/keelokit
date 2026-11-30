@@ -375,17 +375,22 @@ class BreakerPullRequestTest(BreakerCase):
         self.assertEqual(self.breaker(diffs), [])
 
     def test_HARN_021_S6_rules_ref_reads_risky_toml_from_that_commit(self):
-        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))},
+        """Since HARN-025 the rules in force come from REV's history: a close REV's history holds was judged by the
+        version it landed under, and one REV does not hold by REV's file."""
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",)),
+                             "AUTH-002": story("AUTH-002", touches=("scripts/verify.sh",))},
                             risky="paths = []\n")
         self.close(repo, "AUTH-001")
-        self.assertEqual(self.breaker(self.check(repo)[1]), [])
         repo.git("checkout", "-q", "-b", "rules")
         # --rules-ref reads [ledger] from REV's committed state.toml too (LEDGER-013), so REV commits it.
         rules = harness(repo, "chore: stricter\n\nNo-story: harness",
                         {RISKY: RISKY_TOML, ".keelokit/state.toml": f'[ledger]\nsince = "{self.since}"\n'})
         repo.git("checkout", "-q", "main")
+        self.close(repo, "AUTH-002")
+        self.assertEqual(self.breaker(self.check(repo)[1]), [])
         found = self.breaker(self.check(repo, "--rules-ref", rules)[1])
-        self.assertIn(("error", "BREAKER_MISSING", "AUTH-001"), found)
+        self.assertIn(("error", "BREAKER_MISSING", "AUTH-002"), found)
+        self.assertNotIn(("error", "BREAKER_MISSING", "AUTH-001"), found)
 
 
 class BreakerBrokenTest(BreakerCase):
@@ -5423,6 +5428,31 @@ class Harn025RulesInForceTest(BreakerCase):
         repo.publish()
         self.assertEqual(self.errors(self.check(repo)[1]), [("RISKY_NO_STORY", late[:12])])
 
+    def test_HARN_025_S1_a_widening_branch_gives_one_verdict_however_it_lands(self):
+        """A commit made before the widening on its own branch is judged by the rules before it, one made after by the
+        wider ones, merged or fast-forwarded alike."""
+        verdicts = {}
+        for landing in ("merge", "ff"):
+            repo = self.project({"WID-001": story("WID-001", touches=(RISKY,))})
+            repo.git("checkout", "-q", "-b", "feature")
+            repo.commit("docs: before\n\nNo-story: docs", {"docs/guide/a.md": "a\n"})
+            harness(repo, "chore: widen\n\nPart-of: WID-001", {RISKY: self.WIDE})
+            text = (repo.path / path_of("WID-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
+            repo.commit("feat: WID-001\n\nWhy.\n\nStory: WID-001", {path_of("WID-001"): text})
+            repo.commit("docs: after\n\nNo-story: docs", {"docs/guide/b.md": "b\n"})
+            repo.git("checkout", "-q", "main")
+            if landing == "merge":
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nPart-of: WID-001", "feature",
+                         when=repo.next_date())
+            else:
+                repo.git("merge", "-q", "--ff-only", "feature")
+            repo.publish()
+            verdicts[landing] = [(code, re.sub(r"[0-9a-f]{12}", "<sha>", d)) for code, d in
+                                 ((d["code"], d["detail"].split("'")[1] if "'" in d["detail"] else "")
+                                  for d in self.check(repo)[1] if d["level"] == "error")]
+        self.assertEqual(verdicts["merge"], [("RISKY_NO_STORY", "docs: after")])
+        self.assertEqual(verdicts["ff"], verdicts["merge"])
+
     def test_HARN_025_S2_narrowing_never_un_judges_earlier_work(self):
         repo = self.project({"OLD-001": story("OLD-001", touches=("docs/a.md",)),
                              "OLD-002": story("OLD-002", touches=("docs/b.md",)),
@@ -5441,6 +5471,26 @@ class Harn025RulesInForceTest(BreakerCase):
         repo.publish()
         self.assertEqual(self.errors(self.check(repo)[1]), before, "later work is judged by the narrower rules")
 
+    def test_HARN_025_S2_a_merge_that_narrows_risky_toml_judges_what_it_brings_by_the_rules_before_it(self):
+        """The stricter of the version a commit lands with and the one just before: the trunk reads a narrowing pull
+        request's commits as its own check did, by the base's rules."""
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "feature")
+        harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
+        repo.commit("feat: NAR-001\n\nWhy.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+        plain = repo.commit("chore: plain now\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
+        self.assertIn(("RISKY_NO_STORY", plain[:12]), self.errors(diffs))
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nPart-of: NAR-001", "feature", when=repo.next_date())
+        repo.publish()
+        self.assertEqual(self.errors(self.check(repo)[1]), [("RISKY_NO_STORY", plain[:12])])
+        later = repo.commit("chore: plain later\n\nNo-story: harness", {"scripts/verify.sh": "echo 3\n"})
+        repo.publish()
+        self.assertNotIn(later[:12], json.dumps(self.check(repo)[1]))
+
     def test_HARN_025_S3_a_pull_request_is_judged_by_the_base_rules_and_history_by_its_own(self):
         repo = self.project({"OLD-001": story("OLD-001", touches=("docs/a.md",)),
                              "NAR-001": story("NAR-001", touches=(RISKY,))})
@@ -5457,6 +5507,24 @@ class Harn025RulesInForceTest(BreakerCase):
         self.assertEqual([e for e in self.errors(diffs) if e[0].startswith(("RISKY", "BREAKER"))],
                          [("RISKY_NO_STORY", bad[:12])])
         self.assertNotIn(widen[:12], json.dumps(diffs))
+
+    def test_HARN_025_S3_a_pull_request_that_widens_judges_its_later_commits_by_it_as_the_trunk_will(self):
+        repo = self.project({"WID-001": story("WID-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "feature")
+        before = repo.commit("docs: before\n\nNo-story: docs", {"docs/guide/a.md": "a\n"})
+        harness(repo, "chore: widen\n\nPart-of: WID-001", {RISKY: self.WIDE})
+        text = (repo.path / path_of("WID-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
+        repo.commit("feat: WID-001\n\nWhy.\n\nStory: WID-001", {path_of("WID-001"): text})
+        after = repo.commit("docs: after\n\nNo-story: docs", {"docs/guide/b.md": "b\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
+        pr = [e for e in self.errors(diffs) if e[0].startswith(("RISKY", "BREAKER"))]
+        self.assertEqual(pr, [("RISKY_NO_STORY", after[:12])])
+        self.assertNotIn(before[:12], json.dumps(diffs))
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nPart-of: WID-001", "feature", when=repo.next_date())
+        repo.publish()
+        self.assertEqual(self.errors(self.check(repo)[1]), pr)
 
     def test_HARN_025_S3_a_pull_request_that_adds_risky_toml_first_is_judged_once_it_lands(self):
         """Today's behaviour, unchanged (ESC-312): the pull request is judged by the base, which has no rule; the
