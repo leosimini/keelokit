@@ -917,6 +917,8 @@ REVIEWED_WORKFLOW = (
     '        with:\n'
     "          python-version: '3.12'\n"
     '      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n'
+    '        with:\n'
+    '          enable-cache: false # no cache another job wrote decides what mutmut is (ESC-501)\n'
     "      # The survivors (each mutant's diff) land in the log: read them, then kill them with a test.\n"
     '      - name: Mutation score\n'
     '        env:\n'
@@ -931,6 +933,28 @@ REVIEWED_WORKFLOW = (
 # The one value that may change: the timeout, whole minutes from 1 to 360 (GitHub's limit), alone on its line.
 TIMEOUT_LINE = re.compile(r"(?m)^    timeout-minutes: ([0-9]+)$")
 
+
+
+def workflow_texts(root: Path) -> dict[str, str]:
+    """The workflow as GitHub runs it (the committed blob), as the next commit will have it (the index) and as it is
+    on disk, each decoded strictly: a checkout conversion makes the work tree differ from the blob (ESC-500)."""
+    path = ".github/workflows/mutation.yml"
+    texts = {}
+    for name, spec in (("HEAD", f"HEAD:{path}"), ("index", f":{path}")):
+        blob = subprocess.run(["git", "cat-file", "blob", spec], cwd=root, capture_output=True)
+        if blob.returncode == 0:
+            texts[name] = blob.stdout.decode("utf-8")
+    if (root / path).exists():
+        texts["work tree"] = (root / path).read_bytes().decode("utf-8")
+    return texts
+
+
+def workflow_attributes(root: Path) -> list[str]:
+    """Every git attribute set on the workflow: none may be, since any of them can convert it between the blob GitHub
+    runs and the bytes a check reads (ESC-500)."""
+    out = subprocess.run(["git", "check-attr", "-a", "--", ".github/workflows/mutation.yml"], cwd=root,
+                         capture_output=True, text=True, check=True).stdout
+    return out.splitlines()
 
 class MutationWorkflowTest(unittest.TestCase):
     # Bytes as they are (a CRLF or a BOM is a difference), decoded strictly.
@@ -1070,7 +1094,8 @@ class MutationWorkflowTest(unittest.TestCase):
         single-quoted step name running to a trailing `#'` comment folded the score and survivors steps into a
         name, a second `on:` beside an escaped `"o\\x6e":` triggered on pull_request_target while the check read
         the other, and a quoted `default: "20"` gave every hand run one sample for every area."""
-        uv = "      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n"
+        uv = ("      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n"
+              "        with:\n          enable-cache: false # no cache another job wrote decides what mutmut is (ESC-501)\n")
         comment = "      # The survivors (each mutant's diff) land in the log: read them, then kill them with a test.\n"
         last = '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"\n'
         on = re.search(r"(?ms)^on:\n.*?(?=^\S)", self.TEXT)[0]
@@ -1221,6 +1246,15 @@ class MutationWorkflowTest(unittest.TestCase):
                               text=True).stdout.split()
         if mode:  # in a git checkout
             self.assertEqual(mode[0], "100644")
+
+    def test_HARN_001_S3_breaker17_this_repo_s_workflow_as_committed_staged_and_on_disk_ESC_500(self):
+        texts = workflow_texts(ROOT)
+        if os.environ.get("CI") or (ROOT / ".git").exists():
+            self.assertIn("HEAD", texts, "a git checkout")
+        for name, text in texts.items():
+            with self.subTest(copy=name):
+                self.assertEqual(self.problems(text), [])
+        self.assertEqual(workflow_attributes(ROOT), [])
 
     def test_HARN_001_S3_breaker17_the_workflow_read_is_the_one_committed_ESC_500(self):
         """The byte check read the work tree, GitHub runs the committed blob: a committed `working-tree-encoding=
