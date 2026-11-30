@@ -4177,7 +4177,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 r = merge_rules(r, version.get(kept))
             # no file in its tree or its ancestry: the start's version too (a pull request's commit as the trunk will
             # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
-            if key[1] is None and not key[2]:
+            raw = version.get(key[1])
+            if not key[2] and (raw is None or raw["problem"]):  # nothing readable: a broken file fails closed (ESC-468)
                 r = merge_rules(r, version.get(floor) if starts else now)
             rules[key] = r
         of[x] = key
@@ -6610,8 +6611,6 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     # a merge counts by its own resolution only, as every breaker code reads it (a clean merge brings nothing new)
     work = [c for c in shipped if (c["sha"] in own if len(c["parents"]) > 1 else c["sha"] in hits)
             and c["sha"] not in exempt and not undone.get(c["sha"], False)]
-    if not work:
-        return lines
     files: dict[str, list[dict]] = {}
     for s in ctx["stories"]:
         files[s["id"]] = [s, *s.get("copies", [])]
@@ -6628,6 +6627,20 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
                 live.setdefault(sid, []).append(c["sha"])
     for sid in live:
         files.setdefault(sid, [missing_story(sid)])
+    # a closed story's commits count by the rules it closed under too, as check reads them (ESC-325, ESC-467)
+    inwork = {c["sha"] for c in work}
+    naming: dict[str, list[str]] = {}
+    for c in shipped:
+        for sid in dict.fromkeys(c["story"] + c["part_of"]):
+            naming.setdefault(sid, []).append(c["sha"])
+    for sid, closes in live.items():
+        judge = story_rules(tl, [x for x in closes if x in ships]) if sid in naming else None
+        if judge is not None:
+            inwork |= {x for x in risky_under(judge, at, naming[sid], graph)
+                       if x not in exempt and not undone.get(x, False)}
+    work = [c for c in shipped if c["sha"] in inwork]
+    if not work:
+        return lines
     # an upkeep story is one both as the trunk has it and as the tag does, over every commit of either (ESC-444)
     upkeep = upkeep_kinds(trunk, ctx["cfg"], ctx["stories"], log, rules)
     if not on_trunk:

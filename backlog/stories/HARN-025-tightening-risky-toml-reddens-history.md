@@ -52,6 +52,18 @@ in force at its live closes, together (front matter and every commit of it, ESC-
 the current file's. `[ledger] since` exempts for the closed-story codes only what both the commit it names and
 its point of the trunk reach (a side-branch commit stands for the first-parent commit before the one that brought it).
 
+Coordinator's note, 2026-11-30 (a plain note, not a Decision): the deviation from "the version at arrival on the
+first-parent chain" is accepted: judging each commit by its own tree's risky.toml, with what its parents' ancestry could
+last read, gives one verdict however a branch lands, which matters more than that wording. Its two consequences:
+(a) a branch forked before a widening is judged by the wider file only in its pull request, by its own tree once
+landed; (b) a narrowing branch's later work is red in its pull request (the base's rules) and green once landed. (b) is
+acceptable because a narrowing of risky.toml is itself a risky change with its own story and rounds, so later work
+under the narrowed file rests on a reviewed narrowing, and the pull request shows it red. Round 4 runs past the cap by
+the coordinator's call; round 5 is the last if needed, and fixes only a false pass on the trunk in a full clone, a false
+block of the documented flows, crashes or cost blow-ups, and divergence between check, RISKY_OPEN and the gate.
+Partial-clone edges, exotic `--rules-ref` targets and pre-existing items (the later-since mismatch) are known
+limitations.
+
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
 rule grows with the product and still judges every change made under it.

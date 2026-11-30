@@ -240,7 +240,12 @@ and green once landed (the narrowing itself had its round), and a branch forked 
 wider file in its pull request, by its own once landed (merge it after `origin/main`, or rebase it, for the trunk to
 judge it by the wider). A pull request that adds `risky.toml` first, to a base with no rule, is judged once it lands,
 as before. A commit with no file in its tree or its ancestry takes the start's version too, in a pull request as on
-the trunk (ESC-466). An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
+the trunk (ESC-466). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
+lands matters more than reading "the version at arrival", which no landing records; and a narrowing is itself a risky
+change with its own story and rounds, so work under the narrowed file rests on a reviewed narrowing, while the pull
+request still shows it red. Known limitations: partial-clone edges, exotic `--rules-ref` targets, and `check`'s
+closed-story codes honouring a later `[ledger] since` past the rule's start (RISKY_OPEN and the gate do not;
+pre-existing). An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
 the graph's (ESC-398): a commit no add reaches, with no file in its tree (closed on main beside the branch that brought
 it, or a branch forked before it however it lands), is judged by the version the start brought. A closed story is
 judged by the rules in force at its live closes, together: its front matter (touches, dimensions) and what its commits

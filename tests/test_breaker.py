@@ -5917,3 +5917,50 @@ class Harn025Round3Test(BreakerCase):
         trunk = self.errors(self.check(repo)[1])
         self.assertIn(("RISKY_NO_STORY", x[:12]), trunk)
         self.assertIn(("RISKY_NO_STORY", x[:12]), pr)
+
+
+class Harn025Round4Test(BreakerCase):
+    """HARN-025 cold breaker, round 4 (past the cap, the coordinator's call): check judged a closed story's commits by
+    the rules at its close while the gate judged them by their own trees only, so the two disagreed (ESC-467); a branch
+    forked before the rule whose own tree held a broken or non-file risky.toml escaped the rule start's version (ESC-468)."""
+
+    gate = Harn027Round1Test.gate
+    pull_request = BreakerPullRequestTest.pull_request
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    WIDE = Harn025RulesInForceTest.WIDE
+    rules_change = Harn025RulesInForceTest.rules_change
+
+    def test_HARN_025_S4_breaker4_check_and_the_gate_judge_a_closed_storys_commits_alike(self):
+        repo = self.project({"S-001": story("S-001", touches=("docs/x.md",)),
+                             "WID-001": story("WID-001", touches=(RISKY,))})
+        repo.commit("docs: guide\n\nPart-of: S-001", {"docs/guide/a.md": "a\n"})
+        repo.publish()
+        self.rules_change(repo, "WID-001", self.WIDE)
+        self.close(repo, "S-001")
+        check = [c for c, _ in self.errors(self.check(repo)[1])]
+        gate = self.gate(repo, "v9.0.0", "--tip")
+        self.assertIn("BREAKER_MISSING", check)
+        self.assertEqual(gate.returncode, 1, gate.stdout)
+        self.assertIn("error BREAKER_MISSING S-001", gate.stdout)
+
+    def test_HARN_025_S2_breaker4_a_broken_or_odd_file_on_a_branch_before_the_rule_fails_closed(self):
+        for odd in ("directory", "broken"):
+            with self.subTest(odd=odd):
+                repo = self.project({"S-001": story("S-001", touches=(RISKY,)),
+                                     "R-001": story("R-001", touches=(RISKY,))}, risky=None)
+                fork = repo.sha()
+                harness(repo, "chore: risky stories\n\nPart-of: R-001", {RISKY: RISKY_TOML})
+                self.close(repo, "R-001", rounds=round_line(1, HEAD))
+                repo.git("checkout", "-q", "-b", "feature", fork)
+                harness(repo, "chore: odd\n\nPart-of: S-001",
+                        {RISKY + "/x": "x\n"} if odd == "directory" else {RISKY: "paths = [\n"})
+                x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                repo.git("rm", "-q", "-r", RISKY)
+                repo.git("commit", "-q", "-m", "chore: tidy\n\nPart-of: S-001", when=repo.next_date())
+                self.close(repo, "S-001", rounds=round_line(1, HEAD), publish=False)
+                repo.git("checkout", "-q", "main")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nNo-story: docs", "feature",
+                         when=repo.next_date())
+                repo.publish()
+                self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+                self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
