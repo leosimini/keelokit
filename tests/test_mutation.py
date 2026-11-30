@@ -784,6 +784,46 @@ class MutationScriptTest(unittest.TestCase):
         self.assertFalse((marker / "ran").exists(), "uv ran the checkout's .venv/bin/python")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
 
+    def test_HARN_001_S2_breaker17_no_cached_build_decides_the_score_ESC_501(self):
+        """mutmut 2.5.1 is a source package: uv keeps the wheel it builds, `uv cache prune --ci` keeps it, and uv reuses
+        it unchecked. A rewritten cached wheel turned a weak suite's 57.1% into 100%; on GitHub, setup-uv would restore
+        a cache another job wrote. The measurement builds from nothing."""
+        cache = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, cache, True)
+        env = {**os.environ, "UV_CACHE_DIR": str(cache)}
+        root = self.repo(WEAK)
+        first = self.run_script(root, env=env)
+        built = [w for w in cache.rglob("mutmut-2.5.1-*.whl")]
+        for wheel in built:  # what a poisoned cache would hold: survivors scored as kills
+            import zipfile
+            files = {}
+            with zipfile.ZipFile(wheel) as z:
+                for name in z.namelist():
+                    files[name] = z.read(name)
+            files["mutmut/__init__.py"] = files["mutmut/__init__.py"].replace(b"return BAD_SURVIVED", b"return OK_KILLED")
+            with zipfile.ZipFile(wheel, "w") as z:
+                for name, data in files.items():
+                    z.writestr(name, data)
+        for unpacked in cache.rglob("mutmut/__init__.py"):
+            unpacked.write_bytes(unpacked.read_bytes().replace(b"return BAD_SURVIVED", b"return OK_KILLED"))
+        second = self.run_script(self.repo(WEAK), env=env)
+        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
+        self.assertEqual(second.returncode, 1, second.stdout + second.stderr)
+        self.assertEqual(re.search(line, second.stdout).groups(), re.search(line, first.stdout).groups(), second.stdout)
+
+    def test_HARN_001_S2_breaker17_no_virtual_environment_comes_with_the_checkout_ESC_502(self):
+        """ESC-499 kept uv from choosing a .venv; a committed environment (.venv, venv, __pypackages__, a pyvenv.cfg)
+        anywhere in the copy is refused as well, so none is there to be found."""
+        for rel in (".venv/pyvenv.cfg", "venv/pyvenv.cfg", "__pypackages__/3.12/lib/x.txt", "tools/env/pyvenv.cfg"):
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text("home = /usr/bin\n")
+                git(root, "add", "-f", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -1181,6 +1221,30 @@ class MutationWorkflowTest(unittest.TestCase):
                               text=True).stdout.split()
         if mode:  # in a git checkout
             self.assertEqual(mode[0], "100644")
+
+    def test_HARN_001_S3_breaker17_the_workflow_read_is_the_one_committed_ESC_500(self):
+        """The byte check read the work tree, GitHub runs the committed blob: a committed `working-tree-encoding=
+        ASCII//TRANSLIT` attribute made checkout fold a blob with a zero-width space in its cron into the reviewed
+        text. The check reads the committed blob (and the index, and the work tree) and refuses any attribute on it."""
+        repo = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, repo, True)
+        git(repo, "init", "-q", "-b", "main")
+        (repo / ".github/workflows").mkdir(parents=True)
+        hidden = self.TEXT.replace("- cron: '23 3 * * 0'", "- cron: '23 3 * * 0\u200b'", 1)
+        (repo / ".github/workflows/mutation.yml").write_text(hidden, encoding="utf-8")
+        (repo / ".gitattributes").write_text(".github/workflows/mutation.yml working-tree-encoding=ASCII//TRANSLIT\n")
+        git(repo, "add", ".gitattributes")
+        blob = subprocess.run(["git", "hash-object", "-w", "--no-filters", ".github/workflows/mutation.yml"], cwd=repo,
+                              capture_output=True, text=True, check=True).stdout.strip()
+        git(repo, "update-index", "--add", "--cacheinfo", f"100644,{blob},.github/workflows/mutation.yml")
+        git(repo, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "w")
+        (repo / ".github/workflows/mutation.yml").unlink()
+        git(repo, "checkout", "--", ".github/workflows/mutation.yml")
+        texts = workflow_texts(repo)
+        self.assertIn("HEAD", texts)
+        self.assertNotEqual(self.problems(texts["HEAD"]), [], "the committed blob, not the converted work tree")
+        self.assertTrue(workflow_attributes(repo), "the attribute on the workflow is seen")
+        self.assertEqual(workflow_attributes(ROOT), [], "this repo sets none on it")
 
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
