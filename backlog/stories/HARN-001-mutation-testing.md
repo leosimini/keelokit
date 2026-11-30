@@ -138,3 +138,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 10 run by the coordinator's call (2026-11-30)
 - Round 10 · head 35642c744a246eda09e7d5085e632c47ba0929cc · 1 finding: ESC-488 · fixed in 64cccff
   - Past the cap: round 11 run by the coordinator's call (2026-11-30)
+- Round 11 · head 7782eaff35f76b1c30cd4921f87b2b70b9942e48 · 1 finding: ESC-489 · fixed in e0c38c9
+  - Past the cap: round 12 run by the coordinator's call (2026-11-30)
