@@ -2020,6 +2020,26 @@ GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove"
 SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
 
 
+def moves_shell(word: str) -> bool:
+    """A word that is, or holds, cd, pushd or popd: as written, through its brace expansions (a cap passed counts),
+    and in each piece between shell characters glued to it (round 14: `(cd`, `true&cd`)."""
+    more = brace_expanded(word) if "{" in word else [word]
+    if more is None:
+        return True
+    for x in [word, *more]:
+        for piece in re.split(r"[()<>;&|`{}!]", x):
+            if piece.lstrip("$\\") in ("cd", "pushd", "popd"):
+                return True
+    return False
+
+
+def env_chdir(word: str) -> bool:
+    """env's chdir option however GNU reads it: `-C`, a cluster holding C, `--chdir` abbreviated to `--c` (round 14)."""
+    name = word.split("=", 1)[0]
+    return (len(name) >= 3 and "--chdir".startswith(name)) or \
+        (word.startswith("-") and not word.startswith("--") and "C" in word.split("=", 1)[0][1:])
+
+
 def without_substitutions(cmd: str) -> str:
     """The command with every `$( … )` and backtick substitution removed, read as bash nests them (quotes inside
     count): a name built around one that holds a blank or a `;` (round 11) is read whole."""
@@ -2070,8 +2090,7 @@ def settings_replaced_as_written(cmd: str) -> bool:
     (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
     bare = unquoted(cmd)
     moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
-        any(x.lstrip("$\\") in ("cd", "pushd") for seg in segments(cmd) for w in shell_words(seg)
-            for x in [w, *((brace_expanded(w) or []) if "{" in w else [])])  # rounds 10 and 13 (`{,cd}`)
+        any(moves_shell(w) for seg in segments(cmd) for w in shell_words(seg))  # rounds 10, 13 and 14
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
@@ -2094,7 +2113,7 @@ def settings_replaced_as_written(cmd: str) -> bool:
         words = with_pieces(braces)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
                  for w in words]  # GNU's multi-call binary names its program in an option
-        elsewhere = "env" in names and any(w in ("-C", "--chdir") or w.startswith(("--chdir=", "-C")) for w in words)
+        elsewhere = "env" in names and any(env_chdir(w) for w in words)
         away = moved or elsewhere
         if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
             return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)

@@ -66,7 +66,8 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   Braces are read as written and as bash expands them, empty words dropped (bash doesn't expand them in quotes),
   and a brace at or before git's subcommand is refused; the command is also read with its substitutions removed
   (rounds 11 and 12). A `cd`
-  counts however it is spelled (quoted, escaped, behind builtin or command, made by braces), a backtick substitution is emptied like
+  counts however it is spelled (quoted, escaped, behind builtin or command, made by braces, glued to shell
+  characters; popd too; env's chdir option abbreviated or clustered), a backtick substitution is emptied like
   `$(…)`, `~user` reads as a home and a positional parameter as one character (round 10).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
@@ -306,3 +307,14 @@ The guard still only blocks or lets a call through (INV-002).
     every hook call in this story's tests against rounds 11 and 12 and main found no regression (only round 11's
     intended un-blocking of a `$` closing a quoted pattern); 36 ordinary brace and quote commands, no false block; a
     400-line fuzz, no crash or timeout.
+- Round 14 · head 7de99b180a485ccda2a29141baf7acd3b608d515 · 2 findings (2 MEDIUM): ESC-513 · fixed in the commit that records this round
+  - Narrow, on how the line's move of the shell is read and the brace reading of rounds 11 to 13; the coordinator's
+    last round, with its stopping rule set before it ran.
+  - MEDIUM ×2, in scope, older than round 13: a quoted, escaped or braced cd glued to an opener or a single `&`, and
+    env's chdir option abbreviated or clustered, moved the shell unseen. Probe: /tmp/breaker14-HARN-034/probes/p2.txt.
+    ESC-513.
+  - Notes: a cd made by a substitution (Residuals); popd quoted or braced, now read as a move too.
+  - Held: the brace reading of rounds 11 to 13, properly spelled moves, no false blocks on 27 ordinary commands, no
+    crash or timeout on about 260 fuzzed and pathological lines.
+  - Round 14 is the last round (coordinator's call): remaining shell-reading gaps move to the guard lexer story, which
+    starts next.
