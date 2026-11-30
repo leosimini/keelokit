@@ -108,3 +108,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 5 run by the coordinator's call (2026-11-30)
 - Round 5 · head ba9234fdc7a9d70f11027157ac27cd0e4defafd3 · 6 findings: ESC-471, ESC-472, ESC-473, ESC-474, ESC-475, ESC-476 · fixed in e847390
   - Past the cap: round 6 run by the coordinator's call (2026-11-30)
+- Round 6 · head 8a3971eab44fe01017346cdf843fd23186b07934 · 4 findings: ESC-477, ESC-478, ESC-479, ESC-480 · fixed in f68d81b
+  - Past the cap: round 7 run by the coordinator's call (2026-11-30)
