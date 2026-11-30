@@ -1264,25 +1264,37 @@ CONFIG_FILE_WHY = ("QA-4: a git command here that runs the project's hooks reads
                    "names (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME, XDG_CONFIG_HOME): which config git "
                    "reads is the person's; run it without that (a /dev/null file is fine)")
 SEARCH_PATH_WHY = ("QA-2: a git command here that runs the project's hooks gets another program or library search path "
-                   "(PATH not only appended to, PYTHON*, LD_*, DYLD_*, BASH_ENV, GIT_EXEC_PATH), so its hooks could "
+                   "(PATH not only appended to, LD_*, DYLD_*, BASH_ENV, GIT_EXEC_PATH), so its hooks could "
                    "run something other than the project's guard; append to PATH (PATH=$PATH:dir) or ask the person")
 
 
+GIT_OPTION_TAKES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                    "--exec-path", "--super-prefix", "--list-cmds"}
+
+
 def runs_hooked_git(segment: str, depth: int = 0) -> bool:
-    """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a `git`
-    word (quotes and backslashes inside it dropped: `g''it`; a default `${G:-git}` read as its word) followed later by
-    one of HOOKED_GIT, or git-<one of them>. Text inside quotes is another command's argument (`pytest -k "git and
-    merge"`), unless a shell runs it as a script; quotes inside a word join it (`"git" commit`, `git co"mmit"`)."""
-    try:  # the words as the shell joins them: `"git" "commit"` is git commit; a word with a blank is an argument
+    """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a word
+    that is `git` (as the shell joins it: `"git"`, `g''it`; a default `${G:-git}` read as its word) whose own subcommand,
+    its first word that is no option, is one of HOOKED_GIT; or git-<one of them>. A word holding a blank is another
+    command's argument (`pytest -k "git and merge"`), unless a shell runs it as a script; a later word that is no
+    subcommand (`git log --grep commit`) runs no hook."""
+    try:
         words = [w for w in shlex.split(segment, posix=True) if not any(c.isspace() for c in w)]
     except ValueError:
         words = re.sub(r"[\\'\"]", "", unquoted(segment)).split()
-    tokens = [t.lstrip("-") for w in words for t in re.split(r"[^\w./-]+", w)]
-    seen_git = False
-    for t in (Path(t).name for t in tokens if t):
-        if t.startswith("git-") and t[4:] in HOOKED_GIT or (seen_git and t in HOOKED_GIT):
+    def parts(word: str) -> list[str]:
+        return [Path(t.lstrip("-")).name for t in re.split(r"[^\w./-]+", word) if t.strip("-")]
+    i = 0
+    while i < len(words):
+        names = parts(words[i])
+        if any(n.startswith("git-") and n[4:] in HOOKED_GIT for n in names):
             return True
-        seen_git = seen_git or t == "git"
+        i += 1
+        if "git" in names:
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in GIT_OPTION_TAKES else 1
+            if i < len(words) and any(n in HOOKED_GIT for n in parts(words[i])):
+                return True
     if depth < 3:
         try:
             scripts = shell_scripts(shlex.split(segment, posix=True))
@@ -1293,18 +1305,18 @@ def runs_hooked_git(segment: str, depth: int = 0) -> bool:
 
 
 def appends_path(op: str, value: str) -> bool:
-    """PATH set to the session's with directories after it, each absolute (or under the home): nothing it held is
-    shadowed, and no empty or relative entry makes the current directory one."""
+    """PATH set to the session's with directories after it: nothing it held is shadowed, and no empty or relative
+    entry makes the current directory one."""
     if op == "+":
         added = value[1:] if value.startswith(":") else None
     else:
         added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
         if value in ("$PATH", "${PATH}"):
             return True
-    return added is not None and all(e.startswith(("/", "~/", "$HOME/", "${HOME}/")) for e in added.split(":"))
-
-
-HARMLESS_PYTHON = {"PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING", "PYTHONUTF8", "PYTHONHASHSEED"}
+    # An entry is absolute, under the home, or an expansion (`$(go env GOPATH)/bin`, `$GOBIN`); never empty or bare
+    # relative, which name the current directory.
+    return added is not None and all(e.startswith(("/", "~/", "$")) and e not in ("$PATH", "${PATH}")
+                                     for e in added.split(":"))
 
 
 def risky_assignment(name: str, op: str, value: str | None) -> str | None:
@@ -1312,7 +1324,7 @@ def risky_assignment(name: str, op: str, value: str | None) -> str | None:
     if name in CONFIG_FILE_VARS and not (name in NO_CONFIG_OK and value == os.devnull):
         return CONFIG_FILE_WHY
     if (name == "PATH" and (value is None or not appends_path(op, value))) or name in RUN_VARS or \
-            (name.startswith(("PYTHON", "LD_", "DYLD_")) and name not in HARMLESS_PYTHON):
+            name.startswith(("LD_", "DYLD_")):  # PYTHON*: every hook runs `python3 -I` (round 4)
         return SEARCH_PATH_WHY
     return None
 
@@ -1348,9 +1360,11 @@ def without_heredoc_bodies(cmd: str) -> str:
         line = lines[i]
         out.append([line])
         i += 1
-        for m in HEREDOC_START.finditer(line):
-            first = line[:m.start()].split()
-            to_shell = any(Path(w).name in SHELLS | {"eval", "source", "."} for w in first)
+        starts = list(HEREDOC_START.finditer(line))
+        # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
+        to_shell = bool(starts) and any(Path(w).name in SHELLS | {"eval", "source", "."}
+                                        for w in line[:starts[0].start()].split())
+        for m in starts:
             end = m.group(3)
             while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
                 if to_shell:  # the script is that command's: one segment with it (stricter, never looser)
@@ -1891,24 +1905,31 @@ def redecided(r: dict, review: dict) -> bool:
     return review.get("mode") in ("delegated", "mixed")
 
 
-TRUSTED_SCOPES = ("local", "worktree", "command")
-
-
 def allow_tamper_set() -> bool:
-    """keelokit.allowTamper as the person set it (HARN-032): in the repository's own config (local, worktree) or on the
-    commit's command line (`git -c keelokit.allowTamper=true commit`), the last of those values deciding, as git's
-    would. A file an environment variable names (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, a .gitconfig under another HOME
-    or XDG_CONFIG_HOME) is global or system to git and allows nothing; GIT_CONFIG, a file `git config` reads instead
-    of all the others and calls the command line, is not read. A value git can't read as a boolean allows nothing. The
-    repository is the one git finds from the project's root, never a git dir the environment names (breaker round 1:
-    a git dir of the agent's, its objects and index linked to the real ones, made its own config "local")."""
+    """keelokit.allowTamper as the person set it (HARN-032): on the commit's command line (`git -c
+    keelokit.allowTamper=true commit`), else in the repository's own config file, ROOT/.git/config. A file an
+    environment variable names (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, a .gitconfig under another HOME or
+    XDG_CONFIG_HOME) is global or system to git and allows nothing; GIT_CONFIG, a file `git config` reads instead of
+    all the others and calls the command line, is not read. The local file is read by its path, and only when .git is
+    a real directory with no `commondir` (breaker rounds 1 and 4: a git dir the environment names, `.git/commondir` or
+    a worktree's `.git` file sent git to a config of the agent's, which it called local); in a linked worktree only the
+    command line allows. A value git can't read as a boolean allows nothing."""
     env = {k: v for k, v in os.environ.items() if k not in ("GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")}
     out = subprocess.run(["git", "config", "--show-scope", "--type=bool", "--get-all", "keelokit.allowTamper"],
                          cwd=ROOT, capture_output=True, text=True, env=env)
-    if out.returncode != 0:
+    if out.returncode not in (0, 1):  # 1: no such key anywhere
         return False
-    values = [v for scope, _, v in (line.partition("\t") for line in out.stdout.splitlines()) if scope in TRUSTED_SCOPES]
-    return bool(values) and values[-1] == "true"
+    command = [v for scope, _, v in (line.partition("\t") for line in out.stdout.splitlines()) if scope == "command"]
+    if command:
+        return command[-1] == "true"
+    git_dir = ROOT / ".git"
+    if git_dir.is_symlink() or not git_dir.is_dir() or (git_dir / "commondir").exists() or \
+            (git_dir / "config").is_symlink():
+        return False
+    local = subprocess.run(["git", "config", "--file", str(git_dir / "config"), "--type=bool", "--get-all",
+                            "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True, env=env)
+    values = local.stdout.split()
+    return local.returncode == 0 and bool(values) and values[-1] == "true"
 
 
 def git_pre_commit() -> int:

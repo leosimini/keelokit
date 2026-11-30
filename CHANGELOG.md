@@ -5,13 +5,14 @@
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   pre-commit honours `keelokit.allowTamper` only from the repository's own config or the commit's command line
   (`git -c keelokit.allowTamper=true commit`), in the repository git finds from the project's root: never from a
-  global, system or other config file, or a git dir, that an environment variable names. This read needs git 2.26
+  global, system or other config file, or a git dir, that an environment variable names or a file inside `.git`
+  redirects to; in a linked worktree only `git -c` allows. This read needs git 2.26
   or newer (`git config --show-scope`); with an older git the pre-commit honours no allowTamper (it fails closed).
   The pre-commit reads every staged file's diff as text, so no setting, attribute or NUL byte that makes git call a
   file binary hides its added lines from QA-4's check. Every git hook runs its Python with `python3 -I`, so no module
   written next to its script, and no `PYTHON*` variable, changes what it runs. Claude's hook refuses a git command
   that runs the project's hooks (commit, merge, push …) with such a config file set (a `/dev/null` one is fine), with
-  another place to find the hooks' programs (`PATH` other than appended to with absolute entries, `PYTHON*`, `LD_*`),
+  another place to find the hooks' programs (`PATH` other than appended to, `LD_*`),
   or with a config key the shell spells (`${K}…`, `$(…)`). `PATH=$PATH:dir` and settings for other commands of the
   line stay fine; a line that prepends to `PATH` and commits (`export PATH=dir:$PATH; git commit`) is refused by
   design, so set it in its own call. That check is a speed bump: shell spellings it misses are accepted residuals.

@@ -157,3 +157,18 @@ The guard still only blocks or lets a call through (INV-002).
   - Past the cap: round 4 run by the coordinator's call (2026-11-30), scoped to the structural protections, the hook's
     time and crashes, over-blocking and regressions against main; further spellings in the Bash check and hookless
     commits are out of scope (Residuals).
+- Round 4 · head 4007c72ce225b0f99e5490a222aca8e18890e4f7 · 4 findings in scope (2 HIGH, 1 MEDIUM, 1 LOW): ESC-449 to ESC-451 · fixed in the commit that records this round
+  - HIGH, in scope (a structural protection; older): a file the agent writes inside the git dir that redirects it
+    (`commondir`, honoured in a main git dir too; a linked worktree's `.git` file or its `commondir`) sent git to a
+    config of the agent's, which it called local. allowTamper now comes from the command line, else from ROOT/.git/config
+    read by its path, and only when .git is a real directory with no `commondir`; in a linked worktree only the command
+    line allows (fails closed). Probes: /tmp/breaker4-HARN-032/probes/p1_commondir.sh, p2_worktree_gitfile.sh. ESC-449.
+  - MEDIUM, in scope (over-blocking): Python's settings were refused though every hook runs `python3 -I`; an appended
+    entry that is an expansion was refused; a hook subcommand's name later in a git command (`git log --grep commit`)
+    read as one. PYTHON* is no longer refused, an appended entry may be an expansion, and only git's own subcommand
+    counts. Probes: p7_python_env_moot.sh, p5_overblock_corpus.txt, p12_hooked_misread.txt. ESC-450.
+  - LOW, in scope (a regression of round 3's heredoc read, blocked by the plugin's time bound, never let through):
+    each heredoc start re-read the line before it. Read once per line. Probe: p3_perf.py. ESC-451.
+  - Not in this story (older, the shell write check): two shell programs write `.git/config` past the guard's write
+    check; noted for the coordinator. Out of scope (Residuals): QA-4 pattern evasions in code, a `.pth` file written
+    into the system's site-packages by root.
