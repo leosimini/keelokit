@@ -500,3 +500,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     (round 15's note, accepted as the contract reads); a blobless offline clone stops (exit 2) once risky.toml has
     two versions, as on main (the coordinator files it, outside this story).
   - Both fixes loosen the floor, so round 18 follows.
+- Round 18 · head a5a5259504197f8af5f302903dda6b1629f76357 · 1 finding: ESC-501 · fixed in e438d04
+  - Past the cap: round 18 run by the coordinator's call (2026-11-30); scope: the two floor loosenings of round 17
+    (what a decided narrowing freed; a broken add's fixing version), round 16's findings and ESC-491 to ESC-500.
+  - ESC-501 (LOW/MEDIUM, fail-open, a regression against round 17's head): a broken add's narrower fix dropped the
+    broken version's paths and dimensions from the floor. Fixed monotonically: the floor keeps both.
+  - Held: no commit outside a decided narrowing's descendants got its freed paths (octopus merges, syncs naming the
+    story, pre-rule work made later); a reverted fix and a side-branch broken add stayed judged; every earlier
+    scenario. Note: a broken add whose fix widens floors pre-rule work by the wider version (fail-closed, as the rule
+    reads).
+  - A monotonic fix, so round 19 follows.
