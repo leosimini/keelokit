@@ -64,6 +64,15 @@ block of the documented flows, crashes or cost blow-ups, and divergence between 
 Partial-clone edges, exotic `--rules-ref` targets and pre-existing items (the later-since mismatch) are known
 limitations.
 
+Coordinator's note, 2026-11-30 (a plain note, not a Decision): the coordinator's final breaker on PR #51 (head 8b53322)
+found ESC-470's fix looked one step back (an unjudged narrowing merged, or made in two steps, then reverted, still
+narrowed the work under it), the gate read reverts oldest first, and a reviewed narrowing, reverted, re-judged the work
+landed under it. The coordinator ruled all three in scope: a change to risky.toml counts as "narrowing nothing" only
+when it is really reverted and unjudged (no valid clean round or decided last round reaches it); a reviewed one keeps
+judging the work landed under it (consequence (b)). The story is reopened for a round 6 past the cap by the
+coordinator's call (scope: these three and regressions of S1 to S5 and of the agreement of check, RISKY_OPEN and the
+gate), then re-closed.
+
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
 rule grows with the product and still judges every change made under it.
@@ -115,6 +124,26 @@ Scenario: [S9] A closed story's merge counts by its own resolution
   Given a story whose only merge is a clean sync of main, and one whose only risky change is a merge's resolution
   Then only the second is BREAKER_MISSING
   And check asks merges' own resolutions a fixed number of times, however many stories close
+
+Scenario: [S11] An unjudged narrowing landed by a merge and then reverted narrows nothing
+  Given an open story's narrowing of risky.toml, merged, No-story risky work under it, and the narrowing reverted with rounds
+  Then the work is judged by the file before the narrowing (RISKY_NO_STORY in check and the gate)
+
+Scenario: [S12] An unjudged narrowing made in two steps and then reverted narrows nothing
+  Given an open story's narrowing in two commits, No-story risky work under it, and both reverted with rounds
+  Then the work is judged by the file before the narrowing
+
+Scenario: [S13] An unjudged narrowing reverted gives one verdict however it landed
+  Given the same narrowing committed directly on the trunk
+  Then the work is judged by the file before it, as when merged
+
+Scenario: [S14] The gate reads a revert of a revert as check does
+  Given a reviewed narrowing, work under it, its revert with rounds, and the revert reverted with rounds
+  Then check and `--release --tip` agree
+
+Scenario: [S15] A reviewed narrowing, reverted, re-judges nothing landed under it
+  Given a narrowing with a clean round, work landed under it, and its revert with rounds
+  Then the work landed under it keeps its verdict (no error)
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

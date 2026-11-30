@@ -4087,8 +4087,8 @@ RULES_ODD = "odd"
 
 def tree_versions(graph: dict, shas: list[str]) -> tuple[dict, dict]:
     """commit -> the risky.toml its tree holds: (mode, blob id) of the file, RULES_ODD when the path holds anything
-    else (a directory, a submodule), None when there is none; and commit -> the commit that brought that version along
-    its first parents. From one path-limited `git log --raw` (each commit against its first parent: trees only, so a
+    else (a directory, a submodule), None when there is none; and the commits whose change against their first parent
+    touches it. From one path-limited `git log --raw` (each commit against its first parent: trees only, so a
     blobless clone reads it too), then down the graph, parents first."""
     if not shas:
         return {}, {}
@@ -4112,16 +4112,11 @@ def tree_versions(graph: dict, shas: list[str]) -> tuple[dict, dict]:
                 own = (fields[1], fields[3]) if fields[1] in ("100644", "100755") else RULES_ODD
         change[head.strip()] = RULES_ODD if odd and own is None else own
     found: dict[str, tuple | None] = {}
-    src: dict[str, str | None] = {}
     for x in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
         x = x[0]
         parents = graph.get(x, ())
-        if x in change:
-            found[x], src[x] = change[x], x
-        else:
-            found[x] = found.get(parents[0]) if parents else None
-            src[x] = src.get(parents[0]) if parents else None
-    return found, src
+        found[x] = change[x] if x in change else (found.get(parents[0]) if parents else None)
+    return found, set(change)
 
 
 def rules_at(sha: str) -> dict | None:
@@ -4154,10 +4149,46 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     same = base == ctx["trunk_sha"] and not ctx.get("merged") and graph is ctx["graph"] and "placed" in ctx
     on_trunk = ctx["placed"][0] if same else first_reach(graph, [base])
     shas = [c["sha"] for c in (ctx["log"] if log is None else log)]
-    blobs, src = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
-    # a version a commit that is really reverted brought counts with the one before it: reverting an unjudged
-    # narrowing never leaves the work made under it judged by the narrower file alone (ESC-470)
-    undone = revert_status(ancestral_reverts(ctx["log"] if log is None else log, graph), graph)
+    blobs, changes = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
+    # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
+    # nothing: every commit it is an ancestor of is judged by the version before it too, through merges and steps alike
+    # (ESC-470, S11 to S13). A reviewed one keeps judging the work landed under it, reverted or not (S15).
+    records = ctx["log"] if log is None else log
+    undone = revert_status(ancestral_reverts(records, graph), graph)
+    by_sha = {c["sha"]: c for c in records}
+    files = {st["id"]: st for st in ctx.get("stories", [])}
+
+    def judged(n: str) -> bool:
+        c = by_sha.get(n)
+        for sid in dict.fromkeys((c["story"] + c["part_of"]) if c else []):
+            st = files.get(sid)
+            if not st or st.get("copies") or st.get("unreadable") or now is None:
+                continue
+            record = st.get("breaker") or {"entries": []}
+            if breaker_resolved(record, now):
+                head = resolve_head(last_entry(record)[2], graph)
+                if head in graph and n in reach_until(graph, [head], set()):
+                    return True
+        return False
+
+    bad = sorted(n for n in changes if undone.get(n, False) and graph.get(n) and not judged(n))
+    children: dict[str, list[str]] = {}
+    if bad:
+        for x, ps in graph.items():
+            for p_ in ps:
+                children.setdefault(p_, []).append(x)
+    before_bad: dict[str, set] = {}
+    for n in bad:
+        prior = blobs.get(graph[n][0])
+        stack = [n]
+        seen_n: set = set()
+        while stack:
+            y = stack.pop()
+            if y in seen_n:
+                continue
+            seen_n.add(y)
+            before_bad.setdefault(y, set()).add(prior)
+            stack.extend(children.get(y, ()))
     reps: dict = {}  # a version -> one commit whose tree holds it
     for x, v in blobs.items():
         if v is not None:
@@ -4176,10 +4207,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     rules: dict = {}
     of: dict = {}
     for x in shas:
-        by = src.get(x)
-        prior = blobs.get(graph[by][0]) if by and undone.get(by, False) and graph.get(by) else None
-        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()) | (
-            frozenset([prior]) if prior is not None else frozenset()))
+        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()) | frozenset(
+            v for v in before_bad.get(x, ()) if v is not None))
         if key not in rules:
             own = version.get(key[1])
             if own is None and key[2]:
@@ -6617,7 +6646,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     shipped = [c for c in reversed(log) if c["sha"] in ships]  # oldest first
     # each commit by the rules in force when it reached the trunk, as `check` reads it (HARN-025); a commit only the tag
     # holds by the stricter of the tag's risky.toml and the trunk's (ESC-435)
-    tl = rules_in_force({**ctx, "graph": graph}, rules, starts, shipped)
+    tl = rules_in_force({**ctx, "graph": graph}, rules, starts, shipped[::-1])  # children first, as reverts read (S14)
     hits, own = hits_in_force(tl, at, []), own_in_force(tl, at, [])
     undone = revert_status(ancestral_reverts(shipped[::-1], graph), graph)  # reverts among what it ships only
     # a merge counts by its own resolution only, as every breaker code reads it (a clean merge brings nothing new)

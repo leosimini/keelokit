@@ -5998,3 +5998,85 @@ class Harn025Round5Test(BreakerCase):
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
         self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025RevertedNarrowingTest(BreakerCase):
+    """HARN-025, the coordinator's final breaker on PR #51: ESC-470 looked one step back, only at the commit that brought
+    a commit's risky.toml version along its first parents, so an unjudged narrowing landed by a merge or made in two
+    steps and then reverted still judged the work under it by the narrower file (S11, S12; a fast-forward was red,
+    S13); the gate read reverts oldest first, so a revert of a revert still counted (S14); and a REVIEWED narrowing,
+    reverted, re-judged the work landed under it (S15). A version counts with the one before a narrowing in a commit's
+    ancestry only when that narrowing is really reverted and unjudged (no clean round or decided last round reaches it)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def unjudged_narrowing(self, landing: str) -> tuple[GitRepo, str]:
+        """Z-001 (open, no round) narrows risky.toml (`two`: in two commits); No-story x changes scripts/verify.sh under
+        it; Y-001 reverts the narrowing and closes with a clean round."""
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        if landing == "merge":
+            repo.git("checkout", "-q", "-b", "nar")
+        n = [harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})]
+        if landing == "two":
+            n.append(harness(repo, "chore: narrow more\n\nPart-of: Z-001", {RISKY: "# narrower\n" + self.NARROW}))
+        if landing == "merge":
+            repo.git("checkout", "-q", "main")
+            repo.git("merge", "-q", "--no-ff", "-m", "Merge nar\n\nPart-of: Z-001", "nar", when=repo.next_date())
+        x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        for sha in reversed(n):
+            repo.git("revert", "--no-edit", sha)
+            repo.git("commit", "-q", "--amend", "-m",
+                     f'Revert "{sha[:7]}"\n\nThis reverts commit {sha}.\n\nPart-of: Y-001')
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+        return repo, x
+
+    def assert_judged(self, repo: GitRepo, x: str) -> None:
+        self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S11_an_unjudged_narrowing_merged_then_reverted_narrows_nothing(self):
+        self.assert_judged(*self.unjudged_narrowing("merge"))
+
+    def test_HARN_025_S12_an_unjudged_narrowing_in_two_steps_then_reverted_narrows_nothing(self):
+        self.assert_judged(*self.unjudged_narrowing("two"))
+
+    def test_HARN_025_S13_an_unjudged_narrowing_reverted_gives_one_verdict_however_it_landed(self):
+        self.assert_judged(*self.unjudged_narrowing("direct"))
+
+    def test_HARN_025_S14_the_gate_reads_a_revert_of_a_revert_as_check_does(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "UND-001": story("UND-001", touches=(RISKY,)),
+                             "RED-001": story("RED-001", touches=(RISKY,))})
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        n = repo.sha("HEAD~1")
+        repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.git("revert", "--no-edit", n)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert narrow\n\nThis reverts commit {n}.\n\nPart-of: UND-001')
+        r1 = repo.sha()
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        repo.git("revert", "--no-edit", r1)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert revert\n\nThis reverts commit {r1}.\n\nPart-of: RED-001')
+        self.close(repo, "RED-001", rounds=round_line(1, HEAD))
+        check = self.check(repo)[0]
+        gate = self.gate(repo, "v1.0.0", "--tip").returncode
+        self.assertEqual((check, gate), (0, 0))
+
+    def test_HARN_025_S15_a_reviewed_narrowing_reverted_re_judges_nothing_landed_under_it(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "S-001": story("S-001", touches=("docs/s.md",)),
+                             "UND-001": story("UND-001", touches=(RISKY,))})
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        n = repo.sha("HEAD~1")
+        repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        self.close(repo, "S-001", {"scripts/verify.sh": "echo 3\n"})
+        repo.commit("fix: more\n\nPart-of: S-001", {"scripts/verify.sh": "echo 4\n"})
+        repo.git("revert", "--no-edit", n)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert narrow\n\nThis reverts commit {n}.\n\nPart-of: UND-001')
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        self.assertEqual(self.errors(self.check(repo)[1]), [])
+        self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
