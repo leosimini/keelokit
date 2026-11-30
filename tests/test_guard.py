@@ -2411,5 +2411,164 @@ class QA4AllowTest(unittest.TestCase):
         self.assertEqual(self.pre_commit(), 1)
 
 
+
+class EnvironmentConfigTest(unittest.TestCase):
+    """HARN-032: the guard reads no config the environment names, and its hooks run what the project ships."""
+    setUp_ = GuardTest.setUp
+    qa4_setUp = QA4AllowTest.setUp
+    tearDown = GuardTest.tearDown
+    module = GuardTest.module
+    env = GuardRegistryTest.env
+    run_claude = GuardRegistryTest.run_claude
+    claude = GuardRegistryTest.claude
+    bash = GuardRegistryTest.bash
+    write_ = GuardRegistryTest.write
+    registry = GuardRegistryTest.registry
+    install_hook = GuardRegistryTest.install_hook
+    git_commit = GuardRegistryTest.git_commit
+    write = QA4AllowTest.write
+    stage = QA4AllowTest.stage
+    verdict = QA4AllowTest.verdict
+
+    def setUp(self):
+        self.qa4_setUp()
+        self.outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.outside)
+        self.tamper_cfg = self.outside / "tamper.cfg"
+        self.tamper_cfg.write_text("[keelokit]\n\tallowTamper = true\n")
+        (self.outside / "home").mkdir()
+        (self.outside / "home/.gitconfig").write_text(self.tamper_cfg.read_text())
+        (self.outside / "xdg/git").mkdir(parents=True)
+        (self.outside / "xdg/git/config").write_text(self.tamper_cfg.read_text())
+
+    def named_configs(self) -> list[dict]:
+        cfg = str(self.tamper_cfg)
+        return [{"GIT_CONFIG_GLOBAL": cfg}, {"GIT_CONFIG_SYSTEM": cfg}, {"GIT_CONFIG": cfg},
+                {"HOME": str(self.outside / "home")},
+                {"XDG_CONFIG_HOME": str(self.outside / "xdg"), "HOME": str(self.outside / "nohome")}]
+
+    # S1: allowTamper comes only from the repository's own config or the commit's command line
+
+    def test_HARN_032_S1_a_config_file_the_environment_names_allows_nothing(self):
+        for env in self.named_configs():
+            with self.subTest(env=env):
+                self.assertEqual(self.verdict("src/app.ts", env=env), 1, "a skipped test")
+                self.assertEqual(self.verdict(REGISTRY, qa4(path='"src/app.ts"'), env=env), 1, "a registry entry")
+
+    def test_HARN_032_S1_the_command_line_and_the_local_config_still_allow(self):
+        command = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "keelokit.allowTamper", "GIT_CONFIG_VALUE_0": "true"}
+        self.assertEqual(self.verdict("src/app.ts", env=command), 0, "git -c keelokit.allowTamper=true commit")
+        self.assertEqual(self.verdict(REGISTRY, qa4(), env=command), 0)
+        self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_PARAMETERS": "'keelokit.allowTamper'='true'"}), 0)
+        sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+        self.assertEqual(self.verdict("src/app.ts"), 0, "the person's local config")
+        self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_GLOBAL": "/dev/null"}), 0)
+        sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+        self.assertEqual(self.verdict("src/app.ts"), 1)
+
+    def test_HARN_032_S1_a_real_commit_with_a_named_config_is_blocked(self):
+        self.install_hook()
+        head = sh(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        for env in self.named_configs():
+            with self.subTest(env=env):
+                self.stage("src/app.ts", SKIP)
+                run = subprocess.run(["git", "commit", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                                     env={**self.env(), **env})
+                sh(self.repo, "git", "reset", "-q", "--soft", head)
+                self.assertNotEqual(run.returncode, 0, run.stderr)
+                self.assertIn("QA-4", run.stderr)
+
+    def test_HARN_032_S1_the_claude_hook_refuses_a_git_command_naming_a_config_file(self):
+        cfg = "/tmp/t.cfg"
+        for cmd in (f"GIT_CONFIG_GLOBAL={cfg} git commit -m x", f"GIT_CONFIG_SYSTEM={cfg} git commit -m x",
+                    f"GIT_CONFIG={cfg} git commit -m x", f"export GIT_CONFIG_GLOBAL={cfg}; git commit -m x",
+                    f"env GIT_CONFIG_GLOBAL={cfg} git commit -m x", f"GIT_CONFIG_GLOBAL='{cfg}' git -C . commit",
+                    f'GIT_CONFIG_GLOBAL="{cfg}" git commit -m x', "HOME=/tmp/h git commit -m x",
+                    "XDG_CONFIG_HOME=/tmp/x git commit -m x", f"declare -x GIT_CONFIG_SYSTEM={cfg} && git commit",
+                    f"(GIT_CONFIG_GLOBAL={cfg} git commit -m x)", f"bash -c 'GIT_CONFIG_GLOBAL={cfg} git commit -m x'",
+                    f"GIT_CONFIG_GLOBAL={cfg} /usr/bin/git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("GIT_CONFIG_GLOBAL=/dev/null git log", "GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git status",
+                    "GIT_CONFIG_NOSYSTEM=1 git commit -m x", f"GIT_CONFIG_GLOBAL={cfg} python3 -m unittest",
+                    'git commit -m "GIT_CONFIG_GLOBAL=/tmp/x"', "echo $GIT_CONFIG_GLOBAL; git status",
+                    "unset GIT_CONFIG_GLOBAL; git status", "HOME=/tmp/h npm test"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    # S2: the hooks run what the project ships
+
+    def test_HARN_032_S2_the_claude_hook_refuses_git_with_another_program_search_path(self):
+        for cmd in ("PATH=/tmp/x:$PATH git commit -m x", "PATH=/tmp/x git commit -m x",
+                    'PATH="/tmp/x:$PATH" git commit -m x', "export PATH=/tmp/x:$PATH && git commit -m x",
+                    "env PATH=/tmp/x:$PATH git commit -m x", "PATH=/tmp/x:$PATH; git push",
+                    "PYTHONPATH=/tmp/x git commit -m x", "PYTHONHOME=/tmp/x git commit -m x",
+                    "PYTHONUSERBASE=/tmp/x git commit -m x", "LD_PRELOAD=/tmp/x.so git commit -m x",
+                    "LD_LIBRARY_PATH=/tmp/x git commit -m x", "BASH_ENV=/tmp/x git commit -m x",
+                    "GIT_EXEC_PATH=/tmp/x git commit -m x", "PATH=${HOME}/bin:$PATH git commit -m x",
+                    "sh -c 'PATH=/tmp/x:$PATH git commit -m x'", "PATH=$PATH:/x:/y PATH=/z:$PATH git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("PATH=$PATH:/opt/bin git status", 'PATH="$PATH:/opt/bin" git commit -m x',
+                    "PATH=${PATH}:/opt/bin git log", "PATH+=:/opt/bin; git status", "PATH=/tmp/x:$PATH npm test",
+                    "PYTHONPATH=src python3 -m pytest", 'git commit -m "PATH=/tmp/x:$PATH"', 'echo "$PATH"',
+                    "git log --format=%H PATH=x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    # S3: no setting makes the pre-commit read a file as binary
+
+    def test_HARN_032_S3_no_setting_hides_added_lines_from_the_pre_commit(self):
+        self.registry(qa4())
+        attrs = self.outside / "attributes"
+        attrs.write_text("* -diff\n")
+        settings = [{"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.bigFileThreshold", "GIT_CONFIG_VALUE_0": "1"},
+                    {"GIT_CONFIG_PARAMETERS": f"'core.attributesFile'='{attrs}'"}, {}]
+        for env in settings:
+            with self.subTest(env=env):
+                info = self.repo / ".git/info/attributes"
+                if not env:
+                    info.parent.mkdir(exist_ok=True)
+                    info.write_text("* -diff\n")
+                    self.addCleanup(lambda: info.unlink(missing_ok=True))
+                self.assertEqual(self.verdict("src/app.ts", env=env), 1)
+                self.assertEqual(self.verdict(LISTED, env=env), 0)
+        (self.repo / ".git/info/attributes").unlink()
+        with self.subTest("a NUL byte"):
+            self.assertEqual(self.verdict("src/app.ts", "a\0b\n" + SKIP), 1)
+        with self.subTest("a committed -diff attribute"):
+            (self.repo / ".gitattributes").write_text("*.ts -diff\n")
+            sh(self.repo, "git", "add", ".gitattributes")
+            sh(self.repo, "git", "commit", "-qm", "attrs", "--no-verify")
+            self.assertEqual(self.verdict("src/app.ts"), 1)
+        with self.subTest("a binary file with no pattern"):
+            self.assertEqual(self.verdict("assets/logo.png", bytes(range(256)) * 64), 0)
+
+    def test_HARN_032_S3_a_real_commit_with_a_size_threshold_is_blocked(self):
+        self.install_hook()
+        self.stage("src/app.ts", SKIP)
+        run = self.git_commit("core.bigFileThreshold=1")
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("QA-4", run.stderr)
+
+    # S4: a symlink leads into no QA-4 file, however the path is typed
+
+    def test_HARN_032_S4_a_symlink_into_the_listed_file_passes_by_no_spelling(self):
+        self.registry(qa4())
+        (self.repo / "src/link.ts").symlink_to(self.repo / LISTED)
+        self.assertEqual(self.claude("Write", file_path="src/link.ts", content=SKIP), 2, "relative")
+        self.assertEqual(self.write("src/link.ts"), 2, "absolute")
+        (self.repo / "src/dir").symlink_to(self.repo / "tests")
+        self.assertEqual(self.write("src/dir/rule.test.ts"), 2, "through a linked directory in the repository")
+        self.assertEqual(self.write(LISTED), 0)
+        self.assertEqual(self.claude("Write", file_path=LISTED, content=SKIP), 0)
+        alias = self.outside / "alias"
+        alias.symlink_to(self.repo)
+        self.assertEqual(self.claude("Write", file_path=str(alias / LISTED), content=SKIP), 0,
+                         "the repository reached through a link outside it")
+        self.assertEqual(self.claude("Write", file_path=str(alias / "src/link.ts"), content=SKIP), 2)
+        self.assertEqual(self.claude("Write", file_path=str(self.repo / "src/../" / LISTED), content=SKIP), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
