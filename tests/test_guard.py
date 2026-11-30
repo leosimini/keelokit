@@ -3675,5 +3675,46 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("git checkout HEAD -- src/a.ts"), 0)
 
 
+    # Breaker round 9 (past the cap, the coordinator's call: monotonic fixes)
+
+    def test_HARN_034_S1_ansi_c_quoting_on_a_guarded_command_is_refused(self):
+        """Round 9: decoding `$'…'` as Python does missed bash's short escapes, and its quotes misled the segment split.
+        A writer, remover or git work-tree command whose segment holds `$'…'` or `$"…"` is refused (an intended
+        over-block); a NUL from `$'\\0'` crashed the guard."""
+        x = self.outside / "x"
+        for cmd in ("git checkout HEAD~1 -- $'\\u2e'claude", "git restore -s HEAD~1 $'\\u2e'claude/settings.json",
+                    "git rm -r $'\\u2e'claude", "cd .claude && git checkout HEAD~1 -- $'\\u73'ettings.json",
+                    "rm -rf $'\\u2e'claude", "mv $'\\U2e'claude /tmp/x", "cp /tmp/e $'\\x2e'claude/settings.json",
+                    "rm -rf $'\\';' .claude", f"cp -r {x}/. $'\\';' ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("while IFS= read -r -d $'\\0' f; do echo \"$f\"; done < <(find . -print0)", "printf '%s' $'a\\0b'",
+                    "echo $'tab\\there'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_braces_the_guard_cannot_expand_are_refused(self):
+        """Round 9: a brace nested inside another stopped the outer one expanding. A word on a guarded command with
+        braces holding a comma or `..` that the guard can't expand is refused, like braces past the cap."""
+        x = self.outside / "x"
+        for cmd in ("rm -rf {.claude,{}}", "rm -rf {.claude,\\{}", "rm -rf {.claude,'{'}",
+                    "git checkout HEAD~1 -- {.claude,':!{}'}", "git restore --source=HEAD~1 {.claude,':!{}'}",
+                    "git rm -r --ignore-unmatch {.claude,{}}", "git stash push -- {.claude,':!{}'}",
+                    f"cp -r {x}/. {{{{}},.}}", "cd .claude && rm -f {{},s}ettings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("rm -rf build/{a,b}"), 0)
+
+    def test_HARN_034_S1_the_directory_stack_and_empty_expansions(self):
+        """Round 9: `~0`, `~+0` (the directory stack's current entry) weren't read as the current directory, and an
+        expansion glued before a name (`${X}.claude`) hid it once round 8 kept expansions whole."""
+        x = self.outside / "x"
+        for cmd in (f"cp -r {x}/. ~0", f"cp -r {x}/. ~+0", f"rsync -a {x}/ ~0", "rm -rf ~+0/.claude", "rm -rf ${X}.claude",
+                    "rm -rf $(true).claude", f"cp -r {x}/. ${{X}}.", f"cp -r {x}/. $(true)."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("rm -rf ${X}build"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
