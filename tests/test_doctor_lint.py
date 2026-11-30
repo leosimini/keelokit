@@ -579,6 +579,65 @@ class LintEnforcer:
             self.assertEqual(subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
                                             capture_output=True, text=True, timeout=300).returncode, 0, out)
 
+    # --- Breaker round 4 ---------------------------------------------------------------------------------------
+
+    def ci(self, root: Path) -> tuple[int, str]:
+        r = subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
+                           capture_output=True, text=True, timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        return r.returncode, r.stdout
+
+    def test_HARN_002_B4_1_a_scope_eslint_would_never_lint_is_no_scope(self):
+        js = {"src/a.js": "console.log(1);\n", "src/b.js": "console.log(2);\n"}
+        cases = {
+            "files ignored": ("export default [{ ignores: ['src/**'] }, { files: ['src/**/*.js'], rules: { 'no-console': 'error' } }];\n", js),
+            "its own ignores": ("export default [{ files: ['**/*.js'], ignores: ['**/*.js'], rules: { 'no-console': 'error' } }];\n", js),
+            "node_modules": ("export default [{ files: ['node_modules/**/*.js'], rules: { 'no-console': 'error' } }];\n", js),
+            "outside": ("export default [{ files: ['../**/*.js'], rules: { 'no-console': 'error' } }];\n", js),
+            "a function": ("export default [{ files: [() => false], rules: { 'no-console': 'error' } }];\n", js),
+            "off later": ("export default [{ files: ['**/*.ts'], rules: { 'no-console': 'error' } },\n"
+                          "  { files: ['**/*.ts'], rules: { 'no-console': 'off' } }];\n", js),
+        }
+        for which in self.each():
+            for name, (config, files) in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, files))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+
+    def test_HARN_002_B4_2_a_rule_on_only_for_the_config_files_is_not_enabled(self):
+        cases = {"decoy": "export default [{ files: ['eslint.config.mjs'], rules: { 'no-console': 'error' } }];\n",
+                 "off for the code": "export default [{ rules: { 'no-console': 'error' } }, { files: ['src/**'], rules: { 'no-console': 'off' } }];\n"}
+        for which in self.each():
+            for name, config in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"src/a.js": "console.log(1);\n"}))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints but "
+                                  "its config files", out)
+
+    def test_HARN_002_B4_3_a_config_node_cannot_import_is_unresolved_not_disabled(self):
+        config = "import scoped from './scoped';\nexport default [...scoped];\n"
+        files = {"scoped.ts": "export default [{ files: ['apps/**/*.ts'], rules: { 'no-console': 'error' } }];\n",
+                 "src/a.js": "export {};\n"}
+        for which in self.each():
+            root = self.project(which, None, files, eslint=(ESLINT, "jiti@2.6.1"))
+            self.put(root, "eslint.config.ts", config)
+            subprocess.run(["git", "add", "-A"], cwd=root, env=self.env(), check=True, capture_output=True)
+            out = self.doctor(root)
+            self.assertNotIn("is not enabled for any file", out)
+            self.assertTrue("enabled only for files that don't exist yet (apps/**/*.ts)" in out
+                            or "couldn't resolve the ESLint config" in out, out)
+
+    def test_HARN_002_B4_4_an_eslintrc_override_for_files_that_do_not_exist_yet_is_a_warning(self):
+        for which in self.each():
+            root = self.project(which, None, {
+                ".eslintrc.json": '{"root": true, "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n',
+                "src/a.js": "export {};\n"}, eslint="8.57.1")
+            code, out = self.ci(root)
+            self.assertEqual(code, 0, out)
+            self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled only for files that don't exist yet (apps/**/*.ts)", out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
