@@ -681,11 +681,15 @@ try {
     if (name === '@') return isJs ? 'js' : false;
     if (!providesLanguages) {  // jsonc 2, yml 1 and toml 0 lint their own files as JavaScript, their rules undeclared:
       if (!isJs) return false;  // never on a script (their rules never fire there), named by the plugin's meta.name
-      return DATA_PLUGINS.has(own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '') ? 'data' : true;
+      const named = own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '';
+      return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : true;
     }
     return true;
   };
-  const DATA_PLUGINS = new Set(['eslint-plugin-jsonc', 'eslint-plugin-yml', 'eslint-plugin-toml']);
+  // runsOn gives such a rule its plugin's own extensions: it counts on those files only (a .vue file's <i18n> block
+  // only as a hole), never on a script or another data plugin's files, where it never fires
+  const DATA_PLUGINS = { __proto__: null, 'eslint-plugin-jsonc': ['.json', '.jsonc', '.json5'],
+                         'eslint-plugin-yml': ['.yml', '.yaml'], 'eslint-plugin-toml': ['.toml'] };
   // A script, by its name's extension alone (a processor's code block by its virtual name, `x.md/0.js`). A JavaScript
   // rule (runsOn 'js') is on for a file only if it is a script: JSON, YAML, TOML and the like that a parser lints as
   // JavaScript (jsonc's and yml's presets, a parser recipe) never count as on for it, whatever language they resolve
@@ -695,7 +699,10 @@ try {
   const isScript = (file) => SCRIPTS.has(path.extname(String(file)));
   const counts = (config, rule, file) => {  // 0: never runs there; 1: counts; 2: counts only as a hole (on is not on)
     const runs = runsOn(config, rule);
-    if (runs === 'data') return isScript(file) ? 0 : 1;
+    if (Array.isArray(runs)) {  // a JSON, YAML or TOML plugin's rule: its own files, .vue only as a hole
+      const ext = path.extname(String(file));
+      return runs.includes(ext) ? 1 : ext === '.vue' ? 2 : 0;
+    }
     return !runs ? 0 : runs === 'js' && !isScript(file) ? 2 : 1;
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order

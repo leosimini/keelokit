@@ -39,8 +39,10 @@ a JavaScript rule on only for such files, reads as not enabled: fail closed); li
 provides no languages to scripts (eslint-plugin-jsonc 2 and -yml 1 declare nothing and lint their own files as
 JavaScript, so their rules count on those files; a JavaScript plugin's rule, react or typescript-eslint, on only for
 JSON or YAML files would read as on: known, contrived), except that eslint-plugin-jsonc's, -yml's and -toml's
-undeclared rules (named by the plugin's `meta.name`) never count on a script, where they never fire (a jsonc rule
-on only for a .vue file's i18n block reads as not enabled: fail closed); without a `language` (ESLint 8) a plugin's
+undeclared rules (named by the plugin's `meta.name`) count only on their own plugin's extensions (.json .jsonc .json5,
+.yml .yaml, .toml), never on a script or another data plugin's files, where they never fire; a .vue file's <i18n>
+block counts only as a hole (a jsonc rule on only for .vue files reads as not enabled: fail closed); with no parser
+for its own files, such a rule on them still reads as on (no parser detection); without a `language` (ESLint 8) a plugin's
 rule counts on every file; limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
@@ -222,3 +224,17 @@ completing commit, a cold breaker round recorded.
     names and string-block processors judged right; typescript-eslint 8.74, eslint-plugin-astro 3.2, vue 10.13, react
     7.37, unicorn 80, @eslint/markdown 9, jsonc 3.4, yml 3.10, toml 1.5 and svelte 3.24 agree with ESLint; the template's
     config unaffected; no project code in `--brief` or `--root`; both copies identical.
+  - Past the cap: round 10 run by the coordinator's call (2026-11-30), narrow, on round 9's fixes
+- Round 10 · head 4efa46110b1cca998ce72b2e4302e7264cb40306 · 2 findings (2 LOW) · fixed in the commit that records this round
+  - LOW, a false pass (in 55fc61d and main too): yml's and toml's rules turned on files-less beside jsonc's preset, with
+    no parser for their files, counted on the .json jsonc parses, where they never fire. A JSON, YAML or TOML plugin's
+    rule now counts only on its own plugin's extensions. Probe: breaker33j/probes/p_data_rule_on_other_data_files.py.
+  - LOW, a regression against 55fc61d: round 9 counted those rules nowhere on .vue, so a jsonc or yml rule off for
+    some .vue files (whose <i18n> blocks they lint) lost its warning. .vue now counts as a hole for them. Probes:
+    p_jsonc_off_for_vue_i18n.py, p_yml_off_for_vue_i18n.py.
+  - Notes, known limitation: a data rule with no parser for its own files reads as on there (no parser detection, in
+    main too; p_data_rule_no_parser.py); preset off settings read as holes, as the coordinator ruled (p_real_md_data*.py);
+    a `vue-custom-block/*` rule on only for .vue reads as not enabled (fail closed, no probe).
+  - Held: round 9's fixes under ESLint 10.16 and 9.5; svelte, astro, typescript-eslint (`.svelte.ts` too), vue with
+    @intlify/eslint-plugin-vue-i18n 4.5, eslint-plugin-json 4 and the template's own config read healthy; no crash, no
+    project code in `--brief` or `--root`; both copies identical.
