@@ -5184,3 +5184,62 @@ class Harn027Round6Test(BreakerCase):
         r = self.gate(repo, "v1.0.0", "--tip")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+
+class Harn027Round7Test(BreakerCase):
+    """HARN-027 breaker round 7 (past the cap): reading the committed `[ledger] since` failed in a blobless clone, so
+    the summary, `check` and the gate exited 2 (ESC-446); risky.toml's first `since` naming a side-branch commit
+    exempted that branch's risky work once merged (ESC-447); the tag gate read a narrower graph than `--tip`, so the
+    same commit passed and then was refused once tagged (ESC-448)."""
+
+    gate = Harn027Round1Test.gate
+
+    def test_HARN_027_S2_breaker7_a_blobless_clone_still_reads(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        harness(repo, "chore: state\n\nNo-story: harness",
+                {".keelokit/state.toml": f'[ledger]\nsince = "{self.since}"\n'})
+        repo.publish()
+        repo.run(["git", "config", "uploadpack.allowFilter", "true"], repo.bare)
+        dest = self.tmp / "partial"
+        repo.run(["git", "clone", "-q", "--filter=blob:none", f"file://{repo.bare}", str(dest)], self.tmp)
+        clone = GitRepo(self.tmp, existing=dest)
+        harness(repo, "chore: gates\n\nNo-story: harness",
+                {".keelokit/state.toml": f'[gates]\nintake = "x"\n[ledger]\nsince = "{self.since}"\n'})
+        repo.publish()
+        clone.git("fetch", "-q", "origin")
+        clone.git("config", "remote.origin.url", test_ledger.OFFLINE)
+        for args in ([], ["--json"], ["show", "AUTH-001"], ["check"], ["--release", "v1.0.0", "--tip"]):
+            r = clone.ledger(*args)
+            with self.subTest(args=args):
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
+
+    def test_HARN_027_S7_breaker7_a_first_since_on_a_side_branch_exempts_nothing(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))}, risky=None)
+        repo.git("checkout", "-q", "-b", "feature")
+        w = repo.commit("feat: risky\n\nPart-of: AUTH-001", {"scripts/verify.sh": "evil\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML + f'since = "{w}"\n'})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature", when=repo.next_date())
+        repo.publish()
+        self.assertEqual(len([d for d in self.check(repo)[1] if d["code"] == "RISKY_OPEN"]), 1)
+        r = self.gate(repo, "v1.0.0", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+    def test_HARN_027_S7_breaker7_tip_and_tag_read_the_same_graph(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
+        repo.commit("feat: step 1\n\nPart-of: AUTH-001", {"scripts/verify.sh": "one\n"})
+        repo.git("checkout", "-q", "-b", "feature")
+        f = repo.commit("feat: step 2 (wip)\n\nPart-of: AUTH-001", {"apps/web/x.ts": "x\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        text = (repo.path / path_of("AUTH-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, f)
+        repo.commit("docs: AUTH-001 round 1\n\nPart-of: AUTH-001", {path_of("AUTH-001"): text})
+        repo.publish()
+        tip = self.gate(repo, "v1.0.0", "--tip").returncode
+        repo.tag("v1.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        self.assertEqual(self.gate(repo, "v1.0.0").returncode, tip)
+        self.assertEqual(tip, 0)

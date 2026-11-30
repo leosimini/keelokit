@@ -4924,7 +4924,7 @@ def closed_paths(in_range: list[dict], *groups: list[dict]) -> set[str]:
             for v in [s, *s.get("copies", [])] if not v.get("unreadable")}
 
 
-def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
+def breaker_start(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[str], list[dict]]:
     """The commits that mark where the rule starts on the trunk: the first to bring risky.toml to it (one
     path-limited `git log`), and its `since` when it names exactly one commit (else a warning). Empty: the trunk's history never added
     it (a merge's own resolution, a rules ref that brings it): no start, so every commit after `[ledger] since`."""
@@ -4953,6 +4953,10 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
         # only a commit of the trunk's own history: a pull request never brings the rule's since (ESC-401)
         trunk = reach_until(graph, [base], set()) if base in graph else set(graph)
         matches = [sha for sha in graph if sha.startswith(since) and sha in trunk]
+        if strict and len(matches) == 1 and starts and starts[0] not in reach_until(graph, matches, set()):
+            # `strict` (RISKY_OPEN, the gate): the since only moves the start later, to a commit that descends from
+            # the add; a side branch's commit merged later exempts nothing (ESC-447)
+            matches = []
         if len(matches) == 1:
             starts.append(matches[0])
         else:
@@ -4976,6 +4980,15 @@ def ancestral_reverts(log: list[dict], graph: dict) -> list[dict]:
     return out
 
 
+def committed_since(sha: str) -> str | None:
+    """`[ledger] since` as `sha` commits it; None when it has none or this (partial) clone lacks the blob: none then
+    exempts nothing, which fails closed (ESC-446)."""
+    try:
+        return read_config(committed_state(sha))["since"]
+    except LedgerError:
+        return None
+
+
 def state_changes(tip: str) -> set[str]:
     """The commits `tip` reaches that change .keelokit/state.toml (one path-limited `git log`)."""
     return set(git_read(["log", "--full-history", "--format=%H", tip, "--", STATE_FILE]).decode().split())
@@ -4990,14 +5003,14 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
     in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
     if strict and in_range is not None:
         # and the since committed at the tip too: an uncommitted edit exempts only what both exempt (ESC-445)
-        committed = since_range(read_config(committed_state(ctx["trunk_sha"])), ctx["log"], ctx["graph"])
+        committed = since_range({"since": committed_since(ctx["trunk_sha"])}, ctx["log"], ctx["graph"])
         keep = None if committed is None else {c["sha"] for c in in_range} | {c["sha"] for c in committed}
         in_range = None if keep is None else [c for c in ctx["log"] if c["sha"] in keep]
     if strict and in_range is not None:
         # `strict` (RISKY_OPEN): a since that exempts a change to state.toml the rule's start does not exempts nothing:
         # it would exempt the change that set it (ESC-441)
         kept = {c["sha"] for c in in_range}
-        starts0 = breaker_start(ctx, rules)[0]
+        starts0 = breaker_start(ctx, rules, strict)[0]
         before = set(first_reach(ctx["graph"], starts0)) if starts0 else set()
         if any(x not in kept and x not in before for x in state_changes(ctx["trunk_sha"]) if x in ctx["graph"]):
             in_range = None
@@ -5007,7 +5020,7 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
         # (ESC-312); its own `[ledger] since` moves nothing
         kept = {c["sha"] for c in in_range} | ctx["brought"]
         in_range = [c for c in ctx["log"] if c["sha"] in kept]
-    starts, diffs = breaker_start(ctx, rules)
+    starts, diffs = breaker_start(ctx, rules, strict)
     if starts:
         # Exempt only what was on the trunk before the rule: an ancestor of the add (or of its `since`). Whatever else
         # lands is judged, whenever it was forked or made and however it lands (ESC-318, ESC-398).
@@ -6280,17 +6293,20 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     if tag_rules and trunk_rules and tag_rules["deciders"] and trunk_rules["deciders"] and not rules["deciders"]:
         rules = {**rules, "deciders": [NOBODY]}  # two lists with no one in common: nobody decides (ESC-443)
     lines = [f"error BREAKER_CONFIG {rules['problem']}"] if rules["problem"] else []
-    graph = ctx["graph"] if tip else read_graph([at, trunk])
+    # the tag's graph from the same tips as the trunk's read, and the tag (ESC-448)
+    refs = ctx.get("refs", {})
+    graph = ctx["graph"] if tip else read_graph(sorted({at, trunk, *(sha for _, _, sha in version_tags(refs)),
+                                                         *(sha for name, sha in refs.items()
+                                                           if name.startswith("refs/remotes/origin/"))}))
     log = ctx["log"]
     on_trunk = at in reach_until(ctx["graph"], [trunk], set())
     if not on_trunk:
         log = read_trunk_log(at, ("--not", trunk)) + log
     ships = reach_until(graph, [at], set())
-    starts, _ = breaker_start({**ctx, "graph": graph, "rule_base": trunk}, rules)
+    starts, _ = breaker_start({**ctx, "graph": graph, "rule_base": trunk}, rules, True)
     exempt = set(first_reach(graph, starts)) if starts else set()
     # the work tree's since, the trunk's committed one (ESC-445) and the tag's: only what all exempt is exempt
-    sinces = [ctx["cfg"]["since"], read_config(committed_state(trunk))["since"]] + \
-        ([] if tip else [read_config(committed_state(at))["since"]])
+    sinces = [ctx["cfg"]["since"], committed_since(trunk)] + ([] if tip else [committed_since(at)])
     by_since = []
     for since in sinces:
         matches = [x for x in graph if since and x.startswith(since.lower())]

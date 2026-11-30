@@ -350,10 +350,11 @@ and into a release, with no round. So:
   `scripts/release.sh` asks `--tip` first and refuses (docs/releasing.md, step 1). It judges commit by commit, never by
   re-reading `check`'s verdicts (four breaker rounds broke every such reading, ESC-429 to ESC-440):
   - **what it ships**: every commit the version's commit reaches, earlier versions' too (it ships them again); a tag
-    off the trunk (a hotfix branch) as much as one on it;
+    off the trunk (a hotfix branch) as much as one on it, read with the same refs as the trunk and the tag;
   - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
     `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
-    no exemption) and after `[ledger] since` as both the trunk and the tag have it (only what both exempt is exempt;
+    no exemption, and the first `risky.toml`'s own `since` counts only when it descends from the add) and after
+    `[ledger] since` as both the trunk and the tag have it (a committed since this clone cannot read is none) (only what both exempt is exempt;
     a since that would exempt a change to `state.toml` the rule's start does not exempts nothing, so a since can
     never exempt the change that set it; the work tree's `since` counts only with the trunk's committed one beside it,
     RISKY_OPEN's too); a commit that a commit it also ships really reverts, with the target among
