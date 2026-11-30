@@ -5309,3 +5309,32 @@ class Harn027Round8Test(BreakerCase):
         self.assertIn("AUTH-001 (2, since", r.stdout, r.stdout + r.stderr)
         scans = [line for line in log.read_text().splitlines() if " log " in f" {line} " and ":(glob)" in line]
         self.assertEqual(scans, [], "risky paths are asked of the open stories' commits only (diff-tree --stdin)")
+
+
+class Harn027Round9Test(BreakerCase):
+    """HARN-027 breaker round 9 (past the cap): a `[ledger] since` naming a side-branch commit, set before the rule,
+    exempted that branch's risky work merged after the rule's start (ESC-451). With a rule start, RISKY_OPEN and the
+    gate exempt what the start exempts and nothing more: a since past it needs a state.toml change after the start,
+    which exempts nothing (ESC-441)."""
+
+    gate = Harn027Round1Test.gate
+
+    def test_HARN_027_S1_breaker9_a_since_on_a_side_branch_exempts_nothing_after_the_rule(self):
+        repo = GitRepo(self.tmp, name="work-r9")
+        repo.commit("docs: plan\n\nNo-story: docs",
+                    {path_of("AUTH-001"): story("AUTH-001", touches=("scripts/verify.sh",))})
+        repo.git("checkout", "-q", "-b", "feature")
+        w = repo.commit("feat: risky\n\nPart-of: AUTH-001", {"scripts/verify.sh": "evil\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        state = f'[ledger]\nsince = "{w}"\nenforce = "block"\n'
+        harness(repo, "chore: adopt\n\nNo-story: harness", {".keelokit/state.toml": state})
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature", when=repo.next_date())
+        repo.publish()
+        found = [d for d in self.check(repo)[1] if d["code"] == "RISKY_OPEN"]
+        self.assertEqual(len(found), 1)
+        self.assertIn(w[:12], found[0]["detail"])
+        r = self.gate(repo, "v1.0.0", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)

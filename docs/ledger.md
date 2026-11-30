@@ -356,7 +356,9 @@ and into a release, with no round. So:
   - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
     `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
     no exemption, and the first `risky.toml`'s own `since` counts only when it descends from the add) and after
-    `[ledger] since` as both the trunk and the tag have it (a committed since this clone cannot read is none) (only what both exempt is exempt;
+    `[ledger] since` as both the trunk and the tag have it (a committed since this clone cannot read is none; with a
+    rule start, `[ledger] since` exempts nothing the start does not, since one past it is set by a state.toml change
+    after the start and one on a side branch would exempt that branch) (only what both exempt is exempt;
     a since that would exempt a change to `state.toml` the rule's start does not exempts nothing, so a since can
     never exempt the change that set it; the work tree's `since` counts only with the trunk's committed one beside it,
     RISKY_OPEN's too); a commit that a commit it also ships really reverts, with the target among

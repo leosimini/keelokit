@@ -5055,6 +5055,11 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
     # `[ledger] since` narrows the range when it names a commit; without one the rule still holds from the commit
     # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
     in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
+    if strict and in_range is not None and breaker_start(ctx, rules, strict)[0]:
+        # `strict` (RISKY_OPEN): with a rule start, `[ledger] since` exempts nothing more than the start does. A since
+        # before the start adds nothing; one past it was set by a state.toml change after the start, which exempts
+        # nothing (ESC-441); one on a side branch would exempt that branch's later-merged work (ESC-451).
+        in_range = None
     if strict and in_range is not None:
         # and the since committed at the tip too: an uncommitted edit exempts only what both exempt (ESC-445)
         committed = since_range({"since": committed_since(ctx["trunk_sha"])}, ctx["log"], ctx["graph"])
@@ -6362,8 +6367,9 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     starts, _ = breaker_start({**ctx, "graph": graph, "rule_base": trunk}, rules, True)
     exempt = set(first_reach(graph, starts)) if starts else set()
     # the work tree's since, the trunk's committed one (ESC-445) and the tag's: only what all exempt is exempt
-    sinces = [ctx["cfg"]["since"], committed_since(trunk)] + ([] if tip else [committed_since(at)])
-    by_since = []
+    # with a rule start, `[ledger] since` exempts nothing more than the start does (ESC-451, as judged_range's strict)
+    sinces = [] if starts else [ctx["cfg"]["since"], committed_since(trunk)] + ([] if tip else [committed_since(at)])
+    by_since = [set()] if not sinces else []
     for since in sinces:
         matches = [x for x in graph if since and x.startswith(since.lower())]
         by_since.append(reach_until(graph, matches, set()) if len(matches) == 1 else set())
