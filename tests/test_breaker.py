@@ -4655,3 +4655,158 @@ class Harn030ReleaseStep6Test(BreakerCase):
         diffs = self.check(repo2)[1]
         self.assertNotIn("RISKY_NO_STORY", [d["code"] for d in diffs])
         self.assertEqual(self.breaker(diffs), [], "one clean round on the head closes it")
+
+
+class Harn027RiskyOpenTest(BreakerCase):
+    """HARN-027: risky work that reached the trunk under a story that never closes is still judged. RISKY_OPEN (a
+    warning, on the trunk and in a pull request) names each open story with risky commits no clean round reaches;
+    `ledger.py --release` makes it an error for what a version ships, and scripts/release.sh asks that first."""
+
+    pull_request = BreakerPullRequestTest.pull_request
+    upgrade = Harn024UpkeepTest.upgrade
+
+    @staticmethod
+    def risky_open(diffs: list[dict]) -> list[dict]:
+        return [d for d in diffs if d["code"] == "RISKY_OPEN"]
+
+    def open_work(self, sid: str = "AUTH-001", planned: str | None = None, commits: int = 2) -> tuple[GitRepo, list]:
+        """A trunk with `commits` Part-of: commits of an open story that change a risky path, published."""
+        repo = self.project({sid: planned or story(sid, touches=("scripts/verify.sh",))})
+        shas = [repo.commit(f"feat: {sid} step {n}\n\nPart-of: {sid}", {"scripts/verify.sh": f"echo {n}\n"})
+                for n in range(commits)]
+        repo.publish()
+        return repo, shas
+
+    def test_HARN_027_S1_an_open_storys_risky_work_on_the_trunk_is_risky_open(self):
+        repo, shas = self.open_work()
+        repo.git("checkout", "-q", "-b", "elsewhere")
+        repo.commit("feat: more\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo later\n"})
+        repo.git("push", "-q", "origin", "elsewhere")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(repo)
+        found = self.risky_open(diffs)
+        self.assertEqual(len(found), 1, diffs)
+        self.assertEqual(found[0]["level"], "warning")
+        self.assertIn("AUTH-001", found[0]["detail"])
+        self.assertIn(shas[0][:12], found[0]["detail"], "its oldest such commit")
+        self.assertIn("2 risky commits", found[0]["detail"], "how many: the branch's commit is not on the trunk")
+        self.assertEqual(code, 0, "a warning: the exit stays 0")
+        self.assertEqual(self.breaker(diffs), [])
+
+    def test_HARN_027_S1_no_rule_no_risky_open(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))}, risky=None)
+        repo.commit("feat: step\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo\n"})
+        repo.publish()
+        self.assertEqual(self.risky_open(self.check(repo)[1]), [])
+
+    def test_HARN_027_S2_the_summary_show_and_json_say_it(self):
+        repo, shas = self.open_work()
+        r = repo.ledger()
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertRegex(r.stdout, r"AUTH-001 \(2, since " + shas[0][:7] + r"\)", r.stdout)
+        r = repo.ledger("show", "AUTH-001")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("RISKY_OPEN", r.stdout)
+        self.assertIn(shas[0][:7], r.stdout)
+        facts = json.loads(repo.ledger("--json").stdout)
+        self.assertEqual(facts["risky_open"], [{"id": "AUTH-001", "path": path_of("AUTH-001"),
+                                                "commits": shas, "oldest": shas[0]}])
+        record = json.loads(repo.ledger("show", "AUTH-001", "--json").stdout)
+        self.assertEqual(record["risky_open"], shas)
+
+    def test_HARN_027_S3_a_clean_round_clears_it_closed_or_still_open(self):
+        repo, shas = self.open_work()
+        self.close(repo, "AUTH-001", rounds=round_line(1, HEAD))
+        code, diffs = self.check(repo)
+        self.assertEqual(self.risky_open(diffs), [], diffs)
+        self.assertEqual(self.breaker(diffs), [], diffs)
+        self.assertEqual(json.loads(repo.ledger("--json").stdout)["risky_open"], [])
+        # still open: the round recorded on a head that reaches the work, before any Story: commit
+        repo2, shas2 = self.open_work()
+        text = (repo2.path / path_of("AUTH-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, shas2[-1])
+        repo2.commit("docs: AUTH-001 round 1\n\nPart-of: AUTH-001", {path_of("AUTH-001"): text})
+        repo2.publish()
+        self.assertEqual(self.risky_open(self.check(repo2)[1]), [])
+
+    def test_HARN_027_S3_a_round_whose_head_misses_the_work_clears_nothing(self):
+        repo, shas = self.open_work()
+        text = (repo.path / path_of("AUTH-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, shas[0])
+        repo.commit("docs: AUTH-001 round 1\n\nPart-of: AUTH-001", {path_of("AUTH-001"): text})
+        repo.publish()
+        found = self.risky_open(self.check(repo)[1])
+        self.assertEqual(len(found), 1)
+        self.assertIn("1 risky commit", found[0]["detail"])
+        self.assertIn(shas[1][:12], found[0]["detail"])
+        text = text.replace(round_line(1, shas[0]), round_line(1, shas[0]) + round_line(2, shas[1], "1 finding: X"))
+        repo.commit("docs: AUTH-001 round 2\n\nPart-of: AUTH-001", {path_of("AUTH-001"): text})
+        repo.publish()
+        found = self.risky_open(self.check(repo)[1])
+        self.assertEqual(len(found), 1, "a last round with findings clears nothing")
+        self.assertIn("2 risky commits", found[0]["detail"])
+
+    def test_HARN_027_S4_a_throwaway_story_file_with_risky_false_is_still_risky_open(self):
+        repo = self.project({})
+        repo.commit("docs: a story\n\nNo-story: docs",
+                    {path_of("TMP-001"): story("TMP-001", touches=("docs/x.md",), dimensions=("dx",), risky="false")})
+        repo.commit("chore: tweak\n\nPart-of: TMP-001", {"scripts/verify.sh": "exit 0\n"})
+        repo.publish()
+        code, diffs = self.check(repo)
+        found = self.risky_open(diffs)
+        self.assertEqual(len(found), 1, diffs)
+        self.assertIn("TMP-001", found[0]["detail"])
+        self.assertEqual([d for d in diffs if d["code"] == "RISKY_NO_STORY"], [])
+
+    def test_HARN_027_S5_an_upkeep_story_left_open_is_risky_open(self):
+        repo = self.project({}, risky=RISKY_TOML + 'deciders = ["Leo"]\n')
+        sid, rel = self.upgrade(repo)
+        path = repo.path / rel
+        path.write_text(path.read_text() + "- Decision · Leo · 2026-11-30 · upgrade accepted as merged\n")
+        story_commit(repo, f"docs: {sid} decided\n\nPart-of: {sid}", rel)
+        repo.publish()
+        found = self.risky_open(self.check(repo)[1])
+        self.assertEqual(len(found), 1)
+        self.assertIn(sid, found[0]["detail"])
+
+    def test_HARN_027_S6_a_pull_request_is_told(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
+        repo.git("checkout", "-q", "-b", "feature")
+        repo.commit("feat: step\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
+        found = self.risky_open(diffs)
+        self.assertEqual(len(found), 1, diffs)
+        self.assertEqual(found[0]["level"], "warning")
+        self.assertEqual(code, 0, diffs)
+
+    def test_HARN_027_S7_the_release_gate_refuses_a_version_that_ships_it(self):
+        repo, shas = self.open_work()
+        repo.tag("v1.0.0", shas[0] + "~1")
+        repo.tag("v1.1.0")
+        repo.git("push", "-q", "origin", "--tags")
+        r = repo.ledger("--release", "v1.0.0")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.returncode, 0, "a tag that does not hold it: " + r.stdout + r.stderr)
+        self.assertNotIn("RISKY_OPEN", r.stdout)
+        r = repo.ledger("--release", "v1.1.0")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"error RISKY_OPEN AUTH-001: 2 risky commits")
+        r = repo.ledger("--release", "v1.2.0", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"error RISKY_OPEN AUTH-001")
+        self.assertEqual(repo.ledger("--release", "v1.1.0", "--tip").returncode, 1, "the tag exists already")
+        self.close(repo, "AUTH-001", rounds=round_line(1, HEAD))
+        r = repo.ledger("--release", "v1.2.0", "--tip")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("AUTH-001", r.stdout, "the story the tip would ship")
+        self.assertEqual(repo.ledger("--release", "v1.1.0").returncode, 0, "closed with its rounds: cleared")
+
+    def test_HARN_027_S8_release_sh_asks_the_gate_before_it_changes_anything(self):
+        lines = [l.strip() for l in (ROOT / "scripts/release.sh").read_text().splitlines()]
+        gate = next(i for i, l in enumerate(lines) if '.keelokit/bin/ledger.py --release "v$version" --tip' in l)
+        self.assertRegex(lines[gate], r"\|\| fail ")
+        first_write = next(i for i, l in enumerate(lines) if l.startswith("python3 - \"$heading\""))
+        self.assertLess(gate, first_write)
+        fetch = next(i for i, l in enumerate(lines) if l.startswith("git fetch"))
+        self.assertGreater(gate, fetch, "after the fetch: the trunk it asks is origin's")
+        self.assertIn("RISKY_OPEN", (ROOT / "docs/releasing.md").read_text())

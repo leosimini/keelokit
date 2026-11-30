@@ -4,7 +4,7 @@ epic = "HARN"
 title = "Risky work under a story that never closes is still judged"
 wave = 31
 depends_on = ["HARN-022"]
-touches = ["template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_breaker.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-027-risky-work-under-an-open-story.md"]
+touches = ["template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "scripts/release.sh", "tests/test_breaker.py", "docs/ledger.md", "docs/releasing.md", "docs/escapes.md", "skills/keelokit/SKILL.md", "CHANGELOG.md", "backlog/stories/HARN-027-risky-work-under-an-open-story.md"]
 dimensions = ["logic", "dx"]
 invariants = []
 risky = true
@@ -22,6 +22,30 @@ Direction to weigh (the coordinator's notes, nothing decided yet):
 - at least a warning that lists the open stories carrying risky work on the trunk, with their oldest such commit, so
   the release check (docs/releasing.md, step 1) and `/keelokit` show it.
 
+The coordinator's decision, 2026-11-30 (a plain note, no Decision line): both, so the gap is always visible and
+blocking where it matters:
+1. **RISKY_OPEN**, a ledger warning on the trunk and in a pull request: each open story with risky commits after the
+   rule's start (on the trunk, or in what the pull request brings) that no clean round reaches, with its oldest such
+   commit and how many. `ledger.py`'s summary, `show <ID>` and `--json` (`risky_open`) show it, so `/keelokit` does.
+2. **A release gate**: `ledger.py --release vX.Y.Z` reports it as an error (exit 1) for the work inside what the
+   version ships, and `--release vX.Y.Z --tip` asks the same of what the trunk's tip would ship before the tag
+   exists; `scripts/release.sh` asks that first and refuses while there is any (docs/releasing.md, step 1).
+
+How it is judged:
+- **Open** is a story with a story file and no live `Story:` commit (none, or only reverted ones). An id with no story
+  file is no story: RISKY_NO_STORY already reports its commits. A commit naming a closed and an open story is the open
+  one's work (RISKY_AFTER_CLOSE needs every story it names closed).
+- **Risky work** is what the commits change, never the front matter: a commit that changes a path of `risky.toml` (or
+  an always-risky one), a merge by its own resolution, as `BREAKER_STALE` reads it. So a throwaway story file whose
+  front matter says `risky = false` and touches nothing risky is no way out: its risky commits make it RISKY_OPEN,
+  exactly as they make it risky (`ledger.py risky`) once it closes. Reverted commits do not count; a revert is itself
+  a change, judged the same.
+- **Cleared** when the story's last round, as its file records it, is clean (or a decider's Decision follows it) and
+  its head, a commit here, reaches the commit: the round saw it. Closing the story with its rounds clears it the same
+  way; from then on BREAKER_* and RISKY_AFTER_CLOSE judge it, unchanged. An upkeep story's Decision alone covers only
+  what its first close reaches, so an upkeep story left open stays RISKY_OPEN until a decider closes it.
+- Only after the rule's start, as every breaker code: no `risky.toml` on the trunk, nothing.
+
 Does NOT do: change how a closed story's rounds are judged.
 
 ## User story
@@ -32,15 +56,52 @@ judged, so that keeping a story open is no way around the breaker rule.
 ```gherkin
 Scenario: [S1] Risky work under an open story is reported
   Given risky.toml on the trunk
-  When a commit with Part-of: <an open story> that changes a risky path reaches the trunk
-  Then check reports it, naming the story and the commit
+  When commits with Part-of: <an open story> that change a risky path reach the trunk
+  Then check warns RISKY_OPEN, naming the story, its oldest such commit and how many, and its exit stays 0
+  And a branch's commits that are not on the trunk are not reported
+
+Scenario: [S2] The summary, show and --json say it
+  Given an open story with risky work on the trunk
+  Then `ledger.py` lists it on a line of its own, `show <ID>` says it, and `--json` has it under risky_open
+
+Scenario: [S3] A clean round clears it
+  Given the same story
+  When it closes with a clean round on a head that reaches the work, or records that round while still open
+  Then there is no RISKY_OPEN and no BREAKER_* for it
+  And a round whose head does not reach the work clears nothing
+
+Scenario: [S4] A throwaway story file is judged by what its commits change
+  Given a story file with risky = false and touches that are not risky
+  When a Part-of: commit of it changes a risky path and reaches the trunk
+  Then check warns RISKY_OPEN for it
+
+Scenario: [S5] An upkeep story left open is reported
+  Given an upkeep story whose work is on the trunk, a decider's Decision in its file and no Story: commit
+  Then check warns RISKY_OPEN for it
+
+Scenario: [S6] A pull request is told
+  Given a pull request bringing a Part-of: commit of an open story that changes a risky path
+  Then check --ci warns RISKY_OPEN for it, and fails on nothing it did not fail on before
+
+Scenario: [S7] The release gate refuses a version that ships it
+  Given risky work under an open story on the trunk
+  Then `ledger.py --release vX.Y.Z` of a tag that holds it reports RISKY_OPEN as an error and exits 1
+  And `--release vX.Y.Z --tip`, before the tag exists, does the same for the trunk's tip
+  And a tag that does not hold it, or the work once its story closed with its rounds, exits 0
+
+Scenario: [S8] scripts/release.sh asks the gate first
+  Then the script runs `ledger.py --release v<version> --tip` before it changes any file, and stops when it fails
 ```
 
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| risky work under an open story | integration (real git) | tests/test_breaker.py |
+| RISKY_OPEN on the trunk, in a pull request, in the summary, show and --json | integration (real git) | tests/test_breaker.py |
+| the release gate (`--release`, `--tip`) | integration (real git) | tests/test_breaker.py |
+| scripts/release.sh asks the gate first | unit (the script's text) | tests/test_breaker.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,
 `Story: HARN-027` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds
