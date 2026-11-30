@@ -235,3 +235,19 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - The story closes with this round's findings fixed and no clean round after them, by the coordinator's stopping
     rule (2026-11-30): a Decision on it, or another round, is the coordinator's call. Known limitations: partial-clone
     edges, exotic `--rules-ref` targets, and the pre-existing later-since mismatch and RISKY_NO_STORY revert reading.
+- Note (2026-11-30, the coordinator's final cold breaker on PR #51, head 8b533226537df4c99ed00eaa5fe3968d58e3c675): 3
+  findings, ESC-471 (HIGH: an unjudged narrowing merged, or in two steps, then reverted still narrowed the work under
+  it), ESC-472 (MEDIUM: the gate read reverts oldest first), ESC-473 (MEDIUM: a reviewed narrowing, reverted,
+  re-judged the work landed under it), fixed in 863e401; the story reopened for round 6, past the cap by the
+  coordinator's call.
+- Round 6 · head 863e401b84ea078f6431ba70f541860d65b939a6 · 3 findings: ESC-474, ESC-475, ESC-476 · fixed in 33161e7
+  - Past the cap: round 6 run by the coordinator's call (2026-11-30); scope: the reverted-narrowing rule, regressions
+    of S1 to S5, and the agreement of check, RISKY_OPEN and the gate.
+  - ESC-474 (HIGH): a merge that brought a reviewed narrowing read as unjudged, so reverting the merge (GitHub's Revert
+    button) re-judged the work landed under it; a merge is judged by the changes it brings. ESC-475 (MEDIUM): a
+    reviewed narrowing read as unjudged once its story recorded a later round with findings; a round that once judged
+    it judges it for good. ESC-476 (LOW/MEDIUM): undoing an unjudged narrowing put back every path the version before
+    it had, a later reviewed narrowing's too; it puts back only what it removed. Not findings: a story reverting its
+    own narrowing and closing with a clean round (that round judged it; noted for the coordinator, since nobody judged
+    the work under it), a revert made after a later change to risky.toml (no exact inverse, so no revert: the existing
+    rule), an unjudged narrowing merged in two steps and reverted with `-m 1`, the gate's ordering, bounded cost.
