@@ -31,7 +31,11 @@ Does NOT do: limit an undeclared rule of a language-providing plugin to the lang
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
 declared `meta.languages`, which ESLint itself never enforces (eslint-plugin-package-json's `/experimental` entry writes
 `['json/json']` onto the main plugin's shared rule objects, so its parser recipe's rules read as set for no file:
-breaker round 3, recorded by the coordinator's call).
+breaker round 3, recorded by the coordinator's call). Known limitation (breaker round 4, LOW, fails closed): a rule set *off* on files
+of a language it never runs on (eslint-plugin-jsonc's and yml's presets turn `no-unused-vars` and others off for their
+files) is counted there too, so a rule otherwise scoped only to files that don't exist yet reads as an error, not the
+"enabled for no file in the repository yet" warning (HARN-002's close gave the same error); the error's "set for N
+files" counts those off settings too.
 
 ## User story
 As someone whose project lints markdown or JSON beside its code, I want the doctor to count a JS rule only where
@@ -105,4 +109,13 @@ completing commit, a cold breaker round recorded.
     languages; jsonc, yml, toml and html-eslint count everywhere; the template projects unchanged; no project code in the
     judge, `--root`, `--brief`.
   - Past the cap: round 4 run by the coordinator's call (2026-11-30)
+- Round 4 · head 2e316278bd4aaeedb7f2258bdb9425f29c140530 · 1 finding (LOW) · recorded as a known limitation (the coordinator's ruling: LOW only, record and close)
+  - LOW, fails closed (a false error, not a pass; the same as HARN-002's close): jsonc's and yml's flat/recommended turn
+    core rules off for their JSON and YAML files, and round 3 counts a rule set off where it never runs, so a rule on only
+    for `src/**/*.ts` with no .ts file yet reads as an error instead of the future-scope warning. Its fix would need the
+    future-scope check to see files of other languages too. In "Does NOT do". Probe:
+    breaker33d/probes/p_future_scope_jsonc_preset.py.
+  - Held: no core rule declares `meta.languages` (core rules are held to JavaScript); odd ids bounded; both copies
+    identical; a rule on for JS and off in md/json/yml still healthy; HARN-002's S1, S2, S3, bounds and no project code in
+    the judge, `--root`, `--brief` (the 158 tests pass).
 
