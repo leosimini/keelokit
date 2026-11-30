@@ -881,7 +881,9 @@ def lint_problem(rid: str, target: str) -> str | None:
     for u in seen["unset"]:
         holes.append(f"{rule} is not set for {u['count']} of {linted} files ESLint lints, under another config "
                      f"({printable(u['config']) or 'none'}): " + name_list(u["files"], u["count"]))
-    return "; ".join(holes) or None
+    if holes:  # partial coverage: a carve-out is ordinary configuration, so a warning that names the files
+        warnings.append(f"rule {rid}: " + "; ".join(holes))
+    return None
 
 
 def enforcer_problem(rid: str, ref: str) -> str | None:

@@ -147,7 +147,8 @@ ESLint and asks it for the resolved config of every file git lists (ESLint answe
 spread preset enables is on; a rule a `files` block never sets is that config's scope, not a hole; a rule turned off
 for some files, by the config or by a `/* eslint rule: off */` comment in them (as ESLint reads it: the files holding
 one are linted with a probe rule), or never set under a nested config that doesn't extend the one enabling it, is
-reported with those files. Disable directives in comments are QA-4's:
+reported with those files, as a warning: a carve-out is ordinary configuration. A rule on for no file is an error
+(a warning when the config enables it only for patterns no file matches yet). Disable directives in comments are QA-4's:
 the guard blocks adding one. Without node, without
 `node_modules/eslint`, or when ESLint fails, takes longer than 60 s or answers out of shape, the doctor says it
 couldn't resolve the config: an error, never a guess. Reading the config runs it (it is JavaScript), so only the

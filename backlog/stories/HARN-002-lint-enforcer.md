@@ -54,7 +54,9 @@ trailer on the completing commit, addendum if the result differs.
   and untracked-not-ignored, script extensions first, at most 20000 (ESLint 8's eslintrc mode answers for any file,
   so there only script extensions are asked about; a failed listing is "couldn't resolve" (ESLint answers for the ones it lints, whatever their extension; names that
   are not UTF-8 are counted in a warning, not asked about). A rule at warn/error for some file is on. A hole, the S2
-  report (an error naming up to 10 files and the count): a file where the config turns it `off`; one where a
+  report (a **warning** naming up to 10 files and the count, while the rule is on for some file: a carve-out for
+  tests or legacy code is ordinary configuration, the coordinator's correction after round 3; off everywhere, or no
+  file it is on for, stays an error): a file where the config turns it `off`; one where a
   configuration comment does as ESLint itself reads it (the files that may hold one, `eslint` and a space in any
   language's comment syntax, and the files a processor splits into code blocks, are linted with an in-memory probe
   rule, alone where ESLint has `ruleFilter`, that asks `SourceCode#applyInlineConfig`; each code block is judged by its
@@ -166,3 +168,4 @@ trailer on the completing commit, addendum if the result differs.
     Pre-existing, noted: the lint command line is never read (`-c`, `--no-inline-config`, `--rule`, ESLint 9's config
     lookup flag); options are not compared, the comment path included (`/* eslint no-restricted-syntax: "error" */`
     drops UI-1's selector); a root config only in `package.json` `eslintConfig` reads as no root config.
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30)
