@@ -4175,9 +4175,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             r = merge_rules(now if key[0] == RULES_NOW else None, own)
             for kept in sorted(key[2], key=str):
                 r = merge_rules(r, version.get(kept))
-            # no file anywhere for it: the start's version, or with no single start (fail closed, every commit
-            # judged) the current rules (ESC-462)
-            rules[key] = r if r is not None else version.get(floor) if starts else now
+            # no file in its tree or its ancestry: the start's version too (a pull request's commit as the trunk will
+            # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
+            if key[1] is None and not key[2]:
+                r = merge_rules(r, version.get(floor) if starts else now)
+            rules[key] = r
         of[x] = key
     return {"of": of, "rules": rules}
 
@@ -5262,10 +5264,15 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
     # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
     in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
     if not strict and in_range is not None:
-        # `check`'s closed-story codes (HARN-025): a since counts as a point of the trunk's history. One that names no
-        # first-parent commit of the trunk (a side branch's) exempts what the trunk held when it arrived, never that
-        # branch's work merged later (ESC-451).
-        in_range = since_range({"since": since_point(ctx)}, ctx["log"], ctx["graph"])
+        # `check`'s closed-story codes (HARN-025): a since exempts only what both the commit it names and the point of
+        # the trunk's history it stands for reach. One that names no first-parent commit of the trunk (a side branch's)
+        # stands for what the trunk held when it arrived, never that branch's work merged later (ESC-451), and never
+        # trunk work the since itself does not reach, however a branch lands (ESC-465).
+        point = since_point(ctx)
+        after = {x["sha"] for x in in_range}
+        named = [c["sha"] for c in ctx["log"] if c["sha"] not in after]
+        held = set(named) & set(first_reach(ctx["graph"], [point])) if point else set()
+        in_range = [c for c in ctx["log"] if c["sha"] not in held]
     if strict and in_range is not None and breaker_start(ctx, rules)[0]:
         # `strict` (RISKY_OPEN): with a rule start, `[ledger] since` exempts nothing more than the start does. A since
         # before the start adds nothing; one past it was set by a state.toml change after the start, which exempts

@@ -49,8 +49,8 @@ file in its pull request and by its own once landed; a narrowing branch's later 
 green once landed. The rule's start stays the graph's (a commit no add reaches, with no file in its tree, takes the
 start's version), so a branch forked before the rule is judged however it lands. A closed story is judged by the rules
 in force at its live closes, together (front matter and every commit of it, ESC-325). Deciders and the round cap are
-the current file's. `[ledger] since` counts for the closed-story codes as a point of the trunk: a side-branch commit
-stands for the first-parent commit before the one that brought it.
+the current file's. `[ledger] since` exempts for the closed-story codes only what both the commit it names and
+its point of the trunk reach (a side-branch commit stands for the first-parent commit before the one that brought it).
 
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the

@@ -239,7 +239,8 @@ they were made under: a branch that narrows the file is red in its pull request 
 and green once landed (the narrowing itself had its round), and a branch forked before a widening is judged by the
 wider file in its pull request, by its own once landed (merge it after `origin/main`, or rebase it, for the trunk to
 judge it by the wider). A pull request that adds `risky.toml` first, to a base with no rule, is judged once it lands,
-as before. An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
+as before. A commit with no file in its tree or its ancestry takes the start's version too, in a pull request as on
+the trunk (ESC-466). An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
 the graph's (ESC-398): a commit no add reaches, with no file in its tree (closed on main beside the branch that brought
 it, or a branch forked before it however it lands), is judged by the version the start brought. A closed story is
 judged by the rules in force at its live closes, together: its front matter (touches, dimensions) and what its commits
@@ -251,9 +252,10 @@ that commit's history for the rules in force), and
 for a pull request the base's `risky.toml` and committed `[ledger]` with the pull request's story file. The rule holds
 for `Story:` commits that the first commit to bring `risky.toml` to the trunk does not reach (a later add moves
 nothing; its `since` key can only move the start later), and after `[ledger] since` when it is set: stories closed
-before are exempt by position, never by editing them. `[ledger] since` is a point of the trunk's history: one naming a
-commit off the trunk's first-parent chain (a side branch's) stands for the first-parent commit before the one that
-brought it, so it never exempts that branch's work merged later (ESC-451); a since that would exempt a change to
+before are exempt by position, never by editing them. `[ledger] since` exempts only what both the commit it names and
+the point of the trunk's history it stands for reach: one naming a commit off the trunk's first-parent chain (a side
+branch's) stands for the first-parent commit before the one that brought it, so it never exempts that branch's work
+merged later (ESC-451), nor trunk work it does not reach, however a branch lands (ESC-465); a since that would exempt a change to
 `state.toml` the rule's start does not exempts nothing, so it never exempts the change that set it (ESC-441; HARN-025,
 as RISKY_OPEN and the gate read it). No `risky.toml` on the trunk: no rule. A `Decision` counts
 when it names one of `risky.toml`'s `deciders`, or, with none listed, a name that is no agent's or model's. A closed

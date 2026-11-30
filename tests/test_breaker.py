@@ -5847,3 +5847,73 @@ class Harn025Round2Test(BreakerCase):
         x = repo.commit("chore: tweak\n\nNo-story: harness", {"scripts/verify.sh": "echo 1\n"})
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo, "--rules-ref", r)[1]))
+
+
+class Harn025Round3Test(BreakerCase):
+    """HARN-025 cold breaker, round 3: a `[ledger] since` read as a point of the first-parent chain exempted trunk work
+    the since commit never reached, depending on how a branch landed (ESC-465); a pull request's commit with no file in
+    its tree or ancestry took the base's narrower rules where the trunk takes the rule start's version, so it passed
+    and then turned the trunk red (ESC-466)."""
+
+    pull_request = BreakerPullRequestTest.pull_request
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+    rules_change = Harn025RulesInForceTest.rules_change
+
+    def test_HARN_025_S8_breaker3_a_side_branch_since_exempts_nothing_it_does_not_reach(self):
+        repo = self.project({"CFG-001": story("CFG-001", touches=(".keelokit/state.toml",))}, risky=None)
+        fork = repo.sha()
+        repo.git("checkout", "-q", "-b", "side", fork)
+        s = repo.commit("docs: side\n\nNo-story: docs", {"docs/side.md": "s\n"})
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge side\n\nNo-story: docs", "side", when=repo.next_date())
+        harness(repo, "chore: since\n\nPart-of: CFG-001",
+                {".keelokit/state.toml": f'[ledger]\nsince = "{s}"\nenforce = "block"\n'})
+        self.close(repo, "CFG-001", rounds=round_line(1, HEAD))
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{s}"\nenforce = "block"\n')
+        self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S8_breaker3_a_since_gives_one_verdict_however_a_branch_lands(self):
+        verdicts = {}
+        for landing in ("merge", "pull"):
+            repo = self.project({"CFG-001": story("CFG-001", touches=(".keelokit/state.toml",))})
+            fork = repo.sha()
+            repo.git("checkout", "-q", "-b", "dev", fork)
+            w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+            repo.git("checkout", "-q", "main")
+            s = repo.commit("docs: a point\n\nNo-story: docs", {"docs/p.md": "p\n"})
+            harness(repo, "chore: since\n\nPart-of: CFG-001",
+                    {".keelokit/state.toml": f'[ledger]\nsince = "{s}"\nenforce = "block"\n'})
+            self.close(repo, "CFG-001", rounds=round_line(1, HEAD))
+            repo.state(f'[ledger]\nsince = "{s}"\nenforce = "block"\n')
+            if landing == "merge":
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge dev\n\nNo-story: harness", "dev", when=repo.next_date())
+            else:
+                repo.git("checkout", "-q", "dev")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge origin/main into dev\n\nNo-story: harness", "main",
+                         when=repo.next_date())
+                repo.git("checkout", "-q", "main")
+                repo.git("merge", "-q", "--ff-only", "dev")
+            repo.publish()
+            verdicts[landing] = ("RISKY_NO_STORY", w[:12]) in self.errors(self.check(repo)[1])
+        self.assertEqual(verdicts, {"merge": True, "pull": True})
+
+    def test_HARN_025_S3_breaker3_a_branch_from_before_the_rule_is_judged_alike_in_its_pull_request(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))}, risky=None)
+        fork = repo.sha()
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        repo.git("checkout", "-q", "-b", "feature", fork)
+        x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        pr = self.errors(self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)[1])
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nNo-story: harness", "feature", when=repo.next_date())
+        repo.publish()
+        trunk = self.errors(self.check(repo)[1])
+        self.assertIn(("RISKY_NO_STORY", x[:12]), trunk)
+        self.assertIn(("RISKY_NO_STORY", x[:12]), pr)
