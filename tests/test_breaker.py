@@ -4884,3 +4884,37 @@ class Harn027Round1Test(BreakerCase):
         r = self.gate(repo, "v1.1", "--tip")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("tagged already", r.stdout)
+
+
+class Harn027Round2Test(BreakerCase):
+    """HARN-027 breaker round 2: closing the story with a round that judged nothing (a head that is no commit here, or
+    findings with no Decision) cleared the gate, since those are warnings in `check` (ESC-432); and a story-led error
+    blocked an old tag that ships none of the story's risky commits (ESC-433)."""
+
+    open_work = Harn027RiskyOpenTest.open_work
+    gate = Harn027Round1Test.gate
+
+    def test_HARN_027_S7_breaker2_a_close_with_a_round_that_judged_nothing_does_not_clear_the_gate(self):
+        for result, head in (("clean", "c" * 40), ("2 findings: ESC-1, ESC-2", None)):
+            with self.subTest(result=result):
+                repo, shas = self.open_work()
+                repo.tag("v1.0.0")
+                repo.git("push", "-q", "origin", "--tags")
+                self.close(repo, "AUTH-001", rounds=round_line(1, head or HEAD, result))
+                self.assertEqual(self.check(repo)[0], 0, "check keeps its levels: warnings")
+                for args in (("v1.0.0",), ("v1.1.0", "--tip")):
+                    r = self.gate(repo, *args)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertRegex(r.stdout, r"error BREAKER_(UNRESOLVED|BAD_ENTRY) AUTH-001")
+
+    def test_HARN_027_S7_breaker2_an_old_tag_shipping_none_of_the_storys_risky_work_passes(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("docs/n.md",))})
+        repo.commit("docs: note\n\nPart-of: AUTH-001", {"docs/n.md": "n\n"})
+        repo.tag("v1.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        self.close(repo, "AUTH-001", {"scripts/verify.sh": "echo risky\n"})
+        r = self.gate(repo, "v1.0.0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        r = self.gate(repo, "v1.1.0", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error BREAKER_MISSING AUTH-001", r.stdout)

@@ -347,7 +347,10 @@ and into a release, with no round. So:
   ships (everything its commit reaches, earlier versions' too: it ships them again) as `error RISKY_OPEN` and exits 1;
   `--release vX.Y.Z --tip` asks the same of the trunk's tip before the tag exists. Every other breaker error about
   what it ships refuses it too (`BREAKER_*`, `RISKY_NO_STORY`, `RISKY_AFTER_CLOSE`), so closing the story with no
-  round or deleting its file clears nothing (ESC-429); a tag off the trunk (a hotfix branch) is judged as it would
+  round or deleting its file clears nothing (ESC-429), and so do the warnings about a story whose risky commits it
+  ships, `BREAKER_UNRESOLVED` and `BREAKER_BAD_ENTRY`: a round that is no valid round or left findings with no
+  Decision judged nothing (ESC-432). A difference about a story counts only when the version ships one of the story's
+  risky commits (ESC-433); a tag off the trunk (a hotfix branch) is judged as it would
   land on the trunk (ESC-430). Keelokit's `scripts/release.sh`
   asks it first and refuses (docs/releasing.md, step 1). The stories are read as the trunk has them now: one closed
   with its rounds since the tag clears it.

@@ -6257,20 +6257,28 @@ def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
     for c in view["log"]:
         for sid in c["story"] + c["part_of"]:
             named.setdefault(sid, set()).add(c["sha"])
+    diffs = trunk_breaker_diffs(view)
+    risky: set = set()
+    if any(STORY_ID.fullmatch(d["detail"].split(" ", 1)[0].rstrip(":")) for d in diffs):
+        # what a story-led difference is about: the story's risky commits, never any commit naming it (ESC-433)
+        rules = view.get("risky") or removed_rules()
+        risky = risky_commits(rules, view["trunk_sha"], []) | merge_own_hits(rules, view["trunk_sha"], [])
     gate = []
-    for d in trunk_breaker_diffs(view):
+    for d in diffs:
         if d["code"] == "RISKY_OPEN":
             kept = [x for x in d["commits"] if x in ships]
             if kept:
                 gate.append(f"error RISKY_OPEN {risky_open_detail({**d['work'], 'commits': kept, 'oldest': kept[0]}, 'the trunk')}")
             continue
-        if d["level"] != "error":
-            continue
+        # Every breaker difference counts here, warnings too: a closed story whose last round is no valid round or left
+        # findings with no Decision judged nothing (ESC-432); `check` keeps its levels.
         first = d["detail"].split(" ", 1)[0].rstrip(":")
+        if d["level"] != "error" and not (d["code"].startswith("BREAKER_") and STORY_ID.fullmatch(first)):
+            continue  # a BREAKER_CONFIG warning about `since` exempts nothing: no reason to refuse
         if re.fullmatch(r"[0-9a-f]{12}", first):
             inside = any(x.startswith(first) for x in ships)
         elif STORY_ID.fullmatch(first):
-            inside = bool(named.get(first, set()) & ships)
+            inside = bool(named.get(first, set()) & risky & ships)
         else:
             inside = True
         if inside:
