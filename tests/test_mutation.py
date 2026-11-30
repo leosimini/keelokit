@@ -1064,6 +1064,33 @@ class MutationWorkflowTest(unittest.TestCase):
             with self.subTest(edit=name):
                 self.assertNotEqual(self.problems(text), [])
 
+    def test_HARN_001_S3_breaker13_the_workflow_is_the_reviewed_text_byte_for_byte_ESC_492(self):
+        """Rounds 9 to 12 each found a YAML quirk (a merge key, a tag, a directive, a scalar typed apart) that the parsed
+        comparison took and GitHub did not. The coordinator's call: no parsing; the file is the reviewed text, byte
+        for byte, but for the timeout's digits. A harmless reformat fails too, on purpose."""
+        edits = {
+            "comment added": ("permissions:\n", "# a note\npermissions:\n"),
+            "flow mapping": ("permissions:\n  contents: read\n", "permissions: {contents: read}\n"),
+            "anchor": ("  group: mutation\n", "  group: &g mutation\n"),
+            "trailing space": ("  contents: read\n", "  contents: read \n"),
+            "padded timeout": ("    timeout-minutes: 300\n", "    timeout-minutes: 0300\n"),
+            "timeout comment": ("    timeout-minutes: 300\n", "    timeout-minutes: 300 # x\n"),
+            "timeout 0": ("    timeout-minutes: 300\n", "    timeout-minutes: 0\n"),
+            "two timeouts": ("    timeout-minutes: 300\n", "    timeout-minutes: 300\n    timeout-minutes: 300\n"),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+        for name, text in {"CRLF": self.TEXT.replace("\n", "\r\n"), "BOM": "\ufeff" + self.TEXT,
+                           "no final newline": self.TEXT.rstrip("\n")}.items():
+            with self.subTest(edit=name):
+                self.assertNotEqual(self.problems(text), [])
+        for minutes in ("1", "120", "360"):
+            with self.subTest(timeout=minutes):
+                self.assertEqual(self.problems(self.TEXT.replace("    timeout-minutes: 300\n",
+                                                                  f"    timeout-minutes: {minutes}\n")), [])
+
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
         dispatch = self.head().split("workflow_dispatch:", 1)[1]
