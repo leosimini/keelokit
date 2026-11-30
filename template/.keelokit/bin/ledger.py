@@ -6227,7 +6227,9 @@ def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
     refs = ctx.get("refs", {})
     tags = version_tags(refs)
     key = version_key(tag)
-    if key is None or (f"refs/tags/{tag}" in refs) == tip:
+    # --tip: no tag of that version under any spelling (v1.1 is v1.1.0); else the tag itself
+    tagged = any(k == key for k, _, _ in tags) if tip else f"refs/tags/{tag}" in refs
+    if key is None or tagged == tip:
         print(f"Keelokit: {t['tagged' if tip and key is not None else 'no_tag'].format(tag=tag)}")
         return 1
     previous = [(k, name, sha) for k, name, sha in tags if k[1] == 1 and k < key and name != tag]

@@ -109,6 +109,6 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - ESC-429 (MEDIUM, two repros): a close with no round, or a deleted story file, cleared the release gate. ESC-430
     (LOW): a tag off the trunk was never judged. ESC-431 (LOW): a second file of the id recorded the clearing round.
     Not findings: a merge's own resolution, a reverted close, a throwaway file in a pull request, naming two stories,
-    a round head on a pushed side branch reaching the work (a commit here, as the story says). Pre-existing, noted:
-    `--release` lists a story whose close was reverted; `--release v1.1 --tip` runs while v1.1.0 is tagged
-    (version_key equates them).
+    a round head on a pushed side branch reaching the work (a commit here, as the story says). Also fixed, LOW, in
+    85be308's successor: `--release v1.1 --tip` ran while v1.1.0 was tagged. Pre-existing, noted: `--release` lists a
+    story whose close was reverted.

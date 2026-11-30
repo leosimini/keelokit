@@ -4876,3 +4876,11 @@ class Harn027Round1Test(BreakerCase):
         self.assertEqual(len(found), 1)
         self.assertIn("2 story files", found[0]["detail"])
         self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 1)
+
+    def test_HARN_027_S7_breaker1_tip_refuses_a_version_tagged_under_another_spelling(self):
+        repo, shas = self.open_work(commits=0)
+        repo.tag("v1.1.0")
+        repo.git("push", "-q", "origin", "--tags")
+        r = self.gate(repo, "v1.1", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("tagged already", r.stdout)
