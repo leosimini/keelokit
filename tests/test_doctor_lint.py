@@ -1121,6 +1121,34 @@ class LintEnforcer:
             self.assertEqual(code, 1, out)
             self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
 
+    MD_PARSERS = (ESLINT, "@eslint/js@10.0.1", "@eslint/markdown@7.5.1", "eslint-plugin-jsonc@2.21.1", "eslint-plugin-yml@1.19.1")
+
+    def test_HARN_033_H33_9_5_json_and_yaml_code_blocks_linted_with_the_rule_do_not_replace_the_readme(self):
+        """Breaker round 9: markdown's json and yaml fences, which jsonc's and yml's presets lint as JavaScript with a
+        core rule on, are blocks linted with it: the README is no file a processor lints without it."""
+        config = ("import js from '@eslint/js';\nimport markdown from '@eslint/markdown';\nimport jsonc from 'eslint-plugin-jsonc';\n"
+                  "import yml from 'eslint-plugin-yml';\n"
+                  "export default [js.configs.recommended, ...markdown.configs.processor, ...jsonc.configs['flat/recommended-with-json'],\n"
+                  "  ...yml.configs['flat/recommended'], { rules: { 'no-console': 'error' } }];\n")
+        readme = "# Doc\n\nConfigure it:\n\n```json\n{\"port\": 3000}\n```\n\nor:\n\n```yaml\nport: 3000\n```\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export const a = 1;\n", "package.json": '{"name": "x"}\n',
+                                                           "README.md": readme}, eslint=self.MD_PARSERS))
+            self.assertNotIn("processor lints without it", out)
+
+    def test_HARN_033_H33_9_6_a_json_or_yaml_plugin_s_rule_on_only_for_scripts_is_an_error(self):
+        """Breaker round 9: jsonc's and yml's rules turned on by a files-less block with no parser for their files run
+        only on scripts, where they never fire."""
+        config = ("import jsonc from 'eslint-plugin-jsonc';\nimport yml from 'eslint-plugin-yml';\n"
+                  "export default [{ plugins: { jsonc, yml }, rules: { 'jsonc/no-dupe-keys': 'error', 'yml/no-empty-key': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", "data.json": '{"a": 1}\n',
+                                                             "ci.yml": "a: 1\n"}, eslint=self.PARSERS,
+                                             rules=("jsonc/no-dupe-keys", "yml/no-empty-key")))
+            self.assertEqual(code, 1, out)
+            for rid in ("R-1", "R-2"):
+                self.assertTrue(any("ERROR" in line for line in self.rule_lines(out, rid)), out)
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
