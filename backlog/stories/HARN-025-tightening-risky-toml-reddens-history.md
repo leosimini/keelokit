@@ -323,3 +323,11 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     RISKY_NO_STORY show).
   - By the coordinator's rule (2026-11-30, a plain note): a fail-open finding was fixed conservatively, so one more
     narrow round runs.
+- Round 9 · head 9e4bbfec9b8a4135f7dc6c00c8f538b7eccd11b5 · 1 finding: ESC-482 · fixed in 66e3eb4
+  - Past the cap: round 9 run by the coordinator's call (2026-11-30), the one more narrow round after round 8's
+    fail-open fix; scope: the story's contract, merges.
+  - ESC-482 (MEDIUM, fail-open; there since round 6): a reverted merge's cut was taken less every change it brought,
+    even an unjudged one its revert did not undo exactly (the trunk's file changed meanwhile, or the branch touched it
+    again), so the work under the merge went unjudged; a brought change's cut comes off only when that change is
+    judged or itself undone. Notes: the merges asked of `brought_by` grow with merges that change risky.toml (not per
+    commit or per story). By the coordinator's rule this round had a finding, so the coordinator decides what follows.
