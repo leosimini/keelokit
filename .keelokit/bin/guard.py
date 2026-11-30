@@ -1938,8 +1938,23 @@ def redecided(r: dict, review: dict) -> bool:
 
 
 # An alias that puts a config setting before its subcommand (`-c …`, `--config-env …`) hands the hooks
-# GIT_CONFIG_PARAMETERS like the person's own `-c` (breaker round 6).
-ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|allowtamper")
+# GIT_CONFIG_PARAMETERS like the person's own `-c` (breaker round 6). A shell alias (`!…`) runs anything: it counts when
+# it mentions any of these.
+SHELL_ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|--config-env|include|allowtamper")
+
+
+def alias_sets_config(value: str) -> bool:
+    """An alias's expansion can set config before git parses its subcommand: any option ahead of the subcommand word
+    (`-c`, `--config-env`, `-C dir`, `--git-dir` …: only git's own options come there), or a shell alias that mentions
+    -c, --config-env, include or allowtamper. `lg = log -c` passes -c to log, after its subcommand: no."""
+    value = value.strip()
+    if value.startswith("!"):
+        return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:]).lower()))
+    try:
+        words = shlex.split(value, posix=True)
+    except ValueError:
+        return True  # unreadable: count it
+    return bool(words) and (words[0].startswith("-") or "allowtamper" in value.lower())
 
 
 def allow_tamper_set() -> bool:
@@ -1969,10 +1984,11 @@ def allow_tamper_set() -> bool:
               if origin == "command line:"]
     if not values or values[-1] != "true" or out.stdout.count("\n") != len(values):
         return False
-    aliases = subprocess.run(["git", "config", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
-                             text=True)
-    return not any(ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", line.partition(" ")[2]).lower())
-                   for line in aliases.stdout.splitlines())
+    aliases = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
+                             text=True, errors="replace")
+    if aliases.returncode not in (0, 1):  # 1: no alias at all
+        return False
+    return not any(alias_sets_config(entry.partition("\n")[2]) for entry in aliases.stdout.split("\0") if entry)
 
 
 def git_pre_commit() -> int:

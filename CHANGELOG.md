@@ -5,8 +5,9 @@
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
   (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass
-  `-c` on the commit, as the guard's messages always said. While any git alias sets config before its subcommand
-  (`-c …`, `--config-env …`), even `-c` gives no yes: remove the alias or commit without it. This read needs git 2.18 or newer (`git config --show-origin --type=bool`); with an older
+  `-c` on the commit, as the guard's messages always said. While a git alias can set config before git reads its
+  subcommand (an alias that starts with one of git's own options, such as `-c` or `--config-env`, or a shell alias
+  that mentions them), even `-c` gives no yes: remove that alias. An alias like `lg = log -c` doesn't count. This read needs git 2.18 or newer (`git config --show-origin --type=bool`); with an older
   git the pre-commit honours no allowTamper (it fails closed). Claude Code settings may no longer set, in `env`, what git reads to
   find its repository, config or programs (`GIT_DIR`, `GIT_CONFIG*`, `GIT_EXEC_PATH` …), `LD_*`, `DYLD_*` or `BASH_ENV`;
   `GIT_PAGER`, `GIT_EDITOR` and the like stay fine.
