@@ -627,7 +627,9 @@ try {
     if (!languageNames.has(config.language)) {
       const found = [];
       for (const [pn, plugin] of Object.entries(config.plugins || {})) {
-        for (const [ln, language] of Object.entries((plugin && plugin.languages) || {})) {
+        let languages = {};
+        try { languages = Object.entries((plugin && plugin.languages) || {}); } catch { continue; }  // a getter ESLint never reads
+        for (const [ln, language] of languages) {
           if (language === config.language && found.length < 50) found.push(`${pn === '@' ? 'js' : pn}/${ln}`);
         }
       }
@@ -659,7 +661,7 @@ try {
       // The written name; when the config can't say it (toJSON throws), every name that holds the language object:
       // ESLint refuses a config enabling a rule on a language it doesn't support, so a wider match passes nothing dead.
       const written = writtenName(config);
-      const langs = written ? [written] : isJs ? ['js/js'] : languageName(config);
+      const langs = written ? [written] : isJs ? ['js/js', ...languageName(config)] : languageName(config);
       const split = (id) => { const at = id.lastIndexOf('/'); return at < 0 ? [null, id] : [id.slice(0, at), id.slice(at + 1)]; };
       return langs.some((lang) => {
         const [langPlugin, langPart] = split(lang);  // at the last `/`, as ESLint's splitPluginIdentifier

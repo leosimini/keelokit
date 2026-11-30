@@ -19,7 +19,7 @@ runs. With a files-less `{ rules: { … } }` block and a non-JS language block, 
 A rule counts on a file of a language it can run on. A rule that declares `meta.languages` (@eslint/json, @eslint/css,
 eslint-plugin-markdown-preferences, eslint-plugin-unicorn) counts where it says, matched as ESLint 10.16's own
 `doesRuleSupportLanguage` matches it: against the language name the config wrote (`@/js` read as `js/js`; when the
-config can't say it, by every plugin key that holds the language object), `*` is any language, and `plugin/name` and `plugin/*`
+config can't say it, by every plugin key that holds the language object, JavaScript's too), `*` is any language, and `plugin/name` and `plugin/*`
 (split at the last `/`) name the language's plugin by its registered key or its `meta.namespace` (JavaScript's host is
 `plugins.js`, else the core). An undeclared core rule, or an undeclared rule of a plugin that provides no
 languages (typescript-eslint, react), runs on JavaScript only: that is the found case. An undeclared rule of a plugin
@@ -160,3 +160,15 @@ completing commit, a cold breaker round recorded.
   - Held: an ordinary setup (@eslint/js, typescript-eslint, unicorn 80, @eslint/json, @eslint/markdown, @eslint/css)
     passes, where main gave 4 false errors; round 5's fixes and the 12-shape matrix agree with ESLint 10.16; a
     cyclic `parserOptions.programs` is caught; no project code in `--root` or `--brief`; both copies identical.
+  - Past the cap: round 7 run by the coordinator's call (2026-11-30), narrow, on round 6's fix
+- Round 7 · head 4c6b5b0e1352903f2f2cb00aef98a93cb9e8a544 · 1 finding (LOW) · fixed in the commit that records this round
+  - LOW, a false error (contrived, no real package registers JavaScript under another key): without a written name,
+    JavaScript was named only `js/js`, so JS registered as `myjs` (`language: 'myjs/js'`) with a processor without
+    meta read a rule declaring `['myjs/js']` as dead. JavaScript is now named by `js/js` and every key holding it.
+    Probe: breaker33g/probes/p_js_other_key_tojson.py.
+  - Also fixed (seen outside the round's scope, fails closed): the name lookup now reads every plugin's `languages`,
+    so a later plugin's throwing getter, which ESLint never reads, made the config "couldn't resolve"; it is skipped.
+    Probe: p_later_plugin_throwing_languages.py.
+  - Held: no false pass from the wider match (ESLint 10.16 refuses the config where it would matter; under 10.1 the
+    rule really runs on those files); rules set off count as holes; no crash; the ordinary setup passes where main
+    gave 4 false errors; both copies identical.
