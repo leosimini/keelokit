@@ -1227,7 +1227,7 @@ class LintEnforcer:
          "export default [{ files: ['**/package.json'], plugins: { 'package-json': pj }, languageOptions: { parser },\n"
          "  rules: { 'package-json/valid-name': 'error' } }];\n", "package.json", '{"name": "x"}\n', "package-json/valid-name"),
         ("import json from 'eslint-plugin-json';\n"
-         "export default [{ files: ['**/*.json'], ...json.configs.recommended }];\n", "data.json", '{"a": 1}\n', "json/duplicate-key"),
+         "export default [{ files: ['**/*.json'], ...json.configs.recommended }];\n", "data.json", '{"a": 1}\n', "json/*"),
         ("import * as mdx from 'eslint-plugin-mdx';\nexport default [{ ...mdx.flat }];\n", "docs/page.mdx", "# Page\n", "mdx/remark"),
     )
 

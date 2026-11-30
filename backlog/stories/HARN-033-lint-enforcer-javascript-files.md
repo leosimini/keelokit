@@ -28,7 +28,7 @@ such rules run on other plugins' languages and on JS through a parser (breaker r
 ESLint names it (`@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to the first). A file
 that doesn't count for a rule is neither on nor a hole for it. Without a `language` in the resolved config (ESLint 8,
 early ESLint 9) every file counts, a core rule as a JavaScript rule. A JavaScript rule (a core rule, an undeclared rule of a plugin that provides no languages and is no JSON, YAML or
-TOML plugin, or one matched
+TOML plugin, on a file parsed as JavaScript, or one matched
 through the JavaScript language) is on for a file only if the file is a script by its name's extension: .js .mjs .cjs
 .jsx .ts .mts .cts .tsx, and .vue .svelte .astro (eslint-plugin-vue, -svelte and -astro run JavaScript rules on their
 code); a processor's code block by its virtual name (`x.md/0.js`). JSON, YAML, TOML and the like that a parser lints as
@@ -37,11 +37,17 @@ resolve to, and off or unset there they are still holes (the coordinator's final
 
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
 a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
-(typescript-eslint, eslint-plugin-n, @stylistic, react, unicorn up to 60) on a file that is no script: it is a
-JavaScript rule like a core rule, on only for scripts, so a token or stylistic plugin rule enforced only on JSON or
-YAML files reads as an error (fail closed; the coordinator's final breaker at 787558e). eslint-plugin-jsonc's, -yml's
-and -toml's undeclared rules (named by the plugin's `meta.name`) count only on their own plugin's extensions (.json .jsonc .json5,
-.yml .yaml, .toml), never on a script or another data plugin's files, where they never fire; a .vue file's <i18n>
+(typescript-eslint, eslint-plugin-n, @stylistic, react, unicorn up to 60) on a file that is no script but parsed as
+JavaScript or plain text (no parser, the default espree, or by meta.name jsonc-, yaml- or toml-eslint-parser,
+typescript-eslint's, @babel/eslint-parser, hermes-eslint, a plain-text parser; a parser without a name on a .json,
+.yml or .toml file): there it is a JavaScript rule, only a hole, so a token or stylistic plugin rule enforced only on
+JSON or YAML files reads as an error (fail closed; the coordinator's final breaker at 787558e). Where the file's parser
+or processor is the rule's own plugin's (by identity or meta.name: graphql-eslint's parser, eslint-plugin-format's
+plain parser, eslint-plugin-json's processor), or another parser (@html-eslint's, markdownlint's, mdx's), it counts,
+so a JavaScript plugin's rule on only for files such a parser lints reads as on, and a custom parser without a name
+on a file that is no data file counts (known). eslint-plugin-jsonc's, -yml's, -toml's, -package-json's (package.json)
+and -pnpm's (pnpm-workspace.yaml, package.json) undeclared rules (named by the plugin's `meta.name`) count only on their own plugin's extensions (.json .jsonc .json5,
+.yml .yaml, .toml, and those file names), never on a script or another data plugin's files, where they never fire; a .vue file's <i18n>
 block counts only as a hole (a jsonc rule on only for .vue files reads as not enabled: fail closed); with no parser
 for its own files, such a rule on them still reads as on (no parser detection); with .eslintrc (ESLint 8: plugin names, no
 plugin objects) a plugin's rule counts on every file; limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
@@ -260,3 +266,20 @@ completing commit, a cold breaker round recorded.
     `node/prefer-global/process`, `style/semi`, `unicorn/prefer-node-protocol`) off for every script read as on
     through the JSON, YAML and TOML that jsonc 2, yml 1 and toml 0 lint as JavaScript. Fixed: such a rule is a
     JavaScript rule, on only for scripts (plugins that aren't jsonc, yml or toml by `meta.name`).
+  - Past the cap: round 12 run by the coordinator's call (2026-11-30), narrow: undeclared plugin rules on files that
+    are no script, no false error on real presets
+- Round 12 · head 24b3a768740f7ab743147fee7dfb0c1ef4e312cf · 2 findings (2 MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, false errors on real setups (regressions against 787558e, and against main where written inline): plugins
+    that provide no languages but lint their own files through their own parser or processor read as not enabled
+    there: @graphql-eslint 4.4, eslint-plugin-markdownlint 0.9, @html-eslint 0.35, eslint-plugin-package-json 0.56,
+    eslint-plugin-json 4, eslint-plugin-mdx 3.6. Probes: breaker33l/probes/p01–p04, p07, p08.
+  - MEDIUM, the same on @antfu/eslint-config 10.0: its pnpm rules (eslint-plugin-pnpm on pnpm-workspace.yaml through
+    yaml-eslint-parser) and `format/prettier` (its plain parser on CSS and HTML). Probes: p05, p06.
+  - Fixed by the coordinator's option (P) with two tightenings: such a rule is a JavaScript rule only where the file
+    is parsed as JavaScript or plain text (a short list by meta.name; a parser without a name on a data file); a parser
+    or processor of the rule's own plugin (by identity, or by meta.name, plain-text parsers as one family) counts;
+    eslint-plugin-package-json and -pnpm join the data plugins, held to their own files. The doctor's "no package
+    manager in a message" test skips LINT_SCRIPT, the program node runs (its plugin table names eslint-plugin-pnpm).
+  - Notes: antfu 10's `pnpm/json-*` rules under `language: jsonc/x` read as running nowhere (as at 787558e: an
+    undeclared rule on a non-JavaScript language); graphql 4.4, eslint-plugin-json 4 and markdownlint 0.9 crash under
+    ESLint 10 itself.

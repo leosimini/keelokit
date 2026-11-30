@@ -1249,6 +1249,10 @@ class DoctorTest(unittest.TestCase):
                     skip |= {id(n) for n in ast.walk(node)}
                 if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LOCKFILES" for t in node.targets):
                     skip |= {id(n) for n in ast.walk(node)}
+                # LINT_SCRIPT is the program node runs, not text the doctor prints: its plugin table names ESLint
+                # plugins by package (eslint-plugin-pnpm, HARN-033); the messages built from its answer are checked here
+                if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LINT_SCRIPT" for t in node.targets):
+                    skip |= {id(n) for n in ast.walk(node)}
                 if isinstance(node, (ast.Module, ast.FunctionDef)) and ast.get_docstring(node, clean=False) is not None:
                     skip.add(id(node.body[0].value))
             texts = [ast.unparse(n) if isinstance(n, ast.JoinedStr) else n.value for n in ast.walk(tree)

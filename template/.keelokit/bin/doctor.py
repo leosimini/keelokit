@@ -680,17 +680,55 @@ try {
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
     if (name === '@') return isJs ? 'js' : false;
-    if (!providesLanguages) {  // an undeclared rule of a plugin that provides no languages is a JavaScript rule (on
-      if (!isJs) return false;  // only for scripts), unless the plugin, by its meta.name, is jsonc 2, yml 1 or toml 0:
-      const named = own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '';
-      return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : 'js';  // they lint their own files as JavaScript
+    if (!providesLanguages) {  // an undeclared rule of a plugin that provides no languages: 'plugin' (a JavaScript rule
+      if (!isJs) return false;  // where the file is parsed as JavaScript), unless the plugin, by its meta.name, lints its
+      const named = own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '';  // own data files so
+      return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : { plugin: own };
     }
     return true;
   };
   // runsOn gives such a rule its plugin's own extensions: it counts on those files only (a .vue file's <i18n> block
   // only as a hole), never on a script or another data plugin's files, where it never fires
+  // (an entry not starting with `.` is a file name)
   const DATA_PLUGINS = { __proto__: null, 'eslint-plugin-jsonc': ['.json', '.jsonc', '.json5'],
-                         'eslint-plugin-yml': ['.yml', '.yaml'], 'eslint-plugin-toml': ['.toml'] };
+                         'eslint-plugin-yml': ['.yml', '.yaml'], 'eslint-plugin-toml': ['.toml'],
+                         'eslint-plugin-package-json': ['package.json'], 'eslint-plugin-pnpm': ['pnpm-workspace.yaml', 'package.json'] };
+  // An undeclared plugin rule on a file that is no script: it counts where the file's parser or processor is its own
+  // plugin's (graphql-eslint's parser, eslint-plugin-format's plain parser, eslint-plugin-json's processor), the parser
+  // by identity or by meta.name (a plain-text parser of another package counts as the plugin's own plain one). Else it is
+  // a JavaScript rule (only a hole) where the file is parsed as JavaScript or as plain text: no parser, the JavaScript
+  // language's default (espree), a parser of this short list by its meta.name, or a parser without a name on a data
+  // file (.json, .yml, .toml…). Under any other parser (html, markdownlint, mdx) it counts.
+  const JS_PARSERS = new Set(['jsonc-eslint-parser', 'yaml-eslint-parser', 'toml-eslint-parser', '@typescript-eslint/parser',
+                              'typescript-eslint/parser', '@babel/eslint-parser', 'hermes-eslint', 'espree',
+                              'eslint-parser-plain', 'parser-plain']);
+  const DATA_EXTENSIONS = new Set(['.json', '.jsonc', '.json5', '.yml', '.yaml', '.toml']);
+  const PLAIN_PARSERS = new Set(['eslint-parser-plain', 'parser-plain']);
+  const ownsParsing = (config, plugin) => {  // the file's parser or processor is one the plugin itself exports
+    if (!plugin || typeof plugin !== 'object') return false;
+    try {
+      const parser = config.languageOptions && config.languageOptions.parser;
+      const named = (x) => (x && typeof x === 'object' && x.meta && typeof x.meta.name === 'string' ? x.meta.name : null);
+      const family = (name) => (PLAIN_PARSERS.has(name) ? 'plain' : name);  // antfu's own plain parser, format's
+      if (parser && Object.values(plugin).includes(parser)) return true;
+      if (parser && named(parser) !== null && Object.values(plugin).some((x) => named(x) !== null && family(named(x)) === family(named(parser)))) return true;
+      const processors = plugin.processors && typeof plugin.processors === 'object' ? Object.values(plugin.processors) : [];
+      return Boolean(config.processor) && processors.includes(config.processor);
+    } catch { return false; }
+  };
+  const parsedAsJs = (config, file) => {
+    let parser;
+    try { parser = config.languageOptions && config.languageOptions.parser; } catch { return true; }
+    if (!parser) return true;
+    const plugins = config.plugins || {};
+    const js = hasKey(plugins['@'], 'languages') ? plugins['@'].languages.js : null;
+    const fallback = js && js.defaultLanguageOptions ? js.defaultLanguageOptions.parser : undefined;
+    if (fallback && parser === fallback) return true;
+    let name = null;
+    try { name = parser.meta && typeof parser.meta.name === 'string' ? parser.meta.name : null; } catch {}
+    if (name === null) return DATA_EXTENSIONS.has(path.extname(String(file)));
+    return JS_PARSERS.has(name);
+  };
   // A script, by its name's extension alone (a processor's code block by its virtual name, `x.md/0.js`). A JavaScript
   // rule (runsOn 'js') is on for a file only if it is a script: JSON, YAML, TOML and the like that a parser lints as
   // JavaScript (jsonc's and yml's presets, a parser recipe) never count as on for it, whatever language they resolve
@@ -702,8 +740,9 @@ try {
     const runs = runsOn(config, rule);
     if (Array.isArray(runs)) {  // a JSON, YAML or TOML plugin's rule: its own files, .vue only as a hole
       const ext = path.extname(String(file));
-      return runs.includes(ext) ? 1 : ext === '.vue' ? 2 : 0;
+      return runs.includes(ext) || runs.includes(path.basename(String(file))) ? 1 : ext === '.vue' ? 2 : 0;
     }
+    if (runs && typeof runs === 'object') return isScript(file) || ownsParsing(config, runs.plugin) || !parsedAsJs(config, file) ? 1 : 2;
     return !runs ? 0 : runs === 'js' && !isScript(file) ? 2 : 1;
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
