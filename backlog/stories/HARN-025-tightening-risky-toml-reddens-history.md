@@ -73,6 +73,13 @@ judging the work landed under it (consequence (b)). The story is reopened for a 
 coordinator's call (scope: these three and regressions of S1 to S5 and of the agreement of check, RISKY_OPEN and the
 gate), then re-closed.
 
+Coordinator's note, 2026-11-30 (a plain note, not a Decision): round 7 runs past the cap by the coordinator's call
+and is the last round; scope: the reverted-narrowing rule and how merges are judged. Only LOWs or only fail-closed
+findings: fix them test-first and re-close; any fail-open MEDIUM or worse: fix it test-first and ask the coordinator
+before re-closing. Known limitation, accepted: a story that reverts its own unjudged narrowing and then closes with a
+clean round whose head reaches the narrowing counts as having judged it, so the No-story work made under the
+narrowing in between is judged by the narrower file (as for any reviewed narrowing, consequence (b)).
+
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
 rule grows with the product and still judges every change made under it.
@@ -156,6 +163,18 @@ Scenario: [S17] A reviewed narrowing stays judged after a later round with findi
 Scenario: [S18] Undoing an unjudged narrowing puts back only what it removed
   Given an unjudged narrowing, then a reviewed one, work under both, and both reverted with rounds
   Then the work is judged by what the unjudged one removed only
+
+Scenario: [S19] A merge's own unreviewed narrowing, reverted, narrows nothing
+  Given a merge that resolves risky.toml narrower than both parents, work under it, and the merge reverted with rounds
+  Then the work is judged by what the merge's own resolution removed
+
+Scenario: [S20] A reverted merge puts back only what its unjudged changes removed
+  Given a merge bringing a reviewed and an unjudged narrowing, work under the reviewed one, and the merge reverted
+  Then the work under the reviewed one keeps its verdict
+
+Scenario: [S21] An unjudged removal stops at a later reviewed removal of the same path
+  Given an unjudged removal, a reviewed change putting it back, a reviewed one removing it again, and work under it
+  Then once all are reverted, the work keeps its verdict
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

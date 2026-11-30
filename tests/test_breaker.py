@@ -6145,3 +6145,83 @@ class Harn025Round6Test(BreakerCase):
         self.close(repo, "Y-001", rounds=round_line(1, HEAD))
         self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
         self.green(repo)
+
+
+class Harn025Round7Test(BreakerCase):
+    """HARN-025 cold breaker, round 7 (past the cap, the coordinator's call, the last): a merge was judged by the changes
+    it brought even when its own resolution narrowed risky.toml further, so reverting it left that unreviewed removal
+    unjudged (ESC-477, fail-open); a reverted merge that brought a reviewed and an unjudged narrowing put back what both
+    removed (ESC-478, fail-closed); an unjudged removal kept judging a path a later reviewed change removed again
+    (ESC-479, fail-closed). A merge counts as a change of its own only when its risky.toml equals neither parent's, and
+    then is judged by a round reaching it and puts back what every parent had and it lacks; a put-back path stops at a
+    later reviewed change that removes it again."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+    NOMIG = RISKY_TOML.replace(', "**/migrations/**"', "")
+    BOTH = NARROW.replace(', "**/migrations/**"', "")
+
+    def revert(self, repo: GitRepo, sha: str, sid: str, m1: bool = False) -> None:
+        repo.git("revert", "--no-edit", *(["-m", "1"] if m1 else []), sha, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f'Revert {sha[:7]}\n\nThis reverts commit {sha}.\n\nPart-of: {sid}')
+
+    def verdicts(self, repo: GitRepo) -> tuple[list, str]:
+        return self.errors(self.check(repo)[1]), self.gate(repo, "v1.0.0", "--tip").stdout
+
+    def test_HARN_025_S19_a_merges_own_unreviewed_narrowing_reverted_narrows_nothing(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "UND-001": story("UND-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "nar")
+        n = harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "--no-commit", "nar")
+        repo.write(RISKY, self.BOTH)
+        repo.git("add", "-f", RISKY)
+        repo.git("commit", "-q", "-m", "Merge pull request #7 from me/nar\n\nPart-of: NAR-001", when=repo.next_date())
+        m = repo.sha()
+        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, n)
+        repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+        w = repo.commit("db: tweak\n\nNo-story: harness", {"db/migrations/0001.sql": "x;\n"})
+        self.revert(repo, m, "UND-001", m1=True)
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        check, gate = self.verdicts(repo)
+        self.assertIn(("RISKY_NO_STORY", w[:12]), check)
+        self.assertIn("error RISKY_NO_STORY " + w[:12], gate)
+
+    def test_HARN_025_S20_a_reverted_merge_puts_back_only_what_its_unjudged_changes_removed(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "UND-001": story("UND-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "nar")
+        n = harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        harness(repo, "chore: narrow more\n\nPart-of: Z-001", {RISKY: self.BOTH})
+        repo.git("checkout", "-q", "main")
+        m = repo.merge("nar", "Merge pull request #7 from me/nar")
+        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, n)
+        repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        self.revert(repo, m, "UND-001", m1=True)
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        check, gate = self.verdicts(repo)
+        self.assertNotIn(("RISKY_NO_STORY", w[:12]), check)
+        self.assertNotIn(w[:12], gate)
+
+    def test_HARN_025_S21_an_unjudged_removal_stops_at_a_later_reviewed_removal_of_the_same_path(self):
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "NAR-002": story("NAR-002", touches=(RISKY,)),
+                             "NAR-003": story("NAR-003", touches=(RISKY,)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        n1 = harness(repo, "chore: n1\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        n2 = harness(repo, "chore: n2\n\nPart-of: NAR-002", {RISKY: self.NOMIG})
+        self.close(repo, "NAR-002", rounds=round_line(1, n2))
+        n3 = harness(repo, "chore: n3\n\nPart-of: NAR-003", {RISKY: self.BOTH})
+        self.close(repo, "NAR-003", rounds=round_line(1, n3))
+        w = repo.commit("chore: v\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        for sha in (n3, n2, n1):
+            self.revert(repo, sha, "Y-001")
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+        check, gate = self.verdicts(repo)
+        self.assertNotIn(("RISKY_NO_STORY", w[:12]), check)
+        self.assertNotIn(w[:12], gate)

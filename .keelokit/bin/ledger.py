@@ -4150,9 +4150,18 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     on_trunk = ctx["placed"][0] if same else first_reach(graph, [base])
     shas = [c["sha"] for c in (ctx["log"] if log is None else log)]
     blobs, changes = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
+    reps: dict = {}  # a version -> one commit whose tree holds it
+    for x, v in blobs.items():
+        if v is not None:
+            reps.setdefault(v, x)
+    version = {v: rules_at(x) for v, x in reps.items()}
+    version[None] = None
     # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
-    # nothing: every commit it is an ancestor of is judged by the version before it too, through merges and steps alike
-    # (ESC-470, S11 to S13). A reviewed one keeps judging the work landed under it, reverted or not (S15).
+    # nothing: every commit it is an ancestor of is judged by what it removed too, through merges and steps alike
+    # (ESC-470, S11 to S13), until a later reviewed change removes the same thing again (ESC-479). A reviewed one keeps
+    # judging the work landed under it, reverted or not (S15). A merge is a change of its own only when its risky.toml
+    # equals neither parent's (its own resolution): then a round must reach the merge itself (ESC-477); a merge that
+    # takes a parent's version brings its changes, each judged on its own (ESC-474, ESC-478).
     records = ctx["log"] if log is None else log
     undone = revert_status(ancestral_reverts(records, graph), graph)
     by_sha = {c["sha"]: c for c in records}
@@ -4160,12 +4169,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
 
     def judged(n: str) -> bool:
         """Some story n names records a round, clean or followed by a decider's Decision, whose head reaches n: once
-        judged, a later round with findings changes nothing (ESC-475). A merge is judged by the changes to risky.toml
-        it brings, when it brings any (ESC-474)."""
-        if len(graph.get(n, ())) > 1:
-            brought = [b for b in brought_by(graph, n) if b != n and b in changes and len(graph.get(b, ())) < 2]
-            if brought:
-                return all(judged(b) for b in brought)
+        judged, a later round with findings changes nothing (ESC-475)."""
         c = by_sha.get(n)
         for sid in dict.fromkeys((c["story"] + c["part_of"]) if c else []):
             st = files.get(sid)
@@ -4181,7 +4185,29 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                     return True
         return False
 
-    bad = sorted(n for n in changes if undone.get(n, False) and graph.get(n) and not judged(n))
+    def removed(n: str) -> set:
+        """What change n took out of risky.toml: the paths and dimensions the version before it had (a merge: every
+        parent) and its own lacks."""
+        ps = graph.get(n, ())
+        before = [version.get(blobs.get(q)) for q in ps]
+        if not before or any(r is None for r in before):
+            return set()
+        after = version.get(blobs.get(n))
+        paths = set.intersection(*(set(r["paths"]) for r in before)) - set(ALWAYS_RISKY)
+        dims = set.intersection(*(set(r["dimensions"]) for r in before))
+        if after is not None and not after["problem"]:
+            paths -= set(after["paths"])
+            dims -= set(after["dimensions"])
+        found = {("p", q) for q in paths} | {("d", d) for d in dims}
+        if all(r["all"] for r in before) and not (after and after["all"]):
+            found.add(("all",))
+        return found
+
+    candidates = [n for n in sorted(changes) if graph.get(n) and (
+        len(graph[n]) < 2 or blobs.get(n) not in {blobs.get(q) for q in graph[n]})]
+    is_judged = {n: judged(n) for n in candidates}
+    cut = {n: removed(n) for n in candidates}
+    bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]
     children: dict[str, list[str]] = {}
     if bad:
         for x, ps in graph.items():
@@ -4189,22 +4215,17 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 children.setdefault(p_, []).append(x)
     before_bad: dict[str, set] = {}
     for n in bad:
-        prior = (blobs.get(graph[n][0]), blobs.get(n))  # what it removed: the version before it less its own (ESC-476)
-        stack = [n]
-        seen_n: set = set()
-        while stack:
-            y = stack.pop()
-            if y in seen_n:
-                continue
-            seen_n.add(y)
-            before_bad.setdefault(y, set()).add(prior)
-            stack.extend(children.get(y, ()))
-    reps: dict = {}  # a version -> one commit whose tree holds it
-    for x, v in blobs.items():
-        if v is not None:
-            reps.setdefault(v, x)
-    version = {v: rules_at(x) for v, x in reps.items()}
-    version[None] = None
+        for item in cut[n]:
+            # a later reviewed change that takes the same thing out again judges what comes under it (ESC-479)
+            stops = {j for j in candidates if j != n and is_judged[j] and item in cut[j]}
+            stack, seen_n = [n], set()
+            while stack:
+                y = stack.pop()
+                if y in seen_n or y in stops:
+                    continue
+                seen_n.add(y)
+                before_bad.setdefault(y, set()).add(item)
+                stack.extend(children.get(y, ()))
     # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
     # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
     good: dict = {}
@@ -4218,7 +4239,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     of: dict = {}
     for x in shas:
         key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()),
-               frozenset(v for v in before_bad.get(x, ()) if v[0] is not None))
+               frozenset(before_bad.get(x, ())))
         if key not in rules:
             own = version.get(key[1])
             if own is None and key[2]:
@@ -4226,14 +4247,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             r = merge_rules(now if key[0] == RULES_NOW else None, own)
             for kept in sorted(key[2], key=str):
                 r = merge_rules(r, version.get(kept))
-            for before_n, after_n in sorted(key[3], key=str):
-                was, now_n = version.get(before_n), version.get(after_n)
-                if was is not None:
-                    if now_n is not None and not now_n["problem"]:
-                        was = {**was, "paths": sorted(set(was["paths"]) - set(now_n["paths"]) | set(ALWAYS_RISKY)),
-                               "dimensions": sorted(set(was["dimensions"]) - set(now_n["dimensions"])),
-                               "all": was["all"] and not now_n["all"]}
-                    r = merge_rules(r, was)
+            if key[3]:  # what unjudged, reverted changes took out (ESC-476)
+                back = {**risky_config(b"", True),
+                        "paths": sorted({i[1] for i in key[3] if i[0] == "p"} | set(ALWAYS_RISKY)),
+                        "dimensions": sorted({i[1] for i in key[3] if i[0] == "d"}), "all": ("all",) in key[3]}
+                r = merge_rules(r, back)
             # no file in its tree or its ancestry: the start's version too (a pull request's commit as the trunk will
             # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
             raw = version.get(key[1])

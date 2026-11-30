@@ -244,8 +244,12 @@ the trunk (ESC-466), and so does one whose file cannot be read (broken, a direct
 that is really reverted and that no round judged (no round of a story it names, clean or followed by a decider's
 Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
 judged by what it removed too, the paths and dimensions the version before it had and its own lacks, however it landed
-and in however many steps (ESC-470, ESC-471, ESC-476). Once a round judged a change it stays judged, whatever later
-rounds say (ESC-475), and reverting the merge that brought a judged change re-judges nothing (ESC-474). A reviewed change keeps judging the work landed under it, reverted
+and in however many steps (ESC-470, ESC-471, ESC-476), until a later reviewed change removes the same thing again
+(ESC-479). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge that takes a
+parent's version of `risky.toml` brings that parent's changes, each judged on its own, so reverting it re-judges a
+reviewed one nothing and puts back only what an unjudged one removed (ESC-474, ESC-478); a merge whose `risky.toml`
+equals neither parent's is a change of its own, judged by a round that reaches the merge itself, and puts back what
+every parent had and it lacks (ESC-477). A reviewed change keeps judging the work landed under it, reverted
 or not, so undoing a reviewed narrowing re-judges nothing (ESC-473). The release gate counts a closed story's commits that do not come
 after its first close by the rules it closed under, as check does (ESC-467, ESC-469). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
 lands matters more than reading "the version at arrival", which no landing records; and a narrowing is itself a risky
