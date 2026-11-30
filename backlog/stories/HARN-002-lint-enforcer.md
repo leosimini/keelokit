@@ -18,6 +18,23 @@ the resolved config.
 
 Does NOT do: support linters other than ESLint.
 
+Known limitations (recorded, not fixed: the coordinator's stopping rule after round 10, and the scope decisions):
+- Rule options are not compared, configuration comments included: a later block or `/* eslint rule: "error" */` that
+  re-sets `no-restricted-syntax` without the house selector reads as on (pre-existing, the grep had it too).
+- Disable directives in comments are QA-4's, the guard's: it blocks adding one.
+- The lint command line is never read (`-c`, `--no-inline-config`, `--rule`, ESLint 9's config lookup flag).
+- A rule some config block turns on but that is set for no file reads as "enabled for no file in the repository yet",
+  a warning, whatever its patterns: no glob is matched, so a scope ESLint can never reach reads the same way.
+- A rule on for at least one real file is alive however few; partial coverage is a warning naming the files.
+- Processor corner cases: the pass-through check compares the BOM-less text (ESLint compares raw texts);
+  @eslint/markdown's recipe reports one cause twice; a crafted block filename climbing onto a real file hides that
+  file's comment hole.
+- ESLint 8: only script extensions are asked about, overrides reached through a package `extends` are not read.
+- A broken nested config in an ignored directory makes ESLint's own isPathIgnored throw: every rule "couldn't resolve".
+- Nested configs with none at the root read as "no ESLint config at the repository root"; files past 20000 are warned
+  about, not asked; a child process that leaves the process group can't be stopped; a config written to lie to the
+  doctor is the project's own code.
+
 ## User story
 As someone whose project enables house rules through a shared preset, I want the doctor to see them
 as enforced, so that I don't have to copy rules I already have.
