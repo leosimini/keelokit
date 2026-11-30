@@ -416,8 +416,13 @@ class MutationScriptTest(unittest.TestCase):
         self.assertIn("python-version: '3.12'", workflow)
         root = self.repo(STRONG)
         other = "3.11" if sys.version_info[:2] == (3, 12) else "3.13"
-        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", other, "python3", "scripts/mutation.py",
-                              "--min-tested", "1"], cwd=root, capture_output=True, text=True)
+        # `--with`: without a package to install, uv runs whatever python3 is on PATH, whatever --python says.
+        on_other = [UV, "run", "--quiet", "--no-project", "--python", other, "--with", "pyyaml==6.0.3", "python3"]
+        version = subprocess.run([*on_other, "-c", "import sys; print(*sys.version_info[:2])"], capture_output=True,
+                                 text=True, check=True).stdout.split()
+        self.assertNotEqual(version, ["3", "12"], "the run below is on another Python")
+        run = subprocess.run([*on_other, "scripts/mutation.py", "--min-tested", "1"], cwd=root, capture_output=True,
+                             text=True)
         self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
         self.assertIn("runs on Python 3.12", run.stderr)
         self.assertNotIn("% (95%", run.stdout)
@@ -584,7 +589,7 @@ class MutationScriptTest(unittest.TestCase):
         # Any other error in the runner fails the area through the hook's error file, never as a kill.
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, True)
-        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "python3",
+        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "--with", "pyyaml==6.0.3", "python3",
                               str(ROOT / "scripts/mutation.py"), "--jobs", "1", "--run-tests", str(root / "no-tests"),
                               "test_x.T.test_y"], capture_output=True, text=True)
         self.assertNotEqual(run.returncode, 1, "1 is mutmut's kill")
