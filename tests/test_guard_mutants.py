@@ -472,7 +472,7 @@ class GuardTables(unittest.TestCase):
         path_why = "path is a file relative to the repo root: no leading / or ./, no .., no wildcards, no trailing /"
         cases = [
             ([], "is not a table"),
-            ({**ok, "rule": "SEC-3"}, "rule is SEC-1 or SEC-2"),
+            ({**ok, "rule": "SEC-3"}, "rule is SEC-1, SEC-2 or QA-4"),
             ({**ok, "reason": " "}, "needs a reason and an approver"),
             ({**ok, "approver": "a\x7f"}, "needs a reason and an approver"),
             ({**ok, "glob": "a/*.txt"}, "needs exactly one of path or glob"),
@@ -483,7 +483,8 @@ class GuardTables(unittest.TestCase):
         glob_why = "glob is directory/pattern: a literal directory, only * and ? in the file name, no **, no .., no [ or ]"
         no_path = {k: v for k, v in ok.items() if k != "path"}
         cases += [({**no_path, "glob": g}, glob_why) for g in ["*.txt", "a/**", "a/[ab].txt", "a*/x.txt", "a\\b/x"]]
-        cases += [({**no_path, "glob": "a/*x?"}, "glob's file name needs at least two literal characters")]
+        cases += [({**no_path, "glob": "a/*x?"}, "glob's file name needs at least two literal characters"),
+                  ({**no_path, "rule": "QA-4", "glob": "a/*.txt"}, "a QA-4 entry names one file with path (no glob)")]
         cases += [({**ok, "expires": e}, "expires is a date (YYYY-MM-DD) or permanent")
                   for e in ["2026-13-01", "soon", 5, dt.datetime(2027, 1, 1, tzinfo=dt.timezone.utc)]]
         cases += [({**ok, "expires": "2026-05-31"}, "expired on 2026-05-31"),
@@ -493,7 +494,7 @@ class GuardTables(unittest.TestCase):
                 self.assertEqual(self.g.allow_problem(entry, today), why)
         for entry in [ok, {**ok, "expires": "permanent"}, {**ok, "expires": "2026-06-01"},
                       {**no_path, "glob": "a/b/*.pem"}, {**ok, "path": "X/b.txt"}, {**no_path, "glob": "X/*.pem"},
-                      {**no_path, "glob": "a/xy?"}, {**ok, "rule": "SEC-2"}]:
+                      {**no_path, "glob": "a/xy?"}, {**ok, "rule": "SEC-2"}, {**ok, "rule": "QA-4"}]:
             with self.subTest(entry=entry):
                 self.assertIsNone(self.g.allow_problem(entry, today))
 
