@@ -926,6 +926,43 @@ class LintEnforcer:
             self.assertEqual(code, 1, out)
             self.assertIn("ERROR rule R-1", out)
 
+    def test_HARN_033_H33_2_1_a_rule_declaring_another_plugin_s_language_counts_there(self):
+        """eslint-plugin-markdown-preferences: its rules declare meta.languages ['markdown/*', ...] and run on @eslint/markdown's gfm."""
+        plug = ("import markdown from '@eslint/markdown';\n"
+                "const rule = { meta: { schema: [], languages: ['markdown/*', 'mp/*'] }, create: () => ({}) };\n"
+                "const mp = { languages: { extended: Object.create(markdown.languages.gfm) }, rules: { 'prefer-x': rule } };\n"
+                "const base = [{ files: ['**/*.md'], plugins: { markdown, mp }, language: 'markdown/gfm', rules: { 'mp/prefer-x': 'error' } }];\n")
+        cases = {"enforced": (plug + "export default base;\n", 0),
+                 "off for every .md": (plug + "export default [...base, { files: ['**/*.md'], rules: { 'mp/prefer-x': 'off' } }];\n", 1)}
+        for which in self.each():
+            for name, (config, expect) in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                                     eslint=self.MARKDOWN, rules=("mp/prefer-x",)))
+                    self.assertEqual(code, expect, out)
+                    self.assertNotIn("enabled for no file in the repository yet", out)
+
+    def test_HARN_033_H33_2_1_a_language_plugin_s_rule_counts_on_another_plugin_s_language(self):
+        """The README recipe: @eslint/markdown's rules on markdown-preferences' own extended-syntax language."""
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const mp = { languages: { extended: Object.create(markdown.languages.gfm) } };\n"
+                  "export default [{ files: ['**/*.md'], plugins: { markdown, mp }, language: 'mp/extended', rules: { 'markdown/no-html': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("markdown/no-html",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_033_H33_2_2_a_rule_declaring_only_json_does_not_count_on_js(self):
+        config = ("import json from '@eslint/json';\n"
+                  "export default [{ plugins: { json }, rules: { 'json/no-duplicate-keys': 'error' } },\n"
+                  "  { files: ['**/*.json'], language: 'json/json', rules: { 'json/no-duplicate-keys': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n", "data.json": '{"a": 1, "a": 2}\n'},
+                                             eslint=self.JSON, rules=("json/no-duplicate-keys",)))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1", out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
