@@ -55,10 +55,13 @@ trailer on the completing commit, addendum if the result differs.
   so there only script extensions are asked about; a failed listing is "couldn't resolve" (ESLint answers for the ones it lints, whatever their extension; names that
   are not UTF-8 are counted in a warning, not asked about). A rule at warn/error for some file is on. A hole, the S2
   report (an error naming up to 10 files and the count): a file where the config turns it `off`; one where a
-  configuration comment does as ESLint itself reads it (the files that hold `/* eslint ` are linted with an in-memory
-  probe rule, alone where ESLint has `ruleFilter`, that asks `SourceCode#applyInlineConfig`; the last comment for the
-  rule wins; none where `noInlineConfig`); one where the rule is not set under another config file than the ones that
-  enable it (ESLint 10's per-directory lookup, `findConfigFile`; ESLint 8's cascade of `.eslintrc` files). Not set under an enabling config is that
+  configuration comment does as ESLint itself reads it (the files that may hold one, `eslint` and a space in any
+  language's comment syntax, and the files a processor splits into code blocks, are linted with an in-memory probe
+  rule, alone where ESLint has `ruleFilter`, that asks `SourceCode#applyInlineConfig`; each code block is judged by its
+  own config; the last comment for the rule wins; none where `noInlineConfig`; a file the probe never reached that
+  did not fail to parse is "couldn't resolve"); one where the rule is not set under another config file than the ones
+  that enable it (ESLint 10's per-directory lookup, `findConfigFile`; in ESLint 8's cascade, the nearest `root: true`
+  `.eslintrc*` or `package.json` `eslintConfig`, else the topmost, since one that is not root extends its parent). Not set under an enabling config is that
   config's scope, not a hole (the template's own UI-1 sets `no-restricted-syntax` for `apps/**` only). The disable
   directives in comments are QA-4's: the guard blocks adding one (and the word itself, so the doctor can't name it).
 - **Bounded.** 60 s for the whole process group (`start_new_session`, then `killpg` whether it finished or not, so a
@@ -137,3 +140,24 @@ trailer on the completing commit, addendum if the result differs.
     control characters, nested flat configs, other extensions) re-run clean; the answer's size and shape checks.
     Pre-existing, noted: nested configs with none at the root read as "no ESLint config at the repository root"; the
     own copy's git calls inherit `GIT_*` from the environment, as every other git call of the own copy does.
+- Round 3 · head 22c4f895313a62571f8c6a4acb6c565a4fa1f020 · 5 findings (1 MEDIUM, 4 LOW) · fixed in the commit that records this round; the cap: a person decides what follows
+  - MEDIUM, in scope: a processor's code blocks (@eslint/markdown's `README.md/0_0.js`) were never asked about, so a
+    config hole for them (the plugin's own `configs.processor` turns `no-unused-vars` off there) or a comment inside a
+    block read as on. Files with a processor are linted with the probe; each code block is judged by its own config
+    and its own comments; a file the probe never reached (and that did not fail to parse) is "couldn't resolve".
+    Probes: breaker3/probes/p1_processor_comment.py, p1c_processor_preset.py.
+  - LOW, in scope: ESLint 8's cascade ignored a nested `package.json` `eslintConfig` (`root: true`, the rule unset).
+    It counts, after the directory's `.eslintrc*`. Probe: p3_eslintrc_package_json.py.
+  - LOW, in scope: a language's own comment syntax (`<!-- eslint markdown/no-html: off -->`) was never probed (the
+    pre-filter wanted `/* eslint `). Any `eslint` and a space now sends the file to the probe. Probe:
+    p4_language_html_comment.py.
+  - LOW, in scope (a false fail): a nested `.eslintrc` without `root: true` counted as another config. Only a root one
+    governs; else the topmost found. Probe: p7_eslintrc_nonroot_scope.py.
+  - LOW, in scope: no usable temporary directory raised; now "couldn't resolve (no temporary directory: …)". Probe:
+    p9_no_tempdir.py.
+  - Held: the template's generated monorepo (copier, pnpm install, typescript-eslint 8.74, ESLint 10) is healthy, a
+    `.ts` comment turning `@typescript-eslint/no-explicit-any` off is named; glob characters in names; ESLint 8.57
+    (flat and eslintrc) and 9.39; a linked file's comment; the judge, the plugin's `--root` and `--brief` ran no code.
+    Pre-existing, noted: the lint command line is never read (`-c`, `--no-inline-config`, `--rule`, ESLint 9's config
+    lookup flag); options are not compared, the comment path included (`/* eslint no-restricted-syntax: "error" */`
+    drops UI-1's selector); a root config only in `package.json` `eslintConfig` reads as no root config.

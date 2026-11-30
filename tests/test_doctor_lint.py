@@ -477,16 +477,16 @@ class LintEnforcer:
 
     # --- Breaker round 3 ---------------------------------------------------------------------------------------
 
-    MARKDOWN = (ESLINT, "@eslint/markdown@7.5.1")
+    MARKDOWN = (ESLINT, "@eslint/markdown@7.5.1")  # names a code block README.md/0_0.js; lints docs/context/*.md too
     README = "# Doc\n\n```js\nconsole.log(1);\n```\n"
 
     def test_HARN_002_B3_1_a_hole_in_the_code_blocks_a_processor_lints_is_reported(self):
         base = ("import markdown from '@eslint/markdown';\n"
                 "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor{extra}];\n")
         cases = {"config": (base.replace("{extra}", ", { files: ['**/*.md/**'], rules: { 'no-console': 'off' } }"),
-                            self.README, "turned off for 1 of 4 files ESLint lints: README.md/0.js"),
+                            self.README, "turned off for 1 of 9 files ESLint lints: README.md/0_0.js"),
                  "comment": (base.replace("{extra}", ""), "# Doc\n\n```js\n/* eslint no-console: 'off' */\nconsole.log(1);\n```\n",
-                             "turned off for 1 of 4 files ESLint lints: README.md/0.js (by a comment in the file)")}
+                             "turned off for 1 of 9 files ESLint lints: README.md/0_0.js (by a comment in the file)")}
         for which in self.each():
             for name, (config, readme, expect) in cases.items():
                 with self.subTest(name):
@@ -521,7 +521,7 @@ class LintEnforcer:
         for which in self.each():
             out = self.doctor(self.project(which, config, files, eslint=self.MARKDOWN, rules=("markdown/no-html",)))
             [line] = self.rule_lines(out)
-            self.assertIn("turned off for 1 of 2 files ESLint lints: docs/b.md (by a comment in the file)", line)
+            self.assertIn("turned off for 1 of 8 files ESLint lints: docs/b.md (by a comment in the file)", line)
 
     def test_HARN_002_B3_4_an_eslintrc_that_is_not_root_governs_nothing_of_its_own(self):
         """A nested .eslintrc without `root: true` cascades onto its parent: the parent's scope stays a scope."""

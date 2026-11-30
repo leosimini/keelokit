@@ -497,10 +497,11 @@ def py_test_titles(text: str) -> list[str]:
 # node process, the project's own ESLint (node_modules/eslint, never a download), asks ESLint for the config of every
 # file git lists, submodules' too (script extensions first); ESLint answers for the ones it would lint. A rule is a hole
 # in a file where the config turns it off, where a configuration comment in the file does as ESLint itself reads it
-# (`/* eslint rule: off */`: the files holding one are linted with a probe rule that asks SourceCode#applyInlineConfig,
-# the last comment for the rule wins; the disable directives are QA-4's: the guard blocks adding one), or where it is not
-# set under another config file than the ones that enable it (a nested eslint.config.*, or an .eslintrc that is
-# `root: true`, that does not extend the root's); not set under an enabling config is that config's scope. Reading the config runs it (JavaScript), so only the project's own copy of the
+# (`/* eslint rule: off */`, `<!-- eslint … -->`: the files that may hold one, and those a processor splits into code
+# blocks, are linted with a probe rule that asks SourceCode#applyInlineConfig, each code block judged by its own config;
+# the last comment for the rule wins; the disable directives are QA-4's: the guard blocks adding one), or where it is
+# not set under another config file than the ones that enable it (a nested eslint.config.*, or in ESLint 8's cascade
+# the nearest `root: true` .eslintrc* or package.json eslintConfig); not set under an enabling config is its scope. Reading the config runs it (JavaScript), so only the project's own copy of the
 # doctor does it, never --brief: the base's judge in CI (ESC-426) and the plugin's hooks (HARN-004), also through a
 # linked .keelokit, run no project code and say the lint enforcers went unchecked. Bounded: LINT_TIMEOUT for the process
 # group (a child that leaves the group is out of reach: nothing waits for it), stdout and stderr dropped, the answer
@@ -534,35 +535,60 @@ try {
     const n = Number(s);
     return n === 0 || n === 1 || n === 2 ? Math.abs(n) : null;
   };
-  const rcName = /^\.eslintrc(\.(c?js|ya?ml|json))?$/;
-  const rcFiles = new Map(listed.filter((f) => rcName.test(path.posix.basename(f))).map((f) => [path.posix.dirname(f), f]));
+  // ESLint 8's cascade: per directory one .eslintrc* (or a package.json with eslintConfig, last); one that is not
+  // `root: true` cascades onto its parent's, so the governing config is the nearest root one, else the topmost
+  const { createRequire } = await import('node:module');
+  const rcRank = ['.eslintrc.js', '.eslintrc.cjs', '.eslintrc.yaml', '.eslintrc.yml', '.eslintrc.json', '.eslintrc', 'package.json'];
+  const pkgConfig = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')).eslintConfig; } catch { return undefined; } };
+  const rcFiles = new Map();
+  if (legacy) for (const f of listed) {
+    const base = path.posix.basename(f), dir = path.posix.dirname(f);
+    if (!rcRank.includes(base) || (base === 'package.json' && (pkgConfig(f) === undefined || pkgConfig(f) === null))) continue;
+    const prev = rcFiles.get(dir);
+    if (!prev || rcRank.indexOf(base) < rcRank.indexOf(path.posix.basename(prev))) rcFiles.set(dir, f);
+  }
+  const roots = new Map();
+  const isRoot = (f) => {  // unreadable or unparsable: root, so its files are judged on their own (fails closed)
+    if (roots.has(f)) return roots.get(f);
+    let root = true;
+    try {
+      const base = path.posix.basename(f), abs = path.resolve(cwd, f);
+      const yamlRoot = (text) => /^root\s*:\s*true\s*(#.*)?$/m.test(text);
+      if (base === 'package.json') root = (pkgConfig(f) || {}).root === true;
+      else if (/\.c?js$/.test(base)) root = (createRequire(abs)(abs) || {}).root === true;
+      else if (/\.ya?ml$/.test(base)) root = yamlRoot(fs.readFileSync(f, 'utf8'));
+      else {
+        const text = fs.readFileSync(f, 'utf8');
+        try { root = JSON.parse(text.split('\n').filter((l) => !/^\s*\/\//.test(l)).join('\n')).root === true; }
+        catch { root = yamlRoot(text); }
+      }
+    } catch { root = true; }
+    roots.set(f, root);
+    return root;
+  };
   const configOf = async (file) => {  // the config file that governs this one: ESLint 10's lookup, or the eslintrc cascade
     if (legacy) {
+      let top = '';
       for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) {
-        if (rcFiles.has(dir)) return dir === '.' ? '' : rcFiles.get(dir);
-        if (dir === '.' || dir === '/' || dir === '') return '';
+        const rc = rcFiles.get(dir);
+        if (rc) { top = dir === '.' ? '' : rc; if (isRoot(rc)) return top; }
+        if (dir === '.' || dir === '/' || dir === '') return top;
       }
     }
     if (typeof eslint.findConfigFile !== 'function') return '';
     const found = await eslint.findConfigFile(path.resolve(cwd, file));
     return found ? path.relative(cwd, found).split(path.sep).join('/') : '';
   };
-  const mayComment = (file) => {  // a file ESLint may read a configuration comment in: it holds `/* eslint `
-    try { return fs.statSync(file).isFile() && /\/\*\s*eslint\s/.test(fs.readFileSync(file, 'utf8')); } catch { return false; }
+  const mayComment = (file) => {  // a file ESLint may read a configuration comment in, in any language's comment syntax
+    try { return fs.statSync(file).isFile() && /eslint\s/.test(fs.readFileSync(file, 'utf8')); } catch { return false; }
   };
+  const inlineOn = (config) => !(config.linterOptions && config.linterOptions.noInlineConfig) && !config.noInlineConfig;
   const answer = rules.map((rule) => ({ rule, on: 0, off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
                                         enabling: new Set() }));
   const note = (list, file) => { if (list.length < shown) list.push(file); };
-  const asked = new Map();  // file → the rules on there by the config, to check against its comments
-  let linted = 0;
-  for (const file of files) {
-    if (await eslint.isPathIgnored(file)) continue;
-    const config = await eslint.calculateConfigForFile(file);
-    if (!config) continue;
-    linted += 1;
-    const where = await configOf(file);
+  const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
-    const comments = !(config.linterOptions && config.linterOptions.noInlineConfig) && !config.noInlineConfig;
+    linted += 1;
     for (const r of answer) {
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
@@ -571,17 +597,32 @@ try {
         r.off += 1; note(r.files, file);
       } else {
         r.enabling.add(where);
-        if (comments && (asked.has(file) || mayComment(file))) asked.set(file, [...(asked.get(file) || []), r]);
-        else r.on += 1;
+        let last = null;
+        for (const c of configs) {
+          const rs = (c && c.config && c.config.rules) || {};
+          if (has(rs, r.rule) && level(rs[r.rule]) !== null) last = level(rs[r.rule]);
+        }
+        if (last === 0) { r.inline += 1; note(r.inlineFiles, file); } else r.on += 1;
       }
     }
+  };
+  const pending = [];  // files ESLint must lint to answer: a configuration comment, or a processor's code blocks
+  let linted = 0;
+  for (const file of files) {
+    if (await eslint.isPathIgnored(file)) continue;
+    const config = await eslint.calculateConfigForFile(file);
+    if (!config) continue;
+    const where = await configOf(file);
+    if (config.processor || (inlineOn(config) && mayComment(file))) pending.push({ file, config, where });
+    else classify(file, config, where, []);
   }
-  if (asked.size) {  // ESLint's own reading of the comments: lint those files with one probe rule
-    const read = new Map();
+  if (pending.length) {  // lint them with one probe rule that asks SourceCode#applyInlineConfig, as ESLint applies it
+    const read = new Map();  // linted file (a processor's code block too) → { physical, configs }
     const probe = { meta: { schema: [] }, create(context) {
       const source = context.sourceCode || context.getSourceCode();
       const name = path.resolve(cwd, context.filename || context.getFilename());
-      read.set(name, typeof source.applyInlineConfig === 'function' ? source.applyInlineConfig().configs : null);
+      const physical = path.resolve(cwd, context.physicalFilename || (context.getPhysicalFilename && context.getPhysicalFilename()) || name);
+      read.set(name, { physical, configs: typeof source.applyInlineConfig === 'function' ? source.applyInlineConfig().configs : null });
       return {};
     } };
     const plugin = { rules: { inline: probe } };
@@ -591,17 +632,24 @@ try {
     let prober;
     try { prober = new ESLint({ ...options, ruleFilter: ({ ruleId }) => ruleId === 'keelokit-probe/inline' }); }
     catch { prober = new ESLint(options); }  // an ESLint without ruleFilter runs every rule on them
-    await prober.lintFiles([...asked.keys()]);
-    for (const [file, on] of asked) {
-      const configs = read.get(path.resolve(cwd, file));
-      if (configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
-      for (const r of on) {
-        let last = null;
-        for (const c of configs || []) {
-          const rs = (c && c.config && c.config.rules) || {};
-          if (has(rs, r.rule) && level(rs[r.rule]) !== null) last = level(rs[r.rule]);
-        }
-        if (last === 0) { r.inline += 1; note(r.inlineFiles, file); } else r.on += 1;
+    const results = await prober.lintFiles(pending.map((p) => p.file));
+    const fatal = new Set(results.filter((r) => (r.messages || []).some((m) => m.fatal)).map((r) => path.resolve(cwd, r.filePath)));
+    const comments = (seen) => {
+      if (seen.configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
+      return seen.configs;
+    };
+    for (const p of pending) {
+      const abs = path.resolve(cwd, p.file);
+      const own = read.get(abs);
+      const blocks = [...read].filter(([name, seen]) => seen.physical === abs && name !== abs);
+      if (!own && !blocks.length && !p.config.processor && !fatal.has(abs)) {
+        done({ error: `ESLint did not lint ${p.file} when asked for its configuration comments` });
+      }
+      classify(p.file, p.config, p.where, own && inlineOn(p.config) ? comments(own) : []);
+      for (const [name, seen] of blocks) {  // a processor's code block: its own config, its own comments
+        const block = path.relative(cwd, name).split(path.sep).join('/');
+        const config = await eslint.calculateConfigForFile(block);
+        if (config) classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
       }
     }
   }
@@ -684,9 +732,16 @@ def lint_shape(answer: object) -> bool:
 def run_lint_script(node: str, payload: dict) -> tuple[dict | None, str | None]:
     import signal
     import tempfile
-    with tempfile.TemporaryDirectory(prefix="keelokit-lint-", ignore_cleanup_errors=True) as tmp:
+    try:
+        tmpdir = tempfile.TemporaryDirectory(prefix="keelokit-lint-", ignore_cleanup_errors=True)
+    except OSError as e:
+        return None, f"no temporary directory: {one_line(e)}"
+    with tmpdir as tmp:
         inp, out = Path(tmp) / "in.json", Path(tmp) / "out.json"
-        inp.write_text(json.dumps(payload), encoding="utf-8")
+        try:
+            inp.write_text(json.dumps(payload), encoding="utf-8")
+        except OSError as e:
+            return None, f"no temporary directory: {one_line(e)}"
         try:
             proc = subprocess.Popen([node, "--input-type=module", "-e", LINT_SCRIPT, "--", str(inp), str(out)],
                                     cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
