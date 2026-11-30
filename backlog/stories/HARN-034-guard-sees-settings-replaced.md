@@ -61,7 +61,10 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   its magic, braces are expanded (past a cap of 64 words, or when the guard can't expand them, refused) and the
   directory stack (`~+`, `~0`, `~-`) reads as the current directory (rounds 8 and 9). A writer, remover or git
   work-tree command whose segment holds bash's `$'…'` or `$"…"` quoting is refused (round 9), and so is that quoting
-  where a command is named: the first word, after a command runner, git's options or subcommand (round 10). A `cd`
+  anywhere in a command word: the first word after assignments, reserved words and openers, any word after a
+  command runner, git's options or subcommand (rounds 10 and 11; a `$` closing a quoted pattern is no such quoting).
+  Braces replace their word as bash expands them, and a brace at or before git's subcommand is refused; the command
+  is also read with its substitutions removed (round 11). A `cd`
   counts however it is spelled (quoted, escaped, behind builtin or command), a backtick substitution is emptied like
   `$(…)`, `~user` reads as a home and a positional parameter as one character (round 10).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
@@ -274,3 +277,14 @@ The guard still only blocks or lets a call through (INV-002).
     comment and heredoc quoting, and backslash-newline continuations, are not read the way bash reads them.
   - Notes: the can't-expand test is quadratic on a word of thousands of braces (blocked by the plugin's bound, never
     let through).
+- Round 11 · head 2454d981305b6e1d4aacf437b0d8a89a8d3fb643 · 4 findings (2 HIGH, 1 MEDIUM, 1 LOW–MEDIUM): ESC-508 to ESC-510 · fixed in the commit that records this round
+  - Narrow, on round 10's fixes, the gate of the can't-expand brace test above all.
+  - HIGH, in scope: a brace in git's subcommand slot hid the subcommand, which also undid that gate. Probe:
+    /tmp/breaker11-HARN-034/findings.txt. ESC-508.
+  - HIGH, a gap in round 10's quoting check: bash's quoting in a command word after assignments, reserved words or
+    openers, behind runners not listed; concatenated into the word too (the coordinator's tightening). ESC-509.
+  - MEDIUM, older: a substitution holding a blank or `;` inside a name. ESC-510.
+  - LOW–MEDIUM, a false block from round 10 (a `$` closing a quoted pattern read as quoting): only quoting outside
+    other quotes counts, the coordinator's call. ESC-509.
+  - Notes: a quadratic on a pathological line of git options, older than round 10; variables in git's subcommand slot
+    (Residuals).

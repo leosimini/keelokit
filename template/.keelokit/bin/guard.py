@@ -1771,7 +1771,12 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     files, names them or runs from anywhere but the root (round 5: token rules, no dry run read), and, once the line
     moved the shell, a settings file named on its own."""
     rest, base, away = list(args), ROOT.as_posix(), elsewhere or moved
+    if any("{" in w for w in rest[:1]):
+        return True  # a brace where git names its subcommand (round 11)
     while rest and rest[0].startswith("-"):
+        if "{" in rest[0] or (rest[0] in GIT_OPTION_TAKES and len(rest) > 1 and "{" in rest[1]) or \
+                (len(rest) > 1 and rest[0] in GIT_OPTION_TAKES and len(rest) > 2 and "{" in rest[2]):
+            return True
         if rest[0] == "-C" and len(rest) > 1:
             base = posixpath.normpath(posixpath.join(base, expand_word(rest[1])))
         # Config before the subcommand can change what clean ignores (round 6), as -C or a work tree moves it.
@@ -1916,7 +1921,8 @@ def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
 
 COMMAND_RUNNERS = {"sudo", "doas", "env", "nice", "nohup", "time", "exec", "command", "builtin", "timeout", "gtimeout",
                    "stdbuf", "ionice", "setsid", "flock", "taskset", "chronic", "unbuffer", "busybox", "coreutils",
-                   "toybox", "xargs", "gio"}
+                   "toybox", "xargs", "gio", "strace", "ltrace", "chrt", "unshare", "watch", "systemd-run", "nsenter",
+                   "firejail", "fakeroot", "proot", "valgrind", "sg"}
 
 
 def shell_words(segment: str) -> list[str]:
@@ -1926,41 +1932,135 @@ def shell_words(segment: str) -> list[str]:
         return segment.split()
 
 
-def ansi_c_command(words: list[str], names: list[str]) -> bool:
-    """A segment with bash's `$'…'` or `$"…"` where a command is named: its first word, any word after a command
-    runner (sudo, env, busybox, gio, git's subcommand or options …), read by shlex as a word starting with `$`
-    (round 10: `$'mv'` named no command the guard knew)."""
-    seen_runner = False
-    for k, w in enumerate(words):
-        if w.startswith("$") and (k == 0 or seen_runner):
-            return True
-        if names[k] == "git":  # its options and subcommand, not its arguments (`git commit -m $'…'`)
-            rest, i = words[k + 1:], 0
-            while i < len(rest) and rest[i].startswith(("-", "$")):
-                if rest[i].startswith("$") or (rest[i] in GIT_OPTION_TAKES and rest[i + 1:i + 2][:1] and
-                                               rest[i + 1].startswith("$")):
-                    return True
-                i += 2 if rest[i] in GIT_OPTION_TAKES else 1
-            if i < len(rest) and rest[i].startswith("$"):
-                return True
+def raw_words(segment: str) -> list[str]:
+    """The segment's words with their quotes kept (where bash's `$'…'` is can still be seen)."""
+    words, cur, quote, i = [], "", "", 0  # split at blanks outside quotes; quotes and escapes kept as written
+    while i < len(segment):
+        c = segment[i]
+        if c == "\\" and quote != "'":
+            cur += segment[i:i + 2]
+            i += 2
             continue
-        seen_runner = seen_runner or names[k] in COMMAND_RUNNERS
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c.isspace():
+            if cur:
+                words.append(cur)
+            cur, i = "", i + 1
+            continue
+        cur += c
+        i += 1
+    return [*words, cur] if cur else words
+
+
+def has_ansi(word: str) -> bool:
+    """The word holds bash's `$'…'` or `$"…"` outside other quotes (`m$'v'`; not the `$` closing `'fix$'`)."""
+    quote, i = "", 0
+    while i < len(word):
+        c = word[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c == "$" and word[i + 1:i + 2] in ("'", '"'):
+            return True
+        elif c in "'\"":
+            quote = c
+        i += 1
+    return False
+
+
+def ansi_c_command(segment: str) -> bool:
+    """Bash's `$'…'` or `$"…"` anywhere in a command word (rounds 10 and 11, the coordinator's tightening): the
+    first word after assignments, reserved words and openers, any word after a command runner, git's options and
+    subcommand. What such a word runs can't be read."""
+    raw = raw_words(segment)
+
+    def plain_name(w: str) -> str:
+        return Path(OPENERS.sub("", w).strip("'\"")).name
+
+    def git_slot(rest: list[str]) -> bool:
+        i = 0
+        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i]):
+            if has_ansi(rest[i]) or (rest[i] in GIT_OPTION_TAKES and i + 1 < len(rest) and has_ansi(rest[i + 1])):
+                return True
+            i += 2 if rest[i] in GIT_OPTION_TAKES else 1
+        return i < len(rest) and has_ansi(rest[i])
+    at_command, seen_runner = True, False
+    for i, w in enumerate(raw):
+        bare = OPENERS.sub("", w)
+        if at_command and (bare == "" or bare in LEADING or bare == "coproc" or
+                           re.fullmatch(r"[A-Za-z_]\w*\+?=.*", bare, re.S)):
+            continue
+        if (at_command or seen_runner) and has_ansi(w):
+            return True
+        at_command = False
+        name = plain_name(w)
+        if name == "git" and git_slot(raw[i + 1:]):
+            return True
+        seen_runner = seen_runner or name in COMMAND_RUNNERS
     return False
 
 
 def guarded_git(args: list[str]) -> bool:
-    """A git command whose subcommand writes the work tree (the ones git_restores_settings judges)."""
+    """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
+    subcommand a brace hides (round 11)."""
     rest = list(args)
     while rest and rest[0].startswith("-"):
+        if "{" in rest[0]:
+            return True
         rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
-    return bool(rest) and rest[0] in GIT_WRITES | {"checkout-index", "clean"}
+    return bool(rest) and ("{" in rest[0] or rest[0] in GIT_WRITES | {"checkout-index", "clean"})
 
 
 GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
 SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
 
 
+def without_substitutions(cmd: str) -> str:
+    """The command with every `$( … )` and backtick substitution removed, read as bash nests them (quotes inside
+    count): a name built around one that holds a blank or a `;` (round 11) is read whole."""
+    out, i, n = [], 0, len(cmd)
+    while i < n:
+        if cmd.startswith("$(", i):
+            depth, j, quote = 1, i + 2, ""
+            while j < n and depth:
+                c = cmd[j]
+                if c == "\\" and quote != "'":
+                    j += 2
+                    continue
+                if quote:
+                    quote = "" if c == quote else quote
+                elif c in "'\"":
+                    quote = c
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
+        if cmd[i] == "`":
+            j = cmd.find("`", i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        out.append(cmd[i])
+        i += 1
+    return "".join(out)
+
+
 def settings_replaced(cmd: str) -> bool:
+    """settings_replaced_as_written, and the same with substitutions removed (round 11)."""
+    if settings_replaced_as_written(cmd):
+        return True
+    emptied = without_substitutions(cmd) if ("$(" in cmd or "`" in cmd) else cmd
+    return emptied != cmd and settings_replaced_as_written(emptied)
+
+
+def settings_replaced_as_written(cmd: str) -> bool:
     """HARN-034: a shell command that puts other settings in place or takes them away without naming a write the
     other checks read. Conservative token rules (rounds 5 and 6: every round found an option spelling that defeated a
     parser of cp's, git's or a wrapper's options): a writer, remover or git found at any word of a segment is judged
@@ -1986,7 +2086,9 @@ def settings_replaced(cmd: str) -> bool:
             # Braces holding a comma or `..` that the guard can't expand (a brace nested inside, a quoted or escaped
             # one) count as past the cap (round 9).
             too_many = too_many or more is None or (more == [w] and re.search(r"\{[^ ]*(?:,|\.\.)[^ ]*\}", w))
-            braces += [w] + [x for x in (more or []) if x != w]
+            # In place of the word, as bash expands it, empty words dropped (round 11: `{checkout,}` hid git's
+            # subcommand); a word the guard can't expand stays as written.
+            braces += [x for x in more if x] if more and more != [w] else [w]
         words = with_pieces(braces)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
                  for w in words]  # GNU's multi-call binary names its program in an option
@@ -2002,7 +2104,7 @@ def settings_replaced(cmd: str) -> bool:
                 positions.append((k, name))
             elif name == "gio" and k + 1 < len(words) and words[k + 1] in GIO_VERBS:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
-        if re.search(r"\$['\"]", segment) and ansi_c_command(words, names):
+        if re.search(r"\$['\"]", segment) and ansi_c_command(segment):
             return True  # `$'…'` where a command is named: what runs can't be read (round 10)
         if not positions:
             continue
