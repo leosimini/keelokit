@@ -4186,27 +4186,37 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         return False
 
     def removed(n: str) -> set:
-        """What change n took out of risky.toml: the paths and dimensions the version before it had (a merge: every
-        parent) and its own lacks."""
+        """What change n took out of risky.toml on its first-parent line: the paths and dimensions its first parent's
+        version had and its own lacks (a merge too: that is what it does to the trunk, ESC-480, ESC-481)."""
         ps = graph.get(n, ())
-        before = [version.get(blobs.get(q)) for q in ps]
-        if not before or any(r is None for r in before):
+        before = version.get(blobs.get(ps[0])) if ps else None
+        if before is None:
             return set()
         after = version.get(blobs.get(n))
-        paths = set.intersection(*(set(r["paths"]) for r in before)) - set(ALWAYS_RISKY)
-        dims = set.intersection(*(set(r["dimensions"]) for r in before))
+        paths = set(before["paths"]) - set(ALWAYS_RISKY)
+        dims = set(before["dimensions"])
         if after is not None and not after["problem"]:
             paths -= set(after["paths"])
             dims -= set(after["dimensions"])
         found = {("p", q) for q in paths} | {("d", d) for d in dims}
-        if all(r["all"] for r in before) and not (after and after["all"]):
+        if before["all"] and not (after and after["all"]):
             found.add(("all",))
         return found
 
-    candidates = [n for n in sorted(changes) if graph.get(n) and (
-        len(graph[n]) < 2 or blobs.get(n) not in {blobs.get(q) for q in graph[n]})]
+    # every change on a first-parent line: a non-merge commit that changes risky.toml, or a merge whose file differs
+    # from its first parent's (its own resolution, a stale branch's file, a branch's changes); parents first
+    order = topo_index(graph)
+    candidates = sorted((n for n in changes if graph.get(n) and (
+        len(graph[n]) < 2 or blobs.get(n) != blobs.get(graph[n][0]))), key=lambda n: order.get(n, 0))
     is_judged = {n: judged(n) for n in candidates}
-    cut = {n: removed(n) for n in candidates}
+    cut: dict[str, set] = {}
+    for n in candidates:
+        cut[n] = removed(n)
+        if len(graph[n]) > 1 and cut[n]:
+            # a merge's own part: less what the changes it brings took out, each judged on its own (ESC-474, ESC-478)
+            for b in brought_by(graph, n):
+                if b != n and b in cut:
+                    cut[n] -= cut[b]
     bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]
     children: dict[str, list[str]] = {}
     if bad:

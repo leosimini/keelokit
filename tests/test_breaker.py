@@ -6225,3 +6225,63 @@ class Harn025Round7Test(BreakerCase):
         check, gate = self.verdicts(repo)
         self.assertNotIn(("RISKY_NO_STORY", w[:12]), check)
         self.assertNotIn(w[:12], gate)
+
+
+class Harn025Round8Test(BreakerCase):
+    """HARN-025 cold breaker, round 8 (past the cap, the coordinator's call; fail-open through merges): a merge's change
+    to risky.toml was measured against all its parents together, never against its first parent, which is what it does
+    to the trunk: a merge of a branch forked before the rule that narrowed the file removed nothing (ESC-480), and a
+    merge that took a stale branch's file, undoing a reviewed widening, was no change at all (ESC-481); reverted, the
+    work under either went unjudged. A merge whose file differs from its first parent's is a change: what it took out
+    against its first parent, less what the changes it brings took out (each judged on its own)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+    WIDE = Harn025RulesInForceTest.WIDE
+
+    def revert_merge(self, repo: GitRepo, m: str) -> None:
+        repo.git("revert", "--no-edit", "-m", "1", m, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f'Revert {m[:7]}\n\nThis reverts commit {m}.\n\nPart-of: Y-001')
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+
+    def assert_judged(self, repo: GitRepo, w: str) -> None:
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S22_a_merge_from_before_the_rule_that_narrows_then_reverted_narrows_nothing(self):
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "old", self.since)
+        repo.commit("docs: old work\n\nNo-story: docs", {"docs/old.md": "x\n"})
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "--no-commit", "old")
+        repo.write(RISKY, self.NARROW)
+        repo.git("add", "-f", RISKY)
+        repo.git("commit", "-q", "-m", "Merge branch old\n\nPart-of: Z-001", when=repo.next_date())
+        m = repo.sha()
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        self.revert_merge(repo, m)
+        self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+        self.assert_judged(repo, w)
+
+    def test_HARN_025_S23_a_merge_that_takes_a_stale_file_then_reverted_un_widens_nothing(self):
+        for own in (False, True):
+            with self.subTest(own_resolution=own):
+                repo = self.project({"WID-001": story("WID-001", touches=(RISKY,)),
+                                     "Y-001": story("Y-001", touches=(RISKY,)),
+                                     "Z-001": story("Z-001", touches=("docs/z.md",))})
+                repo.git("checkout", "-q", "-b", "old")
+                repo.commit("docs: old work\n\nNo-story: docs", {"docs/old.md": "x\n"})
+                repo.git("checkout", "-q", "main")
+                self.rules_change(repo, "WID-001", self.WIDE)
+                repo.git("merge", "-q", "--no-ff", "--no-commit", "old")
+                repo.write(RISKY, RISKY_TOML + ("# resolved\n" if own else ""))
+                repo.git("add", "-f", RISKY)
+                repo.git("commit", "-q", "-m", "Merge branch old\n\nPart-of: Z-001", when=repo.next_date())
+                m = repo.sha()
+                w = repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "evil\n"})
+                self.revert_merge(repo, m)
+                self.assertEqual((repo.path / RISKY).read_text(), self.WIDE)
+                self.assert_judged(repo, w)

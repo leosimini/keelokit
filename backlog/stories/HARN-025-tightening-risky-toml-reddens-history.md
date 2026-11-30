@@ -80,6 +80,22 @@ before re-closing. Known limitation, accepted: a story that reverts its own unju
 clean round whose head reaches the narrowing counts as having judged it, so the No-story work made under the
 narrowing in between is judged by the narrower file (as for any reviewed narrowing, consequence (b)).
 
+## Known limitations (the story's contract)
+These are part of the rule as built, not findings (the coordinator, 2026-11-30):
+- A branch forked before a widening is judged by the wider file only in its pull request (the base's rules); once
+  landed, by its own tree (consequence (a)). Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
+- A narrowing branch's later work is red in its pull request and green once landed: a narrowing is itself a risky
+  change with its own story and rounds (consequence (b)); so is narrow, commit, restore on one branch.
+- A story that reverts its own unjudged narrowing and then closes with a clean round whose head reaches it counts as
+  having judged it; the No-story work made under it in between is judged by the narrower file.
+- A revert counts only as the exact inverse of its target (ESC-335): a "revert" of a narrowing made after a later change
+  to risky.toml is no revert, so an unjudged narrowing undone that way keeps narrowing until a round judges it.
+- Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
+  trunk commits' own trees.
+- Pre-existing, outside the story: `check`'s closed-story codes honour a later `[ledger] since` past the rule's start
+  (also an uncommitted one, locally) while RISKY_OPEN and the gate do not; `check`'s RISKY_NO_STORY ignores reverts
+  (the gate drops a really reverted target).
+
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
 rule grows with the product and still judges every change made under it.
@@ -176,6 +192,14 @@ Scenario: [S21] An unjudged removal stops at a later reviewed removal of the sam
   Given an unjudged removal, a reviewed change putting it back, a reviewed one removing it again, and work under it
   Then once all are reverted, the work keeps its verdict
 
+Scenario: [S22] A merge from before the rule that narrows, then reverted, narrows nothing
+  Given a branch forked before risky.toml, merged with a narrower file, work under it, and the merge reverted
+  Then the work is judged by what the merge took out against its first parent
+
+Scenario: [S23] A merge that takes a stale file, then reverted, un-widens nothing
+  Given a reviewed widening, a stale branch merged with its older file, work under it, and the merge reverted
+  Then the work is judged by the widened file
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included
@@ -254,12 +278,12 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - The story closes with this round's findings fixed and no clean round after them, by the coordinator's stopping
     rule (2026-11-30): a Decision on it, or another round, is the coordinator's call. Known limitations: partial-clone
     edges, exotic `--rules-ref` targets, and the pre-existing later-since mismatch and RISKY_NO_STORY revert reading.
-- Note (2026-11-30, the coordinator's final cold breaker on PR #51, head 8b533226537df4c99ed00eaa5fe3968d58e3c675): 3
-  findings, ESC-471 (HIGH: an unjudged narrowing merged, or in two steps, then reverted still narrowed the work under
-  it), ESC-472 (MEDIUM: the gate read reverts oldest first), ESC-473 (MEDIUM: a reviewed narrowing, reverted,
-  re-judged the work landed under it), fixed in 863e401; the story reopened for round 6, past the cap by the
-  coordinator's call.
 - Round 6 · head 863e401b84ea078f6431ba70f541860d65b939a6 · 3 findings: ESC-474, ESC-475, ESC-476 · fixed in 33161e7
+  - Note (2026-11-30, the coordinator's final cold breaker on PR #51, head 8b533226537df4c99ed00eaa5fe3968d58e3c675): 3
+    findings, ESC-471 (HIGH: an unjudged narrowing merged, or in two steps, then reverted still narrowed the work under
+    it), ESC-472 (MEDIUM: the gate read reverts oldest first), ESC-473 (MEDIUM: a reviewed narrowing, reverted,
+    re-judged the work landed under it), fixed in 863e401; the story reopened for round 6, past the cap by the
+    coordinator's call.
   - Past the cap: round 6 run by the coordinator's call (2026-11-30); scope: the reverted-narrowing rule, regressions
     of S1 to S5, and the agreement of check, RISKY_OPEN and the gate.
   - ESC-474 (HIGH): a merge that brought a reviewed narrowing read as unjudged, so reverting the merge (GitHub's Revert
