@@ -861,6 +861,43 @@ class LintEnforcer:
             self.assertLess(max(len(line) for line in out.splitlines()), 5000)
             self.assertLess(len(out), 300_000)
 
+    # --- HARN-033: a rule counts only on files of a language it runs on ---------------------------------------
+
+    JSON = (ESLINT, "@eslint/json@2.1.1")
+
+    def test_HARN_033_S1_a_core_rule_off_for_all_js_files_is_an_error_whatever_markdown_says(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ files: ['**/*.md'], plugins: { markdown }, language: 'markdown/commonmark' },\n"
+                  "  { rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } },\n"
+                  "  { files: ['**/*.{js,mjs,cjs}'], rules: { 'no-restricted-syntax': 'off' } }];\n")
+        for which in self.each():
+            root = self.project(which, config, {"README.md": "# Doc\n", "src/a.cjs": "module.exports = 1;\n"},
+                                eslint=self.MARKDOWN, rules=("no-restricted-syntax",))
+            code, out = self.ci(root)
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-restricted-syntax' is not enabled for any file ESLint lints", out)
+
+    def test_HARN_033_S2_a_json_file_is_no_coverage_for_a_js_rule(self):
+        config = ("import json from '@eslint/json';\n"
+                  "export default [{ files: ['**/*.json'], plugins: { json }, language: 'json/json', rules: { 'json/no-duplicate-keys': 'error' } },\n"
+                  "  { rules: { 'no-console': 'error' } }];\n")
+        for which in self.each():
+            root = self.project(which, config, {"src/a.ts": "console.log(1);\n", "package.json": '{"name": "x"}\n'},
+                                eslint=self.JSON)
+            code, out = self.ci(root)
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints but its config files", out)
+
+    def test_HARN_033_a_language_plugin_s_own_rule_still_counts_on_its_language(self):
+        config = ("import json from '@eslint/json';\n"
+                  "export default [{ files: ['**/*.json'], plugins: { json }, language: 'json/json', rules: { 'json/no-duplicate-keys': 'error' } }];\n")
+        for which in self.each():
+            root = self.project(which, config, {"src/a.js": "export {};\n", "package.json": '{"name": "x"}\n'},
+                                eslint=self.JSON, rules=("json/no-duplicate-keys",))
+            code, out = self.ci(root)
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
