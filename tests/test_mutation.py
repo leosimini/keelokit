@@ -829,7 +829,7 @@ class MutationScriptTest(unittest.TestCase):
         """The neighbour of ESC-500 (the coordinator's call): a git attribute that converts the area's code or tests
         between the blob and the bytes that run (filter, working-tree-encoding, ident) is refused, and each of those
         files must be its committed blob byte for byte; the template's own `text=auto eol=lf`, a no-op here, passes."""
-        for name, attr in {"filter": "filter=x", "encoding": "working-tree-encoding=UTF-16",
+        for name, attr in {"filter": "filter=x", "encoding": "working-tree-encoding=ISO-8859-1",
                            "ident": "ident"}.items():
             for target in ("template/.keelokit/bin/clamp.py", "tests/test_clamp.py"):
                 with self.subTest(attribute=name, file=target):
