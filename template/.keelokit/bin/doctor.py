@@ -622,15 +622,14 @@ try {
   // plugin is named as ESLint names it (`@scope/…` up to the last `/`, an unscoped id up to the first). A resolved config
   // without a language (ESLint 8, early 9) counts every file.
   const hasKey = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
-  const languageNames = new Map();  // language object → `plugin/name` (JavaScript is `js/js`), found once
+  const languageNames = new Map();  // language object → every `plugin/name` holding it (JavaScript is `js/js`), found once
   const languageName = (config) => {
     if (!languageNames.has(config.language)) {
-      let found = null;
+      const found = [];
       for (const [pn, plugin] of Object.entries(config.plugins || {})) {
         for (const [ln, language] of Object.entries((plugin && plugin.languages) || {})) {
-          if (language === config.language) { found = `${pn === '@' ? 'js' : pn}/${ln}`; break; }
+          if (language === config.language && found.length < 50) found.push(`${pn === '@' ? 'js' : pn}/${ln}`);
         }
-        if (found) break;
       }
       languageNames.set(config.language, found);
     }
@@ -657,16 +656,20 @@ try {
     const declared = def && def.meta && Array.isArray(def.meta.languages) ? def.meta.languages.filter((d) => typeof d === 'string') : null;
     if (declared) {  // matched as ESLint's own doesRuleSupportLanguage (lib/config/config.js, ESLint 10.16) matches it
       if (declared.includes('*')) return true;
-      const lang = writtenName(config) || (isJs ? 'js/js' : languageName(config));  // the written name, else by identity
-      if (lang === null) return false;
+      // The written name; when the config can't say it (toJSON throws), every name that holds the language object:
+      // ESLint refuses a config enabling a rule on a language it doesn't support, so a wider match passes nothing dead.
+      const written = writtenName(config);
+      const langs = written ? [written] : isJs ? ['js/js'] : languageName(config);
       const split = (id) => { const at = id.lastIndexOf('/'); return at < 0 ? [null, id] : [id.slice(0, at), id.slice(at + 1)]; };
-      const [langPlugin, langPart] = split(lang);  // at the last `/`, as ESLint's splitPluginIdentifier
-      const host = langPlugin === null ? null : hasKey(plugins, langPlugin) ? plugins[langPlugin] : langPlugin === 'js' ? plugins['@'] : null;
-      const names = host && host.meta && host.meta.namespace ? [langPlugin, host.meta.namespace] : [langPlugin];
-      return declared.some((d) => {
-        if (d === lang) return true;
-        const [plugin, part] = split(d);
-        return plugin !== null && names.includes(plugin) && (part === '*' || part === langPart);
+      return langs.some((lang) => {
+        const [langPlugin, langPart] = split(lang);  // at the last `/`, as ESLint's splitPluginIdentifier
+        const host = langPlugin === null ? null : hasKey(plugins, langPlugin) ? plugins[langPlugin] : langPlugin === 'js' ? plugins['@'] : null;
+        const names = host && host.meta && host.meta.namespace ? [langPlugin, host.meta.namespace] : [langPlugin];
+        return declared.some((d) => {
+          if (d === lang) return true;
+          const [plugin, part] = split(d);
+          return plugin !== null && names.includes(plugin) && (part === '*' || part === langPart);
+        });
       });
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);

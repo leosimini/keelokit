@@ -18,8 +18,8 @@ runs. With a files-less `{ rules: { … } }` block and a non-JS language block, 
 
 A rule counts on a file of a language it can run on. A rule that declares `meta.languages` (@eslint/json, @eslint/css,
 eslint-plugin-markdown-preferences, eslint-plugin-unicorn) counts where it says, matched as ESLint 10.16's own
-`doesRuleSupportLanguage` matches it: against the language name the config wrote (`@/js` read as `js/js`; by the
-language object's identity only when the config can't say), `*` is any language, and `plugin/name` and `plugin/*`
+`doesRuleSupportLanguage` matches it: against the language name the config wrote (`@/js` read as `js/js`; when the
+config can't say it, by every plugin key that holds the language object), `*` is any language, and `plugin/name` and `plugin/*`
 (split at the last `/`) name the language's plugin by its registered key or its `meta.namespace` (JavaScript's host is
 `plugins.js`, else the core). An undeclared core rule, or an undeclared rule of a plugin that provides no
 languages (typescript-eslint, react), runs on JavaScript only: that is the found case. An undeclared rule of a plugin
@@ -126,12 +126,12 @@ completing commit, a cold breaker round recorded.
   - Held: no core rule declares `meta.languages` (core rules are held to JavaScript); odd ids bounded; both copies
     identical; a rule on for JS and off in md/json/yml still healthy; HARN-002's S1, S2, S3, bounds and no project code in
     the judge, `--root`, `--brief` (the 158 tests pass).
-- After the close, the coordinator's final cold breaker at a719cf51f6c57ef7b9177c665b516266bc9797d9 (PR #48) found a
-  blocking MEDIUM, a regression against main: a rule declaring `meta.languages: ["*"]` (eslint-plugin-unicorn 80's
-  filename-case, no-abusive-eslint-disable, prefer-https, comment-content, no-leading-empty-lines) read as running
-  nowhere, a false error; and a LOW: a language plugin registered under another name (@eslint/json as `j`) didn't
-  match by its `meta.namespace`. Both fixed as ESLint 10.16's `doesRuleSupportLanguage` matches; the premise "ESLint
-  never enforces meta.languages" corrected (10.16 does).
+  - After the close, the coordinator's final cold breaker at a719cf51f6c57ef7b9177c665b516266bc9797d9 (PR #48) found a
+    blocking MEDIUM, a regression against main: a rule declaring `meta.languages: ["*"]` (eslint-plugin-unicorn 80's
+    filename-case, no-abusive-eslint-disable, prefer-https, comment-content, no-leading-empty-lines) read as running
+    nowhere, a false error; and a LOW: a language plugin registered under another name (@eslint/json as `j`) didn't
+    match by its `meta.namespace`. Both fixed as ESLint 10.16's `doesRuleSupportLanguage` matches; the premise "ESLint
+    never enforces meta.languages" corrected (10.16 does).
   - Past the cap: round 5 run by the coordinator's call (2026-11-30), narrow, on the language matching
 - Round 5 · head 57149faad794989a240558d954883ba7f4721869 · 3 findings (1 MEDIUM, 2 LOW) · fixed in the commit that records this round
   - MEDIUM, a false error with real packages: ESLint matches the language name the config wrote; the doctor named it by
@@ -148,5 +148,15 @@ completing commit, a cold breaker round recorded.
     the config where the doctor would say a rule runs and it doesn't); no project code in `--brief` or `--root`; no
     traceback, hang or network.
   - Round 5 is the last round (coordinator's call, past the cap): findings converge and all fail closed; remaining
-    matching edges are known limitations.
-
+    matching edges are known limitations. (Superseded: the ledger's RISKY_AFTER_CLOSE needed round 6.)
+  - Past the cap: round 6 run by the coordinator's call (2026-11-30): the ledger's RISKY_AFTER_CLOSE needs a round
+    recorded after round 5's fixes; narrow, on HARN-033's contract as stated
+- Round 6 · head e7082f2ab99b02e2dc4625996b7ce14a32a0ace8 · 1 finding (LOW) · fixed in the commit that records this round
+  - LOW, a false error (contrived, no real package found): ESLint's `toJSON` throws on a processor without `meta` or
+    a function in `languageOptions`, so the written language name was lost and the identity lookup named the language
+    by the first plugin key holding it: round 5's two-keys case came back. Without a written name the doctor now
+    accepts a match under every key holding the language object (no false pass: ESLint 10.16 refuses a config
+    enabling a rule on a language it doesn't support). Probe: breaker33f/probes/p_tojson_fallback.py.
+  - Held: an ordinary setup (@eslint/js, typescript-eslint, unicorn 80, @eslint/json, @eslint/markdown, @eslint/css)
+    passes, where main gave 4 false errors; round 5's fixes and the 12-shape matrix agree with ESLint 10.16; a
+    cyclic `parserOptions.programs` is caught; no project code in `--root` or `--brief`; both copies identical.
