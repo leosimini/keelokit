@@ -461,3 +461,12 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     adopting through a merged upgrade branch flags risky work made beside it (ESC-398's design, as on main), against
     skills/harness-upgrade/SKILL.md step 3's wording, which is outside this story.
   - The fix loosens the floor, so a fresh round follows.
+- Round 16 · head d172970541ac2b0a471f7d256230df26494605a8 · 3 findings: ESC-496, ESC-497, ESC-498 · fixed in 8d1944c
+  - Past the cap: round 16 run after round 15's fix, which loosened the floor; scope: that loosening.
+  - All three fail-open, found against 89a50a3 and closed by reverting its floor (the coordinator's call, option A):
+    ESC-496 (MEDIUM): a reverted strict add and a narrower re-add left pre-rule work judged by the narrower one alone.
+    ESC-497 (MEDIUM): an unjudged narrow first add removed by `git rm` or a partial revert left work under it unjudged
+    (regression vs main). ESC-498 (LOW/MEDIUM): a pre-rule branch landing after a widening was judged by the first
+    add's narrower version, its verdict flipping on an unrelated earlier merge (regression vs main).
+  - ESC-495 is a known limitation since the revert, fail-closed (main is red there too); S37 asserts the red. ESC-494
+    (round 14's broken-version dimensions, LOW, fail-open) fixed monotonically alongside.
