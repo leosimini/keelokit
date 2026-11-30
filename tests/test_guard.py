@@ -3810,5 +3810,23 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("rm -f $(git ls-files -o build)"), 0)
 
 
+    # Breaker round 12 (past the cap, the coordinator's call)
+
+    def test_HARN_034_S1_a_quoted_brace_path_is_read_as_written_too(self):
+        """Round 12: bash never expands braces in single quotes, but the guard expanded the quote-stripped word and
+        dropped it, so a directory literally named with braces, holding a `.claude`, was copied into the root unseen.
+        The word is read as written alongside its expansions; round 11's brace in git's subcommand slot stays refused."""
+        lit = self.outside / "{a,b}"
+        (lit / ".claude").mkdir(parents=True)
+        (lit / ".claude/settings.json").write_text("{}\n")
+        (self.outside / "a").mkdir()
+        (self.outside / "b").mkdir()
+        for cmd in (f"cp -r '{lit}/.' .", f"cp -rT '{lit}' .", f"rsync -a '{lit}/' ./", f"cp -r '{lit}/.' ~",
+                    "git {checkout,} HEAD~2 -- .claude", "{git,} checkout HEAD~2 -- .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash(f"cp -r {self.outside}/{{a,b}}/. ."), 0, "unquoted: bash copies the clean a and b")
+
+
 if __name__ == "__main__":
     unittest.main()
