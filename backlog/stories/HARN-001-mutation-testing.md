@@ -53,20 +53,22 @@ trailer on the completing commit, addendum if the result differs.
 ## Addendum — 2026-11-29
 What was built differs from the text above in these points:
 - **Measured scores and the break.** `scripts/mutation.sh` with each area's `sample` from critical.toml
-  (what the weekly job runs), 2026-11-30: guard **86.9% ±2.9** at 95% (463 killed, 70 survived, 533 of the
-  guard's 2214 mutants tested, 1 in 4, 1 sampled mutant did not compile; 9890 s on 4 CPUs, on the guard
-  as HARN-003 left it; 87.1% ±3.1 on 458 of 1935 before that merge), doctor **65.0% ±7.9** (91 killed, 49 survived, 140
-  of 2964 tested, 1 in 20; 2 sampled mutants did not compile and are not counted). `mutation_break` goes from
-  the template's 70 to 55, under both intervals' lower bounds (84.0 and 57.1 percent). History: at 1 in 20 the guard
-  scored 52.3% (65 tested), and 55.3% on another sample key, a three-point swing that a 65-mutant sample
-  cannot rule out; hence a larger guard sample and the interval printed with every score.
+  (what the weekly job runs), 2026-11-30. Interim, on a machine shared with the breaker rounds and pushes:
+  the guard, 2912 mutants since HARN-032, at **88.1% (95%: 84.6–90.9)** with 405 of its 1-in-4 sample tested
+  (357 killed, 48 survived); the whole run projects to ~370 min unsplit. The doctor at **65.0%** (91 killed,
+  49 survived, 140 of 2964 tested, 1 in 20), measured before the later rounds and re-measured next. Earlier,
+  on the guard as HARN-003 left it: 86.9% on 533 of 2214. `mutation_break` goes from the template's 70 to 55,
+  under both lower bounds. History: at 1 in 20 the guard scored 52.3% (65 tested), and 55.3% on another
+  sample key, a three-point swing that a 65-mutant sample cannot rule out; hence a larger guard sample and the
+  interval printed with every score. The final numbers follow in a commit to critical.toml's comment and this
+  text only.
 - **Stable by construction.** The sample is chosen by a hash of each mutant's line code, the count of
   identical lines before it and its index, never at random, so the same code gives the same score; the key
   is the code as Python's tokenizer reads it, so the script runs on one Python, 3.12 (the weekly job's),
-  and refuses another. Each area has its own `sample` (`--sample` overrides
-  it for every area). The weekly job runs one area per matrix job, so the guard's 165 minutes have their
-  own `timeout-minutes: 300`, under GitHub's 360; if the guard outgrows it, it splits across two scheduled
-  jobs rather than shrinking the sample back.
+  and refuses another. Each area has its own `sample` (`--sample` overrides it for every area). The guard's
+  sample runs as three weekly jobs (`--shard 1/3` to `3/3`, by the same hash, partitioning it exactly), the
+  doctor as one, each under `timeout-minutes: 300`, below GitHub's 360: a third of the guard's run plus its
+  baseline fits with room.
 - **The guard's survivors, killed at the behaviour level.** `tests/test_guard_mutants.py` (28 tests)
   killed 148 of the 179 survivors the 1-in-4 sample first showed. Each test asserts what an agent or a
   person meets (block or allow, and the message), grouped by survivor class with a comment naming it:
@@ -175,3 +177,4 @@ What was built differs from the text above in these points:
   - Past the cap: round 18 run by the coordinator's call (2026-11-30)
 - Round 18 · head 977a26d62b59e8497a2cff321f56210ec8b361c1 · clean
   - Past the cap: round 19 run by the coordinator's call (2026-11-30), on the guard's split into shards after round 18
+- Round 19 · head 8607917653ce4d4015ea5e447d2673a48e96e603 · clean
