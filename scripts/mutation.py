@@ -216,7 +216,10 @@ def scratch_copy(root: Path, dest: Path) -> None:
             os.symlink(os.readlink(src), dest / f)
     # mutmut 2 trusts its cache before the hook runs (a killed mutant stays killed), so a .mutmut-cache that came
     # with the checkout, committed or not, would decide the score (ESC-429). Nothing of an earlier run comes along.
-    for leftover in (".mutmut-cache", "mutmut_config.py", ".mutation"):
+    # Nor does mutmut's own config: it reads [tool.mutmut] from pyproject.toml (with toml 0.10, whose reading of some
+    # files no other parser shares) and [mutmut] from setup.cfg, in the copy; a table a check could not see steered the
+    # run (ESC-478, ESC-504). The copy has neither, so mutmut takes the options the script gives it, and nothing else.
+    for leftover in (".mutmut-cache", "mutmut_config.py", ".mutation", "pyproject.toml", "setup.cfg"):
         path = dest / leftover
         shutil.rmtree(path) if path.is_dir() and not path.is_symlink() else path.unlink(missing_ok=True)
 
@@ -490,27 +493,6 @@ def as_committed(root: Path, files: list[str]) -> str | None:
     return None
 
 
-def mutmut_config(root: Path) -> str | None:
-    """The file that configures mutmut in the checkout, if one does: mutmut 2 reads `[tool.mutmut]` from pyproject.toml,
-    else `[mutmut]` from setup.cfg, in the copy, where a `disable_mutation_types` drops mutants unseen (ESC-478)."""
-    import configparser
-    if (root / "pyproject.toml").is_file():
-        try:
-            if "mutmut" in tomllib.loads((root / "pyproject.toml").read_text()).get("tool", {}):
-                return "pyproject.toml"
-        except tomllib.TOMLDecodeError:
-            return "pyproject.toml (unreadable, so it may)"
-    if (root / "setup.cfg").is_file():
-        parser = configparser.ConfigParser()
-        try:
-            parser.read(root / "setup.cfg")
-        except configparser.Error:
-            return "setup.cfg (unreadable, so it may)"
-        if parser.has_section("mutmut"):
-            return "setup.cfg"
-    return None
-
-
 def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
     """The area's score, or None and why not."""
     sample = args.sample or area.get("sample", 1)
@@ -529,8 +511,6 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
                       "`# pragma: no mutate`, which hides them from the score; remove the pragma")
     if drift := as_committed(root, [area["mutate"], *area["tests"]]):
         return None, drift
-    if steer := mutmut_config(root):
-        return None, f"{steer} configures mutmut, which would steer the run in the copy; the script sets its options"
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
