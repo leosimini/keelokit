@@ -477,17 +477,17 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         except BaseException:
             stop_group(mutmut)
             raise
-        run = subprocess.CompletedProcess(mutmut.args, mutmut.returncode, out, err)
+        code = mutmut.returncode
         c = counts(work / ".mutmut-cache")
         notes = work / ".mutation"
         if (notes / "errors").exists():
             print((notes / "errors").read_text()[-3000:], file=sys.stderr)
             return None, "the mutant hook or the test runner failed (above)"
-        result = verdict(run.returncode, c)
+        result = verdict(code, c)
         if result is None:
-            print((run.stdout or "")[-3000:] + (run.stderr or "")[-3000:], file=sys.stderr)
-            return None, (f"mutmut did not finish (exit status {run.returncode}; {c.get('untested', 0)} mutants untested)"
-                          if run.returncode < 0 or run.returncode & 1 or c.get("untested") else "no mutant tested")
+            print((out or "")[-3000:] + (err or "")[-3000:], file=sys.stderr)
+            return None, (f"mutmut did not finish (exit status {code}; {c.get('untested', 0)} mutants untested)"
+                          if code < 0 or code & 1 or c.get("untested") else "no mutant tested")
         killed, survived, score = result
         total = sum(c.values())
         invalid = len((notes / "invalid").read_text().split()) if (notes / "invalid").exists() else 0
