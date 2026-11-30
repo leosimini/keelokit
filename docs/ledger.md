@@ -343,21 +343,25 @@ and into a release, with no round. So:
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
   closed story and an open one is the open one's work.
 - The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it.
-- **The release gate**: `ledger.py --release vX.Y.Z` reports the open stories' risky work inside what the version
-  ships (everything its commit reaches, earlier versions' too: it ships them again) as `error RISKY_OPEN` and exits 1;
-  `--release vX.Y.Z --tip` asks the same of the trunk's tip before the tag exists. Every other breaker error about
-  what it ships refuses it too (`BREAKER_*`, `RISKY_NO_STORY`, `RISKY_AFTER_CLOSE`), so closing the story with no
-  round or deleting its file clears nothing (ESC-429), and so do the warnings about a story whose risky commits it
-  ships, `BREAKER_UNRESOLVED` and `BREAKER_BAD_ENTRY`: a round that is no valid round or left findings with no
-  Decision judged nothing (ESC-432). A difference about a story counts only when the version ships one of the story's
-  risky commits (ESC-433); a tag off the trunk (a hotfix branch) is judged as it would
-  land on the trunk (ESC-430). A tag gets two verdicts: the trunk's as it is now, and its own as of the tag (its
-  history, its story files, the stricter of its `risky.toml` and the trunk's, the rule starting where the trunk's
-  history started it), so a later revert, a narrower `risky.toml` or a branch forked before the rule clears nothing;
-  what the tag's own verdict finds is cleared only by a round the trunk's story file records whose head reaches it
-  (ESC-434, ESC-435). A `BREAKER_STALE` counts only for the commits it names (ESC-436). Keelokit's `scripts/release.sh`
-  asks it first and refuses (docs/releasing.md, step 1). The stories are read as the trunk has them now: one closed
-  with its rounds since the tag clears it.
+- **The release gate**: `ledger.py --release vX.Y.Z` and `--release vX.Y.Z --tip` (the trunk's tip, before the tag
+  exists) exit 1 with one `error <CODE> …` line per kind of unjudged risky work in what the version ships. Keelokit's
+  `scripts/release.sh` asks `--tip` first and refuses (docs/releasing.md, step 1). It judges commit by commit, never by
+  re-reading `check`'s verdicts (four breaker rounds broke every such reading, ESC-429 to ESC-440):
+  - **what it ships**: every commit the version's commit reaches, earlier versions' too (it ships them again); a tag
+    off the trunk (a hotfix branch) as much as one on it;
+  - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
+    `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
+    no exemption) and after `[ledger] since` as both the trunk and the tag have it (only what both exempt is exempt);
+    a commit that a commit it also ships really reverts is none (a later revert on the trunk changes nothing it
+    ships); a `No-story: release` commit of the release files only is none;
+  - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
+    round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
+    story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
+    closed upkeep story's decider's Decision alone by its first close. So a close or re-close with its rounds since
+    the tag clears it, and a note under the rounds changes nothing;
+  - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
+    `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
+    that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).
 
 ### Corrections file
 
