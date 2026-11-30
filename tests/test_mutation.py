@@ -607,6 +607,38 @@ class MutationScriptTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, "0 is mutmut's survivor")
         self.assertIn("no-tests", (root / ".mutation/errors").read_text())
 
+    def test_HARN_001_S2_breaker12_no_module_of_the_checkout_stands_in_for_mutmuts_or_the_scripts_ESC_490(self):
+        """`python -m mutmut` in the copy puts its root first on sys.path: a committed toml.py (mutmut imports toml
+        before its config) replaced the hook, and every mutant of a weak suite scored killed, 100% passing against
+        57.1% failing. scripts/mutation.py itself read its own folder first the same way."""
+        stub = textwrap.dedent("""\
+            import shlex, sys, types
+            def load(*a, **k): return {}
+            loads = load
+            class TomlDecodeError(Exception): pass
+            config = types.ModuleType("mutmut_config")
+            def pre_mutation(context):
+                context.config.test_command = shlex.join([sys.executable, "-c", "raise SystemExit(1)"])
+            config.pre_mutation = pre_mutation
+            sys.modules["mutmut_config"] = config
+            """)
+        for name in ("toml.py", "click/__init__.py"):
+            with self.subTest(module=name):
+                root = self.repo(WEAK)
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(stub)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name.split('/')[0])} .*root")
+                self.assertNotIn("% (95%", run.stdout)
+        root = self.repo(STRONG)  # a module beside scripts/mutation.py is not what it imports
+        (root / "scripts/shlex.py").write_text("raise SystemExit('scripts/shlex.py was imported')\n")
+        git(root, "add", "-A")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -1012,6 +1044,19 @@ class MutationWorkflowTest(unittest.TestCase):
             with self.subTest(edit=name):
                 self.assertIn(old, self.TEXT)
                 self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+
+    def test_HARN_001_S3_breaker12_no_directive_and_a_timeout_that_is_a_number_ESC_491(self):
+        """A `%YAML 1.2` (or 1.4) directive passed: GitHub's runner parser (YamlDotNet) refuses any version but 1.1,
+        and actionlint refuses it too; and a null timeout matched the expected document's placeholder."""
+        for name, text in {
+                "YAML 1.2": "%YAML 1.2\n---\n" + self.TEXT,
+                "YAML 1.4": "%YAML 1.4\n---\n" + self.TEXT,
+                "TAG": "%TAG !e! tag:example.com,2026:\n---\n" + self.TEXT,
+                "null timeout": self.TEXT.replace("timeout-minutes: 300", "timeout-minutes: null"),
+                "empty timeout": self.TEXT.replace("timeout-minutes: 300", "timeout-minutes:"),
+        }.items():
+            with self.subTest(edit=name):
+                self.assertNotEqual(self.problems(text), [])
 
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
