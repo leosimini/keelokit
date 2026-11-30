@@ -121,7 +121,7 @@ check of a hook-running git's environment and the alias read are speed bumps (Re
 them past the cap by the coordinator's call; round 9 left only alias-read variants, residuals by the coordinator's
 stopping rule, after its two fix-class findings were fixed. The unit suite now runs in four CI shards (a shard of
 three hit the 10-minute timeout); round 10 covered that change after the first close and the merge of HARN-027, and
-its one LOW is fixed. The coordinator's final cold breaker reviews the head.
+its one LOW is fixed; round 11, on the fix, is clean. The coordinator's final cold breaker reviews the head.
 
 ## Breaker rounds
 - Round 1 · head 38185523d81af7a9187fdd14198a7a44042c3c26 · 6 findings (2 HIGH, 3 MEDIUM, 1 LOW): ESC-433 to ESC-437 · fixed in the commit that records this round
@@ -285,3 +285,9 @@ its one LOW is fixed. The coordinator's final cold breaker reviews the head.
   - Held: every test file in exactly one of four shards, none empty; the workflow runs every shard it asks for; nothing
     else drives behaviour from three shards; the merge was git's own (same tree as `git merge-tree`) and touched none of
     this story's files; HARN-027's ledger.py runs under the hooks' `python3 -I` (probe p1_hooks_isolated.sh).
+- Round 11 · head a6d25904376901f9f4f1b97635fa111164f5301e · clean
+  - Narrow, required by the ledger (a post-close change is covered only by a clean round): round 10's fix and the
+    four-shard split. The balance test reads CI's shard count and fails when a re-measured table unbalances that
+    split (probe /tmp/breaker11-HARN-032/probes/perturb.sh); every test file runs in exactly one of four shards; the
+    workflow runs every shard it asks for; the 10-minute timeout is unchanged. Not a finding: the coverage test loops
+    over fixed shard counts, harmless since every count puts each file in exactly one shard.
