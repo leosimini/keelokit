@@ -1010,6 +1010,33 @@ class MutationScriptTest(unittest.TestCase):
             self.assertRegex(run.stdout + run.stderr, r"template/\.keelokit/bin/clamp\.py.*symlink|symlink.*clamp\.py")
             self.assertNotIn("% (95%", run.stdout)
 
+    def test_HARN_001_S2_breaker23_no_executable_where_a_relative_path_finds_it_ESC_507(self):
+        """A guard test runs the hooks with a relative PATH (`.`, an empty entry, `bin`) from the copy's root, and the
+        hook command's shell looked commands up there before trusted.py could clean the environment: a python3 at the
+        root (untracked was enough) ran for every mutant and killed it, 0% to 100%. An executable at the copy's root or
+        in its bin/ fails the area."""
+        for rel in ("python3", "bin/head", "tools-link"):
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                if rel == "tools-link":
+                    (root / "tools").mkdir()
+                    (root / "tools/run").write_text("#!/bin/sh\nexit 0\n")
+                    (root / "tools/run").chmod(0o755)
+                    os.symlink("tools/run", root / rel)
+                else:
+                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                    (root / rel).write_text("#!/bin/sh\nexit 0\n")
+                    (root / rel).chmod(0o755)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel)}")
+                self.assertNotIn("% (95%", run.stdout)
+        root = self.repo(STRONG)  # a plain, non-executable file at the root is no command
+        (root / "NOTES").write_text("x\n")
+        git(root, "add", "-A")
+        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
