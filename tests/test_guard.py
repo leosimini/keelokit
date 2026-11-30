@@ -2873,12 +2873,17 @@ class EnvironmentConfigTest(unittest.TestCase):
                 self.assertIn("QA-4", run.stderr)
         with self.subTest("an include on the command line names a file's values"):
             self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_PARAMETERS": f"'include.path'='{opts}'"}), 1)
-        with self.subTest("the person's -c still allows, an ordinary alias beside it"):
-            sh(self.repo, "git", "config", "alias.lg", "log --oneline -c")
-            sh(self.repo, "git", "config", "alias.st", "status -sb")
-            self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 1, "an alias that passes -c: fails closed")
-            sh(self.repo, "git", "config", "--unset", "alias.lg")
+        with self.subTest("the person's -c still allows beside an alias whose -c is its subcommand's"):
+            for name, value in (("lg", "log --oneline -c"), ("st", "status -sb"), ("dc", "diff -c HEAD"),
+                                ("x", "!echo hello")):
+                sh(self.repo, "git", "config", f"alias.{name}", value)
             self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+        for value in ("-c a.b=c commit", "--config-env=a.b=V commit", "-C . commit", "-p -c a.b=c commit",
+                      "!git -c include.path=/x commit", "!f() { git commit; }; f --config-env=x", "!x allowTamper"):
+            with self.subTest("an alias that can set config before its subcommand fails the yes closed", alias=value):
+                sh(self.repo, "git", "config", "alias.zz", value)
+                self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 1)
+                sh(self.repo, "git", "config", "--unset", "alias.zz")
 
     def test_HARN_032_S1_a_value_that_is_no_boolean_in_a_config_file_denies_no_yes(self):
         """Round 6: `keelokit.allowTamper = garbage` in .git/config made git's boolean read fail, so the person's
