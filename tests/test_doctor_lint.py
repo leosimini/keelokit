@@ -574,7 +574,7 @@ class LintEnforcer:
                                 rules=("no-restricted-syntax",))
             out = self.doctor(root)
             self.assertNotIn("ERROR rule R-1", out)
-            self.assertIn("warn  rule R-1: lint rule 'no-restricted-syntax' is enabled only for files that don't exist yet "
+            self.assertIn("warn  rule R-1: lint rule 'no-restricted-syntax' is enabled for no file in the repository yet "
                           "(apps/**/*.{ts,tsx})", out)
             self.assertEqual(subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
                                             capture_output=True, text=True, timeout=300).returncode, 0, out)
@@ -602,8 +602,8 @@ class LintEnforcer:
             for name, (config, files) in cases.items():
                 with self.subTest(name):
                     code, out = self.ci(self.project(which, config, files))
-                    self.assertEqual(code, 1, out)
-                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+                    self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
+                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B4_2_a_rule_on_only_for_the_config_files_is_not_enabled(self):
         cases = {"decoy": "export default [{ files: ['eslint.config.mjs'], rules: { 'no-console': 'error' } }];\n",
@@ -626,7 +626,7 @@ class LintEnforcer:
             subprocess.run(["git", "add", "-A"], cwd=root, env=self.env(), check=True, capture_output=True)
             out = self.doctor(root)
             self.assertNotIn("is not enabled for any file", out)
-            self.assertTrue("enabled only for files that don't exist yet (apps/**/*.ts)" in out
+            self.assertTrue("enabled for no file in the repository yet (apps/**/*.ts)" in out
                             or "couldn't resolve the ESLint config" in out, out)
 
     def test_HARN_002_B4_4_an_eslintrc_override_for_files_that_do_not_exist_yet_is_a_warning(self):
@@ -636,7 +636,7 @@ class LintEnforcer:
                 "src/a.js": "export {};\n"}, eslint="8.57.1")
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
-            self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled only for files that don't exist yet (apps/**/*.ts)", out)
+            self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet (apps/**/*.ts)", out)
 
     # --- Breaker round 5 ---------------------------------------------------------------------------------------
 
@@ -648,16 +648,16 @@ class LintEnforcer:
             for name, config in cases.items():
                 with self.subTest(name):
                     code, out = self.ci(self.project(which, config, files))
-                    self.assertEqual(code, 1, out)
-                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+                    self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
+                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B5_2_a_nested_config_that_drops_the_rule_masks_no_scope(self):
         files = {"apps/web/eslint.config.mjs": "export default [{ files: ['**/*.js'] }];\n",
                  "apps/web/src/a.js": "console.log(1);\n"}
         for which in self.each():
             code, out = self.ci(self.project(which, "export default [{ files: ['**/*.js'], rules: { 'no-console': 'error' } }];\n", files))
-            self.assertEqual(code, 1, out)
-            self.assertIn("ERROR rule R-1", out)
+            self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
+            self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B5_3_future_scopes_of_every_shape_are_warnings(self):
         rule = "rules: { 'no-console': 'error' }"
@@ -672,7 +672,7 @@ class LintEnforcer:
                 with self.subTest(name):
                     code, out = self.ci(self.project(which, config, {"src/a.ts": "export {};\n"}))
                     self.assertEqual(code, 0, out)
-                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled only for files that don't exist yet", out)
+                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B5_3_an_eslintrc_extends_s_overrides_are_read(self):
         for which in self.each():
@@ -682,7 +682,7 @@ class LintEnforcer:
                 "src/a.js": "export {};\n"}, eslint="8.57.1")
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
-            self.assertIn("enabled only for files that don't exist yet (apps/**/*.ts)", out)
+            self.assertIn("enabled for no file in the repository yet (apps/**/*.ts)", out)
 
     def test_HARN_002_B5_4_an_eslintrc_json_with_comments_is_read(self):
         rc = ('{\n  /* the house rules */\n  "root": true, // only this one\n  "rules": {"no-console": "error"},\n'
@@ -693,7 +693,7 @@ class LintEnforcer:
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
             self.assertNotIn("couldn't resolve", out)
-            self.assertIn("rule R-2: lint rule 'no-debugger' is enabled only for files that don't exist yet (apps/**/*.ts)", out)
+            self.assertIn("rule R-2: lint rule 'no-debugger' is enabled for no file in the repository yet (apps/**/*.ts)", out)
 
     def test_HARN_002_B5_5_a_long_pattern_is_cut(self):
         long = "apps/" + "a" * 5000 + "/**/*.ts"
@@ -710,8 +710,8 @@ class LintEnforcer:
                 ".eslintrc.json": '{"root": true, "overrides": [{"files": ["*.test.js"], "rules": {"no-console": "error"}}]}\n',
                 "src/.eslintrc.json": '{"root": true}\n', "src/a.test.js": "console.log(1);\n"}, eslint="8.57.1")
             code, out = self.ci(root)
-            self.assertEqual(code, 1, out)
-            self.assertIn("ERROR rule R-1", out)
+            self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
+            self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B6_2_a_base_path_or_a_dot_slash_pattern_matches_as_eslint_does(self):
         rule = "rules: { 'no-console': 'error' }"
@@ -721,8 +721,8 @@ class LintEnforcer:
             for name, config in cases.items():
                 with self.subTest(name):
                     code, out = self.ci(self.project(which, config, {"src/legacy/a.js": "console.log(1);\n"}))
-                    self.assertEqual(code, 1, out)
-                    self.assertIn("ERROR rule R-1", out)
+                    self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
+                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
 
     def test_HARN_002_B6_3_a_pathological_pattern_costs_the_doctor_nothing_more(self):
         config = "export default [{ files: ['apps/' + '['.repeat(60000) + '.ts'], rules: { 'no-console': 'error' } }, { rules: { 'no-debugger': 'error' } }];\n"
@@ -738,7 +738,7 @@ class LintEnforcer:
                 with self.subTest(pattern):
                     code, out = self.ci(self.project(which, f"export default [{{ files: ['{pattern}'], rules: {{ 'no-console': 'error' }} }}];\n"))
                     self.assertEqual(code, 0, out)
-                    self.assertIn("enabled only for files that don't exist yet", out)
+                    self.assertIn("enabled for no file in the repository yet", out)
 
     def test_HARN_002_B6_5_an_eslintrc_eslint_never_loads_is_not_read(self):
         for which in self.each():
@@ -748,7 +748,7 @@ class LintEnforcer:
                 "test/fixtures/bad/.eslintrc.json": "{ broken\n", "src/a.js": "export {};\n"}, eslint="8.57.1")
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
-            self.assertIn("enabled only for files that don't exist yet (apps/**/*.ts)", out)
+            self.assertIn("enabled for no file in the repository yet (apps/**/*.ts)", out)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
