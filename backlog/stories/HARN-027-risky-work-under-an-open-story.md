@@ -147,3 +147,11 @@ Scenario: [S8] scripts/release.sh asks the gate first
     reverts, a revert the tag does not ship, a deleted story file falling back to the tag's record, annotated tags.
     Pre-existing: `release_only` exempts a `No-story: release` commit of any `*/package.json` even when risky.toml
     lists it.
+- Round 6 · head 758e58c24ee5ad8de995007aeac1fc23a18a6365 · 2 findings: ESC-444, ESC-445 · fixed in ad81714
+  - Past the cap: round 6 run by the coordinator's call (2026-11-30).
+  - ESC-444 (HIGH): a hotfix tag's commit outside an upkeep footprint kept a Decision-alone close, since the gate
+    asked upkeep_kinds over the trunk only. ESC-445 (MEDIUM): an uncommitted `[ledger] since` exempted everything in
+    `--tip` and RISKY_OPEN. Not findings: odd tags (blob, tree, nested, case, rc, huge numbers, orphan, directories
+    for state.toml and risky.toml), broken risky.toml in every way tried, a partial clone, committed since moves,
+    merges changing state.toml, rounds recorded on the tag only. Noted: `[ledger] trunk` and the stories glob still
+    come from the work tree, as everywhere in the ledger.
