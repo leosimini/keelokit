@@ -176,3 +176,11 @@ Scenario: [S8] scripts/release.sh asks the gate first
     after it. Not findings: `touching` against `git log -- <pathspec>` (glob magic, root commits, merges with -m,
     gitlinks, mode-only changes, odd names), topo_index and the bounded revert walk on merges, several roots, cut
     histories, merges changing state.toml, unattributed commits a trailered merge brings.
+- Round 10 · head 3de03770ee111aa67451e3ee1d93085c0c47c59c · 1 finding: ESC-452 · fixed in 65f4470
+  - Past the cap: round 10 run by the coordinator's call (2026-11-30).
+  - ESC-452 (MEDIUM, over-blocking): ESC-447's fix (round 7) ignored the first risky.toml's documented `since`;
+    undone, with the reason: it can only exempt work made before the rule. Not findings: widening risky.toml later,
+    risky work after a close in the same merge, a story file moved out of the glob, ship-release's flow (a local tag
+    ahead of the trunk, a release commit), the open and closed sets, revert ordering, `touching`, trailer parsing, the
+    `show` card's line cap, null risky_open in shallow and snapshot reads. Noted for the coordinator: ship-release
+    runs `--release` and pushes on the next line, so generated projects get no gate yet (the follow-up story).
