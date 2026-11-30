@@ -2,6 +2,7 @@
 
 Run: python3 -m unittest discover -s tests (needs node and npm: a real ESLint is installed once into a cache)."""
 import contextlib
+import hashlib
 import os
 import re
 import shutil
@@ -22,7 +23,10 @@ PRESET = "export default [{ rules: { 'no-console': 'error' } }];\n"
 def eslint_modules(version: str = ESLINT, *extra: str) -> Path:
     """A node_modules holding a real ESLint (and `extra` packages), installed once per machine into the temp dir (npm,
     no scripts)."""
-    cache = Path(tempfile.gettempdir()) / "-".join(["keelokit-test-eslint", version, *(e.replace("/", "_") for e in extra)])
+    name = "-".join(["keelokit-test-eslint", version, *(e.replace("/", "_") for e in extra)])
+    if len(name) > 200:  # a long package list: a short stable name
+        name = "keelokit-test-eslint-" + hashlib.sha256(name.encode()).hexdigest()[:24]
+    cache = Path(tempfile.gettempdir()) / name
     if (cache / "node_modules/eslint/package.json").exists():
         return cache / "node_modules"
     npm = shutil.which("npm")
@@ -1080,6 +1084,81 @@ class LintEnforcer:
             code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n"}, rules=("local/r",)))
             self.assertEqual(code, 0, out)
             self.assertEqual(self.rule_lines(out), [], out)
+
+    # --- Final breaker at 55fc61d: JavaScript-language files that aren't scripts (jsonc, yaml parsers) -----------
+
+    PARSERS = (ESLINT, "@eslint/js@10.0.1", "eslint-plugin-jsonc@2.21.1", "eslint-plugin-yml@1.19.1")
+    PARSER_PRESETS = ("import js from '@eslint/js';\nimport jsonc from 'eslint-plugin-jsonc';\nimport yml from 'eslint-plugin-yml';\n"
+                      "export default [js.configs.recommended, ...jsonc.configs['flat/recommended-with-json'],\n"
+                      "  ...yml.configs['flat/recommended'], { rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } },\n")
+
+    def test_HARN_033_H33_9_1_a_core_rule_on_only_for_parsed_json_and_yaml_is_an_error(self):
+        """jsonc's and yml's presets lint .json and .yml as JavaScript through their parsers: a core rule off for every
+        script and on only there is enforced nowhere."""
+        config = self.PARSER_PRESETS + "  { files: ['**/*.{js,mjs,cjs}'], rules: { 'no-restricted-syntax': 'off' } }];\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", "package.json": '{"name": "x"}\n',
+                                                             "ci.yml": "a: 1\n"}, eslint=self.PARSERS, rules=("no-restricted-syntax",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    def test_HARN_033_H33_9_2_with_no_script_but_the_config_a_core_rule_on_parsed_json_and_yaml_is_an_error(self):
+        config = self.PARSER_PRESETS + "];\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"package.json": '{"name": "x"}\n', "ci.yml": "a: 1\n"},
+                                             eslint=self.PARSERS, rules=("no-restricted-syntax",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    def test_HARN_033_H33_9_3_a_hand_written_parser_recipe_does_not_make_json_and_yaml_scripts(self):
+        config = ("import jsoncParser from 'jsonc-eslint-parser';\nimport yamlParser from 'yaml-eslint-parser';\n"
+                  "const rules = { 'no-restricted-syntax': ['error', 'WithStatement'] };\n"
+                  "export default [{ files: ['**/*.json'], languageOptions: { parser: jsoncParser }, rules },\n"
+                  "  { files: ['**/*.yml'], languageOptions: { parser: yamlParser }, rules }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", "package.json": '{"name": "x"}\n',
+                                                             "ci.yml": "a: 1\n"}, eslint=self.PARSERS, rules=("no-restricted-syntax",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
+                "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
+                "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
+
+    def test_HARN_033_H33_9_4_an_ordinary_many_plugin_setup_still_reads_healthy(self):
+        """Core and plugin rules on .ts, .jsx and .vue scripts; json, markdown, css; jsonc's and yml's own rules on
+        their parsed files: none reads as uncovered."""
+        config = ("import js from '@eslint/js';\nimport tseslint from 'typescript-eslint';\nimport vue from 'eslint-plugin-vue';\n"
+                  "import react from 'eslint-plugin-react';\nimport unicorn from 'eslint-plugin-unicorn';\n"
+                  "import json from '@eslint/json';\nimport markdown from '@eslint/markdown';\nimport css from '@eslint/css';\n"
+                  "import yml from 'eslint-plugin-yml';\nimport jsonc from 'eslint-plugin-jsonc';\n"
+                  "const code = ['**/*.{js,mjs,ts,jsx,vue}'];\n"
+                  "export default [\n"
+                  "  { files: code, ...js.configs.recommended },\n"
+                  "  ...tseslint.configs.recommended.map((c) => ({ files: code, ...c })),\n"
+                  "  ...vue.configs['flat/recommended'].map((c) => ({ files: ['**/*.vue'], ...c })),\n"
+                  "  { files: ['**/*.vue'], languageOptions: { parserOptions: { parser: tseslint.parser } } },\n"
+                  "  { files: ['**/*.jsx'], ...react.configs.flat.recommended, settings: { react: { version: '18.3' } } },\n"
+                  "  { files: code, ...unicorn.configs.recommended },\n"
+                  "  { files: ['**/*.json'], ignores: ['package.json'], plugins: { json }, language: 'json/json', ...json.configs.recommended },\n"
+                  "  ...markdown.configs.recommended,\n"
+                  "  { files: ['**/*.css'], plugins: { css }, language: 'css/css', ...css.configs.recommended },\n"
+                  "  ...yml.configs['flat/recommended'],\n"
+                  "  ...jsonc.configs['flat/recommended-with-json'].map((c) => ({ files: ['package.json'], ...c })),\n"
+                  "  { files: code, rules: { 'no-console': 'error' } },\n"
+                  "];\n")
+        rules = ("no-console", "@typescript-eslint/no-explicit-any", "vue/no-unused-vars", "react/jsx-key", "unicorn/filename-case",
+                 "json/no-duplicate-keys", "markdown/no-invalid-label-refs", "css/no-empty-blocks", "yml/no-empty-key",
+                 "jsonc/no-dupe-keys")
+        files = {"src/a.ts": "export const a: number = 1;\n", "src/b.js": "export const b = 1;\n",
+                 "src/c.vue": "<template><p>{{ c }}</p></template>\n<script setup lang=\"ts\">\nconst c = 1;\n</script>\n",
+                 "src/d.jsx": "export const d = <p />;\n", "data.json": '{"a": 1}\n', "package.json": '{"name": "x"}\n',
+                 "README.md": "# Doc\n", "s.css": "a { color: red; }\n", "ci.yml": "a: 1\n"}
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, files, eslint=self.ORDINARY, rules=rules))
+            self.assertEqual(code, 0, out)
+            for i in range(1, len(rules) + 1):
+                self.assertEqual(self.rule_lines(out, f"R-{i}"), [], out)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
