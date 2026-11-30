@@ -496,16 +496,17 @@ class LintEnforcer:
 
     # --- Breaker round 3 ---------------------------------------------------------------------------------------
 
-    MARKDOWN = (ESLINT, "@eslint/markdown@7.5.1")  # names a code block README.md/0_0.js; lints docs/context/*.md too
+    # names a code block README.md/0_0.js; the .md files themselves are not linted under the processor (B8-1)
+    MARKDOWN = (ESLINT, "@eslint/markdown@7.5.1")
     README = "# Doc\n\n```js\nconsole.log(1);\n```\n"
 
     def test_HARN_002_B3_1_a_hole_in_the_code_blocks_a_processor_lints_is_reported(self):
         base = ("import markdown from '@eslint/markdown';\n"
                 "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor{extra}];\n")
         cases = {"config": (base.replace("{extra}", ", { files: ['**/*.md/**'], rules: { 'no-console': 'off' } }"),
-                            self.README, "turned off for 1 of 9 files ESLint lints: README.md/0_0.js"),
+                            self.README, "turned off for 1 of 3 files ESLint lints: README.md/0_0.js"),
                  "comment": (base.replace("{extra}", ""), "# Doc\n\n```js\n/* eslint no-console: 'off' */\nconsole.log(1);\n```\n",
-                             "turned off for 1 of 9 files ESLint lints: README.md/0_0.js (by a comment in the file)")}
+                             "turned off for 1 of 3 files ESLint lints: README.md/0_0.js (by a comment in the file)")}
         for which in self.each():
             for name, (config, readme, expect) in cases.items():
                 with self.subTest(name):
@@ -749,6 +750,38 @@ class LintEnforcer:
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
             self.assertIn("enabled for no file in the repository yet (apps/**/*.ts)", out)
+
+    # --- Breaker round 8 ---------------------------------------------------------------------------------------
+
+    def test_HARN_002_B8_1_a_processor_s_own_file_is_not_linted_so_it_is_not_on(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor,\n"
+                  "  { files: ['**/*.js'], rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            root = self.project(which, config, {"src/a.js": "console.log(1);\n", "README.md": self.README}, eslint=self.MARKDOWN)
+            code, out = self.ci(root)
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+
+    def test_HARN_002_B8_3_a_rule_comments_turn_off_wherever_it_is_on_is_an_error(self):
+        files = {"src/a.js": "/* eslint no-console: \"off\" */\nconsole.log(1);\n",
+                 "src/b.js": "/* eslint no-console: 0 */\nconsole.log(2);\n"}
+        for which in self.each():
+            code, out = self.ci(self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n", files))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints but its config "
+                          "files; a comment turns it off in src/a.js, src/b.js", out)
+
+    def test_HARN_002_B8_4_holes_under_many_nested_configs_are_cut_with_a_count(self):
+        files = {"src/a.js": "export {};\n"}
+        for i in range(30):
+            files[f"pkgs/p{i:02}/eslint.config.mjs"] = "export default [{}];\n"
+            files[f"pkgs/p{i:02}/a.js"] = "export {};\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n", files))
+            [line] = self.rule_lines(out)
+            self.assertIn("(+20 more configs)", line)
+            self.assertNotIn("pkgs/p10/", line)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
