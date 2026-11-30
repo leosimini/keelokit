@@ -3825,7 +3825,12 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git {checkout,} HEAD~2 -- .claude", "{git,} checkout HEAD~2 -- .claude"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        self.assertEqual(self.bash(f"cp -r {self.outside}/{{a,b}}/. ."), 0, "unquoted: bash copies the clean a and b")
+        (self.outside / "c").mkdir()
+        (self.outside / "d").mkdir()
+        # An intended over-block: the word as written names no existing directory, so a contents copy into the root
+        # from a brace path is refused even when bash would expand it to clean ones.
+        self.assertEqual(self.bash(f"cp -r {self.outside}/{{c,d}}/. ."), 2)
+        self.assertEqual(self.bash(f"cp -r {self.outside}/{{c,d}} /tmp/elsewhere/"), 0)
 
 
 if __name__ == "__main__":

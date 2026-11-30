@@ -63,8 +63,9 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   work-tree command whose segment holds bash's `$'…'` or `$"…"` quoting is refused (round 9), and so is that quoting
   anywhere in a command word: the first word after assignments, reserved words and openers, any word after a
   command runner, git's options or subcommand (rounds 10 and 11; a `$` closing a quoted pattern is no such quoting).
-  Braces replace their word as bash expands them, and a brace at or before git's subcommand is refused; the command
-  is also read with its substitutions removed (round 11). A `cd`
+  Braces are read as written and as bash expands them, empty words dropped (bash doesn't expand them in quotes),
+  and a brace at or before git's subcommand is refused; the command is also read with its substitutions removed
+  (rounds 11 and 12). A `cd`
   counts however it is spelled (quoted, escaped, behind builtin or command), a backtick substitution is emptied like
   `$(…)`, `~user` reads as a home and a positional parameter as one character (round 10).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
@@ -91,7 +92,7 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   `$'…'` or `$"…"` quoting on a guarded command or where a command is named, braces past the cap
   (`log.{1..100}`) or that the guard can't expand (holding a quote or an escape, nested) on a writer, remover or git
   work-tree command, a directory-stack tilde (`~1`) read as the current directory, and `~user` read as a home
-  (rounds 9 and 10).
+  (rounds 9 and 10); a contents copy into the root or the home from a path holding braces (round 12).
 - Residual (HARN-032's, the same class): a git alias kept in a config file hides the subcommand.
 
 ## User story
@@ -288,3 +289,10 @@ The guard still only blocks or lets a call through (INV-002).
     other quotes counts, the coordinator's call. ESC-509.
   - Notes: a quadratic on a pathological line of git options, older than round 10; variables in git's subcommand slot
     (Residuals).
+- Round 12 · head 2deb183949c80db64467c090dc0c6c4a3c7b33c8 · 1 finding (MEDIUM): ESC-511 · fixed in the commit that records this round
+  - Narrow, on round 11's fixes. Rounds 11 and 12 both had findings; the coordinator chose the fix and a last round.
+  - MEDIUM, a regression of round 11: the word as written was dropped once its braces expanded, but bash doesn't
+    expand braces in quotes, so a directory named with braces and holding a `.claude` was copied into the root
+    unseen. The word is read as written too. Probe: /tmp/breaker12-HARN-034/probes/FINDING_brace_drop.txt. ESC-511.
+  - Held: bash's quoting in about fifteen command-word forms, the substitution reading, no regressions on 251 earlier
+    test commands, no crash on 306 fuzzed lines.

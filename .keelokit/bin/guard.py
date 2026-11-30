@@ -2086,9 +2086,10 @@ def settings_replaced_as_written(cmd: str) -> bool:
             # Braces holding a comma or `..` that the guard can't expand (a brace nested inside, a quoted or escaped
             # one) count as past the cap (round 9).
             too_many = too_many or more is None or (more == [w] and re.search(r"\{[^ ]*(?:,|\.\.)[^ ]*\}", w))
-            # In place of the word, as bash expands it, empty words dropped (round 11: `{checkout,}` hid git's
-            # subcommand); a word the guard can't expand stays as written.
-            braces += [x for x in more if x] if more and more != [w] else [w]
+            # The word as written and, after it, its non-empty expansions (round 11 dropped empty ones; round 12:
+            # bash doesn't expand braces in quotes, so the word as written may be what runs). A brace left in git's
+            # subcommand slot is refused there.
+            braces += [w] + [x for x in (more or []) if x and x != w]
         words = with_pieces(braces)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
                  for w in words]  # GNU's multi-call binary names its program in an option
