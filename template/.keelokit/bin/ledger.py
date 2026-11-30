@@ -4175,8 +4175,9 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     def readable(v) -> bool:
         return version.get(v) is not None and not version[v]["problem"]
 
-    # a broken version counts with the first readable versions after it, those of the commits that fix it: work made
-    # under a broken file is judged once it is back, a first add's included (ESC-502)
+    # a broken version counts with the first readable versions after it, those of the commits that fix it, for the
+    # commits holding it that each fix descends from: work made under a broken file is judged once it is back, a first
+    # add's included (ESC-502), and a later fix of the same bytes re-judges no earlier history (ESC-506)
     fix_p: dict = {}
     fix_d: dict = {}
     for x, ps in graph.items():
@@ -4185,10 +4186,18 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             continue
         for q in ps:
             bv = blobs.get(q)
-            if bv is not None and bv != v and version.get(bv) is not None and version[bv]["problem"]:
-                fix_p[bv] = fix_p.get(bv, frozenset()) | paths_of(v)
-                fix_d[bv] = fix_d.get(bv, frozenset()) | dims_of(v)
-    # every version in each commit's ancestry, its own included: the union of their paths and dimensions
+            if bv is None or bv == v or version.get(bv) is None or not version[bv]["problem"]:
+                continue
+            seen_run: set = set()
+            stack = [q]
+            while stack:
+                y = stack.pop()
+                if y in seen_run or blobs.get(y) != bv:
+                    continue
+                seen_run.add(y)
+                fix_p[y] = fix_p.get(y, frozenset()) | paths_of(v)
+                fix_d[y] = fix_d.get(y, frozenset()) | dims_of(v)
+                stack.extend(graph.get(y, ()))
     anc_p: dict = {}
     anc_d: dict = {}
     seen_file: dict = {}
@@ -4197,8 +4206,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         up = frozenset().union(*(anc_p.get(q, frozenset()) for q in ps))
         ud = frozenset().union(*(anc_d.get(q, frozenset()) for q in ps))
         v = blobs.get(x)
-        anc_p[x] = up | paths_of(v) | fix_p.get(v, frozenset()) if v is not None else up
-        anc_d[x] = ud | dims_of(v) | fix_d.get(v, frozenset()) if v is not None else ud
+        anc_p[x] = up | paths_of(v) | fix_p.get(x, frozenset()) if v is not None else up
+        anc_d[x] = ud | dims_of(v) | fix_d.get(x, frozenset()) if v is not None else ud
         seen_file[x] = v is not None or any(seen_file.get(q, False) for q in ps)
 
     # the narrowings a decider accepted: a change whose version lacks paths or dimensions its first parent's had
@@ -4264,9 +4273,9 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             v = blobs.get(y)
             # a broken version puts back with the versions that fix it (ESC-505)
             back_p[y] = frozenset().union(*(back_p.get(q, frozenset()) for q in ps_y)) | \
-                ((paths_of(v) | fix_p.get(v, frozenset())) & cut_p)
+                ((paths_of(v) | fix_p.get(y, frozenset())) & cut_p)
             back_d[y] = frozenset().union(*(back_d.get(q, frozenset()) for q in ps_y)) | \
-                ((dims_of(v) | fix_d.get(v, frozenset())) & cut_d)
+                ((dims_of(v) | fix_d.get(y, frozenset())) & cut_d)
         for y in desc:
             fp, fd = cut_p - back_p.get(y, frozenset()), cut_d - back_d.get(y, frozenset())
             if fp or fd:

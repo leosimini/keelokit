@@ -43,7 +43,7 @@ off-trunk tag holds), the base's current rules too; a commit that does not desce
 (a branch forked before the rule, an orphan root) by every add's version too, never the current rules, less what a
 decided narrowing it descends from freed; a broken add counts there as its own paths and dimensions and those of every
 readable version after it up to a decided narrowing (every story risky when none follows). In any ancestry, a broken
-version counts with the readable versions that fix it. A narrowing (a commit with one
+version counts with the readable versions that fix it, for the commits each fix descends from. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -304,6 +304,11 @@ Scenario: [S44] A decided fix dropping a dimension keeps its paths in the floor
 Scenario: [S45] Work under a broken file after a decided narrowing is judged by its fix
   Given a decided narrowing, a broken risky.toml, No-story work on a freed path, then a fix that puts the path back
   Then the work is judged, in check and the gate
+
+Scenario: [S46] A later fix of the same broken bytes re-judges no earlier history
+  Given a broken risky.toml fixed, landed work, then the same broken bytes again (or the fix reverted) and a wider fix,
+    on the trunk or in a pull request
+  Then the landed work stays green
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

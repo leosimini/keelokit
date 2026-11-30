@@ -7031,3 +7031,37 @@ class Harn025Round20Test(BreakerCase):
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
         self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    pull_request = BreakerPullRequestTest.pull_request
+    WIDE = Harn025RulesInForceTest.WIDE
+
+    def test_HARN_025_S46_a_later_fix_of_the_same_broken_bytes_re_judges_no_earlier_history(self):  # ESC-506
+        broken = "paths = [scripts/verify.sh\n"
+        for case in ("the same bytes again", "the fix reverted", "a pull request"):
+            with self.subTest(case=case):
+                ids = ("BRK-001", "FIX-001", "BRK-002", "FIX-002")
+                repo = self.project({s: story(s, touches=(RISKY,)) for s in ids})
+                self.rules_change(repo, "BRK-001", broken)
+                self.rules_change(repo, "FIX-001", RISKY_TOML)
+                last = repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "x\n"})
+                if case == "the fix reverted":
+                    fix_sha = repo.git("log", "--format=%H", "-1", "--grep=Part-of: FIX-001",
+                                       "--", RISKY).strip()
+                    repo.git("revert", "--no-edit", fix_sha, when=repo.next_date())
+                    repo.git("commit", "-q", "--amend", "-m",
+                             f"Revert fix\n\nThis reverts commit {fix_sha}.\n\nPart-of: BRK-002")
+                else:
+                    self.rules_change(repo, "BRK-002", broken)
+                repo.publish()
+                if case == "a pull request":
+                    repo.git("checkout", "-q", "-b", "pr")
+                    harness(repo, "chore: risky paths\n\nPart-of: FIX-002", {RISKY: self.WIDE})
+                    self.close(repo, "FIX-002", rounds=round_line(1, HEAD) + Harn025Round20Test.DECIDED, publish=False)
+                    repo.git("push", "-q", "origin", "pr")
+                    pr = self.pull_request(repo, "pr")
+                    self.assertNotIn(("RISKY_NO_STORY", last[:12]),
+                                     self.errors(self.check(pr, "--ci", env=PR_ENV)[1]))
+                else:
+                    self.rules_change(repo, "FIX-002", self.WIDE)
+                    self.assertNotIn(("RISKY_NO_STORY", last[:12]), self.errors(self.check(repo)[1]))
+                    self.assertNotIn("RISKY_NO_STORY " + last[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
