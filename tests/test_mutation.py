@@ -909,6 +909,30 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
                 self.assertNotIn("% (95%", run.stdout)
 
+    def test_HARN_001_S2_coordinator_no_mutmut_config_reaches_the_copy_ESC_504(self):
+        """The config check parsed pyproject.toml with tomllib, mutmut 2.5.1 reads it with toml 0.10.2, and the two
+        disagree on some valid files: a [tool.mutmut] table the check could not see still steered the run, a weak
+        suite going from 57.1% failing to 66.7% passing. mutmut's config files now never reach the copy."""
+        q = "'" * 3
+        hidden = ('[project]\nname = "x"\nversion = "0"\nnotes = [' + q + '\n]\n[tool.mutmut]\n'
+                  'disable_mutation_types = "operator,number"\n' + q + ']\n')
+        hidden2 = ('[project]\nname = "x"\nversion = "0"\nnotes = [' + q + 'a]\n[tool.mutmut]\n'
+                   'disable_mutation_types = "operator,number"\nb' + q + ']\n')
+        for name, (rel, text) in {"multi-line string": ("pyproject.toml", hidden),
+                                  "text before the bracket": ("pyproject.toml", hidden2),
+                                  "setup.cfg": ("setup.cfg", "[mutmut]\ndisable_mutation_types = operator,number\n"),
+                                  "tool.mutmut": ("pyproject.toml", '[tool.mutmut]\ndisable_mutation_types = "number"\n'),
+                                  }.items():
+            with self.subTest(case=name):
+                root = self.repo(WEAK, mutation_break=60)
+                (root / rel).write_text(text)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+                self.assertIsNotNone(line, run.stdout + run.stderr)
+                self.assertEqual(line.groups(), self.weak_score(), "every mutant, as without the file")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
