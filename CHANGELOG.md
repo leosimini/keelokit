@@ -4,8 +4,9 @@
 
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
-  (`git checkout <commit> -- …`, `git restore --source …`); copying `.claude` elsewhere, reading it and restoring other
-  files are fine. Settings files count in any letter case, and so do the user's, `$CLAUDE_CONFIG_DIR`'s and the managed
+  (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in
+  any word is refused (copy it elsewhere in your own terminal), and so is a `git clean` that can remove ignored files
+  (`-x`, `-X`) or runs outside the project's root; reading the settings and restoring other files are fine. Settings files count in any letter case, and so do the user's, `$CLAUDE_CONFIG_DIR`'s and the managed
   ones when a command names them. A Write or Edit may not drop the keelokit plugin's entry or its marketplace, and
   settings must stay strict JSON (Claude Code drops a file it can't read, the plugin's entry with it). The search-path
   check reads `Path` (and zsh's `path`) as PATH.

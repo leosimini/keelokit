@@ -50,6 +50,21 @@ person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODE
 - A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
   neither `.claude` nor a link to it.
 
+The shell rule (since round 5, the coordinator's call: every round found an option spelling that defeated a parser
+of cp's or git's options, so the guard no longer parses them):
+- A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
+  spellings, behind any wrapper) that mentions a `.claude`, a settings file or a settings directory in any word, in
+  any position, an option's value included, is refused, whichever word is the destination. So is a contents copy
+  into the project's root or the home unless every other operand is an existing directory with no `.claude` now.
+- `git clean` is refused when it can remove ignored files (`-x` or `-X` in any cluster), names a settings path, or can
+  run anywhere but the root (`-C`, `--work-tree`, `--git-dir`, `env -C`, a `cd` or `pushd` earlier on the line or in a
+  subshell). No dry run is read.
+- Once a line moves the shell (`cd`, `pushd`, `env -C`), a settings file named on its own by a git work-tree command,
+  a copy, move, removal or write is refused.
+- Intended over-blocks: copying `.claude` elsewhere or anything into it (`cp agent.md .claude/`), a copy whose source
+  path merely mentions `.claude`, a dry run `git clean -nx`, any `git clean -x`, `git clean` after a `cd`, a file
+  named `settings.json` copied after a `cd`, a contents copy into the root with an option's value among the operands.
+
 ## User story
 As the person who owns the project, I want the guard to refuse what replaces Claude Code's settings, not only what
 edits them, so that an agent can't switch Keelokit's plugin off by putting another settings file in place.
@@ -60,8 +75,8 @@ Scenario: [S1] No shell route puts other settings in place
   When a shell command restores a settings file or `.claude` from another commit (git checkout <commit> -- …, git
     restore --source …, a path that covers `.claude`), or removes, moves, links or copies a directory over `.claude`
   Then the Claude hook refuses it
-  And reading the settings, copying `.claude` elsewhere, restoring other files, and ordinary moves, links and copies
-    elsewhere pass
+  And reading the settings, restoring other files, and ordinary moves, links and copies that mention no `.claude`
+    pass (the shell rule's intended over-blocks below aside)
 
 Scenario: [S2] Settings by any name Claude Code reads
   When a shell command or a tool writes a settings file in another letter case, the user's settings, the path the
@@ -168,3 +183,13 @@ The guard still only blocks or lets a call through (INV-002).
   - Held: round 3's option clusters, copies into the home, rsync -R, gio and trash, git's pathspecs from `-C`, other
     names, the plugin entry and marketplace, strict JSON, the search path in any case, linear time, no false blocks
     on about 55 ordinary commands against main.
+- Round 5 · head 16b538176c8e4ef3dad9884ee7c9cc4e97b59c2e · 4 findings (1 HIGH, 1 MEDIUM–HIGH, 1 MEDIUM, 1 LOW): ESC-493, ESC-494 · fixed in the commit that records this round, by the shell rule above
+  - Narrow, on round 4's fixes; the coordinator's call past the cap, as was the way of fixing: conservative token
+    rules instead of option parsing, their over-blocks accepted.
+  - HIGH, a regression of round 4's fix (e6625ff refused these): a `--` given as another option's value ended the
+    copy's options. Probe: /tmp/breaker5-HARN-034/probes/findings.txt. ESC-493.
+  - MEDIUM, MEDIUM–HIGH and LOW, in scope (round 4's fixes): `git clean` option spellings that defeated the dry-run
+    read, a clean whose base was set otherwise than by `-C`, a multi-call binary's program option. ESC-494.
+  - Notes: a subdirectory's or another project's `.claude` (Residuals), a whole-tree rsync removal.
+  - Held: plain `--` in every copier, `-e`/`--exclude` values, `-C` in every form tried, rsync's older removal option,
+    the wrappers named directly, no regressions on ordinary commands, no crashes or timeouts.
