@@ -727,6 +727,25 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertIsNotNone(line, run.stdout + run.stderr)
                 self.assertEqual(line.groups(), self.weak_score())
 
+    def test_HARN_001_S2_breaker15_no_package_or_extension_stands_in_for_a_module_ESC_498(self):
+        """Python prefers a package, then an extension module, to a .py of the same name: tests/test_clamp/__init__.py
+        replaced the trusted test module (85.7% passing against 57.1%), and an extension named
+        urllib.cpython-312-…so in tests/ (or toml/__init__.abi3.so at the root) got past the checks, which read stems
+        and .pyc files only."""
+        for rel, text in {"tests/test_clamp/__init__.py": WEAK,
+                          "tests/urllib.cpython-312-x86_64-linux-gnu.so": "not really compiled",
+                          "toml/__init__.abi3.so": "not really compiled",
+                          "template/.keelokit/bin/helper.so": "not really compiled"}.items():
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+                git(root, "add", "-f", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[-2] if rel.endswith('__init__.py') else rel)}")
+                self.assertNotIn("% (95%", run.stdout)
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
