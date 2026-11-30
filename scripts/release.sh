@@ -27,6 +27,8 @@ git fetch -q origin main release --tags
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || fail "main differs from origin/main; pull or push first"
 git merge-base --is-ancestor origin/release HEAD || fail "origin/release is not an ancestor of main"
 ! git rev-parse -q --verify "refs/tags/v$version" >/dev/null || fail "tag v$version already exists"
+# The release gate (HARN-027, docs/releasing.md step 1): no risky work of an open story in what the version ships.
+python3 .keelokit/bin/ledger.py --release "v$version" --tip || fail "the ledger refuses v$version (above): close each story it names with its breaker rounds first"
 
 heading=$(grep -m1 -E '^## Unreleased( — .+)?$' CHANGELOG.md) \
   || fail "CHANGELOG.md has no '## Unreleased' section with this release's notes"
