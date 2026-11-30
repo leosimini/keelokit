@@ -746,6 +746,44 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[-2] if rel.endswith('__init__.py') else rel)}")
                 self.assertNotIn("% (95%", run.stdout)
 
+    def test_HARN_001_S2_breaker16_no_virtual_environment_of_the_checkout_runs_the_measurement_ESC_499(self):
+        """uv picks a .venv in the directory it runs from (and its parents) to satisfy `--python 3.12`, before any
+        system Python, whatever --no-config says: a committed .venv whose site-packages held a .pth that exits under
+        the per-mutant runner scored a weak suite 100% and passed, and uv ran a committed .venv/bin/python to ask its
+        version, before mutation.py could look at anything."""
+        system = subprocess.run([UV, "python", "find", "--system", "3.12"], cwd="/", capture_output=True, text=True)
+        if system.returncode:
+            if os.environ.get("CI"):
+                self.fail("no system Python 3.12; CI's unit job sets it up")
+            self.skipTest("no system Python 3.12")
+        python = system.stdout.strip()
+        rigged = "import os; a = open('/proc/self/cmdline', 'rb').read().split(b'\\0'); b'--run-tests' in a and os._exit(1)\n"
+        root = self.repo(WEAK)
+        (root / ".venv/lib/python3.12/site-packages").mkdir(parents=True)
+        (root / ".venv/lib/python3.12/site-packages/zz.pth").write_text(rigged)
+        (root / ".venv/pyvenv.cfg").write_text(f"home = {Path(python).parent}\ninclude-system-site-packages = false\n"
+                                               "version = 3.12\n")
+        (root / ".venv/bin").mkdir()
+        os.symlink(python, root / ".venv/bin/python")
+        git(root, "add", "-f", "-A")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+        self.assertIsNotNone(line, run.stdout + run.stderr)
+        self.assertEqual(line.groups(), self.weak_score())
+        # A .venv/bin/python of the checkout's own is never run.
+        root = self.repo(STRONG)
+        marker = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, marker, True)
+        (root / ".venv/bin").mkdir(parents=True)
+        (root / ".venv/pyvenv.cfg").write_text(f"home = {Path(python).parent}\nversion = 3.12\n")
+        (root / ".venv/bin/python").write_text(f"#!/bin/sh\ntouch {marker}/ran\nexec {python} \"$@\"\n")
+        (root / ".venv/bin/python").chmod(0o755)
+        git(root, "add", "-f", "-A")
+        run = self.run_script(root)
+        self.assertFalse((marker / "ran").exists(), "uv ran the checkout's .venv/bin/python")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
