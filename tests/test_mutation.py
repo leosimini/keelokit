@@ -250,6 +250,17 @@ class MutationScriptTest(unittest.TestCase):
         self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*pragma: no mutate")
 
+    def test_HARN_001_S2_breaker9_a_pragma_split_by_another_line_break_is_still_seen_ESC_486(self):
+        """The pragma check split lines as str.splitlines does, mutmut as split("\\n"): with a form feed or U+2028
+        between `# pragma:` and `no mutate`, the check saw two lines and mutmut one, and the line's survivors left
+        the score (57.1% failing to 66.7% passing)."""
+        for brk in ("\x0c", "\x1c", "\u2028"):
+            with self.subTest(brk=repr(brk)):
+                marked = CLAMP.replace("    if score >= mark:\n", f"    if score >= mark:  # pragma:{brk}no mutate\n")
+                run = self.run_script(self.repo(WEAK, source=marked, mutation_break=60))
+                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*pragma: no mutate")
+
     def test_HARN_001_S2_breaker3_a_killed_mutant_leaves_no_temporary_file_ESC_438(self):
         """The runner kills the other workers when one fails: their tests never reach their cleanup, and each
         killed mutant left their temporary repos behind."""
@@ -920,6 +931,15 @@ class MutationWorkflowTest(unittest.TestCase):
             "credentials 0": ("persist-credentials: false", "persist-credentials: 0"),
         }
         for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+        # A merge key: PyYAML folds it in, GitHub's parser takes anchors and aliases but no `<<` (ESC-487).
+        for name, (old, new) in {
+                "merged concurrency": ("concurrency:\n  group: mutation\n  cancel-in-progress: false\n",
+                                       "concurrency:\n  <<: {group: mutation, cancel-in-progress: false}\n"),
+                "merged permissions": ("permissions:\n  contents: read\n", "permissions:\n  <<: {contents: read}\n"),
+        }.items():
             with self.subTest(edit=name):
                 self.assertIn(old, self.TEXT)
                 self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
