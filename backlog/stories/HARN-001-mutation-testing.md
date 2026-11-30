@@ -135,6 +135,10 @@ What was built differs from the text above in these points:
     have been harmless.
   - A directory at the copy's root with no Python in it, named after a module some library imports only if it
     exists, can change that library's behaviour; the one seen made mutmut crash, failing the run (round 17).
+  - The guard's sample runs in three shards, each scored on its own against the break (the coordinator's design,
+    the guard having grown to 2912 mutants): a shard can fail on its own even when the combined score would pass.
+  - A dangling symlink in tests/ whose target exists only while a mutant runs was suspected; the one attempt
+    failed the run (round 18).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -169,3 +173,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 17 run by the coordinator's call (2026-11-30)
 - Round 17 · head 99a3a78113825cbb65ee76cbcdb020fb8a9f89f1 · 2 findings: ESC-500, ESC-501 · fixed in f81d028, 5b2c84c
   - Past the cap: round 18 run by the coordinator's call (2026-11-30)
+- Round 18 · head 977a26d62b59e8497a2cff321f56210ec8b361c1 · clean
+  - Past the cap: round 19 run by the coordinator's call (2026-11-30), on the guard's split into shards after round 18
