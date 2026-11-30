@@ -610,7 +610,7 @@ try {
   };
   const inlineOn = (config) => !(config.linterOptions && config.linterOptions.noInlineConfig) && !config.noInlineConfig;
   const isConfigFile = (f) => /^(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.c?js)?)$/.test(path.posix.basename(f));
-  const answer = rules.map((rule) => ({ rule, on: 0, onConfig: 0, replaced: 0, replacedFiles: [], off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
+  const answer = rules.map((rule) => ({ rule, on: 0, onConfig: 0, elsewhere: 0, replaced: 0, replacedFiles: [], off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
                                         enabling: new Set() }));
   const per = Math.max(1, Math.min(shown, Math.floor(100 / Math.max(1, rules.length))));  // names per list, all rules in 1 MiB
   const note = (list, file) => { if (list.length < per) list.push(file.length > 200 ? file.slice(0, 200) + '…' : file); };
@@ -659,7 +659,10 @@ try {
     linted += 1;
     configsSeen.add(where);
     for (const r of answer) {
-      if (!runsOn(config, r.rule)) continue;  // a file of a language the rule never runs on: neither on nor a hole
+      if (!runsOn(config, r.rule)) {  // a file of a language the rule never runs on: neither on nor a hole, but set there
+        if (has(set, r.rule)) r.elsewhere += 1;  // it keeps the rule out of "no file yet" (it is set, only never run)
+        continue;
+      }
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
         u.count += 1; note(u.files, file); r.unset.set(where, u);
@@ -752,7 +755,7 @@ try {
   // the repository yet"; none does → an error. A config whose blocks can't be read leaves the rule unresolved.
   const declared = new Map(answer.map((r) => [r.rule, null]));  // null: no block turns it on; else its patterns
   const unresolved = new Map();
-  const idle = answer.filter((r) => !r.on && !r.inline && !r.off && !r.onConfig && !r.replaced);
+  const idle = answer.filter((r) => !r.on && !r.inline && !r.off && !r.onConfig && !r.replaced && !r.elsewhere);
   if (idle.length && linted) {
     const { pathToFileURL } = await import('node:url');
     const flat = (x, out) => { if (Array.isArray(x)) x.forEach((y) => flat(y, out)); else if (x && typeof x === 'object') out.push(x); return out; };
@@ -801,7 +804,7 @@ try {
     }
   }
   done({ linted, rules: answer.map((r) => ({
-    rule: r.rule, on: r.on, onConfig: r.onConfig, off: r.off, files: r.files, inline: r.inline, inlineFiles: r.inlineFiles,
+    rule: r.rule, on: r.on, onConfig: r.onConfig, elsewhere: r.elsewhere, off: r.off, files: r.files, inline: r.inline, inlineFiles: r.inlineFiles,
     declared: declared.get(r.rule), unresolved: unresolved.get(r.rule) || null,
     replaced: r.replaced, replacedFiles: r.replacedFiles,
     ...((holes) => ({ unset: holes.slice(0, per).map(([where, u]) => ({ config: where, count: u.count, files: u.files })),
@@ -872,7 +875,7 @@ def lint_shape(answer: object) -> bool:
     names = lambda v: isinstance(v, list) and all(isinstance(f, str) for f in v)
     rules = answer.get("rules") if isinstance(answer, dict) else None
     return isinstance(rules, list) and count(answer.get("linted")) and all(
-        isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "onConfig", "replaced", "off", "inline", "unsetMore"))
+        isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "onConfig", "elsewhere", "replaced", "off", "inline", "unsetMore"))
         and names(r.get("files")) and names(r.get("inlineFiles")) and names(r.get("replacedFiles")) and (r.get("declared") is None or names(r.get("declared")))
         and (r.get("unresolved") is None or isinstance(r.get("unresolved"), str))
         and isinstance(r.get("unset"), list)
@@ -990,6 +993,7 @@ def lint_problem(rid: str, target: str) -> str | None:
     if seen["unresolved"]:
         return f"couldn't resolve the ESLint config ({one_line(seen['unresolved'])}), so {rule} is not checked"
     if not seen["on"] and not seen["inline"] and not seen["off"] and not seen["onConfig"] and not seen["replaced"] \
+            and not seen["elsewhere"] \
             and linted and seen["declared"] is not None:
         cut = lambda p: printable(p) if len(p) <= 80 else printable(p[:80]) + "…"
         warnings.append(f"rule {rid}: {rule} is enabled for no file in the repository yet"
@@ -997,8 +1001,9 @@ def lint_problem(rid: str, target: str) -> str | None:
         return None
     if not seen["on"]:  # comments turning it off wherever it is on leave it on for no file (round 8)
         by_comment = ("; a comment turns it off in " + name_list(seen["inlineFiles"], seen["inline"])) if seen["inline"] else ""
+        elsewhere = (f"; it is set for {seen['elsewhere']} files of a language it never runs on" if seen["elsewhere"] else "")
         return (f"{rule} is not enabled for any file ESLint lints" + (" but its config files" if seen["onConfig"] else "")
-                + by_comment if linted
+                + by_comment + elsewhere if linted
                 else f"ESLint lints no file in this repository, so {rule} enforces nothing")
     holes = []
     if seen["off"]:

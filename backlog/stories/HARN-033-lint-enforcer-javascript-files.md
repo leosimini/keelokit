@@ -28,7 +28,10 @@ early ESLint 9) every file counts.
 
 Does NOT do: limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
-HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on.
+HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
+declared `meta.languages`, which ESLint itself never enforces (eslint-plugin-package-json's `/experimental` entry writes
+`['json/json']` onto the main plugin's shared rule objects, so its parser recipe's rules read as set for no file:
+breaker round 3, recorded by the coordinator's call).
 
 ## User story
 As someone whose project lints markdown or JSON beside its code, I want the doctor to count a JS rule only where
@@ -87,4 +90,19 @@ completing commit, a cold breaker round recorded.
   - Held: no project code in the judge, `--root`, `--brief`; throwing or Proxy `languages` bounded; ids split as ESLint
     does; the template projects (no `language`) unchanged; both copies identical. Outside: a 200000-entry `languages`
     map with 300 files took 46 s (the language name is now looked up once per language object).
+- Round 3 · head 5076feb9dad18740f0bd8317f5c0560049fa6ef9 · 2 findings (1 MEDIUM, 1 LOW) · the MEDIUM fixed in the commit that records this round, the LOW recorded
+  - MEDIUM, in scope (core; a regression of HARN-002's error in one variant): a rule set only on files of a language it
+    never runs on (`no-console` only in a markdown block; on for `docs/**` and off for its markdown) was neither on nor
+    a hole there, so it fell into "enabled for no file in the repository yet", exit 0. Such files are now counted per
+    rule: a rule set anywhere is never a scope no file is in, and on for no file where it runs is an error ("…; it is
+    set for N files of a language it never runs on"). Probes: breaker33c/probes/p_on_only_in_wrong_language.py,
+    p_regress_error_to_warning.py.
+  - LOW, recorded (plugin-language heuristics, the coordinator's call): ESLint never enforces `meta.languages`;
+    eslint-plugin-package-json's `/experimental` entry writes it onto the main plugin's shared rule objects, so its
+    parser recipe's rules read as set for no file. In "Does NOT do". Probe: p_package_json.py.
+  - Held: both copies identical; ids split as ESLint does; odd declarations and languages bounded; unicorn declares
+    `js/js`, typescript-eslint, vue, svelte, mdx, import-x, react, jsx-a11y and n declare nothing and provide no
+    languages; jsonc, yml, toml and html-eslint count everywhere; the template projects unchanged; no project code in the
+    judge, `--root`, `--brief`.
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30)
 
