@@ -135,3 +135,15 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     noted: `check`'s closed-story codes read the work tree's uncommitted since locally (ESC-445's check is RISKY_OPEN's
     and the gate's only); a close shipped in v1.0 and reverted later may be missing from `--release v1.0.0` (records
     drop reverted closes; not probed).
+- Round 2 · head a1cfec8825ac2a9632a73b57e0ee0c10aadb9792 · 3 findings: ESC-462, ESC-463, ESC-464 · fixed in d2e32fe
+  - ESC-462 (HIGH): with two adds neither precedes (no single start), a commit from a branch forked before both had
+    no file anywhere and was judged by no rule; it takes the current rules now. ESC-463 (HIGH): the version a deleted
+    risky.toml keeps followed the first parent only, so a pull of origin/main into an old branch pushed as it is
+    narrowed it for later trunk work; a commit with no readable file now keeps every parent's. ESC-464 (MEDIUM):
+    `--rules-ref` to a commit on no ref the ledger reads dropped trunk commits' own trees. Not findings: widening and
+    narrowing on the trunk, directory and symlink rows, grouping by paths, reverted closes, since cases, off-trunk
+    tags. Noted for the coordinator (by design since round 1): a branch that narrows risky.toml, commits a No-story
+    risky change, restores the file and merges leaves that commit green on the trunk and in the gate (red in its pull
+    request). Pre-existing: `check`'s closed-story codes let a later `[ledger] since` past the rule's start exempt
+    unjudged work committed after the start (a story commits state.toml with since = that work), while RISKY_OPEN and
+    the gate do not (HARN-027's strict reading); the same with origin/main's ledger.
