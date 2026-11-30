@@ -149,6 +149,9 @@ What was built differs from the text above in these points:
     guard-allow.toml, package.json.jinja, skills' SKILL.md, every tracked file for one doctor check), so a change
     to them can change which mutants are killed; every such kill is a real behaviour change, and few mutants are
     concerned (the coordinator's final breaker; round 25).
+  - The unit-shard sync test catches accidental drift (matrix, N, names, a shard missing). A deliberate edit to
+    the unit job that changes how its command runs (shell, defaults, env, container, PATH, …) is out of its
+    scope; review of the risky path and branch protection cover it (the coordinator's call, rounds 26 and 27).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
