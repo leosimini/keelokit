@@ -825,6 +825,33 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment")
 
+    def test_HARN_001_S2_breaker17_the_area_runs_as_committed_ESC_503(self):
+        """The neighbour of ESC-500 (the coordinator's call): a git attribute that converts the area's code or tests
+        between the blob and the bytes that run (filter, working-tree-encoding, ident) is refused, and each of those
+        files must be its committed blob byte for byte; the template's own `text=auto eol=lf`, a no-op here, passes."""
+        for name, attr in {"filter": "filter=x", "encoding": "working-tree-encoding=UTF-16",
+                           "ident": "ident"}.items():
+            for target in ("template/.keelokit/bin/clamp.py", "tests/test_clamp.py"):
+                with self.subTest(attribute=name, file=target):
+                    root = self.repo(WEAK)
+                    (root / ".gitattributes").write_text(f"{target} {attr}\n")
+                    git(root, "add", "-A")
+                    run = self.run_script(root)
+                    self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                    self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(target)}")
+        with self.subTest(case="unstaged change"):
+            root = self.repo(WEAK)
+            with open(root / "template/.keelokit/bin/clamp.py", "a") as f:
+                f.write("# changed after it was staged\n")
+            run = self.run_script(root)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*template/\.keelokit/bin/clamp\.py")
+        with self.subTest(case="text=auto eol=lf"):
+            root = self.repo(WEAK)
+            (root / ".gitattributes").write_text("* text=auto eol=lf\n")
+            git(root, "add", "-A")
+            self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
