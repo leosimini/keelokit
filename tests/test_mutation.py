@@ -662,6 +662,14 @@ class CriticalAreasTest(unittest.TestCase):
 LOAD_YAML = """\
 import json, re, sys, yaml
 class Loader(yaml.SafeLoader):
+    def compose_node(self, parent, index):
+        # No tag written anywhere, as in the reviewed file: GitHub refuses most tags PyYAML would honour (`!!int "0"`
+        # read as 0), and a written `!` or `!!str` resolves to the same node as none, so the event is where it shows
+        # (ESC-489).
+        event = self.peek_event()
+        if getattr(event, "tag", None) is not None:
+            raise ValueError(f"explicit tag {event.tag!r} (line {event.start_mark.line + 1})")
+        return super().compose_node(parent, index)
     def construct_mapping(self, node, deep=False):
         seen = set()
         for key, _ in node.value:
@@ -688,7 +696,7 @@ def keys(v):
     return [keys(x) for x in v] if isinstance(v, list) else v
 try:
     print(json.dumps(keys(yaml.load(sys.stdin, Loader=Loader)), default=str))
-except ValueError as e:
+except (ValueError, yaml.YAMLError) as e:
     print(json.dumps({"\\0error": str(e)}))
 """
 
