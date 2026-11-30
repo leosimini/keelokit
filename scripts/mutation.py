@@ -35,6 +35,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -303,35 +304,65 @@ def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
 def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int:
     """One mutant's tests, fail-fast across `jobs` workers: 1 when one fails (mutmut's "killed"), else 0.
 
-    Each worker leads its own process group, and every group is killed when this returns: what a test started (the
+    A failure counts as the baseline would see it, a test failing alone: each worker runs its share of the tests in
+    one process, and when that fails, the first failing test runs again alone; if it passes alone (it failed only
+    after another, on state they share), each test of the share runs alone, and the mutant is killed only if one of
+    them fails (ESC-481).
+
+    Each process leads its own process group, and every group is killed when this returns: what a test started (the
     copy of the guard it runs) goes too. A mutant still running at `deadline` seconds is a timeout, counted killed as
     mutmut counts its own; the deadline sits under mutmut's (10x the baseline), which would kill only this process
     and leave the workers running (ESC-431)."""
     import time
     chunks = [ids[i::jobs] for i in range(min(jobs, len(ids)))]
-    # Each worker's own TMPDIR, removed with it: a killed test never reaches its cleanup (ESC-438).
+    # Each process's own TMPDIR, removed with it: a killed test never reaches its cleanup (ESC-438).
     tmp = Path(tempfile.mkdtemp(prefix="mutant-"))
-    procs, groups = [], []
+    groups: list[int] = []
     end = time.monotonic() + deadline
     failed = False
+    started = 0
+
+    def start(which: list[str]) -> tuple[subprocess.Popen, Path]:
+        nonlocal started
+        started += 1
+        (tmp / str(started)).mkdir()
+        err = tmp / f"{started}.err"
+        with open(err, "w") as out:
+            proc = subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *which], cwd=tests_dir,
+                                    start_new_session=True, env={**os.environ, "TMPDIR": str(tmp / str(started))},
+                                    stdout=subprocess.DEVNULL, stderr=out)
+        groups.append(proc.pid)
+        return proc, err
+
+    # A worker: its share, its process and that process's stderr, and the tests left to run alone (None: the share
+    # runs together).
+    workers: list[dict] = []
     try:
-        for n, chunk in enumerate(chunks):
-            (tmp / str(n)).mkdir()
-            procs.append(subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
-                                          start_new_session=True, env={**os.environ, "TMPDIR": str(tmp / str(n))},
-                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-            groups.append(procs[-1].pid)
-        while procs and not failed:
+        for chunk in chunks:
+            proc, err = start(chunk)
+            workers.append({"chunk": chunk, "proc": proc, "err": err, "alone": None})
+        while workers and not failed:
             if time.monotonic() > end:
                 failed = True
                 break
-            for p in list(procs):
-                if p.poll() is not None:
-                    procs.remove(p)
-                    failed = failed or p.returncode != 0  # a later worker that passed must not undo it (ESC-433)
-            if procs and not failed:
+            for w in list(workers):
+                rc = w["proc"].poll()
+                if rc is None:
+                    continue
+                if rc != 0 and (w["alone"] is not None or len(w["chunk"]) == 1):
+                    failed = True  # a test failed alone; a later worker that passed must not undo it (ESC-433)
+                    break
+                if rc != 0:
+                    first = next((m for m in re.findall(r"(?m)^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", w["err"].read_text())
+                                  if m in w["chunk"]), None)
+                    w["alone"] = ([first] if first else []) + [i for i in w["chunk"] if i != first]
+                if w["alone"]:
+                    w["proc"], w["err"] = start([w["alone"].pop(0)])
+                else:
+                    workers.remove(w)
+            if workers and not failed:
                 try:
-                    procs[0].wait(timeout=0.2)
+                    workers[0]["proc"].wait(timeout=0.2)
                 except subprocess.TimeoutExpired:
                     pass
     finally:
@@ -340,8 +371,8 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
                 os.killpg(g, signal.SIGKILL)
             except (ProcessLookupError, PermissionError):
                 pass
-        for p in procs:
-            p.wait()
+        for w in workers:
+            w["proc"].wait()
         shutil.rmtree(tmp, ignore_errors=True)
     return 1 if failed else 0
 
@@ -361,6 +392,29 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
     if returncode < 0 or returncode & 1 or c.get("untested") or not killed + survived:
         return None
     return killed, survived, 100.0 * killed / (killed + survived)
+
+
+def stop_group(proc: subprocess.Popen) -> None:
+    """SIGTERM to the process's group, then SIGKILL to what is left of it after 30 seconds. The wait is for the whole
+    group, not its leader: mutmut goes at once, and its runner, still cleaning up, must not be killed half way."""
+    import time
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    end = time.monotonic() + 30
+    while time.monotonic() < end:
+        proc.poll()  # reap the leader, which would keep the group alive as a zombie
+        try:
+            os.killpg(proc.pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.1)
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    proc.wait()
 
 
 def mutmut_config(root: Path) -> str | None:
@@ -407,9 +461,20 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
         baseline = shlex.join([sys.executable, str(me), "--root", str(work), "--build-map", area["name"],
                                "--sample", str(sample), "--jobs", str(args.jobs)])
-        run = subprocess.run([sys.executable, "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
-                              "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
-                             cwd=work, env=env, capture_output=not args.verbose, text=True)
+        # mutmut leads its own group, with the runner it starts: whatever ends this run (SIGTERM to this process
+        # alone, Ctrl-C, an error) passes SIGTERM to that group, so the runner stops its workers and removes their
+        # TMPDIR, where killing mutmut alone left them running until the mutant's deadline (ESC-482).
+        mutmut = subprocess.Popen([sys.executable, "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
+                                   "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
+                                  cwd=work, env=env, text=True, start_new_session=True,
+                                  stdout=None if args.verbose else subprocess.PIPE,
+                                  stderr=None if args.verbose else subprocess.PIPE)
+        try:
+            out, err = mutmut.communicate()
+        except BaseException:
+            stop_group(mutmut)
+            raise
+        run = subprocess.CompletedProcess(mutmut.args, mutmut.returncode, out, err)
         c = counts(work / ".mutmut-cache")
         notes = work / ".mutation"
         if (notes / "errors").exists():
@@ -471,6 +536,7 @@ def terminate(*_) -> None:
     """SIGTERM: exit through the cleanups. uv passes the signal it got on to this process, so a second one can come
     while they run, and would stop the copy's removal half way (ESC-476's test, one run in six): it is ignored."""
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    signal.signal(signal.SIGHUP, signal.SIG_IGN)
     sys.exit(128 + signal.SIGTERM)
 
 
@@ -499,6 +565,7 @@ def main() -> int:
     # workers lead their own sessions, so only run_tests' `finally` stops them, and only run_area's removes the copy
     # (ESC-476).
     signal.signal(signal.SIGTERM, terminate)
+    signal.signal(signal.SIGHUP, terminate)  # a closed terminal: the same way out
     if args.run_tests:
         return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
     if (args.sample is not None and args.sample < 1) or args.jobs < 1 or args.min_tested < 1:
