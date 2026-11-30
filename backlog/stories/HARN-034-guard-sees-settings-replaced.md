@@ -1,0 +1,95 @@
++++
+id = "HARN-034"
+epic = "HARN"
+title = "The guard sees Claude Code's settings replaced, not only edited"
+wave = 37
+depends_on = ["HARN-032"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
++++
+## Context
+Found by the coordinator's final cold breaker on HARN-032, pre-existing on main. HARN-032 judges Claude Code's
+settings as the whole file an Edit or Write leaves, and refuses a shell write that names a settings file. Claude Code's
+settings decide whether Keelokit's plugin, and so the guard, runs at all; what still reached them:
+
+1. Shell commands that put another settings file in place without naming a write the guard reads: git commands that
+   restore files from another commit, and moving, linking or copying a whole directory over `.claude/`.
+2. Settings files by other names: a different letter case on a case-insensitive disk (macOS, Windows), and settings
+   files Claude Code reads that the guard didn't know.
+3. A Write or Edit of the settings that drops or renames the plugin's enabled entry, which turns the guard off.
+4. Settings text that Python's reader takes but Claude Code's strict JSON reader rejects (Claude Code then drops the
+   whole file, the plugin's entry with it) was judged as valid.
+5. The Bash check of the program search path read the variable's name in one case only (Windows reads it in any case).
+
+What Claude Code reads (its settings docs, 2026-11-30), and what this story covers:
+- In scope, in the project: `.claude/settings.json` and `.claude/settings.local.json`, in any letter case, and the
+  `.claude` directory as a whole (by name, also another project's once the shell may be elsewhere, or through a link).
+- In scope when a command or tool names them: the user's `~/.claude/settings.json` (and `settings.local.json` beside
+  it), `$CLAUDE_CONFIG_DIR/settings.json`, and the managed `managed-settings.json` with its `managed-settings.d/*.json`
+  drop-ins, wherever they are. They live outside the repository; writing them needs the account or root anyway.
+- Out of scope: managed settings delivered by the OS (profiles, the registry) or by the server; `~/.claude.json`, which
+  holds no hooks or plugins.
+
+Does NOT do: chase further shell spellings of a path (HARN-032's residual); read what an archive or a patch contains;
+judge whole-tree git operations.
+
+Residuals (accepted; the guard is a speed bump, not a sandbox, consistent with HARN-003 and HARN-032; backstop: a
+person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODEOWNERS and branch protection):
+- Whole-tree git operations that bring another commit's settings: switching branches, merging, resetting, rebasing,
+  `stash pop`, `read-tree`, `checkout-index --all`, a restore from the index that an index-only command staged first.
+- Archives and patches whose contents hold settings (`tar`, `unzip`, `git apply`, `patch`).
+- Further spellings of a path (expansions, brace lists, a `cd` the guard can't follow, `find … -delete`), Windows-only
+  aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and runs by name, inline
+  interpreter code among them.
+- A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
+  neither `.claude` nor a link to it.
+
+## User story
+As the person who owns the project, I want the guard to refuse what replaces Claude Code's settings, not only what
+edits them, so that an agent can't switch Keelokit's plugin off by putting another settings file in place.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] No shell route puts other settings in place
+  When a shell command restores a settings file or `.claude` from another commit (git checkout <commit> -- …, git
+    restore --source …, a path that covers `.claude`), or removes, moves, links or copies a directory over `.claude`
+  Then the Claude hook refuses it
+  And reading the settings, copying `.claude` elsewhere, restoring other files, and ordinary moves, links and copies
+    elsewhere pass
+
+Scenario: [S2] Settings by any name Claude Code reads
+  When a shell command or a tool writes a settings file in another letter case, the user's settings, the path the
+    config directory variable names, or a managed settings file or drop-in
+  Then it is judged as Claude Code's settings (refused from the shell; judged as the whole file by Edit and Write)
+
+Scenario: [S3] The plugin's entry stays
+  Given settings that enable Keelokit's plugin
+  When a Write or Edit removes, renames or disables that entry, or changes the marketplace entry it comes from
+  Then the Claude hook refuses it
+  And other edits of the file pass
+
+Scenario: [S4] Settings are read as Claude Code reads them
+  Given settings that Claude Code reads
+  When a Write or Edit leaves text that strict JSON rejects (NaN, Infinity, comments, a trailing comma)
+  Then the Claude hook refuses it, as a change it can't read
+  And a file that was already unreadable can still be fixed
+
+Scenario: [S5] The search path in any case
+  When a git command that runs the project's hooks gets the program search path set under another letter case
+  Then the Claude hook refuses it, as it refuses PATH
+  And appending to it passes
+```
+The guard still only blocks or lets a call through (INV-002).
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| the shell routes to `.claude` and its settings | unit | tests/test_guard.py (SettingsReplacedTest) |
+| the settings names and the plugin entry, strict JSON | unit | tests/test_guard.py (SettingsReplacedTest) |
+| the search path's name in any case | unit | tests/test_guard.py (SettingsReplacedTest) |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+`Story: HARN-034` on the completing commit, its breaker rounds recorded below.

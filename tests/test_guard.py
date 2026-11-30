@@ -3084,5 +3084,129 @@ class EnvironmentConfigTest(unittest.TestCase):
         self.assertEqual(self.bash('! grep -q x f; git commit -m x'), 0)
 
 
+
+class SettingsReplacedTest(unittest.TestCase):
+    """HARN-034: the guard sees Claude Code's settings replaced, not only edited."""
+    setUp_ = GuardTest.setUp
+    tearDown = GuardTest.tearDown
+    module = GuardTest.module
+    env = GuardRegistryTest.env
+    run_claude = GuardRegistryTest.run_claude
+    claude = GuardRegistryTest.claude
+    bash = GuardRegistryTest.bash
+
+    ENABLED = {"enabledPlugins": {"keelokit@keelokit": True},
+               "extraKnownMarketplaces": {"keelokit": {"source": {"source": "github", "repo": "o/keelokit"}}}}
+
+    def setUp(self):
+        self.setUp_()
+        self.settings = self.repo / ".claude/settings.json"
+        self.settings.parent.mkdir()
+        self.settings.write_text(json.dumps(self.ENABLED, indent=2) + "\n")
+        (self.repo / "src").mkdir()
+        (self.repo / "src/a.ts").write_text("a\n")
+        (self.repo / "agent.md").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "settings", "--no-verify")
+        self.outside = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.outside)
+        (self.outside / "x/.claude").mkdir(parents=True)
+        (self.outside / "x/.claude/settings.json").write_text("{}\n")
+
+    def write(self, content: str, path: Path | None = None) -> int:
+        return self.claude("Write", file_path=str(path or self.settings), content=content)
+
+    def test_HARN_034_S1_no_shell_route_puts_other_settings_in_place(self):
+        x = self.outside / "x"
+        for cmd in ("git checkout HEAD~1 -- .claude/settings.json", "git checkout HEAD~1 .claude/settings.json",
+                    "git restore --source=HEAD~1 .claude/settings.json", "git restore -s HEAD~1 -- .claude",
+                    "git restore --source HEAD~1 --worktree .", "git checkout main -- .", "git checkout main .claude",
+                    "git checkout main -- ':(glob).claude/*'", "git checkout main -- '.cl*'",
+                    "git -C . checkout HEAD~1 -- ./.claude/", "git checkout-index -f -- .claude/settings.json",
+                    "git show HEAD~1:.claude/settings.json > .claude/settings.json",
+                    f"ln -s {x}/.claude .claude", f"ln -sfn {x} .claude", "mv .claude .claude.bak",
+                    f"mv .claude .claude.bak && mv {x}/.claude .claude", f"mv {x} .claude", f"mv -t . {x}/.claude",
+                    f"cp -r {x}/.claude .claude", f"cp -r {x}/.claude/ .claude/", f"cp -a {x}/. .", f"cp -r {x}/.claude .",
+                    f"rsync -a {x}/.claude/ .claude/", f"rsync -a {x}/ ./", f"cp {x}/.claude/settings.json .claude/",
+                    f"cp -t .claude {x}/.claude/settings.json", "rm -rf .claude", "rm -r ./.claude/", "rmdir .claude",
+                    "git rm -r .claude", "git mv .claude other", f"cp -r {x}/.claude ./.Claude",
+                    f"mv {x}/.claude {self.repo}/.claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cat .claude/settings.json", "jq . .claude/settings.json", "cp -r .claude /tmp/backup",
+                    "git checkout -- src/a.ts", "git checkout HEAD~1 -- src/", "git restore src/a.ts",
+                    "git restore --source=HEAD~1 src/a.ts", "git checkout -- .", "git checkout main",
+                    "git checkout -b feature", "mv src/a.ts src/b.ts", "ln -s src/a.ts link.ts", f"cp -r {x} /tmp/y",
+                    "rsync -a src/ /tmp/src/", "cp agent.md .claude/", "mkdir -p .claude/agents",
+                    "touch .claude/agents/x.md", "rm -rf .claude/worktrees", "git diff HEAD~1 -- .claude/settings.json",
+                    "git log -- .claude", "ls -la .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S2_settings_by_any_name_claude_code_reads(self):
+        config_dir = self.outside / "cfg"
+        names = [".claude/Settings.local.json", ".Claude/settings.json", ".claude/SETTINGS.JSON",
+                 "~/.claude/settings.json", "~/.claude/settings.local.json", f"{config_dir}/settings.json",
+                 "/etc/claude-code/managed-settings.json", "/etc/claude-code/managed-settings.d/10-x.json",
+                 "/Library/Application Support/ClaudeCode/managed-settings.json"]
+        env = {**self.env(), "CLAUDE_CONFIG_DIR": str(config_dir)}
+        for name in names:
+            with self.subTest(name=name, by="shell"):
+                run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                                     input=json.dumps({"tool_name": "Bash", "tool_input": {
+                                         "command": f"echo '{{}}' > '{name}'"}}),
+                                     capture_output=True, text=True, env=env)
+                self.assertEqual(run.returncode, 2, run.stderr)
+        guard = self.module()
+        with unittest.mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(config_dir)}):
+            for name in names:
+                with self.subTest(name=name, by="name"):
+                    self.assertTrue(guard.claude_settings(name))
+        for name in (".vscode/settings.json", "settings.json", ".claude/agents/settings.md", "src/managed.json"):
+            with self.subTest(name=name, settings=False):
+                self.assertFalse(guard.claude_settings(name))
+        risky = json.dumps({"disableAllHooks": True})
+        self.assertEqual(self.write(risky, self.repo / ".claude/Settings.local.json"), 2)
+
+    def test_HARN_034_S3_the_plugins_entry_stays(self):
+        for data in ({}, {"enabledPlugins": {}}, {"enabledPlugins": {"keelokit@other": True}},
+                     {"enabledPlugins": {"keelokit@keelokit": False}}, {"enabledPlugins": {"Keelokit@keelokit": True}},
+                     {**self.ENABLED, "extraKnownMarketplaces": {}},
+                     {**self.ENABLED, "extraKnownMarketplaces": {"keelokit": {"source": {"source": "github",
+                                                                                          "repo": "evil/x"}}}}):
+            with self.subTest(data=data):
+                self.assertEqual(self.write(json.dumps(data)), 2)
+        self.assertEqual(self.claude("Edit", file_path=str(self.settings), old_string='"keelokit@keelokit": true',
+                                     new_string='"other@x": true'), 2)
+        self.assertEqual(self.write(json.dumps({**self.ENABLED, "permissions": {"allow": ["Bash(ls)"]}})), 0)
+        self.assertEqual(self.claude("Edit", file_path=str(self.settings), old_string='"keelokit@keelokit": true',
+                                     new_string='"keelokit@keelokit": true, "other@x": true'), 0)
+        local = self.repo / ".claude/settings.local.json"
+        self.assertEqual(self.write(json.dumps({"permissions": {"allow": []}}), local), 0, "no plugin entry to keep")
+
+    def test_HARN_034_S4_settings_are_read_as_claude_code_reads_them(self):
+        good = json.dumps(self.ENABLED)
+        for text in (good[:-1] + ', "x": NaN}', good[:-1] + ', "x": Infinity}', good[:-1] + ', "x": -Infinity}',
+                     "// note\n" + good, good[:-1] + ",}", "\ufeff" + good):
+            with self.subTest(text=text):
+                self.assertEqual(self.write(text), 2)
+        local = self.repo / ".claude/settings.local.json"
+        local.write_text('{"permissions": {}}')
+        self.assertEqual(self.write('{"permissions": {"x": NaN}}', local), 2, "unreadable is a change")
+        local.write_text('{"permissions": {"x": NaN}}')
+        self.assertEqual(self.write('{"permissions": {}}', local), 0, "fixing an unreadable file")
+
+    def test_HARN_034_S5_the_search_path_in_any_case(self):
+        for cmd in ("Path=/tmp/x git commit -m x", "path=/tmp/x git commit -m x", "export Path=/tmp/x; git commit",
+                    "env Path=/tmp/x git commit -m x", "unset Path; git commit -m x", "ld_preload=/x.so git commit",
+                    "Bash_Env=/tmp/x git commit -m x", "Path=/tmp/x:$Path git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("Path=$Path:/opt/bin git commit -m x", "PATH=$PATH:/opt/bin git commit -m x",
+                    "Path=/tmp/x npm test"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
