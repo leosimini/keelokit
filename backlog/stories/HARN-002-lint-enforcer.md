@@ -169,3 +169,25 @@ trailer on the completing commit, addendum if the result differs.
     lookup flag); options are not compared, the comment path included (`/* eslint no-restricted-syntax: "error" */`
     drops UI-1's selector); a root config only in `package.json` `eslintConfig` reads as no root config.
   - Past the cap: round 4 run by the coordinator's call (2026-11-30)
+- Round 4 · head 6e4a02e0be0666e95daa96a0e076f6555596ab89 · 4 findings (1 MEDIUM, 3 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope (the scope-no-file-is-in-yet warning): any `files` pattern of a block enabling the rule was taken
+    as a future scope, so a dead rule passed `--ci` as a warning: its files ignored (`ignores: ['src/**']` with the
+    sources there), the block's own `ignores`, `node_modules/**`, `../**`, a `basePath` that doesn't exist, a function
+    pattern, a later block turning it off. A pattern now counts only if ESLint itself would lint a sample path it names
+    (`**` and `*` filled in, a file that doesn't exist yet) with the rule on; a pattern an existing file matches, a
+    function, a negation or a path outside the repo never counts. Probes: breaker4/probes/p1_dead_scopes.py,
+    p3_import_shapes.py.
+  - LOW, in scope (a judgment the coordinator's focus asked for): a rule on only for `eslint.config.mjs` (a decoy
+    block, or off for all the code) read as enforced. The config files count apart: on only for them is "not enabled
+    for any file ESLint lints but its config files", an error. Probe: p2_decoy.py.
+  - LOW, in scope: a config node can't import (a TypeScript config ESLint loads through jiti) read as "not enabled".
+    The doctor retries through the project's jiti, as ESLint does, and else says it couldn't resolve. Probe:
+    p5_ts_config.py.
+  - LOW, in scope: an ESLint 8 `overrides` scope for files that don't exist yet was an error. The overrides of the
+    cascade's config files are read (JSON, YAML through ESLint's js-yaml, JS) and sampled the same way. Probe:
+    p4_other_loaders.py. Also fixed: the rules.toml legend still said "turned off for none".
+  - Held: the judge, the plugin's `--root` and `--brief` ran no config; the template's generated monorepo is healthy
+    under `--ci` (7 lint enforcers, no lint warning, 1.7 s); a Promise default export, `defineConfig` with `extends`,
+    nested `files`, `.cjs` configs and ESLint 8.57 flat configs read their blocks right; everything ignored stays an
+    error. Not attempted by the breaker: the v0.17.0 upgrade (CI's template job runs it).
+
