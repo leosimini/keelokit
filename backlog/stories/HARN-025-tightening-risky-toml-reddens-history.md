@@ -379,3 +379,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     (about 1.4x, under the 2x bound), the same verdicts. Notes (fail-closed): a non-exact merge revert leaves the
     brought narrowing flagged; a `-m 2` revert of a reverse-merge landing likewise. The fix adds logic, so by the
     coordinator's rule it goes back to the coordinator.
+- Round 12 · head ac66215f31f1153065fea5bcadd0e36296afb812 · 1 finding: ESC-486 · fixed in f53b2b9
+  - Past the cap: round 12 run by the coordinator's call (2026-11-30); scope: fail-open around "no readable file in
+    the first parent", and false errors on first adoption and harness upgrades.
+  - ESC-486 (MEDIUM, fail-open, a regression of this story): on a branch forked before the rule, an unjudged add of a
+    narrower risky.toml, reverted, left the work under it unjudged; with nothing kept, a cut is now measured against
+    what judges such a commit (the start's version, or the current rules). Not findings: renames and case changes of
+    risky.toml and back, an emptied file, re-adds through merges, chains; harness upgrades closed by a decider's
+    Decision (bringing, re-bringing after a deletion, or narrowing risky.toml) stay green. Notes (fail-closed): an
+    extra add on a branch forked before the start leaves no single start and the rule's first No-story add turns red
+    (ESC-462). The fix adds logic, so by the coordinator's rule it goes back to the coordinator.
