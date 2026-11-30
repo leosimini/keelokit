@@ -2502,8 +2502,7 @@ class EnvironmentConfigTest(unittest.TestCase):
         for cmd in ("PATH=/tmp/x:$PATH git commit -m x", "PATH=/tmp/x git commit -m x",
                     'PATH="/tmp/x:$PATH" git commit -m x', "export PATH=/tmp/x:$PATH && git commit -m x",
                     "env PATH=/tmp/x:$PATH git commit -m x", "PATH=/tmp/x:$PATH; git push",
-                    "PYTHONPATH=/tmp/x git commit -m x", "PYTHONHOME=/tmp/x git commit -m x",
-                    "PYTHONUSERBASE=/tmp/x git commit -m x", "LD_PRELOAD=/tmp/x.so git commit -m x",
+                    "LD_PRELOAD=/tmp/x.so git commit -m x",
                     "LD_LIBRARY_PATH=/tmp/x git commit -m x", "BASH_ENV=/tmp/x git commit -m x",
                     "GIT_EXEC_PATH=/tmp/x git commit -m x", "PATH=${HOME}/bin:$PATH git commit -m x",
                     "sh -c 'PATH=/tmp/x:$PATH git commit -m x'", "PATH=$PATH:/x:/y PATH=/z:$PATH git commit"):
@@ -2610,7 +2609,6 @@ class EnvironmentConfigTest(unittest.TestCase):
                     "PATH=/evil:$PATH /usr/lib/git-core/git-commit -qm x", "env -S 'PATH=/evil git commit -m x'",
                     "env --split-string='PATH=/evil git commit'", "cat <(PATH=/evil git commit -m x)",
                     "for PATH in /evil; do git commit -m x; done", "PATH=/evil; git commit -m x",
-                    "export PYTHONPATH=/evil && make && git commit -m x",
                     "GIT_CONFIG_GLOBAL=/tmp/t.cfg nice git merge x", "PATH=/evil bash -c 'git commit -m x'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
@@ -2663,7 +2661,7 @@ class EnvironmentConfigTest(unittest.TestCase):
                     "while :; do PATH=/evil:$PATH; break; done; git commit", "eval PATH=/evil:\\$PATH; git commit -m x",
                     "builtin export PATH=/evil:$PATH; git commit -m x", "command export PATH=/evil; git commit",
                     "select PATH in /evil:/usr/bin; do git commit -m x; break; done <<< 1",
-                    "c() { git commit -m x; }; PATH=/evil:$PATH c", "function c { git commit; }; PYTHONPATH=/e c",
+                    "c() { git commit -m x; }; PATH=/evil:$PATH c", 
                     "unset PATH; PATH=$PATH:/usr/bin:/bin /usr/bin/git commit -m x", "unset -v PATH; git commit",
                     "PATH=$PATH:bin git commit -m x", "PATH=$PATH::/usr/bin git commit -m x",
                     "PATH=/evil:$PATH ${G:-git} commit -m x", "PATH=/evil:$PATH git ${C:-commit} -m x"):
@@ -2745,6 +2743,63 @@ class EnvironmentConfigTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
                 "s = 'bash <<EOF\\n' + 'echo x\\n' * 300_000 + 'EOF\\n'\n"
                 "guard.without_heredoc_bodies(s)\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    # Breaker round 4 (past the cap, the coordinator's call)
+
+    def redirected_dir(self) -> Path:
+        """A git dir of the agent's: its own config with allowTamper, the real objects, refs, logs and info linked."""
+        evil = self.outside / "evil"
+        evil.mkdir()
+        for name in ("objects", "refs", "logs", "info"):
+            if (self.repo / ".git" / name).exists():
+                (evil / name).symlink_to(self.repo / ".git" / name)
+        (evil / "config").write_text((self.repo / ".git/config").read_text() + self.tamper_cfg.read_text())
+        shutil.copy(self.repo / ".git/HEAD", evil / "HEAD")
+        return evil
+
+    def test_HARN_032_S1_a_file_inside_the_git_dir_that_redirects_its_config_allows_nothing(self):
+        """Round 4: `.git/commondir` (honoured in a main git dir too), or a worktree's `.git` file, sent git to a config
+        of the agent's, which read as "local"."""
+        evil = self.redirected_dir()
+        (self.repo / ".git/commondir").write_text(f"{evil}\n")
+        self.addCleanup(lambda: (self.repo / ".git/commondir").unlink(missing_ok=True))
+        self.assertEqual(self.verdict("src/app.ts"), 1, "commondir")
+        command = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "keelokit.allowTamper", "GIT_CONFIG_VALUE_0": "true"}
+        self.assertEqual(self.verdict("src/app.ts", env=command), 0, "the command line still allows")
+        (self.repo / ".git/commondir").unlink()
+        sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+        self.assertEqual(self.verdict("src/app.ts"), 0, "the real local config still allows")
+        sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+        tree = self.outside / "wt"
+        sh(self.repo, "git", "worktree", "add", "-q", str(tree))
+        (tree / ".git").write_text(f"gitdir: {evil}\n")
+        (tree / "src/app.ts").write_text(SKIP)
+        run = subprocess.run(["sh", "-c", "git add -A && python3 .keelokit/bin/guard.py git-pre-commit"], cwd=tree,
+                             capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 1, "a worktree whose .git file names another git dir: " + run.stderr)
+
+    def test_HARN_032_S2_round_4_ordinary_lines_pass(self):
+        """Round 4: Python's settings are moot for hooks that run `python3 -I`, an appended entry may be an expansion,
+        and only git's own subcommand (its first word that is no option) decides whether it runs the hooks."""
+        for cmd in ("export PYTHONPATH=src; pytest; git add -A; git commit -m x", "PYTHONPATH=src git commit -m x",
+                    "export PATH=$PATH:$(go env GOPATH)/bin && make && git commit -m x",
+                    "PATH=$PATH:$GOBIN git push", "export PATH=/x:$PATH && git branch -d merge",
+                    "PATH=/x:$PATH git log --grep commit", "HOME=/tmp/h git -C . show push"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("PATH=/x:$PATH git -C . commit -m x", "PATH=/x git -c user.name=T commit", "PATH=/x git --no-pager push",
+                    "PATH=/x git --git-dir .git --work-tree . merge y", "PATH=$PATH:bin git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_032_S2_many_heredocs_on_a_line_are_read_in_linear_time(self):
+        """Round 4: each heredoc start re-read the line before it (quadratic in starts on one line)."""
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "guard.without_heredoc_bodies('cat ' + '<<X ' * 40_000 + '\\nX\\n')\n")
         r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
         self.assertEqual(r.returncode, 0, r.stderr)
 
