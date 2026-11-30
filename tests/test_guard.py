@@ -3769,5 +3769,46 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 2)
 
 
+    # Breaker round 11 (past the cap, the coordinator's call)
+
+    def test_HARN_034_S1_braces_where_git_names_its_subcommand(self):
+        """Round 11: a brace in git's subcommand slot (or making `git` itself) hid the subcommand; braces are read as
+        bash expands them, empty words dropped, and a brace at or before git's subcommand is refused."""
+        for cmd in ("git {checkout,} HEAD~2 -- .claude", "git {,checkout} HEAD~2 -- .claude",
+                    "{git,} checkout HEAD~2 -- .claude", "sudo -n {git,} checkout HEAD~2 -- .claude",
+                    "git {--no-pager,} checkout HEAD~2 -- .claude", "git {-p,} restore -s HEAD~2 .claude",
+                    "git {restore,} -s HEAD~2 .claude", "git -C . {checkout,} HEAD~2 -- .claude", "git {clean,} -fdx",
+                    "git {stash,} push -- .claude", "git {checkout,} HEAD~1 -- {.claude,{}}"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("git log --format='{%H}'"), 0)
+
+    def test_HARN_034_S1_ansi_c_quoting_in_any_command_word(self):
+        """Round 11: bash's `$'…'` in a command word after assignments, reserved words or openers, behind runners the
+        list missed, or concatenated into the word (the coordinator's tightening), named an unknown command. A `$`
+        closing a quoted pattern is no such quoting."""
+        for cmd in ("X=1 $'mv' .claude bak/", "! $'mv' .claude bak/", "{ $'mv' .claude bak/; }",
+                    "if $'mv' .claude bak/; then :; fi", "( $'mv' .claude bak/ )", "LC_ALL=C $'git' checkout HEAD~2 -- .claude",
+                    "X=1 $'rm' -rf .claude", "X=1 $'\\x63d' .claude && mv settings.json ../bak/",
+                    "strace -f -o /dev/null $'mv' .claude bak/", "m$'v' .claude bak/", "\"m\"$'v' .claude bak/",
+                    "git $'chec'kout HEAD~2 -- .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -C \"$REPO\" log --grep='fix$'", "git -C \"$REPO\" grep -n 'TODO$'",
+                    "git --git-dir \"$GD\" log --format='%H$'", "\"$PYTHON\" -m pytest -k 'test_x$'",
+                    "sudo \"$HOME/bin/tool\" --match 'x$'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_substitutions_holding_blanks_inside_a_name(self):
+        """Round 11: a `$( … )` or backtick substitution holding a blank or `;` inside a name was split by the word
+        reading and never emptied; the segment is also read with its substitutions removed."""
+        for cmd in ("mv .cl` `aude bak/", "mv .cl`: `aude bak/", "mv .cl$( : )aude bak/", "rm -r .cl$( : )aude",
+                    "mv .cl$(:;)aude bak/", "mv .cl$(: \")\")aude bak/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("rm -f $(git ls-files -o build)"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
