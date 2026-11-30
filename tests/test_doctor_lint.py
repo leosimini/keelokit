@@ -1022,6 +1022,20 @@ class LintEnforcer:
             self.assertEqual(code, 0, out)
             self.assertEqual(self.rule_lines(out), [], out)
 
+    def test_HARN_033_H33_6_1_a_config_that_cannot_serialize_matches_every_key_holding_its_language(self):
+        """A processor without meta makes ESLint's toJSON throw, so the written name is lost: the language object is
+        then named by every plugin key that holds it, not only the first."""
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const u = { rules: { r: { meta: { schema: [], languages: ['mk/commonmark'] }, create: () => ({}) } } };\n"
+                  "const processor = { preprocess: (text) => [text], postprocess: (messages) => messages.flat() };\n"
+                  "export default [{ files: ['**/*.md'], plugins: { '@first/x': markdown, mk: markdown, u }, language: 'mk/commonmark',\n"
+                  "  processor, rules: { 'u/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("u/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     def test_HARN_033_H33_5_2_a_scoped_language_plugin_s_name_is_split_at_its_last_slash(self):
         config = ("import markdown from '@eslint/markdown';\n"
                   "const u = { rules: { r: { meta: { schema: [], languages: ['@acme/lang/*'] }, create: () => ({}) } } };\n"
