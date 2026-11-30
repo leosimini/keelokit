@@ -31,6 +31,11 @@ GIT_PREFIXES = ["-C .", "-C 'my dir'", "-C my\\ dir", "-c user.name=T", "--git-d
                 "--git-dir=.git", "--namespace ns", "--config-env user.name=HOME", "--no-pager", "-P"]
 
 
+# What `git -c keelokit.allowTamper=true commit` gives its hooks: the person's yes, the only one the guard honours
+# (HARN-032: no config file, the repository's own included, allows).
+PERSON_YES = {"GIT_CONFIG_PARAMETERS": "'keelokit.allowTamper'='true'"}
+
+
 class GuardTest(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp())
@@ -423,7 +428,8 @@ class GuardTest(unittest.TestCase):
                             self.assertTrue(err.getvalue().strip(), "a block must say why")
 
     def pre_commit(self) -> int:
-        return sh(self.repo, "python3", ".keelokit/bin/guard.py", "git-pre-commit").returncode
+        return subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo, capture_output=True,
+                              text=True, env={**os.environ, **getattr(self, "tamper", {})}).returncode
 
     def test_pre_commit(self):
         (self.repo / "apps/api/.env").write_text("A=1\n")
@@ -434,9 +440,9 @@ class GuardTest(unittest.TestCase):
         (self.repo / "a.test.ts").write_text("it.skip('x', () => {})\n")
         sh(self.repo, "git", "add", "a.test.ts")
         self.assertEqual(self.pre_commit(), 1)
-        sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+        self.tamper = PERSON_YES
         self.assertEqual(self.pre_commit(), 0)
-        sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+        self.tamper = {}
         sh(self.repo, "git", "rm", "-q", "--cached", "a.test.ts")
 
         # SEC-1: the whole staged file is scanned, so a key finished by a later commit is caught.
@@ -500,7 +506,7 @@ class GuardRegistryTest(unittest.TestCase):
         dirs = [d for d in os.environ.get("PATH", "").split(os.pathsep) if d and not (Path(d) / "gitleaks").exists()]
         if fake_gitleaks:
             dirs.insert(0, str(fake_gitleaks))
-        return {**os.environ, "PATH": os.pathsep.join(dirs)}
+        return {**os.environ, "PATH": os.pathsep.join(dirs), **getattr(self, "tamper", {})}
 
     def run_claude(self, tool: str, **tool_input) -> subprocess.CompletedProcess:
         return subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
@@ -812,11 +818,11 @@ exit {code}
         with self.subTest("staged, with the human's yes"):
             self.registry("# no entries yet\n")
             self.stage(REGISTRY, allow())
-            sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+            self.tamper = PERSON_YES
             try:
                 self.assertEqual(self.staged_verdict(GOOGLE_JSON, content), 0)
             finally:
-                sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+                self.tamper = {}
 
     def test_HARN_020_S6_a_key_in_the_registry_is_blocked_like_anywhere_else(self):
         """Design amendment 6: the registry is no longer exempt from SEC-1 (nor from gitleaks' allowlist),
@@ -2455,14 +2461,16 @@ class EnvironmentConfigTest(unittest.TestCase):
                 self.assertEqual(self.verdict("src/app.ts", env=env), 1, "a skipped test")
                 self.assertEqual(self.verdict(REGISTRY, qa4(path='"src/app.ts"'), env=env), 1, "a registry entry")
 
-    def test_HARN_032_S1_the_command_line_and_the_local_config_still_allow(self):
+    def test_HARN_032_S1_only_the_commits_command_line_allows(self):
+        """`git -c keelokit.allowTamper=true commit` (GIT_CONFIG_PARAMETERS to the hook) allows; since round 5 no config
+        file does, the repository's own included, and neither does git's numbered config environment."""
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0, "git -c keelokit.allowTamper=true commit")
+        self.assertEqual(self.verdict(REGISTRY, qa4(), env=PERSON_YES), 0)
+        self.assertEqual(self.verdict("src/app.ts", env={**PERSON_YES, "GIT_CONFIG_GLOBAL": "/dev/null"}), 0)
         command = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "keelokit.allowTamper", "GIT_CONFIG_VALUE_0": "true"}
-        self.assertEqual(self.verdict("src/app.ts", env=command), 0, "git -c keelokit.allowTamper=true commit")
-        self.assertEqual(self.verdict(REGISTRY, qa4(), env=command), 0)
-        self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_PARAMETERS": "'keelokit.allowTamper'='true'"}), 0)
+        self.assertEqual(self.verdict("src/app.ts", env=command), 1, "git's numbered config environment")
         sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
-        self.assertEqual(self.verdict("src/app.ts"), 0, "the person's local config")
-        self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_GLOBAL": "/dev/null"}), 0)
+        self.assertEqual(self.verdict("src/app.ts"), 1, "the repository's own config")
         sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
         self.assertEqual(self.verdict("src/app.ts"), 1)
 
@@ -2767,12 +2775,8 @@ class EnvironmentConfigTest(unittest.TestCase):
         (self.repo / ".git/commondir").write_text(f"{evil}\n")
         self.addCleanup(lambda: (self.repo / ".git/commondir").unlink(missing_ok=True))
         self.assertEqual(self.verdict("src/app.ts"), 1, "commondir")
-        command = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "keelokit.allowTamper", "GIT_CONFIG_VALUE_0": "true"}
-        self.assertEqual(self.verdict("src/app.ts", env=command), 0, "the command line still allows")
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0, "the command line still allows")
         (self.repo / ".git/commondir").unlink()
-        sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
-        self.assertEqual(self.verdict("src/app.ts"), 0, "the real local config still allows")
-        sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
         tree = self.outside / "wt"
         sh(self.repo, "git", "worktree", "add", "-q", str(tree))
         (tree / ".git").write_text(f"gitdir: {evil}\n")
@@ -2802,6 +2806,49 @@ class EnvironmentConfigTest(unittest.TestCase):
                 "guard.without_heredoc_bodies('cat ' + '<<X ' * 40_000 + '\\nX\\n')\n")
         r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
         self.assertEqual(r.returncode, 0, r.stderr)
+
+
+    # Breaker round 5 (past the cap, the coordinator's call)
+
+    def test_HARN_032_S1_no_route_into_the_repositorys_own_config_allows(self):
+        """Round 5: renaming a section into [keelokit], a hard link to .git/config, or a whole .git swapped for a copy put
+        allowTamper in the repository's own config with no command naming it. No config file allows any more."""
+        routes = {"a renamed section": [["git", "config", "probe.allowTamper", "true"],
+                                        ["git", "config", "--rename-section", "probe", "keelokit"]]}
+        for why, steps in routes.items():
+            with self.subTest(why):
+                for step in steps:
+                    sh(self.repo, *step)
+                self.assertIn("allowtamper", sh(self.repo, "git", "config", "--list").stdout.lower())
+                self.assertEqual(self.verdict("src/app.ts"), 1)
+                sh(self.repo, "git", "config", "--remove-section", "keelokit")
+        with self.subTest("a hard link"):
+            link = self.outside / "config"
+            os.link(self.repo / ".git/config", link)
+            with open(link, "a") as f:
+                f.write(self.tamper_cfg.read_text())
+            self.assertEqual(self.verdict("src/app.ts"), 1)
+            sh(self.repo, "git", "config", "--remove-section", "keelokit")
+        with self.subTest("a swapped .git"):
+            shutil.copytree(self.repo / ".git", self.outside / "gitnew", symlinks=True)
+            with open(self.outside / "gitnew/config", "a") as f:
+                f.write(self.tamper_cfg.read_text())
+            (self.repo / ".git").rename(self.outside / "gitold")
+            (self.outside / "gitnew").rename(self.repo / ".git")
+            self.assertEqual(self.verdict("src/app.ts"), 1)
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+
+    def test_HARN_032_S1_claude_codes_settings_set_no_git_or_loader_environment(self):
+        """Round 5: an `env` in .claude/settings.json reaches every command Claude runs, so git's config environment
+        there (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT …) would reach the hooks too."""
+        for key in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_GLOBAL", "GIT_DIR",
+                    "GIT_COMMON_DIR", "GIT_EXEC_PATH", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "BASH_ENV"):
+            for name in (".claude/settings.json", ".claude/settings.local.json"):
+                with self.subTest(key=key, file=name):
+                    self.assertEqual(self.claude("Write", file_path=str(self.repo / name),
+                                                 content=json.dumps({"env": {key: "x"}})), 2)
+        self.assertEqual(self.claude("Write", file_path=str(self.repo / ".claude/settings.json"),
+                                     content=json.dumps({"env": {"NODE_ENV": "test"}})), 0)
 
 
 if __name__ == "__main__":
