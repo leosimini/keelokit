@@ -1515,7 +1515,8 @@ def claude_settings(target: str) -> bool:
 
 
 def turns_hooks_off(text: str) -> bool:
-    """Settings that turn hooks or the plugin off, or change what the hooks' shell finds (an `env` PATH), read as
+    """Settings that turn hooks or the plugin off, or change what the hooks' shell finds or git reads (an `env` PATH,
+    GIT_*), read as
     JSON when they parse (escaped keys included, ESC-300), else as text."""
     try:
         data = json.loads(text)
@@ -1526,7 +1527,8 @@ def turns_hooks_off(text: str) -> bool:
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
         return bool(data.get("disableAllHooks")) or any("keelokit" in str(k).lower() and v is not True
                                                          for k, v in plugins.items()) or \
-            any(str(k) in ("PATH", "SHELL") or str(k).startswith(("PYTHON", "CLAUDE_")) for k in env)
+            any(str(k) in ("PATH", "SHELL", "BASH_ENV") or str(k).startswith(("PYTHON", "CLAUDE_", "GIT_", "LD_", "DYLD_"))
+                for k in env)  # GIT_*, LD_*, DYLD_*, BASH_ENV: what git and its hooks read (HARN-032)
     return "disableAllHooks" in text or ("enabledPlugins" in text and "keelokit" in text.lower())
 
 
@@ -1906,30 +1908,23 @@ def redecided(r: dict, review: dict) -> bool:
 
 
 def allow_tamper_set() -> bool:
-    """keelokit.allowTamper as the person set it (HARN-032): on the commit's command line (`git -c
-    keelokit.allowTamper=true commit`), else in the repository's own config file, ROOT/.git/config. A file an
-    environment variable names (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, a .gitconfig under another HOME or
-    XDG_CONFIG_HOME) is global or system to git and allows nothing; GIT_CONFIG, a file `git config` reads instead of
-    all the others and calls the command line, is not read. The local file is read by its path, and only when .git is
-    a real directory with no `commondir` (breaker rounds 1 and 4: a git dir the environment names, `.git/commondir` or
-    a worktree's `.git` file sent git to a config of the agent's, which it called local); in a linked worktree only the
-    command line allows. A value git can't read as a boolean allows nothing."""
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")}
+    """keelokit.allowTamper as the person gave it (HARN-032): on the commit's command line, `git -c
+    keelokit.allowTamper=true commit`, which git hands its hooks as GIT_CONFIG_PARAMETERS (scope "command"). No config
+    file allows, the repository's own included: breaker rounds 1, 4 and 5 put allowTamper into a config git reads by
+    files the agent writes (a git dir the environment names, `.git/commondir`, a worktree's `.git` file, a section
+    renamed into [keelokit], a hard link to .git/config, a whole .git swapped for a copy), and none of them shows as
+    such. Nor does git's numbered config environment (GIT_CONFIG_COUNT, which `git -c` never sets), nor GIT_CONFIG, a
+    file `git config` reads instead of all the others and calls the command line. A value git can't read as a boolean
+    allows nothing."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
+           and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
     out = subprocess.run(["git", "config", "--show-scope", "--type=bool", "--get-all", "keelokit.allowTamper"],
                          cwd=ROOT, capture_output=True, text=True, env=env)
-    if out.returncode not in (0, 1):  # 1: no such key anywhere
+    if out.returncode != 0:
         return False
     command = [v for scope, _, v in (line.partition("\t") for line in out.stdout.splitlines()) if scope == "command"]
-    if command:
-        return command[-1] == "true"
-    git_dir = ROOT / ".git"
-    if git_dir.is_symlink() or not git_dir.is_dir() or (git_dir / "commondir").exists() or \
-            (git_dir / "config").is_symlink():
-        return False
-    local = subprocess.run(["git", "config", "--file", str(git_dir / "config"), "--type=bool", "--get-all",
-                            "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True, env=env)
-    values = local.stdout.split()
-    return local.returncode == 0 and bool(values) and values[-1] == "true"
+    return bool(command) and command[-1] == "true"
 
 
 def git_pre_commit() -> int:

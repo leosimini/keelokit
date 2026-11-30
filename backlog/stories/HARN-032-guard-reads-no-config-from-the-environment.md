@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard reads no config the environment names, and its hooks run what the project ships"
 wave = 36
 depends_on = ["HARN-003"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.githooks/", ".githooks/", "tests/test_guard.py", "tests/test_copier.py", "tests/test_doctor.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.githooks/", ".githooks/", "tests/test_guard.py", "tests/test_copier.py", "tests/test_doctor.py", "tests/test_guard_corrections.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -31,8 +31,10 @@ Does NOT do: chase the hookless commits HARN-003 accepted (aliases, `git am`, `c
 and runs by name); stop a person's own global config from steering git; change what a QA-4 entry allows.
 
 Residuals (accepted; the guard is a speed bump, not a sandbox; the coordinator's call of 2026-11-30, consistent with
-HARN-003). The defence is structural: the pre-commit reads allowTamper by scope from the repository found from the
-root, reads every staged diff as text, and every hook runs its Python isolated. The Claude hook's Bash check of the
+HARN-003). The defence is structural: the pre-commit honours allowTamper only from the commit's command line (`git -c`,
+which reaches the hook as GIT_CONFIG_PARAMETERS), reads every staged diff as text, and every hook runs its Python
+isolated. A person who kept `keelokit.allowTamper = true` in .git/config gets no exemption from it any more; the guard's
+own messages always said `git -c`. The Claude hook's Bash check of the
 environment around a hook-running git is a speed bump, kept where it is cheap and doesn't over-block:
 - Further spellings of a setting in the Bash check (PATH, PYTHON*, GIT_CONFIG_* and the like reached through shell
   syntax: blocks, eval, arithmetic, quoting) are not chased; rounds 1 to 3 showed the class has no end.
@@ -54,14 +56,15 @@ variable or a git setting.
 
 ## Acceptance criteria
 ```gherkin
-Scenario: [S1] allowTamper comes only from the repository's own config or the commit's command line
+Scenario: [S1] allowTamper comes only from the commit's command line
   Given a config file holding keelokit.allowTamper = true that an environment variable names (global, system, a
     whole-file override, or a home whose .gitconfig holds it)
   When a commit adds a skipped test, or changes .keelokit/guard-allow.toml
   Then the pre-commit blocks it, and so it does when the environment names another git dir
   And the Claude hook refuses a git command that runs the project's hooks with such a file set (a /dev/null one is
     fine), and any git config key spelled through the shell
-  And `git -c keelokit.allowTamper=true commit` and the repository's local config still allow it
+  And `git -c keelokit.allowTamper=true commit` still allows it, and no config file does (the repository's own
+    included: since breaker round 5, files an agent writes reach it unseen)
 
 Scenario: [S2] The hooks run what the project ships
   When a git command that runs the project's hooks (commit, merge, am, rebase, cherry-pick, revert, pull, push) gets
@@ -172,3 +175,20 @@ The guard still only blocks or lets a call through (INV-002).
   - Not in this story (older, the shell write check): two shell programs write `.git/config` past the guard's write
     check; noted for the coordinator. Out of scope (Residuals): QA-4 pattern evasions in code, a `.pth` file written
     into the system's site-packages by root.
+  - Past the cap: round 5 run by the coordinator's call (2026-11-30), round 4's scope plus round 4's structural fix
+    (other files under .git that redirect config or the common dir; a person's documented flow).
+- Round 5 · head 6fdb97d84b5a01b21294fe883765de8d90381b6a · 5 findings (4 HIGH, 1 LOW): ESC-452 to ESC-453 · fixed in the commit that records this round, the LOW accepted
+  - HIGH ×3, in scope (older: main counted any local config): a section renamed into [keelokit], a hard link to
+    .git/config, and a whole .git swapped for an edited copy each put allowTamper into the repository's own config with
+    no command naming it, past round 4's checks. Structural fix: no config file allows; only the commit's command line
+    does (GIT_CONFIG_PARAMETERS, which `git -c` sets). Probes: /tmp/breaker5-HARN-032/probes/p1_rename_section.sh,
+    p2_hardlink.sh, p3_swap_gitdir.sh. ESC-452.
+  - HIGH, in scope (partly reproduced: the probe stands in for Claude Code applying the setting): an `env` in Claude
+    Code's settings could set git's config environment for every command, the hooks included. git's numbered config
+    environment no longer allows, and the settings check refuses GIT_*, LD_*, DYLD_* and BASH_ENV in `env`. Probe:
+    p4_settings_env.sh. ESC-453.
+  - LOW, accepted: the Claude hook is about 1.6 times slower than main on huge nested shell lines; past the plugin's
+    45 s bound it blocks the call (never lets it through), as main does at a somewhat larger size. Probes: p7_perf.py,
+    p7b_scaling.py.
+  - Held: a person's `git -c keelokit.allowTamper=true commit` in a plain clone and a linked worktree; commondir and
+    worktree redirects; `--text`; `python3 -I` on every hook; item 4; over-blocking against main on about 30 common lines.
