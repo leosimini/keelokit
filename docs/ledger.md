@@ -226,8 +226,8 @@ here, and a revert of a risky change is itself a risky change: it needs its own 
 a commit the merge brought only when it changes back exactly what that commit changed, path by path.
 
 **The rules in force (HARN-025).** Each commit is judged by the `risky.toml` in force for it, never by the current
-file alone: the version in its own tree (what it was made under), read together with the last version its first-parent
-ancestry could read (a deleted or broken file fails closed and keeps the paths it had, so work landed in that gap is
+file alone: the version in its own tree (what it was made under), read together with the last versions every parent's ancestry
+could read (a deleted or broken file fails closed and keeps the paths it had, so work landed in that gap is
 judged once the file is back), and, for a commit the trunk does not reach yet (what a pull request brings), the base's
 current file too (ESC-312). Widening the file never re-judges landed history (an old `No-story:` commit, a closed
 story's past `Part-of:` commit, a story closed while it was not risky stay as they were judged) and narrowing it never

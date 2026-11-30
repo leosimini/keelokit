@@ -38,7 +38,7 @@ state.toml change (ESC-441) or names a side-branch commit (ESC-451), a revert ma
 its own resolution, and `--release` listing a story whose close was reverted.
 
 How it reads (built, after breaker round 1): a commit is judged by the risky.toml in its own tree (what it was made
-under), together with the last version its first-parent ancestry could read (a deleted or broken file keeps the paths
+under), together with the last versions every parent's ancestry could read (a deleted or broken file keeps the paths
 it had) and, for what a pull request brings (or an off-trunk tag holds), the base's current rules (the stricter of the
 tag's and the trunk's for the gate). The coordinator's wording, the version at the commit's arrival on the trunk's
 first-parent chain, was built first; round 1 showed the chain is not a record of arrival: a fast-forward or a pull of

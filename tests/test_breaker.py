@@ -5783,3 +5783,67 @@ class Harn025Round1Test(BreakerCase):
         r = self.gate(repo, "v1.0.0")
         self.assertIn("DOC-002", r.stdout)
         self.assertNotIn("DOC-001", r.stdout)
+
+
+class Harn025Round2Test(BreakerCase):
+    """HARN-025 cold breaker, round 2: a commit with no risky.toml in its tree and no rule start (two adds neither
+    precedes) was judged by no rule (ESC-462); the version a deleted file keeps followed the first parent only, so a pull
+    of origin/main pushed as it is narrowed it for every later trunk commit (ESC-463); `--rules-ref` to a commit no ref
+    the ledger reads holds dropped the trunk commits' own trees (ESC-464)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    WIDE = Harn025RulesInForceTest.WIDE
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S1_breaker2_with_no_rule_start_a_commit_with_no_file_is_judged(self):
+        repo = self.project({"A-001": story("A-001")}, risky=None)
+        fork = repo.sha()
+        repo.git("checkout", "-q", "-b", "r2")
+        harness(repo, "chore: rules too\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: rules\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge r2\n\nNo-story: harness", "r2", when=repo.next_date())
+        repo.git("checkout", "-q", "-b", "feat", fork)
+        x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge feat\n\nNo-story: harness", "feat", when=repo.next_date())
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v0.1.0", "--tip").stdout)
+
+    def test_HARN_025_S2_breaker2_a_deleted_files_paths_hold_however_an_old_branch_lands(self):
+        verdicts = {}
+        for landing in ("merge", "pull"):
+            repo = self.project({"WID-001": story("WID-001", touches=(RISKY,)),
+                                 "DEL-001": story("DEL-001", touches=(RISKY,))})
+            fork = repo.sha()
+            harness(repo, "chore: widen\n\nPart-of: WID-001", {RISKY: self.WIDE})
+            self.close(repo, "WID-001", rounds=round_line(1, HEAD))
+            repo.git("rm", "-q", RISKY)
+            repo.git("commit", "-q", "-m", "chore: drop rules\n\nPart-of: DEL-001", when=repo.next_date())
+            self.close(repo, "DEL-001", rounds=round_line(1, HEAD))
+            repo.git("checkout", "-q", "-b", "L", fork)
+            repo.commit("docs: notes\n\nNo-story: docs", {"docs/notes.md": "n\n"})
+            if landing == "pull":
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge origin/main into L\n\nNo-story: harness", "main",
+                         when=repo.next_date())
+                repo.git("checkout", "-q", "main")
+                repo.git("merge", "-q", "--ff-only", "L")
+            else:
+                repo.git("checkout", "-q", "main")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge L\n\nNo-story: harness", "L", when=repo.next_date())
+            z = repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/a.md": "a\n"})
+            repo.publish()
+            verdicts[landing] = ("RISKY_NO_STORY", z[:12]) in self.errors(self.check(repo)[1])
+        self.assertEqual(verdicts, {"merge": True, "pull": True})
+
+    def test_HARN_025_S3_breaker2_rules_ref_keeps_the_trunk_commits_own_trees(self):
+        repo = self.project({"W-001": story("W-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "rules")
+        r = harness(repo, "chore: narrow\n\nNo-story: harness",
+                    {RISKY: self.NARROW, ".keelokit/state.toml": f'[ledger]\nsince = "{self.since}"\n'})
+        repo.git("checkout", "-q", "main")
+        x = repo.commit("chore: tweak\n\nNo-story: harness", {"scripts/verify.sh": "echo 1\n"})
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo, "--rules-ref", r)[1]))

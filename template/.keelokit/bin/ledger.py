@@ -4072,7 +4072,7 @@ def risky_commits(rules: dict, tip: str, exclude: list[str]) -> set[str]:
 
 # ── the rules in force (HARN-025) ──
 # Each commit is judged by the risky.toml in force for it, never by the current file alone: the version in its own tree
-# (what it was made under), read with the last version its first-parent ancestry could read (so a deleted or broken
+# (what it was made under), read with the last versions every parent's ancestry could read (so a deleted or broken
 # file keeps the paths it had), and, for a commit no first-parent commit of the trunk brought (what a pull request
 # brings, an off-trunk tag's), the caller's current rules too (the base's, ESC-312). So widening the file never
 # re-judges landed history and narrowing it never un-judges it; a change to risky.toml is a risky change under every
@@ -4136,13 +4136,15 @@ def rules_at(sha: str) -> dict | None:
 def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dict] | None = None) -> dict:
     """The rules each commit of `log` (the trunk's by default) is judged by (HARN-025): {"of": commit -> key,
     "rules": key -> rules or None}. A commit's rules are the stricter (merge_rules) of its own tree's risky.toml, the
-    last version its first-parent ancestry could read (a deleted file fails closed, removed_rules, and keeps those
+    last versions every parent's ancestry could read (a deleted file fails closed, removed_rules, and keeps those
     paths; so does a broken one, ESC-459), and, for a commit the trunk (`--rules-ref`'s commit when given, else the
     pull request's base, else the trunk's tip) does not reach, `now`, the caller's current rules. With none of these and
     a rule start (`starts`), the start's version (ESC-398). Fixed git calls: one path-limited `git log --raw`
     (tree_versions), then an `ls-tree` and a `cat-file` per version."""
     base = ctx.get("rules_sha") or ctx.get("base_sha") or ctx["trunk_sha"]
-    graph = ctx["graph"] if base in ctx["graph"] else read_graph([base])
+    # the trunk's graph, with the rules' commit's when no ref the ledger reads holds it: every commit keeps its own tree
+    # (ESC-464)
+    graph = ctx["graph"] if base in ctx["graph"] else {**ctx["graph"], **read_graph([base])}
     same = base == ctx["trunk_sha"] and not ctx.get("merged") and graph is ctx["graph"] and "placed" in ctx
     on_trunk = ctx["placed"][0] if same else first_reach(graph, [base])
     shas = [c["sha"] for c in (ctx["log"] if log is None else log)]
@@ -4153,23 +4155,29 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             reps.setdefault(v, x)
     version = {v: rules_at(x) for v, x in reps.items()}
     version[None] = None
-    # the last version each commit's first-parent ancestry could read, parents first
+    # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
+    # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
     good: dict = {}
     for x, _ in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
-        v, parents = blobs.get(x), graph.get(x, ())
+        v = blobs.get(x)
         r = version.get(v)
-        good[x] = v if r is not None and not r["problem"] else (good.get(parents[0]) if parents else None)
+        good[x] = frozenset([v]) if r is not None and not r["problem"] else \
+            frozenset().union(*(good.get(p, frozenset()) for p in graph.get(x, ())))
     floor = blobs.get(starts[0]) if starts else None
     rules: dict = {}
     of: dict = {}
     for x in shas:
-        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x))
+        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()))
         if key not in rules:
             own = version.get(key[1])
-            if own is None and key[2] is not None:
+            if own is None and key[2]:
                 own = removed_rules()  # deleting risky.toml never turns the rule off (ESC-331)
-            r = merge_rules(merge_rules(now if key[0] == RULES_NOW else None, own), version.get(key[2]))
-            rules[key] = r if r is not None else version.get(floor)
+            r = merge_rules(now if key[0] == RULES_NOW else None, own)
+            for kept in sorted(key[2], key=str):
+                r = merge_rules(r, version.get(kept))
+            # no file anywhere for it: the start's version, or with no single start (fail closed, every commit
+            # judged) the current rules (ESC-462)
+            rules[key] = r if r is not None else version.get(floor) if starts else now
         of[x] = key
     return {"of": of, "rules": rules}
 
