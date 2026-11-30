@@ -116,6 +116,8 @@ What was built differs from the text above in these points:
     tokenizer would draw another sample (round 8, not reproduced).
   - A pyproject.toml whose `tool` is an array of tables (`[[tool]]`) hides a `[tool.mutmut]` from the
     config check; mutmut then fails on it, loudly (round 9).
+  - A worker mutmut loses mid-mutant (SIGKILL, out of memory) hangs mutmut until the job's timeout, and an
+    exception in mutmut's mutate_file leaves mutants untested; both fail the run (round 10).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -134,3 +136,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 9 run by the coordinator's call (2026-11-30)
 - Round 9 · head 365e13a63e2aec8dc236a2e049d321292167b006 · 2 findings: ESC-486, ESC-487 · fixed in 850222b, 3d21d4d
   - Past the cap: round 10 run by the coordinator's call (2026-11-30)
+- Round 10 · head 35642c744a246eda09e7d5085e632c47ba0929cc · 1 finding: ESC-488 · fixed in 64cccff
+  - Past the cap: round 11 run by the coordinator's call (2026-11-30)
