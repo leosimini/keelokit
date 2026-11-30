@@ -212,4 +212,23 @@ trailer on the completing commit, addendum if the result differs.
   - Held: the template's UI-1, I18N-1 and E2E-2 patterns in a fresh site stay warnings (scripts/test-template.sh
     '["site"]' healthy); config-file decoys under other names and nested; the B4 cases; no project code in the judge,
     `--root`, `--brief`; no traceback or hang.
+- Round 6 · head edb68e57a9b3178d414970c098f02c627053c879 · 5 findings (2 MEDIUM, 3 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope (round 5's match check): ESLint 8 matches a bare override pattern against base names
+    (`*.test.js` names `src/a.test.js`), and flat config strips a leading `./` and normalizes `basePath` (`'src/'`);
+    the doctor's own minimatch call matched neither way, so a dead rule passed as a future scope. The doctor no longer
+    matches globs itself: a second ESLint, ignores off, gets one in-memory marker block per pattern, and ESLint's own
+    matching says which listed files a pattern names; a sample path counts only if ESLint gives it the pattern's
+    marker. Probes: breaker6/probes/p1_eslintrc_matchbase.py, p2_flat_base_shapes.py, p2b_verify_eslint_applies.py.
+  - LOW, in scope: the per-file, per-pattern matching (uncompiled) made a healthy project time out at a few hundred
+    blocks, and one pathological pattern (`'['` x 60000) never returned. One pass over the files with every marker at
+    once (ESLint compiles each pattern once); a pattern over 1000 characters is no sampled scope. Probes:
+    p3_known_check_cost.py, p5_quadratic_fill.py.
+  - LOW, in scope (false errors): nested braces, brace ranges, POSIX classes were not sampled. Braces expand through
+    ESLint's own minimatch (`braceExpand`, 20 alternatives at most); `[[:class:]]` fills. Probe: p4_sampler_shapes.py.
+  - LOW, in scope (a false "couldn't resolve"): in ESLint 8 every listed .eslintrc was read, an unparsable fixture
+    under an ignored directory included. Only those a linted file's cascade reads are. Probe: p6_ignored_fixture_rc.py.
+  - Held: the judge, `--root` and `--brief` ran no config; no traceback; the template's future scopes still warn
+    (scripts/test-template.sh '["site"]' healthy); a `./src` basePath with a block's ignores and global `ignores` stay
+    errors; long patterns cut. Outside: ESLint 8 overrides reached through a package `extends` are not read (a false
+    error, the stated scope: relative `extends`).
 
