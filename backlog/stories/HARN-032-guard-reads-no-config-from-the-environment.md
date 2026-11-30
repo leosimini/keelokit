@@ -30,15 +30,22 @@ hook's Bash check and the git pre-commit) trusted inputs that the session's envi
 Does NOT do: chase the hookless commits HARN-003 accepted (aliases, `git am`, `commit-tree`, a script the agent wrote
 and runs by name); stop a person's own global config from steering git; change what a QA-4 entry allows.
 
-Residuals (accepted; the guard is a speed bump, not a sandbox):
-- HARN-003's hookless commits stay residual, including a git command whose work tree is moved elsewhere (the hooks path
-  then resolves under it) and an alias or hooks path in a config file an environment variable names: they are
-  spellings of a commit made without the project's hooks.
-- The Claude hook reads the environment a command line sets as written: a variable set by a script the agent wrote,
-  or by indirection the shell resolves later (`declare -n`, `read`, `printf -v`), and a git command whose name or
-  subcommand is built by an expansion other than a default (`gi${E}t`), are not seen; nor is what `eval` of a command
-  substitution runs (a program's output, as a script by name) or a variable set by `read`, `getopts` or `mapfile`. The pre-commit's own
-  reads are the fix for item 1 and 3; item 2's check is a speed bump on the command line.
+Residuals (accepted; the guard is a speed bump, not a sandbox; the coordinator's call of 2026-11-30, consistent with
+HARN-003). The defence is structural: the pre-commit reads allowTamper by scope from the repository found from the
+root, reads every staged diff as text, and every hook runs its Python isolated. The Claude hook's Bash check of the
+environment around a hook-running git is a speed bump, kept where it is cheap and doesn't over-block:
+- Further spellings of a setting in the Bash check (PATH, PYTHON*, GIT_CONFIG_* and the like reached through shell
+  syntax: blocks, eval, arithmetic, quoting) are not chased; rounds 1 to 3 showed the class has no end.
+- A git command whose name or subcommand is built by an expansion other than a default (`gi${E}t`).
+- `eval` of a command substitution (`eval "$(…)"`): it runs a program's output, as a script by name does.
+- A variable set by `read`, `getopts`, `mapfile`, `declare -n` or `printf -v`.
+- A script the agent wrote and runs by name.
+- Hookless commits (HARN-003's residual), including `git --work-tree`, `GIT_WORK_TREE` or `core.worktree`, which make
+  the relative hooks path resolve under another directory, and an alias or hooks path in a config file an environment
+  variable names. Backstop: a person's review of `.keelokit/` before it reaches the trunk.
+
+Closed in passing: HARN-003's residual "a `binary`/`-diff` attribute or a NUL byte hides a file's added lines from the
+pre-commit" no longer holds, since the pre-commit reads every staged diff as text.
 
 ## User story
 As the person who owns the project, I want the guard to read its permissions only from config I control and its
@@ -147,3 +154,6 @@ The guard still only blocks or lets a call through (INV-002).
   - LOW: a heredoc fed to a shell was joined in quadratic time (blocked by the plugin's time bound, never let
     through). Joined once now. Probe: p4_heredoc_quadratic.py. ESC-448.
   - Cap of 3 reached with these fixes unverified by a fresh round: another round is the coordinator's call.
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30), scoped to the structural protections, the hook's
+    time and crashes, over-blocking and regressions against main; further spellings in the Bash check and hookless
+    commits are out of scope (Residuals).
