@@ -145,9 +145,10 @@ What was built differs from the text above in these points:
     the guard having grown to 2912 mutants): a shard can fail on its own even when the combined score would pass.
   - A dangling symlink in tests/ whose target exists only while a mutant runs was suspected; the one attempt
     failed the run (round 18).
-  - The doctor's tests use the repo's own workflow files as fixtures, so a change to them can change which of the
-    doctor's ci_job mutants are killed; every such kill is a real behaviour change, and few mutants are concerned
-    (the coordinator's final breaker).
+  - The area's tests read other repo files as fixtures or data (the workflow files, the template's rules.toml and
+    guard-allow.toml, package.json.jinja, skills' SKILL.md, every tracked file for one doctor check), so a change
+    to them can change which mutants are killed; every such kill is a real behaviour change, and few mutants are
+    concerned (the coordinator's final breaker; round 25).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -195,3 +196,4 @@ What was built differs from the text above in these points:
   - Past the cap: round 24 run by the coordinator's call (2026-11-30)
 - Round 24 · head 100b2027e27901935fc121db93877d95b7ffa12e · 1 finding, a module beside a script the doctor's tests run, made a known limitation by the coordinator's call
   - Past the cap: round 25 run by the coordinator's call (2026-11-30)
+- Round 25 · head c24fc7a67bb870d33fcd2237fd3e4082c2efdc1f · clean
