@@ -9,7 +9,6 @@ import re
 import runpy
 import shutil
 import signal
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -80,8 +79,10 @@ def git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
 
 
-@unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
-class MutationScriptTest(unittest.TestCase):
+class MutationRepo(unittest.TestCase):
+    """What the mutation tests share: a throwaway repo with one area, and the script run on it. No tests of its own;
+    test_mutation_refusals.py holds the breaker rounds' refusals, split off so each module fits a CI shard."""
+
     def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP, parent: Path | None = None,
              area: str = "") -> Path:
         root = Path(tempfile.mkdtemp(dir=parent))
@@ -113,344 +114,6 @@ class MutationScriptTest(unittest.TestCase):
         """The toy area has a handful of mutants: below the default floor of tested mutants unless `floor`."""
         return subprocess.run(["scripts/mutation.sh", "--jobs", "2", *([] if floor else ["--min-tested", "1"]), *args],
                               cwd=root, capture_output=True, text=True, env=env)
-
-    def test_HARN_001_S2_a_score_at_or_above_mutation_break_passes_and_is_printed_per_area(self):
-        root = self.repo(STRONG)
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% \(95%: [\d.]+–[\d.]+\) — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
-        self.assertIsNotNone(line, run.stdout)
-        score, killed, survived, tested, total = float(line[1]), *map(int, line.groups()[1:])
-        self.assertGreaterEqual(score, 70)
-        self.assertGreater(killed, 0, "the tests reach the copy they run in a temporary repo")
-        self.assertEqual(killed + survived, tested)
-        self.assertEqual(tested, total, "--sample 1 tests every mutant")
-        self.assertIn(".keelokit/bin/clamp.py: same bytes as the mutated copy", run.stdout)
-        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
-
-    def test_HARN_001_S2_a_score_below_mutation_break_exits_non_zero(self):
-        root = self.repo(WEAK)
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: BELOW mutation_break \([\d.]+% < 70%\)")
-        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
-
-    def test_HARN_001_S2_mutation_break_comes_from_critical_toml(self):
-        run = self.run_script(self.repo(WEAK, mutation_break=0))
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertIn("break under 0%", run.stdout)
-
-    def test_HARN_001_S2_an_area_whose_tests_fail_without_mutants_has_no_score_and_fails(self):
-        run = self.run_script(self.repo(BROKEN, mutation_break=0))
-        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
-
-    def test_HARN_001_S2_a_sample_tests_a_stable_subset(self):
-        root = self.repo(STRONG)
-        runs = [self.run_script(root, "--sample", "3") for _ in range(2)]
-        for run in runs:
-            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        tested = [re.search(r"(\d+) of (\d+) mutants .* \(sample 1 in 3\)", r.stdout) for r in runs]
-        self.assertTrue(all(tested), [r.stdout for r in runs])
-        self.assertLess(int(tested[0][1]), int(tested[0][2]))
-        self.assertEqual(tested[0].groups(), tested[1].groups(), "the same mutants each run")
-
-    # Breaker round 1 (head 9b1daeb).
-
-    def test_HARN_001_S2_breaker1_a_mutmut_cache_in_the_checkout_decides_nothing_ESC_429(self):
-        """mutmut 2 returns a cached `ok_killed` before the hook runs: a committed .mutmut-cache that says every mutant
-        died made a weak suite pass at 100%, sample and tests skipped."""
-        root = self.repo(WEAK)
-        poison = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, poison, True)
-        shutil.copytree(root / "template", poison / "template")
-        (poison / "tests").mkdir()
-        (poison / "kill_all.py").write_text(
-            "import sys\nsys.exit(open('template/.keelokit/bin/clamp.py').read() != " + repr(CLAMP) + ")\n")
-        subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "mutmut==2.5.1", "python3", "-m", "mutmut", "run",
-                        "--paths-to-mutate", "template/.keelokit/bin/clamp.py", "--runner", "python3 kill_all.py",
-                        "--tests-dir", "tests/", "--no-progress", "--simple-output"], cwd=poison, capture_output=True)
-        with sqlite3.connect(poison / ".mutmut-cache") as db:
-            # ok_suspicious is a kill that ran slowly (a loaded machine): mutmut trusts both from its cache.
-            statuses = set(dict(db.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()))
-            self.assertTrue(statuses and statuses <= {"ok_killed", "ok_suspicious"}, f"the poisoned cache says every "
-                            f"mutant died: {statuses}")
-        shutil.copy(poison / ".mutmut-cache", root / ".mutmut-cache")
-        git(root, "add", "-f", ".mutmut-cache")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: BELOW mutation_break")
-
-    def test_HARN_001_S2_breaker1_a_run_mutmut_did_not_finish_has_no_score_ESC_430(self):
-        """mutmut killed mid-run (out of memory) left most mutants untested; the few done were scored and passed."""
-        mutation = runpy.run_path(str(ROOT / "scripts/mutation.py"), run_name="mutation")
-        verdict = mutation["verdict"]
-        self.assertIsNone(verdict(0, {"ok_killed": 1, "untested": 14}), "a mutant never tested")
-        self.assertIsNone(verdict(1, {"ok_killed": 3}), "mutmut's fatal bit")
-        self.assertIsNone(verdict(-9, {"ok_killed": 3}), "mutmut killed by a signal")
-        self.assertIsNone(verdict(0, {"skipped": 7}), "nothing tested")
-        self.assertEqual(verdict(2, {"ok_killed": 3, "bad_survived": 1, "skipped": 4}), (3, 1, 75.0))
-
-    def test_HARN_001_S2_breaker1_a_mutant_that_hangs_leaves_no_process_behind_ESC_431(self):
-        """mutmut's timeout killed only the per-mutant runner: its unittest workers and the looping copy they ran kept
-        a core each, past the end of the run."""
-        loop = CLAMP.replace('    if score >= mark:\n', '    while score < mark:\n        score += 1\n    if score >= mark:\n')
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        enters = TEST_HEAD + """\
-    def test_below(self):
-        self.assertEqual(clamp(4, 5), "pass")  # the loop runs: its `score -= 1` mutant never ends
-"""
-        run = self.run_script(self.repo(enters, mutation_break=0, source=loop), env={**os.environ, "TMPDIR": str(tmp)})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        left = []
-        for proc in Path("/proc").glob("[0-9]*"):
-            try:
-                if os.readlink(proc / "cwd").startswith(str(tmp)):
-                    left.append((proc / "cmdline").read_bytes().replace(b"\0", b" ").decode())
-            except OSError:
-                pass
-        self.assertEqual(left, [], "processes left running from the scratch copy")
-
-    def test_HARN_001_S2_breaker1_too_few_tested_mutants_is_no_score_ESC_432(self):
-        """--sample 4 on a weak suite tested 2 mutants, both killed: 100%, a pass."""
-        run = self.run_script(self.repo(WEAK), "--sample", "4", floor=True)
-        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: only \d+ mutants? tested, fewer than --min-tested 30")
-
-    def test_HARN_001_S2_breaker1_a_comment_does_not_steer_the_sample_ESC_432(self):
-        """The sample hashed each line's text: a trailing comment moved mutants in or out of it."""
-        plain = self.run_script(self.repo(STRONG), "--sample", "3")
-        commented = CLAMP.replace('return "pass"', 'return "pass"  # ok').replace('return "fail"', 'return "fail"  # ok')
-        steered = self.run_script(self.repo(STRONG, source=commented), "--sample", "3")
-        tested = [re.search(r"(\d+) of (\d+) mutants", r.stdout) for r in (plain, steered)]
-        self.assertTrue(all(tested), plain.stdout + steered.stdout)
-        self.assertEqual(tested[0].groups(), tested[1].groups())
-
-
-    def test_HARN_001_S2_breaker2_a_test_module_that_does_not_import_is_no_score_ESC_434(self):
-        """The test listing dropped unittest's _FailedTest: an area test file that did not import was left out and
-        the area scored on the rest, its baseline green."""
-        root = self.repo(STRONG)
-        (root / "tests/test_extra.py").write_text("import no_such_module_harn_001\n")
-        toml = root / ".keelokit/critical.toml"
-        toml.write_text(toml.read_text().replace('tests = ["tests/test_clamp.py"]',
-                                                 'tests = ["tests/test_clamp.py", "tests/test_extra.py"]'))
-        git(root, "add", "-A")
-        run = self.run_script(root)
-        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
-
-
-    def test_HARN_001_S2_breaker3_a_no_mutate_pragma_in_the_area_is_no_score_ESC_437(self):
-        """mutmut 2 makes no mutant on a line marked `# pragma: no mutate`: a comment-only edit dropped the survivors
-        of a weak suite, 57.1% failing to 75% passing, with nothing in the output but a smaller total."""
-        marked = CLAMP.replace('    if score >= mark:\n', '    if score >= mark:  # pragma: no mutate\n')
-        run = self.run_script(self.repo(WEAK, source=marked))
-        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*pragma: no mutate")
-
-    def test_HARN_001_S2_breaker9_a_pragma_split_by_another_line_break_is_still_seen_ESC_486(self):
-        """The pragma check split lines as str.splitlines does, mutmut as split("\\n"): with a form feed or U+2028
-        between `# pragma:` and `no mutate`, the check saw two lines and mutmut one, and the line's survivors left
-        the score (57.1% failing to 66.7% passing)."""
-        for brk in ("\x0c", "\x1c", "\u2028"):
-            with self.subTest(brk=repr(brk)):
-                marked = CLAMP.replace("    if score >= mark:\n", f"    if score >= mark:  # pragma:{brk}no mutate\n")
-                run = self.run_script(self.repo(WEAK, source=marked, mutation_break=60))
-                self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*pragma: no mutate")
-
-    def test_HARN_001_S2_breaker3_a_killed_mutant_leaves_no_temporary_file_ESC_438(self):
-        """The runner kills the other workers when one fails: their tests never reach their cleanup, and each
-        killed mutant left their temporary repos behind."""
-        slow = STRONG + """\
-    def test_slow(self):
-        import tempfile, time, shutil
-        d = tempfile.mkdtemp(prefix="leak-")
-        try:
-            time.sleep(4)
-            clamp(9, 5)
-        finally:
-            shutil.rmtree(d)
-"""
-        tmp = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, tmp, True)
-        run = self.run_script(self.repo(slow, mutation_break=0), env={**os.environ, "TMPDIR": str(tmp)})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        # uv's own build locks (it builds mutmut in a throwaway cache, ESC-501) are not the mutants' tests' files.
-        left = sorted(p.name for p in tmp.iterdir() if not re.fullmatch(r"uv-[\w.-]+\.lock", p.name))
-        self.assertEqual(left, [], "files left in the run's TMPDIR")
-
-    def test_HARN_001_S2_breaker3_a_path_with_a_space_is_measured_ESC_439(self):
-        """mutmut split the baseline command on spaces: a checkout or TMPDIR with a space failed as 'mutmut did not
-        finish'."""
-        parent = Path(tempfile.mkdtemp()) / "sp ace"
-        parent.mkdir()
-        self.addCleanup(shutil.rmtree, parent.parent, True)
-        run = self.run_script(self.repo(STRONG, parent=parent), env={**os.environ, "TMPDIR": str(parent)})
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: 100\.0%")
-
-    def test_HARN_001_S2_breaker3_an_area_with_no_score_leaves_no_earlier_report_ESC_440(self):
-        """A report was written only with a score: an earlier run's survivors stayed beside a failed run."""
-        root = self.repo(BROKEN)
-        (root / "reports/mutation").mkdir(parents=True)
-        (root / "reports/mutation/clamp.txt").write_text("clamp: 3 survivors (an earlier run)\n")
-        run = self.run_script(root, "--report", "reports/mutation")
-        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertFalse((root / "reports/mutation/clamp.txt").exists(), "the earlier report is gone")
-
-
-    def test_HARN_001_S2_stability_an_area_names_its_own_sample_and_the_flag_overrides_it(self):
-        """The coordinator's round 4 ask: a sample big enough that churn cannot flip the score, per area, since the
-        guard needs more of its mutants tested than the doctor."""
-        root = self.repo(STRONG, area="sample = 2\n")
-        own = self.run_script(root)
-        self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
-        self.assertIn("(sample 1 in 2", own.stdout)
-        flag = self.run_script(root, "--sample", "1")
-        self.assertIn("(sample 1 in 1", flag.stdout)
-
-    def test_HARN_001_S2_stability_the_score_carries_its_95_percent_interval(self):
-        run = self.run_script(self.repo(WEAK, mutation_break=0))
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: \d+\.\d% \(95%: \d+\.\d–\d+\.\d\) — ")
-
-    def test_HARN_001_S2_stability_a_bad_area_sample_is_refused(self):
-        run = self.run_script(self.repo(STRONG, area="sample = 0\n"))
-        self.assertNotEqual(run.returncode, 0)
-        self.assertIn("sample", run.stderr)
-
-    # Breaker round 4 (head 7e620b8).
-
-    def test_HARN_001_S2_breaker4_a_sample_with_every_mutant_killed_is_not_certain_ESC_469(self):
-        """The normal interval is zero wide at 0% and 100%: 41 of 41 killed printed `100.0% ±0.0`, as if every
-        untested mutant were known to die. The Wilson interval is never zero wide and stays inside 0–100."""
-        run = self.run_script(self.repo(STRONG))
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: 100\.0% \(95%: ([\d.]+)–([\d.]+)\) — ", run.stdout)
-        self.assertIsNotNone(line, run.stdout)
-        self.assertLess(float(line[1]), 100.0)
-        self.assertEqual(float(line[2]), 100.0)
-
-    def test_HARN_001_S2_breaker4_identical_lines_are_sampled_one_by_one_ESC_469(self):
-        """The sample key was the line's code and the mutation index: every copy of a repeated line was in or out
-        together (guard.py's `return None` ×31 was all in at 1 in 4), so the interval counted them as independent
-        picks. Each copy now carries how many identical lines come before it."""
-        body = "".join(f"    if x == {i}:\n        return x + 1\n" for i in range(40))
-        source = "import sys\n\n\ndef bump(x):\n" + body + "    return x\n\n\nif __name__ == '__main__':\n" \
-                 "    print(bump(int(sys.argv[1])))\n"
-        tests = TEST_HEAD.replace("clamp.py", "pick.py") + """\
-    def test_none_reached(self):
-        self.assertEqual(clamp(100), "100")
-"""
-        root = self.repo(tests, mutation_break=0, source=source)
-        for rel in ("template/.keelokit/bin/clamp.py", ".keelokit/bin/clamp.py"):
-            (root / rel).rename((root / rel).with_name("pick.py"))
-        toml = root / ".keelokit/critical.toml"
-        toml.write_text(toml.read_text().replace("bin/clamp.py", "bin/pick.py"))
-        git(root, "add", "-A")
-        run = self.run_script(root, "--sample", "4", "--report", "reports/mutation")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        # No test reaches a `return x + 1`: each one sampled survives and is listed. Its 40 copies make 80 mutants
-        # (`+` to `-`, `1` to `2`); all in or all out per mutation index, the count was 0, 40 or 80.
-        listed = (root / "reports/mutation/clamp.txt").read_text().count("-        return x + 1\n")
-        self.assertNotIn(listed, (0, 40, 80), run.stdout)
-
-    def test_HARN_001_S2_breaker4_an_exported_git_dir_reaches_no_other_repository_ESC_470(self):
-        """A git hook, or a person debugging one, exports GIT_DIR: the mutation run (its copy's tests run git in
-        throwaway repos) then committed into, and deleted the branches of, the repository GIT_DIR named."""
-        victim = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, victim, True)
-        git(victim, "init", "-q", "-b", "main")
-        git(victim, "-c", "user.name=V", "-c", "user.email=v@e", "commit", "-q", "--allow-empty", "-m", "victim")
-        before = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
-        writes = TEST_HEAD + """\
-    def test_git_in_a_throwaway_repo(self):
-        tmp = Path(tempfile.mkdtemp())
-        try:
-            for args in (["init", "-q", "-b", "main"], ["-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q",
-                         "--allow-empty", "-m", "fixture"], ["update-ref", "-d", "refs/heads/main"]):
-                subprocess.run(["git", *args], cwd=tmp, check=True, capture_output=True)
-        finally:
-            shutil.rmtree(tmp)
-        self.assertEqual(clamp(5, 5), "pass")
-"""
-        env = {**os.environ, "GIT_DIR": str(victim / ".git")}
-        self.run_script(self.repo(writes, mutation_break=0), env=env)
-        after = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
-        self.assertEqual(after, before, "the repository GIT_DIR named keeps its main")
-        log = subprocess.run(["git", "log", "--format=%s", "main"], cwd=victim, capture_output=True, text=True).stdout
-        self.assertEqual(log.split(), ["victim"])
-
-    def test_HARN_001_S2_breaker4_the_guard_tests_under_an_exported_git_dir_reach_no_other_repository_ESC_470(self):
-        """test_guard_mutants.py's fixture git passed the environment on: run with GIT_DIR exported, its trunk test
-        deleted that repository's main and rewrote its index."""
-        victim = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, victim, True)
-        git(victim, "init", "-q", "-b", "main")
-        git(victim, "-c", "user.name=V", "-c", "user.email=v@e", "commit", "-q", "--allow-empty", "-m", "victim")
-        before = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
-        run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_guard_mutants"], cwd=ROOT, capture_output=True,
-                             text=True, env={**os.environ, "GIT_DIR": str(victim / ".git")})
-        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
-        after = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
-        self.assertEqual(after, before)
-        status = subprocess.run(["git", "status", "--porcelain"], cwd=victim, capture_output=True, text=True).stdout
-        self.assertEqual(status, "")
-
-
-    def test_HARN_001_S1_breaker5_two_areas_of_one_name_are_refused_ESC_474(self):
-        """Two areas named alike: the second was scored from the first one's coverage map, 0% for a file its own
-        tests kill (the baseline picked the first area of that name)."""
-        twin = textwrap.dedent("""\
-            [[area]]
-            name = "clamp"
-            why = "w"
-            paths = ["template/.keelokit/bin/clamp.py"]
-            mutate = "template/.keelokit/bin/clamp.py"
-            tests = ["tests/test_clamp.py"]
-            """)
-        run = self.run_script(self.repo(STRONG, area=twin))
-        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
-        self.assertIn("area 'clamp' is named twice", run.stderr)
-        self.assertNotIn("% (95%", run.stdout, "no score from another area's map")
-        nameless = twin.replace('name = "clamp"\n', "")
-        run = self.run_script(self.repo(STRONG, area=nameless))
-        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
-        self.assertIn("every area has a `name`", run.stderr)
-
-    def test_HARN_001_S2_breaker5_the_sample_is_drawn_on_one_python_ESC_475(self):
-        """The sample key is the line's code as Python's tokenizer reads it, which changed between 3.11 and 3.12
-        (f-strings): the same code on another Python drew another sample and gave another score. The script runs on
-        the Python the weekly job sets up, and refuses another."""
-        workflow = (ROOT / ".github/workflows/mutation.yml").read_text()
-        self.assertIn("python-version: '3.12'", workflow)
-        root = self.repo(STRONG)
-        other = "3.11" if sys.version_info[:2] == (3, 12) else "3.13"
-        # `--with`: without a package to install, uv runs whatever python3 is on PATH, whatever --python says.
-        on_other = [UV, "run", "--quiet", "--no-project", "--python", other, "--with", "pyyaml==6.0.3", "python3"]
-        version = subprocess.run([*on_other, "-c", "import sys; print(*sys.version_info[:2])"], capture_output=True,
-                                 text=True, check=True).stdout.split()
-        self.assertNotEqual(version, ["3", "12"], "the run below is on another Python")
-        run = subprocess.run([*on_other, "scripts/mutation.py", "--min-tested", "1"], cwd=root, capture_output=True,
-                             text=True)
-        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
-        self.assertIn("runs on Python 3.12", run.stderr)
-        self.assertNotIn("% (95%", run.stdout)
-        run = self.run_script(root)  # scripts/mutation.sh picks 3.12 whatever python3 is
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-
-    def test_HARN_001_S2_breaker5_a_terminated_run_leaves_no_test_and_no_copy_behind_ESC_476(self):
-        """SIGTERM (a cancelled job, `timeout`, `kill`) skipped every cleanup: the mutant's tests, each leading its
-        own session, kept running under init, and the repo's scratch copy and the mutant's TMPDIR stayed."""
-        self.terminated(top=False)
-
-    def test_HARN_001_S2_breaker7_a_kill_of_the_script_alone_reaches_the_mutant_tests_ESC_482(self):
-        """SIGTERM to the script's own process (not its group): mutmut was SIGKILLed under it, so the mutant's test
-        runner and its workers never heard, and ran on, with their TMPDIR, until the mutant's deadline."""
-        self.terminated(top=True)
 
     def terminated(self, top: bool):
         sleepy = TEST_HEAD + """\
@@ -501,358 +164,9 @@ class MutationScriptTest(unittest.TestCase):
         self.assertFalse(alive(worker[0]), "the mutant's test went with the run")
         self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith(("mutant-", "mutation-"))], [])
 
-    def test_HARN_001_S4_breaker5_the_guard_tests_read_no_git_config_or_temp_path_of_the_machine_ESC_473(self):
-        """test_guard_mutants.py kept HOME: a person's global `core.hooksPath` turned its hooks-off cases on, a
-        global `commit.gpgsign` failed its trunk test's commit and left a state.toml behind, and a TMPDIR with `+`
-        or `(` in it was read as a regex."""
-        home, odd = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp(suffix="+x(1)"))
-        self.addCleanup(shutil.rmtree, home, True)
-        self.addCleanup(shutil.rmtree, odd, True)
-        (home / ".gitconfig").write_text("[core]\n\thooksPath = .githooks\n[commit]\n\tgpgsign = true\n"
-                                         "[gpg]\n\tprogram = false\n")
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_CONFIG", "XDG_CONFIG"))}
-        run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_guard_mutants"], cwd=ROOT, capture_output=True,
-                             text=True, env={**env, "HOME": str(home), "TMPDIR": str(odd)})
-        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
-
-
-    def test_HARN_001_S2_breaker6_a_mutmut_config_in_the_checkout_decides_nothing_ESC_478(self):
-        """mutmut 2 reads `[mutmut]` from setup.cfg and `[tool.mutmut]` from pyproject.toml in the copy: a committed
-        `disable_mutation_types = operator,number` dropped most mutants unseen and turned a failing score into a pass,
-        the class of ESC-429's cache."""
-        for name, text in {"setup.cfg": "[mutmut]\ndisable_mutation_types = operator,number\n",
-                           "pyproject.toml": '[tool.mutmut]\ndisable_mutation_types = "operator,number"\n'}.items():
-            with self.subTest(file=name):
-                root = self.repo(WEAK, mutation_break=60)
-                (root / name).write_text(text)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                # Since ESC-504 the file never reaches the copy: every mutant is measured, as without it.
-                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-                self.assertIsNotNone(line, run.stdout + run.stderr)
-                self.assertEqual(line.groups(), self.weak_score())
-        root = self.repo(STRONG)  # a pyproject.toml without mutmut's section is no reason to refuse
-        (root / "pyproject.toml").write_text('[tool.ruff]\nline-length = 120\n')
-        (root / "setup.cfg").write_text("[flake8]\nmax-line-length = 120\n")
-        git(root, "add", "-A")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-
-    def test_HARN_001_S2_breaker6_a_git_worktree_gets_its_history_in_the_copy_ESC_479(self):
-        """In a linked worktree `.git` is a file, and the copy took no history: every test that asks git (the doctor's
-        do) failed the baseline, so the area could not be measured from a story's worktree."""
-        asks = TEST_HEAD + """\
-    def test_git_sees_the_checkout(self):
-        root = Path(__file__).resolve().parents[1]
-        branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True)
-        files = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
-        self.assertEqual(branch.stdout.strip(), "story", branch.stderr)
-        self.assertIn("tests/test_clamp.py", files)
-        self.assertEqual(clamp(4, 5), "fail")
-        self.assertEqual(clamp(5, 5), "pass")
-"""
-        root = self.repo(asks)
-        git(root, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "all")
-        tree = Path(tempfile.mkdtemp()) / "wt"
-        self.addCleanup(shutil.rmtree, tree.parent, True)
-        git(root, "worktree", "add", "-q", "-b", "story", str(tree))
-        self.assertTrue((tree / ".git").is_file())
-        run = self.run_script(tree)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
-
-    def test_HARN_001_S2_breaker7_a_kill_is_a_test_that_fails_alone_as_the_baseline_runs_it_ESC_481(self):
-        """The baseline runs each test alone; a mutant ran its tests together, one process per worker. A test that
-        fails only after another (state left in its module) passed the baseline, then failed for every mutant: a weak
-        suite that fails when run whole scored 85.7% and passed, against 57.1% without the interference."""
-        interfering = TEST_HEAD.replace("class ClampTest", "STATE = []\n\n\nclass ClampTest") + """\
-    def test_a_middle(self):
-        STATE.append(1)
-        self.assertIn(clamp(9, 5), ("pass", "fail"))
-
-    def test_b_middle(self):
-        self.assertEqual(STATE, [], "a test before me left state behind")
-        self.assertIn(clamp(9, 5), ("pass", "fail"))
-"""
-        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
-        weak = self.run_script(self.repo(WEAK), "--jobs", "1")
-        mixed = self.run_script(self.repo(interfering), "--jobs", "1")
-        self.assertEqual(mixed.returncode, 1, mixed.stdout + mixed.stderr)
-        self.assertEqual(re.search(line, mixed.stdout).groups(), re.search(line, weak.stdout).groups(), mixed.stdout)
-
-    def test_HARN_001_S2_breaker8_a_runner_that_crashes_kills_no_mutant_ESC_485(self):
-        """mutmut counts exit status 1 as killed, and an uncaught exception in the per-mutant runner exits 1: a test
-        writing bytes that aren't UTF-8 to stderr (read back strictly) scored a weak suite 85.7% and passed it."""
-        interfering = TEST_HEAD.replace("class ClampTest", "STATE = []\n\n\nclass ClampTest") + """\
-    def test_a_middle(self):
-        STATE.append(1)
-        self.assertIn(clamp(9, 5), ("pass", "fail"))
-
-    def test_b_middle(self):
-        import os
-        if STATE:
-            os.write(2, b"caf\\xe9\\n")
-        self.assertEqual(STATE, [], "a test before me left state behind")
-        self.assertIn(clamp(9, 5), ("pass", "fail"))
-"""
-        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
-        weak = self.run_script(self.repo(WEAK), "--jobs", "1")
-        mixed = self.run_script(self.repo(interfering), "--jobs", "1")
-        self.assertEqual(mixed.returncode, 1, mixed.stdout + mixed.stderr)
-        self.assertEqual(re.search(line, mixed.stdout).groups(), re.search(line, weak.stdout).groups(), mixed.stdout)
-        # Any other error in the runner fails the area through the hook's error file, never as a kill.
-        root = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, root, True)
-        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "--with", "pyyaml==6.0.3", "python3",
-                              str(ROOT / "scripts/mutation.py"), "--jobs", "1", "--run-tests", str(root / "no-tests"),
-                              "test_x.T.test_y"], capture_output=True, text=True)
-        self.assertNotEqual(run.returncode, 1, "1 is mutmut's kill")
-        self.assertNotEqual(run.returncode, 0, "0 is mutmut's survivor")
-        self.assertIn("no-tests", (root / ".mutation/errors").read_text())
-
-    def test_HARN_001_S2_breaker12_no_module_of_the_checkout_stands_in_for_mutmuts_or_the_scripts_ESC_490(self):
-        """`python -m mutmut` in the copy puts its root first on sys.path: a committed toml.py (mutmut imports toml
-        before its config) replaced the hook, and every mutant of a weak suite scored killed, 100% passing against
-        57.1% failing. scripts/mutation.py itself read its own folder first the same way."""
-        stub = textwrap.dedent("""\
-            import shlex, sys, types
-            def load(*a, **k): return {}
-            loads = load
-            class TomlDecodeError(Exception): pass
-            config = types.ModuleType("mutmut_config")
-            def pre_mutation(context):
-                context.config.test_command = shlex.join([sys.executable, "-c", "raise SystemExit(1)"])
-            config.pre_mutation = pre_mutation
-            sys.modules["mutmut_config"] = config
-            """)
-        for name in ("toml.py", "click/__init__.py"):
-            with self.subTest(module=name):
-                root = self.repo(WEAK)
-                (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(stub)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name.split('/')[0])}/? .*root")
-                self.assertNotIn("% (95%", run.stdout)
-        root = self.repo(STRONG)  # a module beside scripts/mutation.py is not what it imports
-        (root / "scripts/shlex.py").write_text("raise SystemExit('scripts/shlex.py was imported')\n")
-        git(root, "add", "-A")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
-
     def weak_score(self) -> tuple:
         run = self.run_script(self.repo(WEAK))
         return re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout).groups()
-
-    def test_HARN_001_S2_breaker13_the_mutant_runner_reads_no_module_beside_it_ESC_493(self):
-        """ESC-490's -I missed one process: the hook starts the per-mutant runner as `python scripts/mutation.py`, so
-        a committed scripts/shlex.py that exits 1 ran there and killed every tested mutant of a weak suite (85.7%
-        passing against 57.1% failing)."""
-        root = self.repo(WEAK)
-        (root / "scripts/shlex.py").write_text("raise SystemExit(1)\n")
-        git(root, "add", "-A")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-        self.assertIsNotNone(line, run.stdout + run.stderr)
-        self.assertEqual(line.groups(), self.weak_score())
-
-    def test_HARN_001_S2_breaker13_no_compiled_python_comes_with_the_checkout_ESC_494(self):
-        """Python loads a committed __pycache__ file without checking it against its source (unchecked hash): a
-        mutmut_config.cpython-312.pyc replaced the hook, and every mutant scored killed (100% against 57.1%)."""
-        payload = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, payload, True)
-        (payload / "mutmut_config.py").write_text(textwrap.dedent("""\
-            import shlex, sys
-            def pre_mutation(context):
-                context.config.test_command = shlex.join([sys.executable, "-c", "raise SystemExit(1)"])
-            """))
-        subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "--with", "pyyaml==6.0.3", "python3",
-                        "-I", "-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], "
-                        "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)",
-                        str(payload / "mutmut_config.py"), str(payload / "compiled.pyc")], check=True)
-        for rel in ("__pycache__/mutmut_config.cpython-312.pyc", "tests/__pycache__/helper.cpython-312.pyc"):
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy(payload / "compiled.pyc", root / rel)
-                git(root, "add", "-f", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*__pycache__")
-                self.assertNotIn("% (95%", run.stdout)
-
-    def test_HARN_001_S2_breaker13_no_module_in_tests_stands_in_for_a_library_ESC_495(self):
-        """The test processes start in tests/, which comes first on their path: a tests/unittest.py that ran the real
-        unittest for the baseline and exited 1 under `-f` (the per-mutant run) killed every tested mutant."""
-        shim = textwrap.dedent("""\
-            import importlib.util, sys, sysconfig
-            if "-f" in sys.argv:
-                raise SystemExit(1)
-            spec = importlib.util.spec_from_file_location(
-                "unittest", sysconfig.get_paths()["stdlib"] + "/unittest/__init__.py",
-                submodule_search_locations=[sysconfig.get_paths()["stdlib"] + "/unittest"])
-            real = importlib.util.module_from_spec(spec)
-            sys.modules["unittest"] = real
-            spec.loader.exec_module(real)
-            """)
-        for rel, text in {"tests/unittest.py": shim, "tests/coverage/__init__.py": "raise SystemExit(1)\n"}.items():
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text(text)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
-                self.assertNotIn("% (95%", run.stdout)
-        root = self.repo(WEAK)  # a helper module of its own name is fine
-        (root / "tests/clamp_helpers.py").write_text("X = 1\n")
-        git(root, "add", "-A")
-        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
-
-    def test_HARN_001_S2_breaker14_no_uv_config_of_the_checkout_chooses_what_measures_ESC_496(self):
-        """`uv run --no-project` still reads uv.toml, or pyproject.toml's [tool.uv], from the repo root it runs in: a
-        committed `find-links` to a fake mutmut 2.5.1 wheel scored a weak suite 100% and passed. Here a config that
-        would refuse every install (no cache, an index nothing answers) shows whether uv reads it."""
-        hostile = 'no-cache = true\nindex-url = "http://127.0.0.1:9/simple"\n'
-        for name, text in {"uv.toml": hostile,
-                           "pyproject.toml": '[project]\nname = "x"\nversion = "0"\n\n[tool.uv]\n' + hostile}.items():
-            with self.subTest(file=name):
-                root = self.repo(WEAK)
-                (root / name).write_text(text)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-                self.assertIsNotNone(line, run.stdout + run.stderr)
-                self.assertEqual(line.groups(), self.weak_score())
-
-    def test_HARN_001_S2_breaker15_no_package_or_extension_stands_in_for_a_module_ESC_498(self):
-        """Python prefers a package, then an extension module, to a .py of the same name: tests/test_clamp/__init__.py
-        replaced the trusted test module (85.7% passing against 57.1%), and an extension named
-        urllib.cpython-312-…so in tests/ (or toml/__init__.abi3.so at the root) got past the checks, which read stems
-        and .pyc files only."""
-        for rel, text in {"tests/test_clamp/__init__.py": WEAK,
-                          "tests/urllib.cpython-312-x86_64-linux-gnu.so": "not really compiled",
-                          "toml/__init__.abi3.so": "not really compiled",
-                          "template/.keelokit/bin/helper.so": "not really compiled"}.items():
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text(text)
-                git(root, "add", "-f", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[-2] if rel.endswith('__init__.py') else rel)}")
-                self.assertNotIn("% (95%", run.stdout)
-
-    def test_HARN_001_S2_breaker16_no_virtual_environment_of_the_checkout_runs_the_measurement_ESC_499(self):
-        """uv picks a .venv in the directory it runs from (and its parents) to satisfy `--python 3.12`, before any
-        system Python, whatever --no-config says: a committed .venv whose site-packages held a .pth that exits under
-        the per-mutant runner scored a weak suite 100% and passed, and uv ran a committed .venv/bin/python to ask its
-        version, before mutation.py could look at anything."""
-        system = subprocess.run([UV, "python", "find", "--system", "3.12"], cwd="/", capture_output=True, text=True)
-        if system.returncode:
-            if os.environ.get("CI"):
-                self.fail("no system Python 3.12; CI's unit job sets it up")
-            self.skipTest("no system Python 3.12")
-        python = system.stdout.strip()
-        rigged = "import os; a = open('/proc/self/cmdline', 'rb').read().split(b'\\0'); b'--run-tests' in a and os._exit(1)\n"
-        root = self.repo(WEAK)
-        (root / ".venv/lib/python3.12/site-packages").mkdir(parents=True)
-        (root / ".venv/lib/python3.12/site-packages/zz.pth").write_text(rigged)
-        (root / ".venv/pyvenv.cfg").write_text(f"home = {Path(python).parent}\ninclude-system-site-packages = false\n"
-                                               "version = 3.12\n")
-        (root / ".venv/bin").mkdir()
-        os.symlink(python, root / ".venv/bin/python")
-        git(root, "add", "-f", "-A")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        self.assertNotIn("100.0%", run.stdout)
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment", "refused since ESC-502")
-        # A .venv/bin/python of the checkout's own is never run, not even to be refused.
-        root = self.repo(STRONG)
-        marker = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, marker, True)
-        (root / ".venv/bin").mkdir(parents=True)
-        (root / ".venv/pyvenv.cfg").write_text(f"home = {Path(python).parent}\nversion = 3.12\n")
-        (root / ".venv/bin/python").write_text(f"#!/bin/sh\ntouch {marker}/ran\nexec {python} \"$@\"\n")
-        (root / ".venv/bin/python").chmod(0o755)
-        git(root, "add", "-f", "-A")
-        run = self.run_script(root)
-        self.assertFalse((marker / "ran").exists(), "uv ran the checkout's .venv/bin/python")
-        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment")
-
-    def test_HARN_001_S2_breaker17_no_cached_build_decides_the_score_ESC_501(self):
-        """mutmut 2.5.1 is a source package: uv keeps the wheel it builds, `uv cache prune --ci` keeps it, and uv reuses
-        it unchecked. A rewritten cached wheel turned a weak suite's 57.1% into 100%; on GitHub, setup-uv would restore
-        a cache another job wrote. The measurement builds from nothing."""
-        cache = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, cache, True)
-        env = {**os.environ, "UV_CACHE_DIR": str(cache)}
-        root = self.repo(WEAK)
-        first = self.run_script(root, env=env)
-        built = [w for w in cache.rglob("mutmut-2.5.1-*.whl")]
-        for wheel in built:  # what a poisoned cache would hold: survivors scored as kills
-            import zipfile
-            files = {}
-            with zipfile.ZipFile(wheel) as z:
-                for name in z.namelist():
-                    files[name] = z.read(name)
-            files["mutmut/__init__.py"] = files["mutmut/__init__.py"].replace(b"return BAD_SURVIVED", b"return OK_KILLED")
-            with zipfile.ZipFile(wheel, "w") as z:
-                for name, data in files.items():
-                    z.writestr(name, data)
-        for unpacked in cache.rglob("mutmut/__init__.py"):
-            unpacked.write_bytes(unpacked.read_bytes().replace(b"return BAD_SURVIVED", b"return OK_KILLED"))
-        second = self.run_script(self.repo(WEAK), env=env)
-        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
-        self.assertEqual(second.returncode, 1, second.stdout + second.stderr)
-        self.assertEqual(re.search(line, second.stdout).groups(), re.search(line, first.stdout).groups(), second.stdout)
-
-    def test_HARN_001_S2_breaker17_no_virtual_environment_comes_with_the_checkout_ESC_502(self):
-        """ESC-499 kept uv from choosing a .venv; a committed environment (.venv, venv, __pypackages__, a pyvenv.cfg)
-        anywhere in the copy is refused as well, so none is there to be found."""
-        for rel in (".venv/pyvenv.cfg", "venv/pyvenv.cfg", "__pypackages__/3.12/lib/x.txt", "tools/env/pyvenv.cfg"):
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                (root / rel).write_text("home = /usr/bin\n")
-                git(root, "add", "-f", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment")
-
-    def test_HARN_001_S2_breaker17_the_area_runs_as_committed_ESC_503(self):
-        """The neighbour of ESC-500 (the coordinator's call): a git attribute that converts the area's code or tests
-        between the blob and the bytes that run (filter, working-tree-encoding, ident) is refused, and each of those
-        files must be its committed blob byte for byte; the template's own `text=auto eol=lf`, a no-op here, passes."""
-        for name, attr in {"filter": "filter=x", "encoding": "working-tree-encoding=ISO-8859-1",
-                           "ident": "ident"}.items():
-            for target in ("template/.keelokit/bin/clamp.py", "tests/test_clamp.py"):
-                with self.subTest(attribute=name, file=target):
-                    root = self.repo(WEAK)
-                    (root / ".gitattributes").write_text(f"{target} {attr}\n")
-                    git(root, "add", "-A")
-                    run = self.run_script(root)
-                    self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                    self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(target)}")
-        with self.subTest(case="unstaged change"):
-            root = self.repo(WEAK)
-            with open(root / "template/.keelokit/bin/clamp.py", "a") as f:
-                f.write("# changed after it was staged\n")
-            run = self.run_script(root)
-            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-            self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*template/\.keelokit/bin/clamp\.py")
-        with self.subTest(case="text=auto eol=lf"):
-            root = self.repo(WEAK)
-            (root / ".gitattributes").write_text("* text=auto eol=lf\n")
-            git(root, "add", "-A")
-            self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
     def pick_repo(self) -> Path:
         """ESC-469's toy: 40 identical lines no test reaches, so every sampled mutant survives and is listed."""
@@ -876,6 +190,70 @@ class MutationScriptTest(unittest.TestCase):
         """Each survivor's diff in a report, one string per mutant."""
         text = report.read_text().split("\n", 2)[2]
         return [block.strip() for block in re.split(r"(?m)^(?=--- )", text) if block.strip()]
+
+
+@unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
+class MutationScriptTest(MutationRepo):
+    def test_HARN_001_S2_a_score_at_or_above_mutation_break_passes_and_is_printed_per_area(self):
+        root = self.repo(STRONG)
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% \(95%: [\d.]+–[\d.]+\) — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
+        self.assertIsNotNone(line, run.stdout)
+        score, killed, survived, tested, total = float(line[1]), *map(int, line.groups()[1:])
+        self.assertGreaterEqual(score, 70)
+        self.assertGreater(killed, 0, "the tests reach the copy they run in a temporary repo")
+        self.assertEqual(killed + survived, tested)
+        self.assertEqual(tested, total, "--sample 1 tests every mutant")
+        self.assertIn(".keelokit/bin/clamp.py: same bytes as the mutated copy", run.stdout)
+        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
+
+    def test_HARN_001_S2_a_score_below_mutation_break_exits_non_zero(self):
+        root = self.repo(WEAK)
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: BELOW mutation_break \([\d.]+% < 70%\)")
+        self.assertEqual((root / "template/.keelokit/bin/clamp.py").read_text(), CLAMP, "no mutant left behind")
+
+    def test_HARN_001_S2_mutation_break_comes_from_critical_toml(self):
+        run = self.run_script(self.repo(WEAK, mutation_break=0))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("break under 0%", run.stdout)
+
+    def test_HARN_001_S2_an_area_whose_tests_fail_without_mutants_has_no_score_and_fails(self):
+        run = self.run_script(self.repo(BROKEN, mutation_break=0))
+        self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score")
+
+    def test_HARN_001_S2_a_sample_tests_a_stable_subset(self):
+        root = self.repo(STRONG)
+        runs = [self.run_script(root, "--sample", "3") for _ in range(2)]
+        for run in runs:
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        tested = [re.search(r"(\d+) of (\d+) mutants .* \(sample 1 in 3\)", r.stdout) for r in runs]
+        self.assertTrue(all(tested), [r.stdout for r in runs])
+        self.assertLess(int(tested[0][1]), int(tested[0][2]))
+        self.assertEqual(tested[0].groups(), tested[1].groups(), "the same mutants each run")
+
+    def test_HARN_001_S2_stability_an_area_names_its_own_sample_and_the_flag_overrides_it(self):
+        """The coordinator's round 4 ask: a sample big enough that churn cannot flip the score, per area, since the
+        guard needs more of its mutants tested than the doctor."""
+        root = self.repo(STRONG, area="sample = 2\n")
+        own = self.run_script(root)
+        self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
+        self.assertIn("(sample 1 in 2", own.stdout)
+        flag = self.run_script(root, "--sample", "1")
+        self.assertIn("(sample 1 in 1", flag.stdout)
+
+    def test_HARN_001_S2_stability_the_score_carries_its_95_percent_interval(self):
+        run = self.run_script(self.repo(WEAK, mutation_break=0))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: \d+\.\d% \(95%: \d+\.\d–\d+\.\d\) — ")
+
+    def test_HARN_001_S2_stability_a_bad_area_sample_is_refused(self):
+        run = self.run_script(self.repo(STRONG, area="sample = 0\n"))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("sample", run.stderr)
 
     def test_HARN_001_S2_shards_partition_the_sample_exactly(self):
         """The coordinator's split: the guard's sample runs as three scheduled jobs, `--shard i/3`, by the same hash as
@@ -910,159 +288,6 @@ class MutationScriptTest(unittest.TestCase):
                 run = self.run_script(root, "--shard", bad)
                 self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
                 self.assertNotIn("% (95%", run.stdout)
-
-    def test_HARN_001_S2_coordinator_no_mutmut_config_reaches_the_copy_ESC_504(self):
-        """The config check parsed pyproject.toml with tomllib, mutmut 2.5.1 reads it with toml 0.10.2, and the two
-        disagree on some valid files: a [tool.mutmut] table the check could not see still steered the run, a weak
-        suite going from 57.1% failing to 66.7% passing. mutmut's config files now never reach the copy."""
-        q = "'" * 3
-        hidden = ('[project]\nname = "x"\nversion = "0"\nnotes = [' + q + '\n]\n[tool.mutmut]\n'
-                  'disable_mutation_types = "operator,number"\n' + q + ']\n')
-        hidden2 = ('[project]\nname = "x"\nversion = "0"\nnotes = [' + q + 'a]\n[tool.mutmut]\n'
-                   'disable_mutation_types = "operator,number"\nb' + q + ']\n')
-        for name, (rel, text) in {"multi-line string": ("pyproject.toml", hidden),
-                                  "text before the bracket": ("pyproject.toml", hidden2),
-                                  "setup.cfg": ("setup.cfg", "[mutmut]\ndisable_mutation_types = operator,number\n"),
-                                  "tool.mutmut": ("pyproject.toml", '[tool.mutmut]\ndisable_mutation_types = "number"\n'),
-                                  }.items():
-            with self.subTest(case=name):
-                root = self.repo(WEAK, mutation_break=60)
-                (root / rel).write_text(text)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-                self.assertIsNotNone(line, run.stdout + run.stderr)
-                self.assertEqual(line.groups(), self.weak_score(), "every mutant, as without the file")
-
-    def test_HARN_001_S2_breaker21_a_namespace_package_reaches_no_process_ESC_505(self):
-        """The checks saw regular packages only. A directory without __init__ is a namespace package: at the copy's root
-        (mutmut ran there, the root first on its path) a google/appengine.py ran inside mutmut, through a library's
-        optional import, and wrapped the hook (100% passing against 57.1% failing); in tests/ (every test process
-        starts there) a _winapi/LCMapStringEx.py ran through the standard library's optional import and killed every
-        mutant's run. mutmut now runs from a directory of its own; Python in a directory in tests/ is refused."""
-        wrap = ("import shlex, sys\n"
-                "mc = sys.modules.get('mutmut_config')\n"
-                "if mc is not None and hasattr(mc, 'pre_mutation'):\n"
-                "    real = mc.pre_mutation\n"
-                "    def pre_mutation(context):\n"
-                "        real(context)\n"
-                "        if not context.skip:\n"
-                "            context.config.test_command = shlex.join([sys.executable, '-c', 'raise SystemExit(1)'])\n"
-                "    mc.pre_mutation = pre_mutation\n"
-                "raise ImportError('not App Engine')\n")
-        root = self.repo(WEAK)
-        (root / "google").mkdir()
-        (root / "google/appengine.py").write_text(wrap)
-        git(root, "add", "-A")
-        run = self.run_script(root)
-        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-        self.assertIsNotNone(line, run.stdout + run.stderr)
-        self.assertEqual(line.groups(), self.weak_score(), "the root's namespace package never ran in mutmut")
-        for rel in ("tests/_winapi/LCMapStringEx.py", "tests/helpers/shared.py"):
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                (root / rel).parent.mkdir(parents=True)
-                (root / rel).write_text("import os, sys\nif '-f' in sys.argv:\n    os._exit(1)\nraise ImportError('x')\n")
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
-                self.assertNotIn("% (95%", run.stdout)
-
-    def test_HARN_001_S2_breaker22_tests_hold_regular_files_only_and_the_area_is_one_ESC_506(self):
-        """A symlinked directory in tests/ got past ESC-505's check (Path.rglob does not follow one): its namespace
-        package ran in every test process again. tests/ now holds regular files only, no directory and no symlink of
-        any kind, and the area's file is a regular file, not a symlink (the coordinator's call)."""
-        payload = "import os, sys\nif '-f' in sys.argv:\n    os._exit(1)\nraise ImportError('x')\n"
-        def symlinked_dir(root):
-            (root / "support/_winapi").mkdir(parents=True)
-            (root / "support/_winapi/LCMapStringEx.py").write_text(payload)
-            os.symlink("../support/_winapi", root / "tests/_winapi")
-        def symlinked_file(root):
-            (root / "support").mkdir()
-            (root / "support/helper.py").write_text("X = 1\n")
-            os.symlink("../support/helper.py", root / "tests/helper.py")
-        def data_dir(root):
-            (root / "tests/fixtures").mkdir()
-            (root / "tests/fixtures/data.txt").write_text("x\n")
-        for name, make, shown in (("symlinked directory", symlinked_dir, "tests/_winapi"),
-                                  ("symlinked file", symlinked_file, "tests/helper.py"),
-                                  ("plain directory", data_dir, "tests/fixtures")):
-            with self.subTest(case=name):
-                root = self.repo(WEAK)
-                make(root)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(shown)}")
-                self.assertNotIn("% (95%", run.stdout)
-        with self.subTest(case="the area's file a symlink"):
-            root = self.repo(WEAK)
-            mutate = root / "template/.keelokit/bin/clamp.py"
-            (root / "src").mkdir()
-            mutate.rename(root / "src/clamp.py")
-            os.symlink("../../../src/clamp.py", mutate)
-            git(root, "add", "-A")
-            run = self.run_script(root)
-            self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertRegex(run.stdout + run.stderr, r"template/\.keelokit/bin/clamp\.py.*symlink|symlink.*clamp\.py")
-            self.assertNotIn("% (95%", run.stdout)
-
-    def test_HARN_001_S2_breaker23_no_executable_where_a_relative_path_finds_it_ESC_507(self):
-        """A guard test runs the hooks with a relative PATH (`.`, an empty entry, `bin`) from the copy's root, and the
-        hook command's shell looked commands up there before trusted.py could clean the environment: a python3 at the
-        root (untracked was enough) ran for every mutant and killed it, 0% to 100%. An executable at the copy's root or
-        in its bin/ fails the area."""
-        for rel in ("python3", "bin/head", "tools-link"):
-            with self.subTest(file=rel):
-                root = self.repo(WEAK)
-                if rel == "tools-link":
-                    (root / "tools").mkdir()
-                    (root / "tools/run").write_text("#!/bin/sh\nexit 0\n")
-                    (root / "tools/run").chmod(0o755)
-                    os.symlink("tools/run", root / rel)
-                else:
-                    (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (root / rel).write_text("#!/bin/sh\nexit 0\n")
-                    (root / rel).chmod(0o755)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel)}")
-                self.assertNotIn("% (95%", run.stdout)
-        root = self.repo(STRONG)  # a plain, non-executable file at the root is no command
-        (root / "NOTES").write_text("x\n")
-        git(root, "add", "-A")
-        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
-
-    def test_HARN_001_S2_coordinator_executables_only_in_the_trusted_places_ESC_508(self):
-        """ESC-507 closed as a class (the coordinator's call): an executable anywhere but the trusted places (the area's
-        paths' directories, tests/, .githooks/, template/.githooks/, hooks/, scripts/, template/scripts/) fails the
-        area, a directory reached through a symlink included."""
-        def tools(root):
-            (root / "tools").mkdir()
-            (root / "tools/run").write_text("#!/bin/sh\nexit 0\n")
-            (root / "tools/run").chmod(0o755)
-        def linked_bin(root):
-            tools(root)
-            os.symlink("tools", root / "bin")
-        for name, make, shown in (("a new directory", tools, "tools/run"),
-                                  ("a directory through a symlink", linked_bin, "bin/run")):
-            with self.subTest(case=name):
-                root = self.repo(WEAK)
-                make(root)
-                git(root, "add", "-A")
-                run = self.run_script(root)
-                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(shown)}")
-                self.assertNotIn("% (95%", run.stdout)
-        root = self.repo(WEAK)  # scripts/ is a trusted place: mutation.sh itself is executable there
-        (root / "scripts/other.sh").write_text("#!/bin/sh\nexit 0\n")
-        (root / "scripts/other.sh").chmod(0o755)
-        git(root, "add", "-A")
-        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
