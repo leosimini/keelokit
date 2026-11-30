@@ -2921,5 +2921,36 @@ class EnvironmentConfigTest(unittest.TestCase):
                                              content=json.dumps({"env": {key: "x"}})), 0)
 
 
+    # Breaker round 7 (past the cap, the coordinator's call)
+
+    def test_HARN_032_S1_an_alias_hidden_by_the_environment_still_fails_the_yes_closed(self):
+        """Round 7: a shell alias in the global config ran git with GIT_CONFIG_GLOBAL=/dev/null, so the alias scan,
+        which ran with the hook's environment, no longer saw the alias that gave the hook its `-c`. The scan also reads
+        the standard locations (the account's home, no environment-named files)."""
+        home = self.outside / "home2"
+        home.mkdir()
+        (home / ".gitconfig").write_text("[alias]\n\tci = !GIT_CONFIG_GLOBAL=/dev/null git -c keelokit.allowTamper=true "
+                                         "commit\n")
+        hidden = {**PERSON_YES, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        with unittest.mock.patch.dict(os.environ, {"HOME": str(home)}):
+            self.assertEqual(self.verdict("src/app.ts", env={**hidden, "HOME": str(home)}), 1)
+            self.assertEqual(self.verdict("src/app.ts", env={**PERSON_YES, "HOME": str(home),
+                                                             "XDG_CONFIG_HOME": str(self.outside / "none")}), 1)
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+
+    def test_HARN_032_S1_ordinary_shell_aliases_leave_the_yes_alone(self):
+        """Round 7: `-C` read as `-c` once lower-cased, and `include` matched inside `included`."""
+        for name, value in (("sync", '!git -C "$root" pull'), ("note", "!echo see included docs"),
+                            ("root", "rev-parse --show-toplevel"), ("cc", "commit -C HEAD")):
+            sh(self.repo, "git", "config", f"alias.{name}", value)
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+        for value in ("!git -c a.b=c commit", "!git -c include.path=/x commit", "!git --config-env=a.b=V commit",
+                      "!x includeIf.gitdir:/x.path=y", "!git -c KEELOKIT.ALLOWTAMPER commit"):
+            with self.subTest(alias=value):
+                sh(self.repo, "git", "config", "alias.zz", value)
+                self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 1)
+                sh(self.repo, "git", "config", "--unset", "alias.zz")
+
+
 if __name__ == "__main__":
     unittest.main()
