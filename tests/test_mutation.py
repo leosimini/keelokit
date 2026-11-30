@@ -688,118 +688,69 @@ class CriticalAreasTest(unittest.TestCase):
         self.assertLessEqual(areas["guard"]["sample"], 5)
 
 
-# The workflow read as GitHub reads it, with PyYAML: a key written twice (by its text, so a bare `on` and an escaped
-# "o\x6e" are one key, which YAML 1.2 parsers refuse and PyYAML would read as two) is an error; a non-string key
-# (YAML 1.1 reads a bare `on` as True) comes back as "\0" plus its repr, so it can't pass for a quoted "True".
-LOAD_YAML = """\
-import json, re, sys, yaml
-class Loader(yaml.SafeLoader):
-    def compose_node(self, parent, index):
-        # No tag written anywhere, as in the reviewed file: GitHub refuses most tags PyYAML would honour (`!!int "0"`
-        # read as 0), and a written `!` or `!!str` resolves to the same node as none, so the event is where it shows
-        # (ESC-489).
-        event = self.peek_event()
-        if getattr(event, "tag", None) is not None:
-            raise ValueError(f"explicit tag {event.tag!r} (line {event.start_mark.line + 1})")
-        return super().compose_node(parent, index)
-    def construct_mapping(self, node, deep=False):
-        seen = set()
-        for key, _ in node.value:
-            if key.tag == "tag:yaml.org,2002:merge":  # `<<`: PyYAML folds it in, GitHub refuses it (ESC-487)
-                raise ValueError(f"merge key `<<` (line {key.start_mark.line + 1})")
-            if isinstance(key, yaml.ScalarNode):
-                if key.value in seen:
-                    raise ValueError(f"key {key.value!r} written twice (line {key.start_mark.line + 1})")
-                seen.add(key.value)
-        return super().construct_mapping(node, deep)
-    def bool_or_text(self, node):
-        # YAML 1.2's booleans only, as GitHub reads them: `on`, `off`, `yes`, `no` stay text (ESC-483).
-        text = self.construct_scalar(node)
-        return {"true": True, "false": False}[text.lower()] if text in ("true", "True", "TRUE", "false", "False", "FALSE") else text
-Loader.add_constructor("tag:yaml.org,2002:bool", Loader.bool_or_text)
-def int_or_text(self, node):
-    # YAML 1.2's integers only: `5:00` (sexagesimal), `0_1` or `010` read otherwise by GitHub stay text (ESC-488).
-    text = self.construct_scalar(node)
-    return int(text, 0) if re.fullmatch(r"[-+]?(0|[1-9][0-9]*)|0o[0-7]+|0x[0-9a-fA-F]+", text) else text
-Loader.add_constructor("tag:yaml.org,2002:int", int_or_text)
-def keys(v):
-    if isinstance(v, dict):
-        return {k if isinstance(k, str) else "\\0" + repr(k): keys(x) for k, x in v.items()}
-    return [keys(x) for x in v] if isinstance(v, list) else v
-try:
-    text = sys.stdin.read()
-    # No %YAML or %TAG directive, as in the reviewed file: GitHub's runner parser takes YAML 1.1 only (ESC-491).
-    for event in yaml.parse(text, Loader=yaml.SafeLoader):
-        if isinstance(event, yaml.DocumentStartEvent) and (event.version or event.tags):
-            raise ValueError(f"directive %YAML {event.version} / %TAG {event.tags} (line {event.start_mark.line + 1})")
-    print(json.dumps(keys(yaml.load(text, Loader=Loader)), default=str))
-except (ValueError, yaml.YAMLError) as e:
-    print(json.dumps({"\\0error": str(e)}))
-"""
+# mutation.yml as reviewed, byte for byte, but for the timeout's digits (N here). No YAML is parsed: rounds 9 to 12
+# each found a quirk (a merge key, a tag, a directive, a scalar typed apart) that a parse took and GitHub did not, so
+# the file must be this text (ESC-492, the coordinator's call). Change the workflow only together with this.
+REVIEWED_WORKFLOW = (
+    "# MUT-1: the mutation score of Keelokit's critical areas (the guard and the doctor, .keelokit/critical.toml),\n"
+    '# with mutmut through scripts/mutation.sh. Weekly and by hand only: a run takes hours, so it never runs on a\n'
+    "# push or a pull request (and so never runs a pull request's code). It only reads the repo.\n"
+    'name: Mutation\n'
+    '\n'
+    'on:\n'
+    '  schedule:\n'
+    "    - cron: '23 3 * * 0'\n"
+    '  workflow_dispatch:\n'
+    '    inputs:\n'
+    '      sample:\n'
+    "        description: 'Test one mutant in N in every area (empty: the sample of each area in critical.toml; 1: every mutant, many hours)'\n"
+    '        required: false\n'
+    '\n'
+    'concurrency:\n'
+    '  group: mutation\n'
+    '  cancel-in-progress: false\n'
+    '\n'
+    'permissions:\n'
+    '  contents: read\n'
+    '\n'
+    'jobs:\n'
+    '  mutation:\n'
+    '    name: Mutation score (${{ matrix.area }})\n'
+    '    runs-on: ubuntu-latest\n'
+    "    # Each area's time on 4 CPUs is in .keelokit/critical.toml: this is the longer one plus a margin (HARN-001).\n"
+    '    timeout-minutes: N\n'
+    '    strategy:\n'
+    '      fail-fast: false\n'
+    '      matrix:\n'
+    '        area: [guard, doctor]\n'
+    '    steps:\n'
+    '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n'
+    '        with:\n'
+    "          fetch-depth: 0 # the doctor's tests read the repo's history\n"
+    '          persist-credentials: false\n'
+    '      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0\n'
+    '        with:\n'
+    "          python-version: '3.12'\n"
+    '      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n'
+    "      # The survivors (each mutant's diff) land in the log: read them, then kill them with a test.\n"
+    '      - name: Mutation score\n'
+    '        env:\n'
+    '          SAMPLE: ${{ inputs.sample }}\n'
+    '          AREA: ${{ matrix.area }}\n'
+    '        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation\n'
+    '      - name: Survivors\n'
+    '        if: always()\n'
+    '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"\n'
+)
 
-# mutation.yml's steps as parsed: each action at the commit reviewed (ci.yml's; GitHub runs any sha under the action's
-# name, a fork's too, ESC-483) with its `with:`, then the two run steps.
-WORKFLOW_STEPS = [
-    ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", {"fetch-depth": 0, "persist-credentials": False}),
-    ("actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97", {"python-version": "3.12"}),
-    ("astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7", None),
-    {"name": "Mutation score", "env": {"SAMPLE": "${{ inputs.sample }}", "AREA": "${{ matrix.area }}"},
-     "run": 'scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation'},
-    {"name": "Survivors", "if": "always()", "run": 'cat reports/mutation/*.txt 2>/dev/null || echo "no report"'},
-]
-
-
-def workflow_document(areas: list[str]) -> dict:
-    """mutation.yml as reviewed, parsed: its triggers, permissions, concurrency, one job and its steps. The timeout is
-    a sentence here, which no value matches, so it differs unless problems() accepts the file's own (a null matched the
-    None this was, ESC-491)."""
-    def step(s):
-        if not isinstance(s, tuple):
-            return s
-        uses, with_ = s
-        return {"uses": uses} if with_ is None else {"uses": uses, "with": with_}
-    steps = [step(s) for s in WORKFLOW_STEPS]
-    return {
-        "name": "Mutation",
-        "on": {"schedule": [{"cron": "23 3 * * 0"}],
-               "workflow_dispatch": {"inputs": {"sample": {
-                   "description": "Test one mutant in N in every area (empty: the sample of each area in critical.toml; "
-                                  "1: every mutant, many hours)", "required": False}}}},
-        "concurrency": {"group": "mutation", "cancel-in-progress": False},
-        "permissions": {"contents": "read"},
-        "jobs": {"mutation": {"name": "Mutation score (${{ matrix.area }})", "runs-on": "ubuntu-latest",
-                              "timeout-minutes": "a whole number of minutes from 1 to 360",
-                              "strategy": {"fail-fast": False, "matrix": {"area": areas}}, "steps": steps}},
-    }
-
-
-def differences(got, want, path: str = "") -> list[str]:
-    """Where a parsed document departs from the expected one: a key added or missing, a list of another length, or a
-    value of another value or type (same())."""
-    if isinstance(want, dict):
-        if not isinstance(got, dict):
-            return [f"{path or '/'}: {got!r}"]
-        found = []
-        for key in sorted(set(got) | set(want), key=str):
-            if key not in want or key not in got:
-                found.append(f"{path}/{key}: {'added' if key not in want else 'missing'}")
-            else:
-                found += differences(got[key], want[key], f"{path}/{key}")
-        return found
-    if isinstance(want, list):
-        if not isinstance(got, list) or len(got) != len(want):
-            return [f"{path}: {got!r}"]
-        return [d for i, (g, w) in enumerate(zip(got, want)) for d in differences(g, w, f"{path}/{i}")]
-    return [] if same(got, want) else [f"{path}: {got!r}"]
-
-
-def same(a, b) -> bool:
-    """Equal and of the same types: in Python 0 == False, though a workflow's `0` is no boolean (ESC-483)."""
-    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+# The one value that may change: the timeout, whole minutes from 1 to 360 (GitHub's limit), alone on its line.
+TIMEOUT_LINE = re.compile(r"(?m)^    timeout-minutes: ([0-9]+)$")
 
 
 class MutationWorkflowTest(unittest.TestCase):
-    TEXT = (ROOT / ".github/workflows/mutation.yml").read_text() if (ROOT / ".github/workflows/mutation.yml").exists() else ""
+    # Bytes as they are (a CRLF or a BOM is a difference), decoded strictly.
+    TEXT = ((ROOT / ".github/workflows/mutation.yml").read_bytes().decode("utf-8")
+            if (ROOT / ".github/workflows/mutation.yml").exists() else "")
 
     def head(self) -> str:
         return "\n".join(line for line in self.TEXT.split("\njobs:\n", 1)[0].splitlines() if not line.lstrip().startswith("#"))
@@ -867,28 +818,13 @@ class MutationWorkflowTest(unittest.TestCase):
 
     @staticmethod
     def problems(text: str) -> list[str]:
-        """What the workflow, as GitHub reads it (YAML, not its text), does beyond a weekly and by-hand read."""
-        # PyYAML through uv, pinned like mutmut: CI's unit job has uv, not PyYAML. A non-string key (YAML 1.1
-        # reads a bare `on` as True) comes back as "\0" plus its repr, so it can't pass for a quoted "True".
-        if not UV:
-            if os.environ.get("CI"):
-                raise AssertionError("uv not installed; CI's unit job needs astral-sh/setup-uv")
-            raise unittest.SkipTest("needs uv to read the workflow with PyYAML")
-        out = subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python3", "-I", "-c", LOAD_YAML],
-                             input=text, capture_output=True, text=True, check=True).stdout
-        data = json.loads(out)
-        if "\0error" in data:
-            return [data["\0error"]]
-        # The whole document, key by key and type by type, against the one reviewed (ESC-488): checking chosen keys
-        # let through each value no rule named (round after round: a quoted step name, a merge key, `True:`,
-        # `timeout-minutes: 300 minutes`). Only the timeout may change, a whole number of minutes under GitHub's 360.
-        areas = [a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]]
-        expected = workflow_document(areas)
-        minutes = ((data.get("jobs") or {}).get("mutation") or {}).get("timeout-minutes") if isinstance(
-            data.get("jobs"), dict) and isinstance(data["jobs"].get("mutation"), dict) else None
-        if type(minutes) is int and 1 <= minutes <= 360:
-            expected["jobs"]["mutation"]["timeout-minutes"] = minutes
-        return differences(data, expected)
+        """How the workflow departs from the reviewed text: anything but the timeout's digits (ESC-492)."""
+        minutes = TIMEOUT_LINE.findall(text)
+        if len(minutes) != 1 or minutes[0] != str(int(minutes[0])) or not 1 <= int(minutes[0]) <= 360:
+            return [f"timeout-minutes: {minutes} (one line, whole minutes from 1 to 360)"]
+        if TIMEOUT_LINE.sub("    timeout-minutes: N", text) != REVIEWED_WORKFLOW:
+            return ["differs from the reviewed text (REVIEWED_WORKFLOW in tests/test_mutation.py)"]
+        return []
 
     def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_468(self):
         """The trigger and permission checks matched text: a YAML-escaped `"pull\\x5frequest_target":`, a quoted
@@ -1001,9 +937,9 @@ class MutationWorkflowTest(unittest.TestCase):
                 self.assertIn(old, self.TEXT)
                 self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        for step in WORKFLOW_STEPS[:3]:
-            with self.subTest(action=step[0]):
-                self.assertIn(f"uses: {step[0]} ", ci, "the same reviewed commit as ci.yml's")
+        for action in re.findall(r"uses: (\S+)", REVIEWED_WORKFLOW):
+            with self.subTest(action=action):
+                self.assertIn(f"uses: {action} ", ci, "the same reviewed commit as ci.yml's")
 
     def test_HARN_001_S3_breaker10_the_workflow_is_the_reviewed_document_key_by_key_ESC_488(self):
         """Keys were checked, not every value: a top-level `True:` key (allowed for a bare `on`, which the loader
