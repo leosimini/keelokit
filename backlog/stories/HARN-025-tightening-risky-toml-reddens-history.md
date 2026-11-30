@@ -482,3 +482,17 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     add's narrower version, its verdict flipping on an unrelated earlier merge (regression vs main).
   - ESC-495 is a known limitation since the revert, fail-closed (main is red there too); S37 asserts the red. ESC-494
     (round 14's broken-version dimensions, LOW, fail-open) fixed monotonically alongside.
+- Round 17 · head 19d4256bf32ce3eda20e4c09c3a0f6f8ac91cf95 · 2 findings: ESC-499, ESC-500 · fixed in 6f73cc2, dc1128c
+  - Past the cap: round 17 run by the coordinator's call (2026-11-30); scope: the revert of round 15's floor reopens
+    none of round 16's findings nor ESC-491 to ESC-493; fail-open against the union rule; false errors on documented
+    flows. All of that held.
+  - ESC-499 (MEDIUM, false error, a regression against main): the floor never subtracted what a decided narrowing
+    freed, so a later add of the ESC-495 kinds turned landed, shipped work red. Fixed, a loosening the coordinator
+    approved: a commit descending from a decided narrowing keeps it freed in its floor.
+  - ESC-500 (LOW/MEDIUM, false error, a regression against main): a broken first add, fixed by the next edit, carried
+    `all` into the floor. Fixed by the coordinator's rule: a broken add floors by the first readable version after it
+    on the trunk; with none, `all` stays.
+  - Notes: a squash sync of main naming the story frees an undecided narrowing through that story's decided round
+    (round 15's note, accepted as the contract reads); a blobless offline clone stops (exit 2) once risky.toml has
+    two versions, as on main (the coordinator files it, outside this story).
+  - Both fixes loosen the floor, so round 18 follows.
