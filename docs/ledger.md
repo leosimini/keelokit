@@ -344,7 +344,9 @@ and into a release, with no round. So:
   `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
   closed story and an open one is the open one's work.
-- The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it.
+- The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it. The summary asks the
+  risky paths of the open stories' commits only (one `diff-tree --stdin`), so its cost grows with that work, not
+  the history; a blob a partial clone lacks makes `risky_open` null (it cannot say), never a failed summary.
 - **The release gate**: `ledger.py --release vX.Y.Z` and `--release vX.Y.Z --tip` (the trunk's tip, before the tag
   exists) exit 1 with one `error <CODE> …` line per kind of unjudged risky work in what the version ships. Keelokit's
   `scripts/release.sh` asks `--tip` first and refuses (docs/releasing.md, step 1). It judges commit by commit, never by

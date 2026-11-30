@@ -1670,7 +1670,10 @@ def with_risky_open(ctx: dict) -> dict:
     """`facts["risky_open"]` (HARN-027): the open stories' risky work on the trunk that no clean round reaches, as
     RISKY_OPEN reports it; None when the history cannot say (cut, or read from a snapshot)."""
     if ctx["reason"] is None:
-        ctx["facts"]["risky_open"] = risky_open_work(ctx)
+        try:
+            ctx["facts"]["risky_open"] = risky_open_work(ctx)
+        except LedgerError:
+            pass  # a blob this (partial) clone lacks: it cannot say, so null, and the summary still reads (ESC-449)
     return ctx
 
 
@@ -4857,7 +4860,7 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     return found
 
 
-def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits: set, merges) -> list[dict]:
+def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits, merges) -> list[dict]:
     """RISKY_OPEN (HARN-027): the risky work of open stories that no round saw. An open story has a story file and no
     live Story: commit (an id with no file is RISKY_NO_STORY's). Its risky work is each commit of `in_range` (after the
     rule's start), not reverted, that names it (Story:/Part-of:) and changes a risky path (`hits`), or a merge whose
@@ -4872,10 +4875,14 @@ def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits: set, merges) 
     files = {s["id"]: s for s in ctx["stories"]}
     own: set | None = None
     work: dict[str, list[str]] = {}
+    named = []
     for c in reversed(in_range):  # oldest first
         ids = [sid for sid in dict.fromkeys(c["story"] + c["part_of"]) if sid in files and sid not in closed]
-        if not ids or reverted.get(c["sha"], False):
-            continue
+        if ids and not reverted.get(c["sha"], False):
+            named.append((c, ids))
+    if callable(hits):  # `hits` asked of these commits only (the summary's read, ESC-450)
+        hits = hits([c["sha"] for c, _ in named if len(c["parents"]) <= 1])
+    for c, ids in named:
         if len(c["parents"]) > 1:
             if own is None:
                 own = set(merges())
@@ -4966,18 +4973,65 @@ def breaker_start(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[st
     return starts, diffs
 
 
+def topo_index(graph: dict) -> dict[str, int]:
+    """commit -> its place in an order where every parent comes before its children (one pass over the graph)."""
+    idx: dict[str, int] = {}
+    for root in graph:
+        if root in idx:
+            continue
+        stack, opened = [(root, False)], set()
+        while stack:
+            node, done = stack.pop()
+            if done:
+                idx.setdefault(node, len(idx))
+            elif node not in idx and node not in opened:
+                opened.add(node)
+                stack.append((node, True))
+                stack.extend((p, False) for p in graph.get(node, ()) if p not in idx)
+    return idx
+
+
 def ancestral_reverts(log: list[dict], graph: dict) -> list[dict]:
     """`log` with each revert's targets narrowed to commits its parents reach: a "revert" of X made where X never was
     (a twin of X and its inverse on another branch) reverts nothing (ESC-442). RISKY_OPEN and the release gate read
-    reverts so; `check`'s closed-story codes keep their reading."""
+    reverts so; `check`'s closed-story codes keep their reading. Each target is looked for with a walk that never goes
+    below it in a topological order, so the cost is the stretch between a revert and its target (ESC-450)."""
+    if not any(c["reverts"] for c in log):
+        return log
+    idx = topo_index(graph)
+
+    def reaches(r: str, t: str) -> bool:
+        if t not in idx:
+            return False
+        stack, seen = list(graph.get(r, ())), set()
+        while stack:
+            x = stack.pop()
+            if x == t:
+                return True
+            if x in seen or idx.get(x, -1) < idx[t]:
+                continue
+            seen.add(x)
+            stack.extend(graph.get(x, ()))
+        return False
+
     out = []
     for c in log:
         if c["reverts"]:
-            before = reach_until(graph, list(graph.get(c["sha"], ())), set())
-            kept = [t for t in c["reverts"] if t in before]
+            kept = [t for t in c["reverts"] if reaches(c["sha"], t)]
             c = c if kept == c["reverts"] else {**c, "reverts": kept}
         out.append(c)
     return out
+
+
+def touching(shas: list[str], spec: list[str]) -> set[str]:
+    """Of `shas`, the commits that change a path of `spec` against a parent (a merge against any parent, as
+    `git log --full-history` reads it): one `diff-tree --stdin`, its cost the commits asked, never the history."""
+    if not shas or not spec:
+        return set()
+    out = git_read(["diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "--name-only", "--format=%x00%H",
+                    "--", *spec], "".join(f"{x}\n" for x in dict.fromkeys(shas)).encode()).decode(errors="replace")
+    return {chunk.split("\n", 1)[0].strip() for chunk in out.split("\0")[1:]
+            if len([line for line in chunk.split("\n")[1:] if line.strip()]) > 0}
 
 
 def committed_since(sha: str) -> str | None:
@@ -5012,7 +5066,7 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
         kept = {c["sha"] for c in in_range}
         starts0 = breaker_start(ctx, rules, strict)[0]
         before = set(first_reach(ctx["graph"], starts0)) if starts0 else set()
-        if any(x not in kept and x not in before for x in state_changes(ctx["trunk_sha"]) if x in ctx["graph"]):
+        if touching([c["sha"] for c in ctx["log"] if c["sha"] not in kept and c["sha"] not in before], [STATE_FILE]):
             in_range = None
     in_range = ctx["log"] if in_range is None else in_range
     if ctx.get("brought"):
@@ -5038,8 +5092,10 @@ def risky_open_work(ctx: dict) -> list[dict]:
             return []
         rules = removed_rules()
     in_range = judged_range(ctx, rules, strict=True)[0]
-    hits = risky_commits(rules, ctx["trunk_sha"], [])
-    return risky_open(ctx, rules, in_range, hits, lambda: merge_own_hits(rules, ctx["trunk_sha"], []))
+    # risky paths asked of the open stories' commits only, never the whole history (ESC-450)
+    spec = [f":(glob){p}" for p in rules["paths"]]
+    return risky_open(ctx, rules, in_range, lambda shas: touching(shas, spec),
+                      lambda: merge_own_hits(rules, ctx["trunk_sha"], []))
 
 
 def trunk_breaker_diffs(ctx: dict) -> list[dict]:

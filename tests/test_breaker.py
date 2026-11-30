@@ -5243,3 +5243,69 @@ class Harn027Round7Test(BreakerCase):
         repo.git("push", "-q", "origin", "--tags")
         self.assertEqual(self.gate(repo, "v1.0.0").returncode, tip)
         self.assertEqual(tip, 0)
+
+
+class Harn027Round8Test(BreakerCase):
+    """HARN-027 breaker round 8 (past the cap): the summary read the first risky.toml's blob for RISKY_OPEN, so a
+    blobless clone whose risky.toml was edited since exited 2 (ESC-449); and the summary walked the whole history once
+    per revert and scanned every commit's paths, several times its old cost on a large history (ESC-450)."""
+
+    @staticmethod
+    def module():
+        import importlib.util
+        import sys
+        spec = importlib.util.spec_from_file_location("keelokit_ledger_harn027", LEDGER)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
+
+    def test_HARN_027_S2_breaker8_a_blobless_clone_with_an_edited_risky_toml_still_reads(self):
+        repo = self.project({"AUTH-001": story("AUTH-001")})
+        harness(repo, "chore: more rules\n\nNo-story: harness", {RISKY: RISKY_TOML.replace("rounds = 3", "rounds = 2")})
+        repo.publish()
+        repo.run(["git", "config", "uploadpack.allowFilter", "true"], repo.bare)
+        dest = self.tmp / "partial8"
+        repo.run(["git", "clone", "-q", "--filter=blob:none", f"file://{repo.bare}", str(dest)], self.tmp)
+        clone = GitRepo(self.tmp, existing=dest)
+        clone.git("config", "remote.origin.url", test_ledger.OFFLINE)
+        for args in ([], ["--json"], ["show", "AUTH-001"]):
+            r = clone.ledger(*args)
+            with self.subTest(args=args):
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
+        self.assertIsNone(json.loads(clone.ledger("--json").stdout)["risky_open"], "it cannot say: null, not []")
+
+    def test_HARN_027_S2_breaker8_reverts_are_checked_with_a_bounded_walk(self):
+        module = self.module()
+
+        class Counting(dict):
+            lookups = 0
+
+            def get(self, key, default=None):
+                Counting.lookups += 1
+                return super().get(key, default)
+
+        n, reverts = 20000, 400
+        shas = [f"{i:040x}" for i in range(n)]
+        graph = Counting({s: ((shas[i - 1],) if i else ()) for i, s in enumerate(shas)})
+        log = [{"sha": s, "reverts": [shas[i - 3]] if i > 3 and i % (n // reverts) == 0 else []}
+               for i, s in enumerate(shas)][::-1]
+        out = module.ancestral_reverts(log, graph)
+        self.assertEqual(sum(len(c["reverts"]) for c in out), sum(len(c["reverts"]) for c in log),
+                         "every target is an ancestor here")
+        self.assertLess(Counting.lookups, 4 * n, "a walk bounded by each target, not the whole history per revert")
+
+    def test_HARN_027_S2_breaker8_the_summary_scans_no_whole_history_for_risky_paths(self):
+        repo, _ = Harn027RiskyOpenTest.open_work(self)
+        bindir = self.tmp / "shim8"
+        bindir.mkdir()
+        log = self.tmp / "argv8.log"
+        log.touch()
+        real = test_ledger.shutil.which("git", path=test_ledger.clean_env(self.tmp)["PATH"])
+        (bindir / "git").write_text(f'#!/bin/sh\nprintf \'%s\\n\' "$*" >> "{log}"\nexec "{real}" "$@"\n')
+        (bindir / "git").chmod(0o755)
+        r = repo.ledger(path=f"{bindir}{os.pathsep}{test_ledger.clean_env(self.tmp)['PATH']}")
+        self.assertIn("AUTH-001 (2, since", r.stdout, r.stdout + r.stderr)
+        scans = [line for line in log.read_text().splitlines() if " log " in f" {line} " and ":(glob)" in line]
+        self.assertEqual(scans, [], "risky paths are asked of the open stories' commits only (diff-tree --stdin)")
