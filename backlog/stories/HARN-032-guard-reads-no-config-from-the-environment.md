@@ -41,7 +41,8 @@ environment around a hook-running git is a speed bump, kept where it is cheap an
 - A git command whose name or subcommand is built by an expansion other than a default (`gi${E}t`).
 - `eval` of a command substitution (`eval "$(…)"`): it runs a program's output, as a script by name does.
 - A variable set by `read`, `getopts`, `mapfile`, `declare -n` or `printf -v`.
-- A script the agent wrote and runs by name.
+- A script the agent wrote and runs by name, a shell alias (`!…`) among them: one that rewrites or deletes itself, or
+  builds its `-c` from pieces, before git runs leaves nothing the pre-commit can read afterwards (round 7).
 - An agent that sets GIT_CONFIG_PARAMETERS (the environment `git -c` gives the hooks) through a shell spelling the Bash
   check misses gets the person's yes: the same speed-bump residual as the other spellings, with the same backstop, a
   person's review of `.keelokit/` (CODEOWNERS, branch protection). An alias that sets config before its subcommand
@@ -215,3 +216,14 @@ The guard still only blocks or lets a call through (INV-002).
   - Held: the `-c` matrix (true/yes/on/1, the bare key, any case, `--config-env`, a later false), a person's flow in a
     plain clone, a subdirectory, `git -C`, `--amend`, a linked worktree and a fresh clone; INV-002; over-blocking on 27
     common git lines against main.
+  - Past the cap: round 7 run by the coordinator's call (2026-11-30), round 6's scope plus aliases of every kind.
+- Round 7 · head 3cc67e0a3d3e921b8804fc9485c6e6c33f809c12 · 2 findings (1 HIGH, 1 LOW): ESC-457, ESC-458 · fixed in the commit that records this round
+  - HIGH, in scope: a shell alias in the global config ran git with the global config file turned off, so the alias
+    scan, which ran with the hook's environment, no longer saw the alias that gave the hook its `-c`. Aliases are also
+    read with no environment-named config file and from the account's own home. A shell alias that rewrites or
+    deletes itself first is a script run by name (Residuals). Probe: /tmp/breaker7-HARN-032/probes/p3_selfhiding_global_alias.sh. ESC-457.
+  - LOW, in scope: ordinary shell aliases failed the yes closed (`-C`, a directory, read as `-c` once lower-cased;
+    `include` inside another word). Options are matched as written and an include only as a config key. Probe:
+    p4_false_denial_aliases.sh. ESC-458.
+  - Out of scope, recorded: shell spellings that build or clear GIT_CONFIG_PARAMETERS (Residuals). Held: the settings
+    refusal and its whole-file judgement, INV-002, a visible alias, the person's documented flow.

@@ -1940,7 +1940,7 @@ def redecided(r: dict, review: dict) -> bool:
 # An alias that puts a config setting before its subcommand (`-c …`, `--config-env …`) hands the hooks
 # GIT_CONFIG_PARAMETERS like the person's own `-c` (breaker round 6). A shell alias (`!…`) runs anything: it counts when
 # it mentions any of these.
-SHELL_ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|--config-env|include|allowtamper")
+SHELL_ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|--config-env|(?i:\binclude(?:if)?\.|allowtamper)")
 
 
 def alias_sets_config(value: str) -> bool:
@@ -1949,7 +1949,7 @@ def alias_sets_config(value: str) -> bool:
     -c, --config-env, include or allowtamper. `lg = log -c` passes -c to log, after its subcommand: no."""
     value = value.strip()
     if value.startswith("!"):
-        return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:]).lower()))
+        return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:])))  # -C (a directory) is no -c
     try:
         words = shlex.split(value, posix=True)
     except ValueError:
@@ -1984,11 +1984,32 @@ def allow_tamper_set() -> bool:
               if origin == "command line:"]
     if not values or values[-1] != "true" or out.stdout.count("\n") != len(values):
         return False
-    aliases = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
-                             text=True, errors="replace")
-    if aliases.returncode not in (0, 1):  # 1: no alias at all
-        return False
-    return not any(alias_sets_config(entry.partition("\n")[2]) for entry in aliases.stdout.split("\0") if entry)
+    return not any(alias_sets_config(value) for value in visible_aliases())
+
+
+CONFIG_FILE_ENV = ("GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+
+
+def visible_aliases() -> list[str]:
+    """Every alias value git could have expanded for this commit: read with the hook's environment, again with no
+    environment-named config file (round 7: a shell alias ran git with GIT_CONFIG_GLOBAL=/dev/null, hiding the file
+    that defines it), and again from the account's own home (one an alias moved HOME or XDG_CONFIG_HOME away from).
+    A read that fails gives a value that counts."""
+    try:
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, OSError):
+        home = os.path.expanduser("~")
+    plain = {k: v for k, v in os.environ.items() if k not in CONFIG_FILE_ENV}
+    standard = {k: v for k, v in plain.items() if k != "XDG_CONFIG_HOME"} | {"HOME": home}
+    values = []
+    for env in (dict(os.environ), plain, standard):
+        out = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
+                             text=True, errors="replace", env=env)
+        if out.returncode not in (0, 1):  # 1: no alias at all
+            return ["-c unreadable"]
+        values += [entry.partition("\n")[2] for entry in out.stdout.split("\0") if entry]
+    return values
 
 
 def git_pre_commit() -> int:
