@@ -471,6 +471,21 @@ def stop_group(proc: subprocess.Popen) -> None:
     proc.wait()
 
 
+def as_committed(root: Path, files: list[str]) -> str | None:
+    """Why the area's code or tests may not run as committed, or None (ESC-503): a filter, working-tree-encoding or
+    ident attribute converts a file between its blob and the bytes on disk, and any other conversion (eol, text) shows
+    as a difference from the staged blob, which in CI is the committed one."""
+    attrs = subprocess.run(["git", "check-attr", "filter", "working-tree-encoding", "ident", "--", *files], cwd=root,
+                           capture_output=True, text=True, check=True).stdout.splitlines()
+    if set_ := [line for line in attrs if not line.endswith((": unspecified", ": unset"))]:
+        return f"{'; '.join(set_)}: a conversion between the committed file and what runs; remove the attribute"
+    for path in files:
+        blob = subprocess.run(["git", "cat-file", "blob", f":{path}"], cwd=root, capture_output=True)
+        if blob.returncode or blob.stdout != (root / path).read_bytes():
+            return f"{path} is not its committed (staged) blob byte for byte; commit or stage it as it is"
+    return None
+
+
 def mutmut_config(root: Path) -> str | None:
     """The file that configures mutmut in the checkout, if one does: mutmut 2 reads `[tool.mutmut]` from pyproject.toml,
     else `[mutmut]` from setup.cfg, in the copy, where a `disable_mutation_types` drops mutants unseen (ESC-478)."""
@@ -506,6 +521,8 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     if marked:
         return None, (f"{area['mutate']} marks line{'s' if len(marked) > 1 else ''} {', '.join(map(str, marked))} "
                       "`# pragma: no mutate`, which hides them from the score; remove the pragma")
+    if drift := as_committed(root, [area["mutate"], *area["tests"]]):
+        return None, drift
     if steer := mutmut_config(root):
         return None, f"{steer} configures mutmut, which would steer the run in the copy; the script sets its options"
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
