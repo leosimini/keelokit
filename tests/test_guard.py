@@ -3541,5 +3541,67 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
 
+    # Breaker round 6 (past the cap, the coordinator's call): the token rules made position-free
+
+    def test_HARN_034_S1_a_writer_anywhere_in_the_segment(self):
+        """Round 6: wrapper options were read (a flag taken for a value hid the command) and wrappers were listed.
+        A writer, remover or git found at any word of a segment is judged from there."""
+        x = self.outside / "x"
+        for cmd in ("sudo -n rm -rf .claude", "sudo -s mv .claude .claude.bak", "sudo -k rm -rf .claude",
+                    "sudo -u root -n mv .claude x", "doas -n rm -rf .claude", "time -p rm -rf .claude",
+                    "stdbuf -o L rm -rf .claude", "nice --adjustment 5 rm -rf .claude", "/usr/bin/time -o /tmp/t rm -rf .claude",
+                    f"sudo -n cp -r {x}/.claude .", "exec rm -rf .claude", "setsid rm -rf .claude",
+                    "flock /tmp/l rm -rf .claude", "taskset 1 rm -rf .claude", "chronic rm -rf .claude",
+                    "unbuffer rm -rf .claude", "sudo -n git checkout HEAD~1 -- .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("sudo -n rm -rf build", "exec ls -la", "echo rm"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_contents_copies_after_a_move_or_a_change_on_the_line(self):
+        """Round 6: a contents copy into the directory a cd moved to, a source changed earlier on the line, contents
+        spellings other than `/.`; and a copy from the root (a deploy) is no copy into it."""
+        x, evil = self.outside / "x", self.outside / "evil"
+        evil.mkdir()
+        (evil / "settings.json").write_text("{}\n")
+        (self.repo / "t2/sub").mkdir(parents=True)
+        for cmd in (f"cd .claude && cp -a {evil}/. .", f"cd .claude && rsync -a {evil}/ .", f"cd .claude && cp -rT {evil} .",
+                    "pushd .claude && cp -a evil/. .", f"env -C .claude cp -a {evil}/. .",
+                    f"env --chdir=.claude rsync -a {evil}/ ./", f"cd .claude && cp -b -S .json {evil}/x settings",
+                    f"rsync -a {x}/ src/ && rsync -a src/ .", f"cp -a {x}/. src/ && cp -a src/. .",
+                    f"mv src /tmp/bak && mv {x} src && cp -a src/. .", f"cp -a {x}/.// .", "cp -a t2/sub/.. .",
+                    "rsync -a t2/sub/.. ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("rsync -avz --delete ./ user@server:/var/www/app/", "rsync -avz ./ user@server:/var/www/app/",
+                    "rsync -a ./ /tmp/newbackup/", "rsync -a --exclude node_modules ./ ../copy/", "cp -a ./. /tmp/newbackup",
+                    "rsync -a ~/ /backup/", 'rsync -a "$PWD/" /tmp/snap/', "rsync -az --delete-after . host:/srv/",
+                    "cp -a -b -S ~ src/. build/", "cp -r src/. ./"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_a_settings_name_joined_to_shell_characters_after_a_cd(self):
+        """Round 6: a settings name joined to `)`, an attached redirect or given as `of=` after a cd."""
+        for cmd in ("(cd .claude && rm settings.json)", "(cd .claude; cp /tmp/x settings.json)",
+                    "(cd .claude && git checkout HEAD~1 -- settings.json)", "(cd .claude && dd if=/tmp/e of=settings.json)",
+                    "cd .claude && dd of=settings.json if=/tmp/e", "cd .claude && rm settings.json>/dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_git_clean_unignoring_and_inline_aliases(self):
+        """Round 6: `git clean -e '!…'` removes ignored files as -x does, config before clean can change what is
+        ignored, and an alias set on the command line hides the subcommand."""
+        for cmd in ("git clean -fd -e '!*'", "git clean -fd -e!*", "git clean -fd --exclude='!*'",
+                    "git clean -fd -e '!settings.local.json'", "git -c core.excludesFile=/dev/null clean -fd",
+                    "git -c alias.co=checkout co HEAD~1 -- .claude",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=checkout git co HEAD~1 -- .claude",
+                    "git -c alias.r=restore r -s HEAD~1 .claude", "git -c alias.cl='clean -fdx' cl",
+                    "git -c alias.x='!rm -rf .claude' x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("git clean -fd -e node_modules"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
