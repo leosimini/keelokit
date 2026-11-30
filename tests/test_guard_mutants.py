@@ -26,6 +26,11 @@ STATE = ".keelokit/state.toml"
 class GuardTables(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # A git hook (or a person debugging one) exports GIT_DIR and friends: every fixture git call, and the guard's
+        # own in this process, would act on that repository instead of the temporary one (ESC-457, as ESC-090).
+        cls._env = unittest.mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+                                            clear=True)
+        cls._env.start()
         cls.repo = Path(tempfile.mkdtemp())
         (cls.repo / ".keelokit/bin").mkdir(parents=True)
         shutil.copy(GUARD, cls.repo / ".keelokit/bin/guard.py")
@@ -37,6 +42,7 @@ class GuardTables(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         shutil.rmtree(cls.repo)
+        cls._env.stop()
 
     @classmethod
     def git(cls, *args: str) -> None:

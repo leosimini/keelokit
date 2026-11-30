@@ -102,11 +102,25 @@ def code_of(line):
     return " ".join(kept) or line.strip()
 
 
+_seen = {}
+
+
+def occurrence(context, line):
+    """How many lines before this one have the same code: the copies of a repeated line (guard.py's `return None`
+    ×31) are then sampled one by one, never all in or all out together, as the interval assumes (ESC-456)."""
+    source = context.source
+    if source not in _seen:
+        _seen.clear()
+        _seen[source] = [code_of(s) for s in context.source_by_line_number]
+    return _seen[source][:context.current_line_index].count(line)
+
+
 def choose(context):
     MAP = load()
     line_no = context.current_line_index + 1
     line = code_of(context.current_source_line)
-    key = f"{line}\\0{context.mutation_id.index}".encode()
+    nth = occurrence(context, line)
+    key = (f"{line}\\0{nth}\\0{context.mutation_id.index}" if nth else f"{line}\\0{context.mutation_id.index}").encode()
     if int(hashlib.sha256(key).hexdigest(), 16) % MAP["sample"]:
         context.skip = True
         return
@@ -375,9 +389,8 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
             shows = [subprocess.run([sys.executable, "-m", "mutmut", "show", str(i)], cwd=work, env=env,
                                     capture_output=True, text=True).stdout for i in ids]
             out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
-        # How far a sample's score may sit from the whole file's: the normal interval of a proportion, at 95%.
-        margin = 196 * math.sqrt(score / 100 * (1 - score / 100) / (killed + survived))
-        print(f"{area['name']}: {score:.1f}% ±{margin:.1f} at 95% — {killed} killed, {survived} survived, "
+        low, high = interval(killed, killed + survived)
+        print(f"{area['name']}: {score:.1f}% (95%: {low:.1f}–{high:.1f}) — {killed} killed, {survived} survived, "
               f"{killed + survived} of {total} mutants of {area['mutate']} tested (sample 1 in {sample}"
               + (f"; {invalid} sampled did not compile, not counted" if invalid else "") + ")")
         for p in area["paths"]:
@@ -394,7 +407,22 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         shutil.rmtree(work, ignore_errors=True)
 
 
+def interval(killed: int, tested: int, z: float = 1.96) -> tuple[float, float]:
+    """Where the whole file's score may sit, at 95%, from a sample's: the Wilson interval of a proportion, which
+    is never zero wide (41 of 41 killed is not certainty) and stays inside 0–100, unlike the normal one (ESC-456)."""
+    p = killed / tested
+    centre = (p + z * z / (2 * tested)) / (1 + z * z / tested)
+    half = z * math.sqrt(p * (1 - p) / tested + z * z / (4 * tested * tested)) / (1 + z * z / tested)
+    return 100 * max(0.0, centre - half), 100 * min(1.0, centre + half)
+
+
+GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+           "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE")
+
+
 def main() -> int:
+    for name in GIT_ENV:  # as scripts/mutation.sh, when this file is run by hand (ESC-457)
+        os.environ.pop(name, None)
     ap = argparse.ArgumentParser(prog="scripts/mutation.sh", description=__doc__.split("\n\n")[0])
     ap.add_argument("--area", action="append", help="only this area (repeatable)")
     ap.add_argument("--sample", type=int, help="test one mutant in N in every area (default: each area's `sample`, else 1)")
