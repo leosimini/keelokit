@@ -660,7 +660,7 @@ class CriticalAreasTest(unittest.TestCase):
 # "o\x6e" are one key, which YAML 1.2 parsers refuse and PyYAML would read as two) is an error; a non-string key
 # (YAML 1.1 reads a bare `on` as True) comes back as "\0" plus its repr, so it can't pass for a quoted "True".
 LOAD_YAML = """\
-import json, sys, yaml
+import json, re, sys, yaml
 class Loader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         seen = set()
@@ -677,6 +677,11 @@ class Loader(yaml.SafeLoader):
         text = self.construct_scalar(node)
         return {"true": True, "false": False}[text.lower()] if text in ("true", "True", "TRUE", "false", "False", "FALSE") else text
 Loader.add_constructor("tag:yaml.org,2002:bool", Loader.bool_or_text)
+def int_or_text(self, node):
+    # YAML 1.2's integers only: `5:00` (sexagesimal), `0_1` or `010` read otherwise by GitHub stay text (ESC-488).
+    text = self.construct_scalar(node)
+    return int(text, 0) if re.fullmatch(r"[-+]?(0|[1-9][0-9]*)|0o[0-7]+|0x[0-9a-fA-F]+", text) else text
+Loader.add_constructor("tag:yaml.org,2002:int", int_or_text)
 def keys(v):
     if isinstance(v, dict):
         return {k if isinstance(k, str) else "\\0" + repr(k): keys(x) for k, x in v.items()}
@@ -697,6 +702,49 @@ WORKFLOW_STEPS = [
      "run": 'scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation'},
     {"name": "Survivors", "if": "always()", "run": 'cat reports/mutation/*.txt 2>/dev/null || echo "no report"'},
 ]
+
+
+def workflow_document(areas: list[str]) -> dict:
+    """mutation.yml as reviewed, parsed: its triggers, permissions, concurrency, one job and its steps. The timeout is
+    None here, so it differs unless problems() accepts the file's own."""
+    def step(s):
+        if not isinstance(s, tuple):
+            return s
+        uses, with_ = s
+        return {"uses": uses} if with_ is None else {"uses": uses, "with": with_}
+    steps = [step(s) for s in WORKFLOW_STEPS]
+    return {
+        "name": "Mutation",
+        "on": {"schedule": [{"cron": "23 3 * * 0"}],
+               "workflow_dispatch": {"inputs": {"sample": {
+                   "description": "Test one mutant in N in every area (empty: the sample of each area in critical.toml; "
+                                  "1: every mutant, many hours)", "required": False}}}},
+        "concurrency": {"group": "mutation", "cancel-in-progress": False},
+        "permissions": {"contents": "read"},
+        "jobs": {"mutation": {"name": "Mutation score (${{ matrix.area }})", "runs-on": "ubuntu-latest",
+                              "timeout-minutes": None,
+                              "strategy": {"fail-fast": False, "matrix": {"area": areas}}, "steps": steps}},
+    }
+
+
+def differences(got, want, path: str = "") -> list[str]:
+    """Where a parsed document departs from the expected one: a key added or missing, a list of another length, or a
+    value of another value or type (same())."""
+    if isinstance(want, dict):
+        if not isinstance(got, dict):
+            return [f"{path or '/'}: {got!r}"]
+        found = []
+        for key in sorted(set(got) | set(want), key=str):
+            if key not in want or key not in got:
+                found.append(f"{path}/{key}: {'added' if key not in want else 'missing'}")
+            else:
+                found += differences(got[key], want[key], f"{path}/{key}")
+        return found
+    if isinstance(want, list):
+        if not isinstance(got, list) or len(got) != len(want):
+            return [f"{path}: {got!r}"]
+        return [d for i, (g, w) in enumerate(zip(got, want)) for d in differences(g, w, f"{path}/{i}")]
+    return [] if same(got, want) else [f"{path}: {got!r}"]
 
 
 def same(a, b) -> bool:
@@ -785,55 +833,16 @@ class MutationWorkflowTest(unittest.TestCase):
         data = json.loads(out)
         if "\0error" in data:
             return [data["\0error"]]
-        found = []
-        on = data.get("on", data.get("\0True"))  # YAML 1.1 reads a bare `on` key as True
-        if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch"}:
-            found.append(f"triggers: {sorted(map(str, on or []))}")
-        else:
-            # One input, the sample, with no default: a default would override every area's own (ESC-477).
-            sample = (on["workflow_dispatch"] or {}).get("inputs", {}) if isinstance(on["workflow_dispatch"], dict) else None
-            if (set(on["workflow_dispatch"] or {}) != {"inputs"} or not isinstance(sample, dict) or set(sample) != {"sample"}
-                    or not isinstance(sample["sample"], dict) or set(sample["sample"]) != {"description", "required"}
-                    or sample["sample"]["required"] is not False):
-                found.append(f"workflow_dispatch: {on['workflow_dispatch']}")
-            for entry in on["schedule"] or []:
-                fields = str(entry.get("cron", "")).split()
-                ranges = [(0, 59), (0, 23)]
-                ok = len(fields) == 5 and fields[2:4] == ["*", "*"] and all(
-                    f.isdigit() and lo <= int(f) <= hi for f, (lo, hi) in zip(fields[:2] + fields[4:], ranges + [(0, 6)]))
-                if not ok:
-                    found.append(f"cron: {entry}")
-        if data.get("permissions") != {"contents": "read"}:
-            found.append(f"permissions: {data.get('permissions')}")
-        # Nothing around the steps that changes what they run or where (ESC-471): no `defaults` shell, `env`,
-        # `container`, `services` or job `if`, one job on GitHub's runner, a matrix of exactly the critical areas,
-        # and each action's `with:` as written here.
-        if extra := set(data) - {"name", "on", "\0True", "concurrency", "permissions", "jobs"}:
-            found.append(f"workflow keys: {sorted(extra)}")
-        if not same(data.get("concurrency"), {"group": "mutation", "cancel-in-progress": False}):
-            found.append(f"concurrency: {data.get('concurrency')}")
-        jobs = data.get("jobs") or {}
-        if set(jobs) != {"mutation"}:
-            found.append(f"jobs: {sorted(jobs)}")
+        # The whole document, key by key and type by type, against the one reviewed (ESC-488): checking chosen keys
+        # let through each value no rule named (round after round: a quoted step name, a merge key, `True:`,
+        # `timeout-minutes: 300 minutes`). Only the timeout may change, a whole number of minutes under GitHub's 360.
         areas = [a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]]
-        for name, job in jobs.items():
-            if not isinstance(job, dict):
-                found.append(f"job {name}: {job!r}")
-                continue
-            if "permissions" in job:
-                found.append(f"job {name} permissions: {job['permissions']}")
-            if extra := set(job) - {"name", "runs-on", "timeout-minutes", "strategy", "steps", "permissions"}:
-                found.append(f"job {name} keys: {sorted(extra)}")
-            if job.get("runs-on") != "ubuntu-latest":
-                found.append(f"job {name} runs-on: {job.get('runs-on')}")
-            if not same(job.get("strategy"), {"fail-fast": False, "matrix": {"area": areas}}):
-                found.append(f"job {name} strategy: {job.get('strategy')}")
-            # The steps exactly, as parsed: text checks skip comments, and a quoted scalar can swallow lines (ESC-477).
-            steps = [(s["uses"], s.get("with"))
-                     if isinstance(s, dict) and "uses" in s and set(s) <= {"uses", "with"} else s for s in job.get("steps") or []]
-            if not same(steps, WORKFLOW_STEPS):
-                found.append(f"job {name} steps: {steps}")
-        return found
+        expected = workflow_document(areas)
+        minutes = ((data.get("jobs") or {}).get("mutation") or {}).get("timeout-minutes") if isinstance(
+            data.get("jobs"), dict) and isinstance(data["jobs"].get("mutation"), dict) else None
+        if type(minutes) is int and 1 <= minutes <= 360:
+            expected["jobs"]["mutation"]["timeout-minutes"] = minutes
+        return differences(data, expected)
 
     def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_468(self):
         """The trigger and permission checks matched text: a YAML-escaped `"pull\\x5frequest_target":`, a quoted
