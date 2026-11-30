@@ -4,7 +4,7 @@ epic = "HARN"
 title = "Mutation testing for the guard and the doctor"
 wave = 1
 depends_on = []
-touches = ["scripts/mutation.sh", "scripts/mutation.py", ".github/workflows/mutation.yml", ".keelokit/critical.toml", ".keelokit/exceptions.toml", "tests/test_mutation.py", "docs/escapes.md", ".gitignore", "scripts/unit_shard.py", "docs/design.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md", "backlog/stories/HARN-001-mutation-testing.md"]
+touches = ["scripts/mutation.sh", "scripts/mutation.py", ".github/workflows/mutation.yml", ".keelokit/critical.toml", ".keelokit/exceptions.toml", "tests/test_mutation.py", "tests/test_guard_mutants.py", "docs/escapes.md", ".gitignore", "scripts/unit_shard.py", "docs/design.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md", "backlog/stories/HARN-001-mutation-testing.md"]
 dimensions = ["dx", "packaging"]
 invariants = []
 risky = true
@@ -110,3 +110,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 6 run by the coordinator's call (2026-11-30)
 - Round 6 · head 8a3971eab44fe01017346cdf843fd23186b07934 · 4 findings: ESC-477, ESC-478, ESC-479, ESC-480 · fixed in f68d81b
   - Past the cap: round 7 run by the coordinator's call (2026-11-30)
+- Round 7 · head 64223f7c950a711942e34cad89bb7ee0b4e2c0c1 · 4 findings: ESC-481, ESC-482, ESC-483, ESC-484 · fixed in 2c28292, 626d7f9
+  - Past the cap: round 8 run by the coordinator's call (2026-11-30)
