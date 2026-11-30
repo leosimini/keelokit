@@ -19,16 +19,16 @@ ESLINT = "10.1.0"  # the template's major (package.json.jinja: eslint ^10)
 PRESET = "export default [{ rules: { 'no-console': 'error' } }];\n"
 
 
-def eslint_modules() -> Path:
+def eslint_modules(version: str = ESLINT) -> Path:
     """A node_modules holding a real ESLint, installed once per machine into the temp dir (npm, no scripts)."""
-    cache = Path(tempfile.gettempdir()) / f"keelokit-test-eslint-{ESLINT}"
+    cache = Path(tempfile.gettempdir()) / f"keelokit-test-eslint-{version}"
     if (cache / "node_modules/eslint/package.json").exists():
         return cache / "node_modules"
     npm = shutil.which("npm")
     if not npm:
         raise AssertionError("HARN-002's tests need npm (and node) to install a real ESLint")
     work = Path(tempfile.mkdtemp(prefix="keelokit-eslint-"))
-    subprocess.run([npm, "install", "--prefix", str(work), f"eslint@{ESLINT}", "--no-audit", "--no-fund",
+    subprocess.run([npm, "install", "--prefix", str(work), f"eslint@{version}", "--no-audit", "--no-fund",
                     "--no-package-lock", "--ignore-scripts", "--loglevel=error"], check=True, capture_output=True,
                    timeout=300)
     try:
@@ -43,7 +43,7 @@ class LintEnforcer:
 
     WHICH = ""
 
-    def project(self, which: str, config: str | None, files: dict[str, str] | None = None, eslint: bool = True,
+    def project(self, which: str, config: str | None, files: dict[str, str] | None = None, eslint: bool | str = True,
                 rules: tuple[str, ...] = ("no-console",), doctor_text: str | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, True)
@@ -63,7 +63,8 @@ class LintEnforcer:
         for rel, text in (files or {"src/a.js": "export const a = 1;\n"}).items():
             self.put(root, rel, text)
         if eslint:
-            (root / "node_modules").symlink_to(eslint_modules(), target_is_directory=True)
+            modules = eslint_modules(eslint) if isinstance(eslint, str) else eslint_modules()
+            (root / "node_modules").symlink_to(modules, target_is_directory=True)
         env = self.env()
         for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "init"]):
             subprocess.run(["git", *argv], cwd=root, env=env, check=True, capture_output=True)
@@ -361,6 +362,115 @@ class LintEnforcer:
             self.assertNotIn("\nok  everything", out)
             [line] = self.rule_lines(out)
             self.assertIn("turned off for 2 of 4 files", line)
+
+    # --- Breaker round 2 ---------------------------------------------------------------------------------------
+
+    def comment_off(self, files: dict[str, str], expect: str | None, **kw) -> None:
+        config = "export default [{ rules: { 'no-console': 'error' } }];\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", **files}, **kw))
+            if expect is None:
+                self.assertEqual(self.rule_lines(out), [], out)
+            else:
+                [line] = self.rule_lines(out)
+                self.assertIn(expect, line)
+
+    def test_HARN_002_B2_1_every_severity_eslint_reads_as_off_in_a_comment_is_off(self):
+        forms = ["-0", "00", "0x0", ".0", "0e0", '"off"', "['off']"]
+        self.comment_off({f"src/b{i}.js": f"/* eslint no-console: {v} */\nconsole.log(1);\n" for i, v in enumerate(forms)},
+                         f"turned off for {len(forms)} of {len(forms) + 2} files ESLint lints")
+
+    def test_HARN_002_B2_2_a_comment_past_the_first_mebibyte_is_seen(self):
+        self.comment_off({"src/b.js": "// x\n" * 300_000 + "/* eslint no-console: 'off' */\nconsole.log(1);\n"},
+                         "turned off for 1 of 3 files ESLint lints: src/b.js (by a comment in the file)")
+
+    def test_HARN_002_B2_3_a_comment_in_a_linked_file_is_seen(self):
+        config = "export default [{ ignores: ['vendor/**'] }, { rules: { 'no-console': 'error' } }];\n"
+        for which in self.each():
+            root = self.project(which, config, {"src/a.js": "export {};\n",
+                                                "vendor/b.js": "/* eslint no-console: 'off' */\nconsole.log(1);\n"})
+            (root / "src/b.js").symlink_to("../vendor/b.js")
+            subprocess.run(["git", "add", "src/b.js"], cwd=root, env=self.env(), check=True, capture_output=True)
+            [line] = self.rule_lines(self.doctor(root))
+            self.assertIn("turned off for 1 of 3 files ESLint lints: src/b.js (by a comment in the file)", line)
+
+    def test_HARN_002_B2_4_files_in_a_submodule_are_asked_about(self):
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['packages/shared/**'], rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            root = self.project(which, config)
+            sub = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, sub, True)
+            env = self.env()
+            (sub / "index.js").write_text("console.log(1);\n")
+            for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "s"]):
+                subprocess.run(["git", *argv], cwd=sub, env=env, check=True, capture_output=True)
+            subprocess.run(["git", "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(sub), "packages/shared"],
+                           cwd=root, env=env, check=True, capture_output=True)
+            [line] = self.rule_lines(self.doctor(root))
+            self.assertIn("turned off for 1 of 3 files ESLint lints: packages/shared/index.js", line)
+
+    def test_HARN_002_B2_5_an_eslintrc_cascade_that_drops_the_rule_is_a_hole(self):
+        """ESLint 8's .eslintrc files cascade per directory; one with `root: true` that never sets the rule drops it."""
+        for which in self.each():
+            root = self.project(which, None, {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n',
+                                              "src/a.js": "export {};\n", "apps/web/.eslintrc.json": '{"root": true}\n',
+                                              "apps/web/b.js": "console.log(1);\n"}, eslint="8.57.1")
+            [line] = self.rule_lines(self.doctor(root))
+            self.assertIn("is not set for 1 of 2 files ESLint lints, under another config (apps/web/.eslintrc.json): "
+                          "apps/web/b.js", line)
+
+    def test_HARN_002_B2_6_comment_text_in_a_string_or_turned_back_on_is_no_hole(self):
+        self.comment_off({"src/b.js": "export const s = \"/* eslint no-console: 'off' */\";\n",
+                          "src/c.js": "/* eslint no-console: 'off' */\n/* eslint no-console: 'error' */\nconsole.log(1);\n"},
+                         None)
+
+    def test_HARN_002_B2_7_a_file_full_of_unclosed_comment_openers_costs_linear_time(self):
+        for which in self.each():
+            text = DOCTORS[which].read_text().replace("LINT_TIMEOUT = 60\n", "LINT_TIMEOUT = 20\n")
+            routes = "export const r = [" + '"a/*",' * 200_000 + "];\n"
+            root = self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n",
+                                {"src/a.js": "export {};\n", "src/routes.js": routes}, doctor_text=text)
+            self.assertEqual(self.rule_lines(self.doctor(root)), [])
+
+    def test_HARN_002_B2_8_a_looping_keelokit_bin_crashes_no_judge(self):
+        pythons = dict.fromkeys(p for p in (shutil.which("python3.11"), shutil.which("python3.12"), sys.executable) if p)
+        for which in self.each():
+            root = self.project(which, self.canary())
+            judge = root / ".git/keelokit-judge"
+            shutil.copytree(root / ".keelokit/bin", judge)
+            shutil.rmtree(root / ".keelokit/bin")
+            (root / ".keelokit/bin").symlink_to("bin")
+            for python in pythons:
+                r = subprocess.run([python, str(judge / "doctor.py"), "--ci"], cwd=root, env=self.env(),
+                                   capture_output=True, text=True, timeout=300)
+                self.assertNotIn("Traceback", r.stdout + r.stderr, python)
+            self.assertFalse((root / "ran").exists())
+
+    def test_HARN_002_B2_9_an_unreadable_node_modules_above_the_project_is_reported_not_raised(self):
+        for which in self.each():
+            outer = Path(tempfile.mkdtemp())
+            root = self.project(which, "export default [];\n", eslint=False)
+            shutil.move(str(root), outer / "proj")
+            root = outer / "proj"
+            (outer / "node_modules/eslint").mkdir(parents=True)
+            (outer / "node_modules").chmod(0)
+            self.addCleanup(shutil.rmtree, outer, True)
+            self.addCleanup((outer / "node_modules").chmod, 0o700)
+            cmd = [sys.executable, ".keelokit/bin/doctor.py"]
+            if os.geteuid() == 0:  # root reads anything: drop that, as an ordinary user is
+                cmd = ["capsh", "--drop=cap_dac_override,cap_dac_read_search", "--", "-c", " ".join(cmd)]
+            r = subprocess.run(cmd, cwd=root, env=self.env(), capture_output=True, text=True, timeout=300)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            [line] = self.rule_lines(r.stdout)
+            self.assertIn("couldn't resolve the ESLint config (", line)
+
+    def test_HARN_002_B2_10_a_failed_git_listing_is_reported_not_read_as_no_files(self):
+        for which in self.each():
+            root = self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n")
+            out = self.doctor(root, env=self.env(GIT_DIR=str(root / "no-such-git-dir")))
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config (git ls-files failed", line)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
