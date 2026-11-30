@@ -1419,8 +1419,10 @@ def built_setting(segment: str) -> str | None:
     except ValueError:
         return None
     built = re.compile(r"[$`]")
-    while raw and raw[0] in LEADING - {"eval"}:
-        raw = raw[1:]
+    lead = 0
+    while lead < len(raw) and raw[lead] in LEADING - {"eval"}:  # by index: re-slicing per word is quadratic
+        lead += 1
+    raw = raw[lead:]
     if raw[:1] == ["eval"]:
         return BUILT_WHY if any(built.search(w) and not re.fullmatch(r"\$\(.*\)", w, re.S) for w in raw[1:]) else None
     if raw[:1] and raw[0] in DECLARERS:
@@ -1461,8 +1463,10 @@ def env_problem(cmd: str) -> str | None:
         if why := built_setting(segment) if later[i] else None:
             return why
         words = assignment_words(segment)
-        while words and words[0] in LEADING:
-            words = words[1:]
+        lead = 0
+        while lead < len(words) and words[lead] in LEADING:  # by index: re-slicing per word is quadratic
+            lead += 1
+        words = words[lead:]
         if words[:2] == ["set", "-a"] or words[:3] == ["set", "-o", "allexport"]:
             allexport = True
         found = [m.groups() for w in words if (m := ASSIGNMENT.fullmatch(w))]
@@ -1538,7 +1542,9 @@ SETTINGS_ENV_KEY = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:')
 
 
 def settings_env_risky(key: str) -> bool:
-    """An `env` key of Claude Code's settings that would change what the hooks run or what git reads."""
+    """An `env` key of Claude Code's settings that would change what the hooks run or what git reads, in any case
+    (Windows reads environment names in any case, Git for Windows with it: `git_dir` is GIT_DIR there)."""
+    key = key.upper()
     return key in ("PATH", "SHELL", "BASH_ENV") or key in SETTINGS_GIT_ENV or \
         key.startswith(("PYTHON", "CLAUDE_", "GIT_CONFIG", "LD_", "DYLD_"))
 
@@ -1988,17 +1994,32 @@ def redecided(r: dict, review: dict) -> bool:
 SHELL_ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|--config-env|(?i:\binclude(?:if)?\.|allowtamper)")
 
 
+# git's own options that can set no config nor make git read another repository's or run other programs: ahead of an
+# alias's subcommand they leave the yes alone (the coordinator's final review). Any other option counts.
+GIT_OPTIONS_NO_CONFIG = {"-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--literal-pathspecs",
+                         "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+                         "--no-advice", "--no-lazy-fetch"}
+
+
 def alias_sets_config(value: str) -> bool:
-    """An alias's expansion can set config before git parses its subcommand: any option ahead of the subcommand word
-    (`-c`, `--config-env`, `-C dir`, `--git-dir` …: only git's own options come there), or a shell alias that mentions
-    -c, --config-env, include or allowtamper. `lg = log -c` passes -c to log, after its subcommand: no."""
+    """An alias's expansion can set config before git parses its subcommand: an option ahead of the subcommand word
+    (only git's own come there) other than those that set no config (`--no-pager`, `-p` …): `-c`, `--config-env`,
+    `-C dir`, `--git-dir` …; or a shell alias that mentions -c, --config-env, include or allowtamper. `lg = log -c`
+    passes -c to log, after its subcommand: no."""
     value = value.strip()
     if value.startswith("!"):
         return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:])))  # -C (a directory) is no -c
     words = git_split(value)
     if words is None:
         return True  # unreadable: count it
-    return bool(words) and (words[0].startswith("-") or "allowtamper" in " ".join(words).lower())
+    if "allowtamper" in " ".join(words).lower():
+        return True
+    for word in words:  # git's own options, up to the subcommand
+        if not word.startswith("-"):
+            return False
+        if word not in GIT_OPTIONS_NO_CONFIG:  # -c, --config-env, -C, --git-dir, … or one it doesn't know: counts
+            return True
+    return False
 
 
 def git_split(value: str) -> list[str] | None:
