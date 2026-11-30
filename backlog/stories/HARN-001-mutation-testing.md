@@ -52,15 +52,31 @@ trailer on the completing commit, addendum if the result differs.
 
 ## Addendum — 2026-11-29
 What was built differs from the text above in these points:
-- **Measured scores and the break.** `scripts/mutation.sh --sample 20` (what the weekly job runs), on
-  this branch's final sample key: guard 52.3% (34 killed, 31 survived, 65 of the guard's 1935 mutants
-  tested), doctor 65.0% (91 killed, 49 survived, 140 of 2964 tested; 2 sampled mutants did not compile and
-  are not counted). Earlier, on the first sample key: guard 55.3% (63/114) and doctor 59.2% (87/147) at 1
-  in 20, guard 52.9% (99/187) at 1 in 10. `mutation_break` goes from the template's 70 to 45, seven points
-  under the lower score: the tests meet it today, and the margin absorbs the sample moving when the guard's
-  lines change (the score moved three points between two sample keys). Measured again after breaker round 2's runner fix (ESC-433): the same scores. Raising it as survivors are killed
-  is follow-up work (most change an error message's text, a string the tests do not compare whole, or a
-  branch only an edge case reaches).
+- **Measured scores and the break.** `scripts/mutation.sh` with each area's `sample` from critical.toml
+  (what the weekly job runs), 2026-11-30: guard **87.1% ±3.1** at 95% (399 killed, 59 survived, 458 of the
+  guard's 1935 mutants tested, 1 in 4; 7356 s on 4 CPUs), doctor **65.0% ±7.9** (91 killed, 49 survived, 140
+  of 2964 tested, 1 in 20; 2 sampled mutants did not compile and are not counted). `mutation_break` goes from
+  the template's 70 to 55, under both intervals' lower bounds (84.0 and 57.1). History: at 1 in 20 the guard
+  scored 52.3% (65 tested), and 55.3% on another sample key, a three-point swing that a 65-mutant sample
+  cannot rule out; hence a larger guard sample and the interval printed with every score.
+- **Stable by construction.** The sample is chosen by a hash of each mutant's line text and index, never at
+  random, so the same code gives the same score, and each area has its own `sample` (`--sample` overrides
+  it for every area). The weekly job runs one area per matrix job, so the guard's 123 minutes have their
+  own `timeout-minutes: 240`, under GitHub's 360; if the guard outgrows it, it splits across two scheduled
+  jobs rather than shrinking the sample back.
+- **The guard's survivors, killed at the behaviour level.** `tests/test_guard_mutants.py` (28 tests)
+  killed 148 of the 179 survivors the 1-in-4 sample first showed. Each test asserts what an agent or a
+  person meets (block or allow, and the message), grouped by survivor class with a comment naming it:
+  token regexes, command-word tables, ways to remove or move `.keelokit` (`mv -t`, `--target-directory`),
+  globs and variables, segments and quoting, heredocs, shell and eval scripts, hook bypasses, git config
+  pairs, PowerShell cmdlets, plugin commands, hook-off settings, git internals, `.env` seeding, the
+  registry and corrections files, hooked files, accept and reject wrappers, `state.toml` edits, trunk
+  moves, the gitleaks config, and `git_run` under a hostile environment. No guard.py change.
+- **Found while killing them, pre-existing, left for their own stories:** the guard's `PS_REMOVE`,
+  `PS_MOVE`, `PS_WRITE` and `PS_COPY` tables are never read; `rm -rf ~/.cache/keelokit` answers with the
+  harness message instead of the marker's; `is_corrections` and `runs_accept` are never called;
+  config_problem's hooks-path message cannot be reached from a Bash command (GIT_NO_HOOKS answers first),
+  and most of alias_bypass is shadowed by config_problem.
 - **Scoped, because a full run takes days.** test_guard + test_guard_corrections take ~3.5 min and
   test_doctor ~4 min, and they run the guard and the doctor as `python3 .keelokit/bin/<file>` copies in
   temporary repos, so mutmut's own runner (the whole suite per mutant) or mutmut 3 (in-process, pytest only)
@@ -68,7 +84,7 @@ What was built differs from the text above in these points:
   line (the mutmut baseline run), then runs per mutant only those tests, fail-fast, across `--jobs` workers,
   and tests a stable sample of the mutants (`--sample N`: one in N, by a hash of the mutant's line text and
   index, so the same mutants each run while the code is the same; the 1-in-20 set is inside the 1-in-10
-  one). The weekly job runs one area per job at 1 in 20; `workflow_dispatch` takes another sample.
+  one). The weekly job runs one area per job at the area's own sample; `workflow_dispatch` takes another.
 - **mutmut 2's parser.** parso refuses a few constructs Python accepts (an rf-string with `\{`, `f(x := y)`),
   so the hook parses in recovery mode (still byte-for-byte) and skips a sampled mutant that does not compile,
   counting it apart. mutmut starts the tests with SIGINT ignored; the runner restores Python's handler, or
@@ -84,3 +100,4 @@ What was built differs from the text above in these points:
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
 - Round 2 · head 7223f4eb9c49ce6fd7b81ae8b68918bffee1316b · 3 findings: ESC-433, ESC-434, ESC-435 · fixed in 7c53683, 5534108
 - Round 3 · head bc51d6f708e53d42f20bf067f0610daa7290e3ef · 5 findings: ESC-436, ESC-437, ESC-438, ESC-439, ESC-440 · fixed in bea2e29, 876158c
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30)
