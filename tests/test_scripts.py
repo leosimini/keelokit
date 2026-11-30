@@ -403,21 +403,55 @@ class UnitShardTest(unittest.TestCase):
                 loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
                 self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
 
-    def ci_shards(self) -> tuple[str, list[int], int]:
-        """The unit job's name, its shard matrix and the shard count it passes unit_shard.py."""
-        ci = (ROOT / ".github/workflows/ci.yml").read_text()
-        name = re.search(r"(?m)^    name: (Unit tests .*)$", ci)
-        matrix = re.search(r"shard: \[([\d, ]+)\]", ci)
-        call = re.search(r"unit_shard\.py \$\{\{ matrix\.shard \}\} (\d+)", ci)
-        self.assertTrue(name and matrix and call, "the unit job's name, matrix or unit_shard.py call is missing")
-        return name.group(1), [int(x) for x in matrix.group(1).split(",")], int(call.group(1))
+    def ci_shards(self, text: str | None = None) -> tuple[str, list, int]:
+        """The unit job's name, its shard matrix and the shard count it passes unit_shard.py, read from the parsed
+        workflow as GitHub reads it (round 26: a regex over the text took a commented-out matrix, an `exclude:` and a
+        step-level `if:`, each leaving a shard unrun while the names still said 1/N to N/N)."""
+        import yaml
+        if text is None:
+            text = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = yaml.safe_load(text)["jobs"]["unit"]
+        calls = [s["run"] for s in job["steps"] if "unit_shard.py" in s.get("run", "")]
+        self.assertEqual(len(calls), 1, "one step runs unit_shard.py")
+        call = re.fullmatch(r"cd tests && python3 -m unittest -v \$\(python3 \.\./scripts/unit_shard\.py "
+                            r"\$\{\{ matrix\.shard \}\} (\d+)\)", calls[0])
+        self.assertIsNotNone(call, calls[0])
+        self.assertEqual(set(job["strategy"]["matrix"]), {"shard"}, "the shards alone: no include or exclude")
+        for where in [job, *job["steps"]]:
+            self.assertFalse({"if", "continue-on-error"} & set(where), f"no shard is skipped or let fail: {where}")
+        return job["name"], job["strategy"]["matrix"]["shard"], int(call.group(1))
 
     def test_HARN_001_the_job_name_the_matrix_and_the_shard_count_agree(self):
         """Branch protection lists the jobs by name: "… 1/N" to "… N/N" must be the N shards that run, so a name,
-        the matrix and unit_shard.py's count changed apart fail here."""
-        name, matrix, k = self.ci_shards()
+        the matrix and unit_shard.py's count changed apart fail here, and so does a shard left out of the run."""
+        self.assert_shards_in_sync()
+
+    def assert_shards_in_sync(self, text: str | None = None) -> None:
+        name, matrix, k = self.ci_shards(text)
         self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/" + str(k))
         self.assertEqual(matrix, list(range(1, k + 1)))
+
+    def test_HARN_001_a_shard_left_out_of_the_run_fails_the_sync_check(self):
+        """Round 26's three shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
+        import yaml
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        matrix = "        shard: [1, 2, 3, 4, 5, 6, 7]\n"
+        run = ("      - run: cd tests && python3 -m unittest -v"
+               " $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 7)\n")
+        self.assertIn(matrix, text)
+        self.assertIn(run, text)
+        edits = {
+            "exclude": text.replace(matrix, matrix + "        exclude:\n          - shard: 3\n"),
+            "commented matrix": text.replace(matrix, "        # was shard: [1, 2, 3, 4, 5, 6, 7]\n        shard:\n"
+                                             + "".join(f"          - {n}\n" for n in range(1, 7))),
+            "step if": text.replace(run, run.replace("      - run:", "      - if: matrix.shard != 7\n        run:")),
+        }
+        for label, edited in edits.items():
+            with self.subTest(label):
+                self.assertNotEqual(edited, text)
+                yaml.safe_load(edited)
+                with self.assertRaises(AssertionError):
+                    self.assert_shards_in_sync(edited)
 
     def test_HARN_001_every_test_file_is_in_exactly_one_of_the_shards_ci_runs(self):
         files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
