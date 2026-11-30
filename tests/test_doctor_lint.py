@@ -1149,9 +1149,37 @@ class LintEnforcer:
             for rid in ("R-1", "R-2"):
                 self.assertTrue(any("ERROR" in line for line in self.rule_lines(out, rid)), out)
 
+    def test_HARN_033_H33_10_1_a_yaml_plugin_s_rule_on_only_for_json_and_scripts_is_an_error(self):
+        """Breaker round 10: yml's rule turned on by a files-less block beside jsonc's preset, with no parser for the
+        YAML files, runs only on scripts and on the JSON jsonc parses, where it never fires."""
+        config = ("import jsonc from 'eslint-plugin-jsonc';\nimport yml from 'eslint-plugin-yml';\n"
+                  "export default [...jsonc.configs['flat/recommended-with-json'],\n"
+                  "  { plugins: { yml }, rules: { 'yml/no-empty-mapping-value': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", "data.json": '{"a": 1}\n',
+                                                             "ci.yml": "a: 1\n"}, eslint=self.PARSERS,
+                                             rules=("yml/no-empty-mapping-value",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
+
+    def test_HARN_033_H33_10_2_a_json_plugin_s_rule_off_for_some_vue_files_is_a_hole(self):
+        """Breaker round 10: jsonc's rules lint a .vue file's <i18n> block: off for some .vue files is a hole there."""
+        config = ("import vue from 'eslint-plugin-vue';\nimport jsonc from 'eslint-plugin-jsonc';\n"
+                  "export default [...vue.configs['flat/recommended'], ...jsonc.configs['flat/recommended-with-json'],\n"
+                  "  { files: ['**/*.json', '**/*.vue'], rules: { 'jsonc/no-dupe-keys': 'error' } },\n"
+                  "  { files: ['src/legacy/**'], rules: { 'jsonc/no-dupe-keys': 'off' } }];\n")
+        vue = "<template>\n  <p>hi</p>\n</template>\n<script>\nexport default { name: 'A' };\n</script>\n<i18n lang=\"json\">\n{\"a\": 1}\n</i18n>\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export const a = 1;\n", "src/App.vue": vue,
+                                                           "src/legacy/Old.vue": vue.replace("'A'", "'B'"),
+                                                           "locales/en.json": '{"hi": "Hi"}\n'},
+                                           eslint=self.ORDINARY, rules=("jsonc/no-dupe-keys",)))
+            [line] = self.rule_lines(out)
+            self.assertIn("src/legacy/Old.vue", line)
 
     def test_HARN_033_H33_9_4_an_ordinary_many_plugin_setup_still_reads_healthy(self):
         """Core and plugin rules on .ts, .jsx and .vue scripts; json, markdown, css; jsonc's and yml's own rules on
