@@ -172,3 +172,18 @@ completing commit, a cold breaker round recorded.
   - Held: no false pass from the wider match (ESLint 10.16 refuses the config where it would matter; under 10.1 the
     rule really runs on those files); rules set off count as holes; no crash; the ordinary setup passes where main
     gave 4 false errors; both copies identical.
+  - Past the cap: round 8 run by the coordinator's call (2026-11-30), narrow, on rounds 6 and 7; a contrived
+    fail-closed false error (no real published package) is the documented limitation, a note, not a finding
+- Round 8 · head 4cd01c7174faf68026e4180b5ab778c9d264cef1 · clean
+  - Notes, known limitation (contrived, fail closed, no real published package; probes in breaker33h/probes/):
+    (1) the language-name cache is keyed by the language object only, so when toJSON throws on two configs that
+    register it under different keys, the second reuses the first's names and a rule declaring the other key reads as
+    dead (p_name_cache_across_plugin_sets.py; main passed it); (2) the round-7 skip of a throwing `languages` getter
+    covers the name lookup only: that plugin's own undeclared rule still reads the getter, and the config reads as
+    "couldn't resolve" (p_own_plugin_throwing_languages.py; main passed it); (3) the 50-name cap can drop the written
+    key when toJSON throws and it is the 51st key holding the language (p_fifty_key_cap.py).
+  - Held: eslint-plugin-svelte 3.24's recipe with a `warningFilter` function (toJSON throws on .svelte files) beside
+    unicorn 80, @eslint/markdown and markdown-preferences passes and agrees with `eslint .`, where main gave five false
+    errors; the ordinary setup passes, where main gave four; no false pass (ESLint 10.16 validates every enabled rule's
+    languages against the written name even when toJSON throws; under 10.1 the wider names hold the same language
+    object); no project code in `--brief` or `--root`; matching agrees with ESLint 10.16's source; both copies identical.
