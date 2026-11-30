@@ -21,14 +21,24 @@ permissions:
 
 jobs:
   mutation:
-    name: Mutation score (${{ matrix.area }})
+    name: Mutation score (${{ matrix.area }} ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    # Each area's time on 4 CPUs is in .keelokit/critical.toml: this is the longer one plus a margin (HARN-001).
+    # Each job's time on 4 CPUs (a third of the guard's sample, the doctor's) is in .keelokit/critical.toml: this is
+    # the longest plus a margin, under GitHub's 360 (HARN-001).
     timeout-minutes: 300
     strategy:
       fail-fast: false
+      # The guard's sample in three shards, each scored on its own against the break, so each job fits its timeout.
       matrix:
-        area: [guard, doctor]
+        include:
+          - area: guard
+            shard: 1/3
+          - area: guard
+            shard: 2/3
+          - area: guard
+            shard: 3/3
+          - area: doctor
+            shard: 1/1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +55,8 @@ jobs:
         env:
           SAMPLE: ${{ inputs.sample }}
           AREA: ${{ matrix.area }}
-        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation
+          SHARD: ${{ matrix.shard }}
+        run: scripts/mutation.sh --area "$AREA" --shard "$SHARD" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation
       - name: Survivors
         if: always()
         run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"

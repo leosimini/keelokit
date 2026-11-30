@@ -123,7 +123,11 @@ def choose(context):
     line = code_of(context.current_source_line)
     nth = occurrence(context, line)
     key = (f"{line}\\0{nth}\\0{context.mutation_id.index}" if nth else f"{line}\\0{context.mutation_id.index}").encode()
-    if int(hashlib.sha256(key).hexdigest(), 16) % MAP["sample"]:
+    digest = int(hashlib.sha256(key).hexdigest(), 16)
+    shard, shards = MAP["shard"]
+    # One mutant in `sample`, by the hash; among those, shard i of N takes the ones whose next digits say i: the
+    # shards partition the sample exactly, and the checkout chooses neither.
+    if digest % MAP["sample"] or (digest // MAP["sample"]) % shards != shard - 1:
         context.skip = True
         return
     if not compiles(context):
@@ -246,7 +250,7 @@ def test_ids(work: Path, tests: list[str]) -> list[str]:
     return [i for i in ids if not i.startswith("unittest.loader")]
 
 
-def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
+def build_map(work: Path, area: dict, sample: int, jobs: int, shard: tuple[int, int] = (1, 1)) -> None:
     """mutmut's baseline: every test of the area under coverage; fails if one fails."""
     import time
     started = time.monotonic()
@@ -295,7 +299,7 @@ def build_map(work: Path, area: dict, sample: int, jobs: int) -> None:
                 for n in data.lines(measured) or []:
                     lines.setdefault(n, set()).add(tid)
     (work / ".mutation/map.json").write_text(json.dumps({
-        "sample": sample, "jobs": jobs, "deadline": round(5 * (time.monotonic() - started), 1), "python": sys.executable, "script": str(Path(__file__).resolve()),
+        "sample": sample, "shard": list(shard), "jobs": jobs, "deadline": round(5 * (time.monotonic() - started), 1), "python": sys.executable, "script": str(Path(__file__).resolve()),
         "tests_dir": str(work / "tests"),
         "tests": {str(n): sorted(t) for n, t in lines.items()}, "everywhere": everywhere,
         "stmt": {str(n): s for n, s in statement_starts(mutate.read_text()).items()},
@@ -510,7 +514,9 @@ def mutmut_config(root: Path) -> str | None:
 def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
     """The area's score, or None and why not."""
     sample = args.sample or area.get("sample", 1)
-    report = Path(args.report) / f"{area['name']}.txt" if args.report else None
+    i, n = args.shard
+    report = Path(args.report) / (f"{area['name']}.txt" if n == 1 else f"{area['name']}-{i}of{n}.txt") \
+        if args.report else None
     if report:
         report.unlink(missing_ok=True)  # no earlier run's survivors beside this run's verdict (ESC-440)
     # mutmut makes no mutant on such a line (its test, verbatim): a comment would drop survivors unseen (ESC-437).
@@ -548,7 +554,8 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         me = Path(__file__).resolve()
         # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
         baseline = shlex.join([sys.executable, "-I", str(me), "--root", str(work), "--build-map", area["name"],
-                               "--sample", str(sample), "--jobs", str(args.jobs)])
+                               "--sample", str(sample), "--shard", "/".join(map(str, args.shard)),
+                               "--jobs", str(args.jobs)])
         # mutmut leads its own group, with the runner it starts: whatever ends this run (SIGTERM to this process
         # alone, Ctrl-C, an error) passes SIGTERM to that group, so the runner stops its workers and removes their
         # TMPDIR, where killing mutmut alone left them running until the mutant's deadline (ESC-482).
@@ -583,9 +590,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
                 ids = [i for (i,) in db.execute("SELECT id FROM Mutant WHERE status = 'bad_survived' ORDER BY id")]
             shows = [subprocess.run([sys.executable, "-I", "-m", "mutmut", "show", str(i)], cwd=work, env=env,
                                     capture_output=True, text=True).stdout for i in ids]
-            out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
+            out.write_text(f"{label(area, args)}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
         low, high = interval(killed, killed + survived)
-        print(f"{area['name']}: {score:.1f}% (95%: {low:.1f}–{high:.1f}) — {killed} killed, {survived} survived, "
+        print(f"{label(area, args)}: {score:.1f}% (95%: {low:.1f}–{high:.1f}) — {killed} killed, {survived} survived, "
               f"{killed + survived} of {total} mutants of {area['mutate']} tested (sample 1 in {sample}"
               + (f"; {invalid} sampled did not compile, not counted" if invalid else "") + ")")
         for p in area["paths"]:
@@ -628,6 +635,20 @@ def terminate(*_) -> None:
     sys.exit(128 + signal.SIGTERM)
 
 
+def label(area: dict, args: argparse.Namespace) -> str:
+    """The area's name, with its shard when the sample is split: each shard is scored on its own against the break."""
+    i, n = args.shard
+    return area["name"] if n == 1 else f"{area['name']} (shard {i}/{n})"
+
+
+def shard_arg(text: str) -> tuple[int, int]:
+    """`i/N`, 1 <= i <= N: the shard of the sample to measure. From the command line only (the workflow's matrix)."""
+    m = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text)
+    if not m or int(m[1]) > int(m[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not i/N with 1 <= i <= N")
+    return int(m[1]), int(m[2])
+
+
 def main() -> int:
     for name in GIT_ENV:  # as scripts/mutation.sh, when this file is run by hand (ESC-470)
         os.environ.pop(name, None)
@@ -637,6 +658,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(prog="scripts/mutation.sh", description=__doc__.split("\n\n")[0])
     ap.add_argument("--area", action="append", help="only this area (repeatable)")
     ap.add_argument("--sample", type=int, help="test one mutant in N in every area (default: each area's `sample`, else 1)")
+    ap.add_argument("--shard", type=shard_arg, default=(1, 1), metavar="I/N",
+                    help="measure shard I of N of the sample, scored on its own (default 1/1, the whole sample)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2, help="parallel tests while mapping coverage")
     ap.add_argument("--min-tested", type=int, default=30, help="fail an area with fewer mutants tested (default 30)")
     ap.add_argument("--report", help="write each area's survivors to DIR/<area>.txt")
@@ -671,7 +694,7 @@ def main() -> int:
                                             text=True, check=True).stdout.strip())
     areas, threshold = load_areas(root)
     if args.build_map:
-        build_map(root, next(a for a in areas if a["name"] == args.build_map), args.sample or 1, args.jobs)
+        build_map(root, next(a for a in areas if a["name"] == args.build_map), args.sample or 1, args.jobs, args.shard)
         return 0
     if args.area:
         if unknown := set(args.area) - {a["name"] for a in areas}:
@@ -682,13 +705,13 @@ def main() -> int:
         return 0
     status = 0
     for area in areas:
-        print(f"▶ Mutating {area['name']} ({area['mutate']}; break under {threshold}%)", flush=True)
+        print(f"▶ Mutating {label(area, args)} ({area['mutate']}; break under {threshold}%)", flush=True)
         score, why = run_area(root, area, args)
         if score is None:
-            print(f"{area['name']}: FAILED — no score: {why}")
+            print(f"{label(area, args)}: FAILED — no score: {why}")
             status = 1
         elif score < threshold:
-            print(f"{area['name']}: BELOW mutation_break ({score:.1f}% < {threshold}%)")
+            print(f"{label(area, args)}: BELOW mutation_break ({score:.1f}% < {threshold}%)")
             status = 1
     return status
 
