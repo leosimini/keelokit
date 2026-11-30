@@ -3440,5 +3440,41 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    # Breaker round 4 (past the cap, the coordinator's call)
+
+    def test_HARN_034_S1_options_end_where_the_command_ends_them(self):
+        """Round 4: after `--` every word is an operand (a decoy `-t` there named no target), a `-n` given as another
+        option's value or after `--` made no dry run, and rsync's older name for removing what it sent."""
+        x = self.outside / "x"
+        for cmd in (f"cp -r -- -t /tmp/zz {x}/.claude .", f"cp -r -- --target-directory=/tmp/zz {x}/.claude .",
+                    f"cp -r -- {x}/.claude -t/tmp/zz .", f"ln -s -- -t /tmp/zz {x}/.claude .",
+                    "git clean -fx -e -n .claude", "git clean -fxe -n .claude", "git clean -fdx .claude -- -n",
+                    "git clean -fx --exclude -n .claude", "git clean -fx -e -n -- .claude",
+                    "rsync -a --remove-sent-files .claude/settings.json /tmp/zz/", "rsync -a --remove-sent-files .claude /tmp/zz/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cp -- src/a.ts /tmp/bk", "git clean -fdn .claude", "git clean -fx -n -e x .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_git_clean_run_inside_a_settings_directory(self):
+        """Round 4: `git clean` with no pathspec cleans the directory it runs in, so `-C .claude` removed the local
+        settings."""
+        for cmd in ("git -C .claude clean -fx", "git -C .claude/ clean -f -x", "git -C src/../.claude clean -fx",
+                    "git -C .Claude clean -fx", "git -C .claude clean -fdx"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("git -C src clean -fx"), 0)
+
+    def test_HARN_034_S1_multi_call_tools_run_what_follows(self):
+        """Round 4: coreutils' and toybox's multi-call binaries run the command named after them, as busybox does."""
+        x = self.outside / "x"
+        for cmd in ("coreutils rm -rf .claude", f"coreutils cp -r {x}/.claude .", "coreutils mv .claude /tmp/zz",
+                    "toybox rm -rf .claude", f"toybox cp -r {x}/.claude ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("coreutils ls .claude"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
