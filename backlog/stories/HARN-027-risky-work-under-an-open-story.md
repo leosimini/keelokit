@@ -119,3 +119,13 @@ Scenario: [S8] scripts/release.sh asks the gate first
     rule, a deleted or re-identified story file, duplicate and unreadable files, an open upkeep story with a
     Decision, nested tags, merge-parent reach, a cut history. Pre-existing: `check` gives only warnings for a closed
     story whose round is invalid or unresolved (HARN-021/022 levels, unchanged here).
+- Round 3 · head 06e3c326fbaf7522bcd80ac54cd6d4aa55f62dca · 3 findings: ESC-434, ESC-435, ESC-436 · fixed in 18da0e9
+  - ESC-434 (MEDIUM): a tag forked before the rule shipped unjudged risky work. ESC-435 (MEDIUM): a later revert or
+    a narrower risky.toml on the trunk cleared an existing tag. ESC-436 (LOW): a BREAKER_STALE about a commit the
+    tag does not ship blocked it. Not findings: throwaway and duplicate files, misnumbered rounds, a reverted close,
+    closed plus open naming, a close before the rule or since, moving `[ledger] since`, annotated and orphan tags.
+    Pre-existing, noted for the coordinator: narrowing risky.toml stops `check` judging earlier work under every code
+    (`hits` reads the current rules); a closed story risky only by a merge's own resolution may escape
+    BREAKER_MISSING (risky_reasons reads `hits`, not merge own-hits; not reproduced).
+  - The cap (3) is reached with this round's findings fixed but no clean round after them: another round, or landing
+    as it is, is the coordinator's call (2026-11-30).
