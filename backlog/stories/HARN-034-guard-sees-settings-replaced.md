@@ -144,6 +144,18 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-034` on the completing commit, its breaker rounds recorded below.
 
+## Result (2026-11-30)
+Claude Code's settings are protected against replacement, not only edits. A Write or Edit may not drop the keelokit
+plugin's entry or its marketplace, and the settings are read as Claude Code reads them (strict JSON; unreadable text
+counts as a change). Settings files count in any case and by every path Claude Code reads that a command can name.
+The shell rule refuses removing, moving, linking or copying over a settings directory, restoring `.claude` or its
+settings from another commit, and the other routes listed under "The shell rule", by conservative token rules rather
+than option parsing (the coordinator's call after round 5), with their intended over-blocks listed. The search-path
+check reads the variable's name in any case. Fourteen breaker rounds, eleven past the cap by the coordinator's calls;
+rounds 7 to 14 each found something, fixed monotonically (round 6's root-copy rule, round 10's brace gate and round
+11's quoting check narrowed by the coordinator's calls). Round 14 is the last round (coordinator's call): remaining
+shell-reading gaps move to the guard lexer story, which starts next.
+
 ## Breaker rounds
 - Round 1 · head 2f2b848eb2d1cf2ff3a2d31bbd4dbcd5ce86e6ca · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round
   - HIGH, in scope (a regression of this story's S5): the search path's own reference in an appended value was read
