@@ -1298,6 +1298,27 @@ class LintEnforcer:
                 self.assertEqual(code, expect, (formatter, out))
                 self.assertEqual(any("ERROR" in line for line in self.rule_lines(out)), bool(expect), (formatter, out))
 
+    def test_HARN_033_H33_15_1_a_plain_parser_under_a_language_that_ignores_it_is_coverage(self):
+        """Breaker round 14: antfu 10's markdown formatter puts its plain parser on .md, whose language (markdown/gfm)
+        ignores the parser: markdown's rules fire there."""
+        files = dict(self.ANTFU_FILES, **{"README.md": "# Doc\n\n### Skipped\n"})
+        config = "import antfu from '@antfu/eslint-config';\nexport default antfu({ formatters: true });\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, files, eslint=self.ANTFU10F, rules=("markdown/heading-increment",)))
+            self.assertFalse(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    ANTFU4F = ("9.39.5", "@antfu/eslint-config@4.19.0", "eslint-plugin-format@1.5.0", "typescript@5.9.3")
+
+    def test_HARN_033_H33_15_2_antfu_4_s_markdown_under_its_plain_parser_is_no_coverage(self):
+        """antfu 4.19 lints .md as JavaScript with its plain parser, where markdown's rules don't fire: still an error."""
+        files = {"src/index.ts": "export const a = 1\n", "README.md": "# Title\n\n## A\n\n## A\n"}
+        config = ("import antfu from '@antfu/eslint-config'\n\nexport default antfu({ typescript: true, formatters: { markdown: true } },\n"
+                  "  { files: ['**/*.md'], rules: { 'markdown/no-duplicate-headings': 'error' } })\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, files, eslint=self.ANTFU4F, rules=("markdown/no-duplicate-headings",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
