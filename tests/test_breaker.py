@@ -7065,3 +7065,73 @@ class Harn025Round20Test(BreakerCase):
                     self.rules_change(repo, "FIX-002", self.WIDE)
                     self.assertNotIn(("RISKY_NO_STORY", last[:12]), self.errors(self.check(repo)[1]))
                     self.assertNotIn("RISKY_NO_STORY " + last[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round21Test(BreakerCase):
+    """HARN-025 cold breaker, round 21 (past the cap, the coordinator's call), both fail-open with a broken risky.toml:
+    a broken file edited to other broken bytes (or another mode) before its fix left the work under its first broken
+    version with no fix (ESC-507); a decided narrowing of an unrelated path left a broken add's own fix out of the floor
+    (ESC-508). A fix counts back through every broken version before it; the floor reads every readable version after a
+    broken add, what a decided narrowing freed being subtracted for its own descendants only."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    adoption = Harn025Round19Test.adoption
+    NARROW = Harn025RulesInForceTest.NARROW
+    B1, B2 = "paths = [scripts/verify.sh\n", "paths = [scripts/verify.sh, oops\n"
+
+    def assert_judged(self, repo: GitRepo, w: str) -> None:
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S47_work_under_a_broken_file_edited_again_before_its_fix_is_judged(self):
+        for case in ("other broken bytes", "another mode"):
+            with self.subTest(case=case):
+                repo, _ = self.adoption("work-s47-" + case[0])
+                harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: self.B1})
+                w = repo.commit("chore: mid\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                if case == "other broken bytes":
+                    harness(repo, "chore: try fix\n\nPart-of: BRK-001", {RISKY: self.B2})
+                else:
+                    os.chmod(repo.path / RISKY, 0o755)
+                    repo.git("add", "-f", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: mode\n\nPart-of: BRK-001", when=repo.next_date())
+                harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: RISKY_TOML})
+                self.close(repo, "FIX-001", rounds=round_line(1, HEAD))
+                self.assert_judged(repo, w)
+        with self.subTest(case="after a decided narrowing"):
+            repo = self.project({s: story(s, touches=(RISKY,)) for s in ("NAR-001", "BRK-001", "BRK-002", "FIX-001")})
+            self.rules_change(repo, "NAR-001", self.NARROW)
+            self.rules_change(repo, "BRK-001", self.B1)
+            w = repo.commit("chore: mid\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+            self.rules_change(repo, "BRK-002", self.B2)
+            self.rules_change(repo, "FIX-001", RISKY_TOML)
+            repo.publish()
+            self.assert_judged(repo, w)
+
+    def test_HARN_025_S48_an_unrelated_decided_narrowing_keeps_a_broken_adds_fix_in_the_floor(self):
+        repo = GitRepo(self.tmp, name="work-s48")
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of(s): story(s, touches=(RISKY,)) for s in ("NAR-001", "FIX-002")})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        repo.git("checkout", "-q", "-b", "old")
+        w = repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "x\n"})
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: RISKY_TOML.replace(', "**/migrations/**"', "")})
+        self.close(repo, "NAR-001", rounds=round_line(1, HEAD) + Harn025Round20Test.DECIDED, publish=False)
+        repo.git("checkout", "-q", "old")
+        harness(repo, "chore: risky stories\n\nPart-of: FIX-002", {RISKY: "paths = [docs/guide\n"})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge main into old\n\nNo-story: docs", "main", when=repo.next_date(),
+                 check=False)
+        repo.git("checkout", "-q", "--ours", RISKY)
+        repo.git("add", "-f", "-A")
+        repo.git("commit", "-q", "--no-edit", when=repo.next_date(), check=False)
+        harness(repo, "chore: fix risky\n\nPart-of: FIX-002",
+                {RISKY: RISKY_TOML.replace('"**/migrations/**"', '"docs/guide/**"')})
+        self.close(repo, "FIX-002", rounds=round_line(1, HEAD), publish=False)
+        repo.git("checkout", "-q", "main")
+        repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))

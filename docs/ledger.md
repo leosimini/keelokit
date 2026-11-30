@@ -246,12 +246,14 @@ limitation, fail-closed (main is red there too): after a widening, a later merge
 history, or a reverted deletion of `risky.toml`, counts as an add with the widened version and re-judges landed work
 below it by the widened rules (ESC-495). A commit that descends from a narrowing a decider accepted keeps it freed in
 that floor too (ESC-499). In the floor, a broken add counts as its own paths and dimensions and those of every readable
-version after it, up to what descends from a narrowing a decider accepted (the narrowing's own version counts),
-however a branch lands; with none, the broken version judges
+version after it, however a branch lands (ESC-508); with none, the broken version judges
 every story (ESC-500, ESC-501, ESC-503). In a commit's ancestry, a broken version counts with the readable versions that
-fix it, for the commits holding it that each fix descends from (a later fix of the same bytes re-judges no earlier
-history, ESC-506), so work made under a broken file, a first add's included, is judged once it is back (ESC-502), and puts back
-what a decided narrowing freed with them (ESC-505). A broken file's paths and dimensions stay in the union (ESC-494). Only a commit with one parent can be a
+fix it, for the commits holding a broken version that each fix descends from, back through every broken version
+before it (ESC-507; a later fix of the same bytes re-judges no earlier history, ESC-506), so work made under a broken file, a first add's included, is judged once it is back (ESC-502), and puts back
+what a decided narrowing freed with them (ESC-505). A broken file's paths and dimensions stay in the union (ESC-494). Known limitation, fail-closed: a
+`risky.toml` that was broken at some point can re-judge work by a wider fix made later (a fix on a branch forked under
+the broken file, a broken add's later widenings); the remedy is to fix a broken `risky.toml` in the next commit and
+never re-introduce the same broken bytes. Only a commit with one parent can be a
 narrowing: a merge names its branch's story, not the change (ESC-491). An off-trunk tag's commits take the stricter of the tag's file and
 the trunk's too. A closed story is judged by the rules in force at its live closes, together: its front matter and what
 its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`,

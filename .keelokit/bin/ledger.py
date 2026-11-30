@@ -4192,8 +4192,9 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             stack = [q]
             while stack:
                 y = stack.pop()
-                if y in seen_run or blobs.get(y) != bv:
-                    continue
+                if y in seen_run or blobs.get(y) is None or version.get(blobs[y]) is None \
+                        or not version[blobs[y]]["problem"]:
+                    continue  # back through every broken version before the fix, other bytes or modes too (ESC-507)
                 seen_run.add(y)
                 fix_p[y] = fix_p.get(y, frozenset()) | paths_of(v)
                 fix_d[y] = fix_d.get(y, frozenset()) | dims_of(v)
@@ -4239,7 +4240,6 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
 
     freed: dict = {}
     children: dict = {}
-    decided_ns: list = []
     for n in sorted(changes):
         ps = graph.get(n, ())
         if n not in graph or len(ps) != 1:
@@ -4250,7 +4250,6 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         cut_p, cut_d = paths_of(before) - paths_of(after), dims_of(before) - dims_of(after)
         if not (cut_p or cut_d) or not decided(n):
             continue
-        decided_ns.append(n)
         if not children:
             for x, qs in graph.items():
                 for q in qs:
@@ -4306,21 +4305,14 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         for x in shas:
             below_all[x] = all(x in d for d in down)
     # A broken add counts in the floor as its own paths and dimensions and those of every readable version after it,
-    # up to a narrowing a decider accepted, wherever it sits, so how a branch lands decides nothing; with none, the
-    # broken version, which judges every story (ESC-500, ESC-501, ESC-503)
-    beyond: set = set()
-    if decided_ns:  # what descends from one, never the narrowing's own version (ESC-504)
-        stack = [c for n in decided_ns for c in children.get(n, ())]
-        while stack:
-            y = stack.pop()
-            if y not in beyond:
-                beyond.add(y)
-                stack.extend(children.get(y, ()))
+    # wherever it sits, so how a branch lands decides nothing (what a decided narrowing freed comes off for its own
+    # descendants, ESC-499, and for no one else, ESC-508); with none, the broken version, which judges every story
+    # (ESC-500, ESC-501, ESC-503)
     floor_rules = None
     for i, a in enumerate(adds):
         v = version.get(blobs.get(a))
         if v is not None and v["problem"]:
-            later = {blobs[c] for c in down[i] if c not in beyond and readable(blobs.get(c))}
+            later = {blobs[c] for c in down[i] if readable(blobs.get(c))}
             if later:
                 v = {**risky_config(b"", True), "paths": sorted(set(v["paths"]).union(*(paths_of(b) for b in later))),
                      "dimensions": sorted(set(v["dimensions"]).union(*(dims_of(b) for b in later)))}

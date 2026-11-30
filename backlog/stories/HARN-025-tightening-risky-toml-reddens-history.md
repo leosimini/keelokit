@@ -42,8 +42,8 @@ dimensions of every risky.toml version in its ancestry, its own tree's included;
 off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
 (a branch forked before the rule, an orphan root) by every add's version too, never the current rules, less what a
 decided narrowing it descends from freed; a broken add counts there as its own paths and dimensions and those of every
-readable version after it up to a decided narrowing (every story risky when none follows). In any ancestry, a broken
-version counts with the readable versions that fix it, for the commits each fix descends from. A narrowing (a commit with one
+readable version after it (every story risky when none follows). In any ancestry, a broken version counts with the
+readable versions that fix it, for the commits each fix descends from, back through every broken version before it. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -98,6 +98,9 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
   landed, by its own ancestry. Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
 - After a widening, a later merge of a pre-rule branch or an unrelated history, or a reverted deletion of risky.toml,
   re-judges landed work below it by the widened rules (fail-closed; main is red there too) (ESC-495).
+- A risky.toml that was broken at some point can re-judge work by a wider fix made later (a fix on a branch forked
+  under the broken file, a broken add's later widenings): fail-closed; fix a broken risky.toml in the next commit and
+  never re-introduce the same broken bytes (the coordinator's rule, round 21).
 - A revert counts only as the exact inverse of its target (ESC-335); under the union rule a revert can only put paths
   back, never free any.
 - Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
@@ -309,6 +312,14 @@ Scenario: [S46] A later fix of the same broken bytes re-judges no earlier histor
   Given a broken risky.toml fixed, landed work, then the same broken bytes again (or the fix reverted) and a wider fix,
     on the trunk or in a pull request
   Then the landed work stays green
+
+Scenario: [S47] Work under a broken file edited again before its fix is judged
+  Given a broken risky.toml, No-story work under it, the file edited to other broken bytes or another mode, then fixed
+  Then the work is judged by the fix, after a decided narrowing too
+
+Scenario: [S48] An unrelated decided narrowing keeps a broken add's fix in the floor
+  Given a decided narrowing of one path, and a pre-rule branch that adds a broken risky.toml, syncs main and fixes it
+  Then the branch's earlier work on the fix's path is judged
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
