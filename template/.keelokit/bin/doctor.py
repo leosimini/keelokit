@@ -636,6 +636,15 @@ try {
     }
     return languageNames.get(config.language);
   };
+  const written = new WeakMap();  // config → the language name it wrote, as ESLint matches it (`@/` read as `js/`)
+  const writtenName = (config) => {
+    if (!written.has(config)) {
+      let name = null;
+      try { const j = typeof config.toJSON === 'function' ? config.toJSON() : null; if (j && typeof j.language === 'string') name = j.language; } catch {}
+      written.set(config, name === null ? null : name.startsWith('@/') ? 'js/' + name.slice(2) : name);
+    }
+    return written.get(config);
+  };
   const runsOn = (config, rule) => {
     if (!config.language || typeof config.language !== 'object') return true;
     const plugins = config.plugins || {};
@@ -648,18 +657,16 @@ try {
     const declared = def && def.meta && Array.isArray(def.meta.languages) ? def.meta.languages.filter((d) => typeof d === 'string') : null;
     if (declared) {  // matched as ESLint's own doesRuleSupportLanguage (lib/config/config.js, ESLint 10.16) matches it
       if (declared.includes('*')) return true;
-      const lang = isJs ? 'js/js' : languageName(config);
+      const lang = writtenName(config) || (isJs ? 'js/js' : languageName(config));  // the written name, else by identity
       if (lang === null) return false;
-      const cut = lang.indexOf('/');
-      const langPlugin = lang.slice(0, cut), langPart = lang.slice(cut + 1);
-      const host = langPlugin === 'js' ? plugins['@'] : (hasKey(plugins, langPlugin) ? plugins[langPlugin] : null);
-      const names = host && host.meta && typeof host.meta.namespace === 'string' ? [langPlugin, host.meta.namespace] : [langPlugin];
+      const split = (id) => { const at = id.lastIndexOf('/'); return at < 0 ? [null, id] : [id.slice(0, at), id.slice(at + 1)]; };
+      const [langPlugin, langPart] = split(lang);  // at the last `/`, as ESLint's splitPluginIdentifier
+      const host = langPlugin === null ? null : hasKey(plugins, langPlugin) ? plugins[langPlugin] : langPlugin === 'js' ? plugins['@'] : null;
+      const names = host && host.meta && host.meta.namespace ? [langPlugin, host.meta.namespace] : [langPlugin];
       return declared.some((d) => {
         if (d === lang) return true;
-        const at = d.indexOf('/');
-        if (at < 0) return false;
-        const plugin = d.slice(0, at), part = d.slice(at + 1);
-        return names.includes(plugin) && (part === '*' || part === langPart);
+        const [plugin, part] = split(d);
+        return plugin !== null && names.includes(plugin) && (part === '*' || part === langPart);
       });
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);

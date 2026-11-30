@@ -18,8 +18,10 @@ runs. With a files-less `{ rules: { … } }` block and a non-JS language block, 
 
 A rule counts on a file of a language it can run on. A rule that declares `meta.languages` (@eslint/json, @eslint/css,
 eslint-plugin-markdown-preferences, eslint-plugin-unicorn) counts where it says, matched as ESLint 10.16's own
-`doesRuleSupportLanguage` matches it: `*` is any language, `plugin/name` and `plugin/*` name the language's plugin by
-its registered name or its `meta.namespace` (JavaScript is `js/js`). An undeclared core rule, or an undeclared rule of a plugin that provides no
+`doesRuleSupportLanguage` matches it: against the language name the config wrote (`@/js` read as `js/js`; by the
+language object's identity only when the config can't say), `*` is any language, and `plugin/name` and `plugin/*`
+(split at the last `/`) name the language's plugin by its registered key or its `meta.namespace` (JavaScript's host is
+`plugins.js`, else the core). An undeclared core rule, or an undeclared rule of a plugin that provides no
 languages (typescript-eslint, react), runs on JavaScript only: that is the found case. An undeclared rule of a plugin
 that provides languages (@eslint/markdown, jsonc, yml, toml, html-eslint) counts on every file, as before HARN-033:
 such rules run on other plugins' languages and on JS through a parser (breaker rounds 1 and 2). The plugin is named as
@@ -34,7 +36,10 @@ declared `meta.languages`. ESLint 10.1 ignores the field; ESLint 10.16 (what `^1
 config that turns a rule on for a language it doesn't declare. So eslint-plugin-package-json's `/experimental` entry,
 which writes `['json/json']` onto the main plugin's shared rule objects, makes the parser recipe's rules read as set for
 no file under ESLint 10.1 (breaker round 3, recorded by the coordinator's call), and makes ESLint 10.16 itself refuse
-that config (the doctor then says it couldn't resolve it). Known limitation (breaker round 4, LOW, fails closed): a rule set *off* on files
+that config (the doctor then says it couldn't resolve it). Known limitation (breaker round 5, the coordinator's
+stopping rule): any remaining mismatch with ESLint's language matching fails closed, as a false error or "couldn't
+resolve", never a pass: where the doctor would say a rule runs and ESLint says it doesn't, ESLint 10.16 refuses the
+config itself. Known limitation (breaker round 4, LOW, fails closed): a rule set *off* on files
 of a language it never runs on (eslint-plugin-jsonc's and yml's presets turn `no-unused-vars` and others off for their
 files) is counted there too, so a rule otherwise scoped only to files that don't exist yet reads as an error, not the
 "enabled for no file in the repository yet" warning (HARN-002's close gave the same error); the error's "set for N
@@ -128,4 +133,20 @@ completing commit, a cold breaker round recorded.
   match by its `meta.namespace`. Both fixed as ESLint 10.16's `doesRuleSupportLanguage` matches; the premise "ESLint
   never enforces meta.languages" corrected (10.16 does).
   - Past the cap: round 5 run by the coordinator's call (2026-11-30), narrow, on the language matching
+- Round 5 · head 57149faad794989a240558d954883ba7f4721869 · 3 findings (1 MEDIUM, 2 LOW) · fixed in the commit that records this round
+  - MEDIUM, a false error with real packages: ESLint matches the language name the config wrote; the doctor named it by
+    the first plugin key holding the language object, so with html-eslint registered as `@html-eslint` (its preset) and
+    as `html` (`language: 'html/html'`), unicorn's text-encoding-identifier-case (`['js/js','css/css','html/html']`) read
+    as dead. The doctor reads the written name (`config.toJSON().language`, `@/` as `js/`), the identity lookup only as a
+    fallback. Probes: breaker33e/probes/p_html_two_keys_unicorn.py, p_language_two_keys.py.
+  - LOW, a false error: a language name and a declared entry were split at the first `/`, ESLint splits at the last
+    (`@acme/lang/foo`). Split at the last. Probe: p_scoped_subkey_language.py.
+  - LOW, a false error (contrived): for JavaScript, ESLint takes the alias host from `plugins.js` before the core. The
+    same now. Probe: p_js_key_namespace.py.
+  - Held: `*`, exact names, `plugin/*`, namespace aliases, `@/js`, a language plugin without meta, a rule from another
+    plugin, empty or non-string namespaces all agree with ESLint 10.16; no false pass is possible here (ESLint refuses
+    the config where the doctor would say a rule runs and it doesn't); no project code in `--brief` or `--root`; no
+    traceback, hang or network.
+  - Round 5 is the last round (coordinator's call, past the cap): findings converge and all fail closed; remaining
+    matching edges are known limitations.
 
