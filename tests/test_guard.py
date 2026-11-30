@@ -2952,5 +2952,44 @@ class EnvironmentConfigTest(unittest.TestCase):
                 sh(self.repo, "git", "config", "--unset", "alias.zz")
 
 
+    # Breaker round 8 (past the cap, the coordinator's call)
+
+    def test_HARN_032_S1_an_alias_is_read_as_git_splits_it(self):
+        """Round 8: git drops a backslash before any character inside double quotes, and joins quoted pieces, so
+        `"\-c" keelokit.allow""Tamper=true commit` runs `git -c keelokit.allowTamper=true commit`; the check's own split
+        kept the backslash and saw no option. A real commit through the alias, as git expands it."""
+        self.install_hook()
+        head = sh(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        for value in ('"\\-c" keelokit.allow""Tamper=true commit', "\\-c keelokit.allow\\Tamper=true commit",
+                      '"-c" keelokit.allowTamper=true commit', "'-c' keelokit.allowTamper=true commit"):
+            with self.subTest(alias=value):
+                sh(self.repo, "git", "config", "alias.ci", value)
+                self.stage("src/app.ts", SKIP)
+                run = subprocess.run(["git", "ci", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                                     env=self.env())
+                sh(self.repo, "git", "reset", "-q", "--soft", head)
+                sh(self.repo, "git", "config", "--unset", "alias.ci")
+                self.assertNotEqual(run.returncode, 0, "git ran the alias's -c and the guard didn't see it")
+                self.assertIn("QA-4", run.stderr)
+        guard = self.module()
+        for value in ("log -c", "log --graph -c", "commit --amend", "status -sb", '"log" --oneline'):
+            with self.subTest(alias=value, ordinary=True):
+                self.assertFalse(guard.alias_sets_config(value))
+
+    def test_HARN_032_S1_a_yes_an_alias_voids_names_that_alias(self):
+        """Round 8: an ordinary shell alias that passes -c (`!git -c color.ui=always log`) voids the person's yes, as
+        designed; the pre-commit now says which alias, so the person knows what to remove."""
+        sh(self.repo, "git", "config", "alias.lg", "!git -c color.ui=always log --oneline")
+        self.stage("src/app.ts", SKIP)
+        try:
+            run = subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                                 capture_output=True, text=True, env={**self.env(), **PERSON_YES})
+        finally:
+            sh(self.repo, "git", "reset", "-q")
+            sh(self.repo, "git", "checkout", "-q", "--", ".")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("alias.lg", run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
