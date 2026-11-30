@@ -979,7 +979,7 @@ class LintEnforcer:
 
     # --- HARN-033 after its close: the coordinator's final breaker (a rule's languages matched as ESLint 10.16 does) ---
 
-    STAR = "const rule = { meta: { schema: [], languages: ['*'] }, create: () => ({}) };\nconst u = { rules: { 'filename-case': rule } };\n"
+    STAR = "const rule = { meta: { schema: [{ type: 'object' }], languages: ['*'] }, create: () => ({}) };\nconst u = { rules: { 'filename-case': rule } };\n"
 
     def test_HARN_033_a_rule_declaring_every_language_counts_on_javascript(self):
         """eslint-plugin-unicorn 80 declares meta.languages ['*'] (filename-case and others); ESLint reads it as any language."""
