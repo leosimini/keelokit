@@ -225,6 +225,10 @@ Scenario: [S26] A judged sync merge stops no put-back, however the branch lands
   and the narrowing reverted with rounds
   Then the work is judged by what the narrowing removed, merged or fast-forwarded alike
 
+Scenario: [S27] A reverted re-add after a deletion or a broken file narrows nothing
+  Given a reviewed deletion (or break) of risky.toml, an unjudged re-add of a narrower file, work under it, both reverted
+  Then the work is judged by the file kept through the deletion
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

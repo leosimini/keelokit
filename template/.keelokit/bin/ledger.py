@@ -4156,6 +4156,14 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             reps.setdefault(v, x)
     version = {v: rules_at(x) for v, x in reps.items()}
     version[None] = None
+    # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
+    # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
+    good: dict = {}
+    for x, _ in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
+        v = blobs.get(x)
+        r = version.get(v)
+        good[x] = frozenset([v]) if r is not None and not r["problem"] else \
+            frozenset().union(*(good.get(p, frozenset()) for p in graph.get(x, ())))
     # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
     # nothing: every commit it is an ancestor of is judged by what it removed too, through merges and steps alike
     # (ESC-470, S11 to S13), whatever later changes do (ESC-484). A reviewed one keeps
@@ -4189,6 +4197,10 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         version had and its own lacks (a merge too: that is what it does to the trunk, ESC-480, ESC-481)."""
         ps = graph.get(n, ())
         before = version.get(blobs.get(ps[0])) if ps else None
+        if (before is None or before["problem"]) and ps:
+            # no readable file there (deleted, broken): the versions it kept, together (ESC-485)
+            for kept in sorted(good.get(ps[0], frozenset()), key=str):
+                before = merge_rules(before, version.get(kept))
         if before is None:
             return set()
         after = version.get(blobs.get(n))
@@ -4232,14 +4244,6 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             seen_n.add(y)
             before_bad.setdefault(y, set()).update(cut[n])
             stack.extend(children.get(y, ()))
-    # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
-    # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
-    good: dict = {}
-    for x, _ in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
-        v = blobs.get(x)
-        r = version.get(v)
-        good[x] = frozenset([v]) if r is not None and not r["problem"] else \
-            frozenset().union(*(good.get(p, frozenset()) for p in graph.get(x, ())))
     floor = blobs.get(starts[0]) if starts else None
     rules: dict = {}
     of: dict = {}

@@ -6404,3 +6404,37 @@ class Harn025Round10Test(BreakerCase):
                 self.close(repo, "Y-001", rounds=round_line(1, HEAD))
                 self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
                 self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round11Test(BreakerCase):
+    """HARN-025 cold breaker, round 11 (past the cap, the coordinator's call): a change's cut was measured against its
+    first parent's own risky.toml only, so an unjudged re-add of a narrower file after a reviewed deletion (or a broken
+    file) took out nothing and, reverted, left the work under it judged by the narrower file (ESC-485, fail-open). With
+    no readable file in its first parent, a change's cut is measured against the versions its first parent kept."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S27_a_reverted_re_add_after_a_deletion_or_a_broken_file_narrows_nothing(self):
+        for variant in ("delete", "broken"):
+            with self.subTest(variant=variant):
+                repo = self.project({"Z-001": story("Z-001", touches=(RISKY,)),
+                                     "J-001": story("J-001", touches=(RISKY,)),
+                                     "Y-001": story("Y-001", touches=(RISKY,))})
+                if variant == "delete":
+                    repo.git("rm", "-q", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: drop risky.toml\n\nPart-of: J-001", when=repo.next_date())
+                    j = repo.sha()
+                else:
+                    j = harness(repo, "chore: risky.toml\n\nPart-of: J-001", {RISKY: "this is = = not toml\n"})
+                self.close(repo, "J-001", rounds=round_line(1, HEAD))
+                n = harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})
+                w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                for sha, what in ((n, "narrow"), (j, "drop")):
+                    repo.git("revert", "--no-edit", sha, when=repo.next_date())
+                    repo.git("commit", "-q", "--amend", "-m", f"Revert {what}\n\nThis reverts commit {sha}.\n\nPart-of: Y-001")
+                self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+                self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
