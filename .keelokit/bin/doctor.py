@@ -630,8 +630,10 @@ try {
     }
     return written.get(config);
   };
+  // runsOn: false where the rule never runs, 'js' where it runs only as a JavaScript rule (a core rule, a rule matched
+  // through the JavaScript language), true elsewhere it runs.
   const runsOn = (config, rule) => {
-    if (!config.language || typeof config.language !== 'object') return true;
+    if (!config.language || typeof config.language !== 'object') return rule.includes('/') ? true : 'js';
     const plugins = config.plugins || {};
     const js = hasKey(plugins['@'], 'languages') ? plugins['@'].languages.js : undefined;
     const isJs = !js || config.language === js;
@@ -647,7 +649,7 @@ try {
       const written = writtenName(config);
       const langs = written ? [written] : isJs ? ['js/js', ...languageName(config)] : languageName(config);
       const split = (id) => { const at = id.lastIndexOf('/'); return at < 0 ? [null, id] : [id.slice(0, at), id.slice(at + 1)]; };
-      return langs.some((lang) => {
+      const matched = langs.some((lang) => {
         const [langPlugin, langPart] = split(lang);  // at the last `/`, as ESLint's splitPluginIdentifier
         const host = langPlugin === null ? null : hasKey(plugins, langPlugin) ? plugins[langPlugin] : langPlugin === 'js' ? plugins['@'] : null;
         const names = host && host.meta && host.meta.namespace ? [langPlugin, host.meta.namespace] : [langPlugin];
@@ -657,19 +659,33 @@ try {
           return plugin !== null && names.includes(plugin) && (part === '*' || part === langPart);
         });
       });
+      return matched && isJs ? 'js' : matched;
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
-    if (name === '@' || !providesLanguages) return isJs;
+    if (name === '@') return isJs ? 'js' : false;
+    if (!providesLanguages) return isJs;  // a plugin rule: jsonc 2 and yml 1 lint their own files as JavaScript, undeclared
     return true;
+  };
+  // A script, by its name's extension alone (a processor's code block by its virtual name, `x.md/0.js`). A JavaScript
+  // rule (runsOn 'js') is on for a file only if it is a script: JSON, YAML, TOML and the like that a parser lints as
+  // JavaScript (jsonc's and yml's presets, a parser recipe) never count as on for it, whatever language they resolve
+  // to; off or unset there they are still holes (fail closed). .vue, .svelte and .astro are scripts: eslint-plugin-vue,
+  // -svelte and -astro run JavaScript rules on their code.
+  const SCRIPTS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.vue', '.svelte', '.astro']);
+  const isScript = (file) => SCRIPTS.has(path.extname(String(file)));
+  const counts = (config, rule, file) => {  // 0: never runs there; 1: counts; 2: counts only as a hole (on is not on)
+    const runs = runsOn(config, rule);
+    return !runs ? 0 : runs === 'js' && !isScript(file) ? 2 : 1;
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
     linted += 1;
     configsSeen.add(where);
     for (const r of answer) {
-      if (!runsOn(config, r.rule)) {  // a file of a language the rule never runs on: neither on nor a hole, but set there
-        if (has(set, r.rule)) r.elsewhere += 1;  // it keeps the rule out of "no file yet" (it is set, only never run)
-        continue;
+      const run = counts(config, r.rule, file);
+      if (!run || (run === 2 && has(set, r.rule) && level(set[r.rule]))) {  // a file the rule never runs on, or one it is
+        if (has(set, r.rule)) r.elsewhere += 1;  // on for but no script: neither on nor a hole, but set there, which
+        continue;                                // keeps the rule out of "no file yet" (it is set, only never run)
       }
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
@@ -748,11 +764,11 @@ try {
         const config = same ? p.config : await eslint.calculateConfigForFile(block);
         if (!config) continue;
         classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
-        for (const r of answer) if (runsOn(config, r.rule) && has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
+        for (const r of answer) if (counts(config, r.rule, block) === 1 && has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
       }
       if (!own && p.config.processor && blocks.length) for (const r of answer) {  // on for the file, its blocks without it
         const set = p.config.rules || {};
-        if (runsOn(p.config, r.rule) && has(set, r.rule) && level(set[r.rule]) && !blockOn.has(r.rule)) { r.replaced += 1; note(r.replacedFiles, p.file); }
+        if (counts(p.config, r.rule, p.file) && has(set, r.rule) && level(set[r.rule]) && !blockOn.has(r.rule)) { r.replaced += 1; note(r.replacedFiles, p.file); }
       }
     }
   }

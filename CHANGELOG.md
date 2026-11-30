@@ -6,7 +6,8 @@
   `language` in the ESLint config) no longer counts as coverage for a JS rule, so a rule off for all your code is not
   read as enforced because a files-less block also reaches your README or package.json. A rule that declares its
   languages (`json/*`, `css/*`) counts where it says; an undeclared rule of a language plugin (`markdown/*`, jsonc, yml)
-  still counts everywhere, as before.
+  still counts everywhere, as before. A core rule counts as on only for scripts (.js, .ts, .jsx, .vue, .svelte, …),
+  not for JSON or YAML a parser lints as JavaScript (eslint-plugin-jsonc's and -yml's presets).
 - **A `lint:` enforcer is read from ESLint's own resolved config, not the config's text (HARN-002).** The doctor asks
   the project's installed ESLint (one `node` process, at most 60 s) for the config of every file it would lint: a rule
   a spread preset enables now counts, a rule set only for some files (`files: [...]`) is its scope, and a rule turned

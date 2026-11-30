@@ -27,9 +27,18 @@ that provides languages (@eslint/markdown, jsonc, yml, toml, html-eslint) counts
 such rules run on other plugins' languages and on JS through a parser (breaker rounds 1 and 2). The plugin is named as
 ESLint names it (`@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to the first). A file
 that doesn't count for a rule is neither on nor a hole for it. Without a `language` in the resolved config (ESLint 8,
-early ESLint 9) every file counts.
+early ESLint 9) every file counts, a core rule as a JavaScript rule. A JavaScript rule (a core rule, or one matched
+through the JavaScript language) is on for a file only if the file is a script by its name's extension: .js .mjs .cjs
+.jsx .ts .mts .cts .tsx, and .vue .svelte .astro (eslint-plugin-vue, -svelte and -astro run JavaScript rules on their
+code); a processor's code block by its virtual name (`x.md/0.js`). JSON, YAML, TOML and the like that a parser lints as
+JavaScript (eslint-plugin-jsonc's and -yml's presets, a parser recipe) never count as on for it, whatever language they
+resolve to, and off or unset there they are still holes (the coordinator's final breaker at 55fc61d: a false pass).
 
-Does NOT do: limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
+Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
+a JavaScript rule on only for such files, reads as not enabled: fail closed); limit an undeclared rule of a plugin that
+provides no languages to scripts (eslint-plugin-jsonc 2 and -yml 1 declare nothing and lint their own files as
+JavaScript, so their rules count on those files; a JavaScript plugin's rule, react or typescript-eslint, on only for
+JSON or YAML files would read as on: known, contrived); limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
 declared `meta.languages`. ESLint 10.1 ignores the field; ESLint 10.16 (what `^10.11` resolves to) enforces it, refusing a
@@ -187,3 +196,9 @@ completing commit, a cold breaker round recorded.
     errors; the ordinary setup passes, where main gave four; no false pass (ESLint 10.16 validates every enabled rule's
     languages against the written name even when toJSON throws; under 10.1 the wider names hold the same language
     object); no project code in `--brief` or `--root`; matching agrees with ESLint 10.16's source; both copies identical.
+  - After the close, the coordinator's final cold breaker at 55fc61d446b724251eb36bbdb6d16a72d5a2f9a4 (PR #48) found a
+    blocking MEDIUM, a false pass and a regression against main: a file whose resolved language is `js/js` counted as
+    JavaScript coverage, so .json and .yml that eslint-plugin-jsonc 2.21 and -yml 1.19 (or a hand-written parser recipe)
+    lint as JavaScript made a core rule off for every script read as on (ESLint 10.16 and 9.39). Fixed: a JavaScript
+    rule is on only for a script by its extension (the coordinator's allowlist), off or unset elsewhere still a hole.
+    Its two notes (the own-property rule lookup, huge `meta.languages` arrays: contrived, fail closed) go to the backlog.
