@@ -238,3 +238,18 @@ completing commit, a cold breaker round recorded.
   - Held: round 9's fixes under ESLint 10.16 and 9.5; svelte, astro, typescript-eslint (`.svelte.ts` too), vue with
     @intlify/eslint-plugin-vue-i18n 4.5, eslint-plugin-json 4 and the template's own config read healthy; no crash, no
     project code in `--brief` or `--root`; both copies identical.
+  - Past the cap: round 11 run by the coordinator's call (2026-11-30), narrow, on round 10's fixes; a pre-existing LOW,
+    a contrived fail-closed edge or a documented item is a note, not a finding
+- Round 11 · head 8322130aa91a5b9c23fa6a242ccc93dacd800ee3 · clean
+  - Notes (probes in breaker33k/probes/): (1) jsonc 3's, yml 3's and toml 1's undeclared rules still count on scripts
+    (a plugin that provides languages counts everywhere: "Does NOT do"; as at 55fc61d; p01_mix_jsonc3_yml1_toml012_md.py);
+    (2) yml 1.19's preset with a files-less yml rule and no YAML file yet reads as an error, not "no file yet" (round
+    9's; fails closed, the rule lints nothing; round 3's rule; a Keelokit project always has YAML; p02_yml_preset_no_yaml_yet.py);
+    (3) jsonc 2.0 and yml 1.0 have no `meta`, so their rules count on scripts again (pre-flat-config, as main); (4) a data
+    rule off for a file of another extension (`.babelrc`, `X.JSON`) is no hole (contrived); (5) a json fence with the rule
+    on hides "a processor lints without it" for a README whose js fence leaves the rule unset (a warning, as 55fc61d).
+  - Held: jsonc 3 beside yml 1.19 and toml 0.12 with markdown's processor agrees with ESLint, and yml's and toml's
+    rules off for all their files are now errors (55fc61d passed them); round 10's fixes; markdown with jsonc/yml/toml
+    2/1/0.12 and 3/3/1, vue 10 with i18n blocks and vue-i18n, svelte, astro, typescript-eslint, eslint-plugin-json 4
+    and the template's config show no new false error; no project code in `--brief` or `--root`; odd `meta.name`
+    values fall through; every flat-config release of jsonc, yml and toml sets `meta.name`; both copies identical.
