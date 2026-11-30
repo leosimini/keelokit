@@ -579,6 +579,41 @@ class CriticalAreasTest(unittest.TestCase):
         self.assertLessEqual(areas["guard"]["sample"], 5)
 
 
+# The workflow read as GitHub reads it, with PyYAML: a key written twice (by its text, so a bare `on` and an escaped
+# "o\x6e" are one key, which YAML 1.2 parsers refuse and PyYAML would read as two) is an error; a non-string key
+# (YAML 1.1 reads a bare `on` as True) comes back as "\0" plus its repr, so it can't pass for a quoted "True".
+LOAD_YAML = """\
+import json, sys, yaml
+class Loader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        seen = set()
+        for key, _ in node.value:
+            if isinstance(key, yaml.ScalarNode):
+                if key.value in seen:
+                    raise ValueError(f"key {key.value!r} written twice (line {key.start_mark.line + 1})")
+                seen.add(key.value)
+        return super().construct_mapping(node, deep)
+def keys(v):
+    if isinstance(v, dict):
+        return {k if isinstance(k, str) else "\\0" + repr(k): keys(x) for k, x in v.items()}
+    return [keys(x) for x in v] if isinstance(v, list) else v
+try:
+    print(json.dumps(keys(yaml.load(sys.stdin, Loader=Loader)), default=str))
+except ValueError as e:
+    print(json.dumps({"\\0error": str(e)}))
+"""
+
+# mutation.yml's steps as parsed: each action (its `with:`, its sha checked on the text), then the two run steps.
+WORKFLOW_STEPS = [
+    ("actions/checkout", {"fetch-depth": 0, "persist-credentials": False}),
+    ("actions/setup-python", {"python-version": "3.12"}),
+    ("astral-sh/setup-uv", None),
+    {"name": "Mutation score", "env": {"SAMPLE": "${{ inputs.sample }}", "AREA": "${{ matrix.area }}"},
+     "run": 'scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation'},
+    {"name": "Survivors", "if": "always()", "run": 'cat reports/mutation/*.txt 2>/dev/null || echo "no report"'},
+]
+
+
 class MutationWorkflowTest(unittest.TestCase):
     TEXT = (ROOT / ".github/workflows/mutation.yml").read_text() if (ROOT / ".github/workflows/mutation.yml").exists() else ""
 
@@ -655,20 +690,22 @@ class MutationWorkflowTest(unittest.TestCase):
             if os.environ.get("CI"):
                 raise AssertionError("uv not installed; CI's unit job needs astral-sh/setup-uv")
             raise unittest.SkipTest("needs uv to read the workflow with PyYAML")
-        load = ("import json, sys, yaml\n"
-                "def keys(v):\n"
-                "    if isinstance(v, dict): return {k if isinstance(k, str) else '\\0' + repr(k): keys(x) for k, x in v.items()}\n"
-                "    if isinstance(v, list): return [keys(x) for x in v]\n"
-                "    return v\n"
-                "print(json.dumps(keys(yaml.safe_load(sys.stdin)), default=str))\n")
-        out = subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python3", "-I", "-c", load],
+        out = subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python3", "-I", "-c", LOAD_YAML],
                              input=text, capture_output=True, text=True, check=True).stdout
         data = json.loads(out)
+        if "\0error" in data:
+            return [data["\0error"]]
         found = []
         on = data.get("on", data.get("\0True"))  # YAML 1.1 reads a bare `on` key as True
         if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch"}:
             found.append(f"triggers: {sorted(map(str, on or []))}")
         else:
+            # One input, the sample, with no default: a default would override every area's own (ESC-477).
+            sample = (on["workflow_dispatch"] or {}).get("inputs", {}) if isinstance(on["workflow_dispatch"], dict) else None
+            if (set(on["workflow_dispatch"] or {}) != {"inputs"} or not isinstance(sample, dict) or set(sample) != {"sample"}
+                    or not isinstance(sample["sample"], dict) or set(sample["sample"]) != {"description", "required"}
+                    or sample["sample"]["required"] is not False):
+                found.append(f"workflow_dispatch: {on['workflow_dispatch']}")
             for entry in on["schedule"] or []:
                 fields = str(entry.get("cron", "")).split()
                 ranges = [(0, 59), (0, 23)]
@@ -683,12 +720,12 @@ class MutationWorkflowTest(unittest.TestCase):
         # and each action's `with:` as written here.
         if extra := set(data) - {"name", "on", "\0True", "concurrency", "permissions", "jobs"}:
             found.append(f"workflow keys: {sorted(extra)}")
+        if data.get("concurrency") != {"group": "mutation", "cancel-in-progress": False}:
+            found.append(f"concurrency: {data.get('concurrency')}")
         jobs = data.get("jobs") or {}
         if set(jobs) != {"mutation"}:
             found.append(f"jobs: {sorted(jobs)}")
         areas = [a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]]
-        withs = {"actions/checkout": {"fetch-depth": 0, "persist-credentials": False},
-                 "actions/setup-python": {"python-version": "3.12"}, "astral-sh/setup-uv": None}
         for name, job in jobs.items():
             if not isinstance(job, dict):
                 found.append(f"job {name}: {job!r}")
@@ -701,13 +738,11 @@ class MutationWorkflowTest(unittest.TestCase):
                 found.append(f"job {name} runs-on: {job.get('runs-on')}")
             if job.get("strategy") != {"fail-fast": False, "matrix": {"area": areas}}:
                 found.append(f"job {name} strategy: {job.get('strategy')}")
-            for step in job.get("steps") or []:
-                if "uses" in step:
-                    action = str(step["uses"]).split("@")[0]
-                    if set(step) - {"uses", "with", "name"} or action not in withs or step.get("with") != withs[action]:
-                        found.append(f"step {step}")
-                elif set(step) - {"name", "run", "env", "if"}:
-                    found.append(f"step {step}")
+            # The steps exactly, as parsed: text checks skip comments, and a quoted scalar can swallow lines (ESC-477).
+            steps = [(str(s["uses"]).split("@")[0], s.get("with"))
+                     if isinstance(s, dict) and "uses" in s and set(s) <= {"uses", "with"} else s for s in job.get("steps") or []]
+            if steps != WORKFLOW_STEPS:
+                found.append(f"job {name} steps: {steps}")
         return found
 
     def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_468(self):
@@ -781,7 +816,7 @@ class MutationWorkflowTest(unittest.TestCase):
             "duplicate job key": [("    timeout-minutes:", "    timeout-minutes: 1\n    timeout-minutes:")],
             "quoted default": [("        required: false\n", '        required: false\n        default: "20"\n')],
             "second input": [("        required: false\n", "        required: false\n      area:\n        required: false\n")],
-            "step order": [(uv, ""), (comment, comment + uv)],
+            "step order": [(uv, ""), (last, last + uv)],
         }
         for name, pairs in edits.items():
             with self.subTest(edit=name):

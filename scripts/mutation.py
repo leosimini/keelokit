@@ -185,6 +185,19 @@ def scratch_copy(root: Path, dest: Path) -> None:
     """The work tree as it is (tracked and untracked files, not ignored ones) and its history: some tests ask git."""
     if (root / ".git").is_dir():
         shutil.copytree(root / ".git", dest / ".git", symlinks=True)
+    elif (root / ".git").is_file():
+        # A linked worktree: `.git` names its directory inside the main repo's. The copy gets the shared repo, this
+        # worktree's HEAD and index, and no worktree list; else every test that asks git failed (ESC-479).
+        def ask(*args: str) -> str:
+            return subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        common = Path(ask("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        shutil.copytree(common, dest / ".git", symlinks=True, ignore=shutil.ignore_patterns("worktrees"))
+        branch = subprocess.run(["git", "symbolic-ref", "-q", "HEAD"], cwd=root, capture_output=True, text=True).stdout
+        (dest / ".git/HEAD").write_text(f"ref: {branch.strip()}\n" if branch.strip() else ask("rev-parse", "HEAD") + "\n")
+        index = Path(ask("rev-parse", "--path-format=absolute", "--git-path", "index"))
+        (dest / ".git/index").unlink(missing_ok=True)
+        if index.exists():
+            shutil.copy2(index, dest / ".git/index")
     files = subprocess.run(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=root,
                            capture_output=True, check=True).stdout.decode().split("\0")
     for f in filter(None, files):
@@ -350,6 +363,27 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
     return killed, survived, 100.0 * killed / (killed + survived)
 
 
+def mutmut_config(root: Path) -> str | None:
+    """The file that configures mutmut in the checkout, if one does: mutmut 2 reads `[tool.mutmut]` from pyproject.toml,
+    else `[mutmut]` from setup.cfg, in the copy, where a `disable_mutation_types` drops mutants unseen (ESC-478)."""
+    import configparser
+    if (root / "pyproject.toml").is_file():
+        try:
+            if "mutmut" in tomllib.loads((root / "pyproject.toml").read_text()).get("tool", {}):
+                return "pyproject.toml"
+        except tomllib.TOMLDecodeError:
+            return "pyproject.toml (unreadable, so it may)"
+    if (root / "setup.cfg").is_file():
+        parser = configparser.ConfigParser()
+        try:
+            parser.read(root / "setup.cfg")
+        except configparser.Error:
+            return "setup.cfg (unreadable, so it may)"
+        if parser.has_section("mutmut"):
+            return "setup.cfg"
+    return None
+
+
 def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
     """The area's score, or None and why not."""
     sample = args.sample or area.get("sample", 1)
@@ -362,6 +396,8 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     if marked:
         return None, (f"{area['mutate']} marks line{'s' if len(marked) > 1 else ''} {', '.join(map(str, marked))} "
                       "`# pragma: no mutate`, which hides them from the score; remove the pragma")
+    if steer := mutmut_config(root):
+        return None, f"{steer} configures mutmut, which would steer the run in the copy; the script sets its options"
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
@@ -431,6 +467,13 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_
 PYTHON = (3, 12)
 
 
+def terminate(*_) -> None:
+    """SIGTERM: exit through the cleanups. uv passes the signal it got on to this process, so a second one can come
+    while they run, and would stop the copy's removal half way (ESC-476's test, one run in six): it is ignored."""
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(128 + signal.SIGTERM)
+
+
 def main() -> int:
     for name in GIT_ENV:  # as scripts/mutation.sh, when this file is run by hand (ESC-470)
         os.environ.pop(name, None)
@@ -455,7 +498,7 @@ def main() -> int:
     # SIGTERM (a cancelled job, `timeout`, `kill`) ends this process through its cleanups, as SIGINT does: the
     # workers lead their own sessions, so only run_tests' `finally` stops them, and only run_area's removes the copy
     # (ESC-476).
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
+    signal.signal(signal.SIGTERM, terminate)
     if args.run_tests:
         return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
     if (args.sample is not None and args.sample < 1) or args.jobs < 1 or args.min_tested < 1:
