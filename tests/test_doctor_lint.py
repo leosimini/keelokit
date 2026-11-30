@@ -977,6 +977,38 @@ class LintEnforcer:
                     self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
                     self.assertNotIn("enabled for no file in the repository yet", out)
 
+    # --- HARN-033 after its close: the coordinator's final breaker (a rule's languages matched as ESLint 10.16 does) ---
+
+    STAR = "const rule = { meta: { schema: [], languages: ['*'] }, create: () => ({}) };\nconst u = { rules: { 'filename-case': rule } };\n"
+
+    def test_HARN_033_a_rule_declaring_every_language_counts_on_javascript(self):
+        """eslint-plugin-unicorn 80 declares meta.languages ['*'] (filename-case and others); ESLint reads it as any language."""
+        config = self.STAR + "export default [{ plugins: { u }, rules: { 'u/filename-case': ['error', { case: 'kebabCase' }] } }];\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/my-file.js": "export {};\n", "src/other-file.mjs": "export {};\n"},
+                                             rules=("u/filename-case",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_033_a_rule_declaring_every_language_off_for_all_files_is_still_an_error(self):
+        config = self.STAR + ("export default [{ plugins: { u }, rules: { 'u/filename-case': 'error' } },\n"
+                              "  { files: ['**/*.{js,mjs}'], rules: { 'u/filename-case': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/my-file.js": "export {};\n"}, rules=("u/filename-case",)))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'u/filename-case' is not enabled for any file ESLint lints", out)
+            self.assertNotIn("of a language it never runs on", out)
+
+    def test_HARN_033_a_language_plugin_registered_under_another_name_matches_by_its_namespace(self):
+        """@eslint/json's meta.namespace is 'json': registered as `j`, its rules' declared json/json still match j/json."""
+        config = ("import json from '@eslint/json';\n"
+                  "export default [{ files: ['**/*.json'], plugins: { j: json }, language: 'j/json', rules: { 'j/no-duplicate-keys': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n", "data.json": '{"a": 1}\n'},
+                                             eslint=self.JSON, rules=("j/no-duplicate-keys",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
