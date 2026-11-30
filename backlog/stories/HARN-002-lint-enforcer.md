@@ -73,6 +73,11 @@ trailer on the completing commit, addendum if the result differs.
   Any other outcome (no node, no ESLint, a config that throws, an unknown rule, a timeout, no or a bad answer) is
   "couldn't resolve the ESLint config (why), so lint rule X is not checked": an **error**, as any enforcer the doctor
   can't confirm is, never a guess (S3).
+- **A scope no file is in yet** (CI's "Template (site)" job on the pull request: a fresh site has only an .astro page,
+  so UI-1's `no-restricted-syntax`, set for `apps/**/*.{ts,tsx}`, is on for no file). When a rule is on, off and
+  commented for no file, the doctor reads the config files' exported blocks (presets spread, never the text) for the
+  `files` patterns of the blocks that enable it: if there are any, a warning names them; if none, "not enabled" stays
+  an error.
 - **No grep fallback.** The text match was wrong both ways (LOG-209); as a fallback it would bring the false
   verdicts back exactly where ESLint can't be asked. Unresolved is reported as such instead.
 - **Who runs project code.** Reading an ESLint config runs it (JavaScript). The doctor already ran none: the base's

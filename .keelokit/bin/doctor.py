@@ -589,6 +589,7 @@ try {
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
     linted += 1;
+    configsSeen.add(where);
     for (const r of answer) {
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
@@ -606,6 +607,7 @@ try {
       }
     }
   };
+  const configsSeen = new Set();
   const pending = [];  // files ESLint must lint to answer: a configuration comment, or a processor's code blocks
   let linted = 0;
   for (const file of files) {
@@ -653,8 +655,33 @@ try {
       }
     }
   }
+  // A rule on for no file: the `files` patterns of the config blocks that enable it (the configs' exported blocks,
+  // presets spread, not their text): a scope no file is in yet, rather than a rule never enabled
+  const declared = new Map(answer.map((r) => [r.rule, []]));
+  const idle = answer.filter((r) => !r.on && !r.inline && !r.off);
+  if (idle.length && !legacy) {
+    const { pathToFileURL } = await import('node:url');
+    const flat = (x, out) => { if (Array.isArray(x)) x.forEach((y) => flat(y, out)); else if (x && typeof x === 'object') out.push(x); return out; };
+    for (const where of configsSeen) {
+      if (!where) continue;
+      let blocks;
+      try { blocks = flat(await (await import(pathToFileURL(path.resolve(cwd, where)).href)).default, []); } catch { continue; }
+      for (const b of blocks) {
+        if (!Array.isArray(b.files) || !b.rules) continue;
+        for (const r of idle) {
+          if (!has(b.rules, r.rule) || !level(b.rules[r.rule])) continue;
+          for (const p of b.files.flat()) {
+            const pattern = typeof p === 'string' ? p : '(a function)';
+            const list = declared.get(r.rule);
+            if (list.length < shown && !list.includes(pattern)) list.push(pattern);
+          }
+        }
+      }
+    }
+  }
   done({ linted, rules: answer.map((r) => ({
     rule: r.rule, on: r.on, off: r.off, files: r.files, inline: r.inline, inlineFiles: r.inlineFiles,
+    declared: declared.get(r.rule),
     unset: [...r.unset].filter(([where]) => !r.enabling.has(where))
       .map(([where, u]) => ({ config: where, count: u.count, files: u.files })) })) });
 } catch (e) { done({ error: say(e) }); }
@@ -724,7 +751,8 @@ def lint_shape(answer: object) -> bool:
     rules = answer.get("rules") if isinstance(answer, dict) else None
     return isinstance(rules, list) and count(answer.get("linted")) and all(
         isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "off", "inline"))
-        and names(r.get("files")) and names(r.get("inlineFiles")) and isinstance(r.get("unset"), list)
+        and names(r.get("files")) and names(r.get("inlineFiles")) and names(r.get("declared"))
+        and isinstance(r.get("unset"), list)
         and all(isinstance(u, dict) and isinstance(u.get("config"), str) and count(u.get("count")) and names(u.get("files"))
                 for u in r["unset"]) for r in rules)
 
@@ -836,6 +864,10 @@ def lint_problem(rid: str, target: str) -> str | None:
     if why:
         return f"couldn't resolve the ESLint config ({why}), so lint rule '{target}' is not checked"
     linted, rule = answer["linted"], f"lint rule '{target}'"
+    if not seen["on"] and not seen["inline"] and not seen["off"] and seen["declared"]:
+        warnings.append(f"rule {rid}: {rule} is enabled only for files that don't exist yet ("
+                        + ", ".join(printable(p) for p in seen["declared"]) + ")")
+        return None
     if not seen["on"] and not seen["inline"]:
         return (f"{rule} is not enabled for any file ESLint lints" if linted
                 else f"ESLint lints no file in this repository, so {rule} enforces nothing")
