@@ -1281,6 +1281,23 @@ class LintEnforcer:
             for i in range(1, len(rules) + 1):
                 self.assertFalse(any("ERROR" in line for line in self.rule_lines(out, f"R-{i}")), out)
 
+    ANTFU_ASTRO = ("10.1.0", "@antfu/eslint-config@10.0.0", "eslint-plugin-format@2.0.1", "eslint-plugin-astro@3.2.3",
+                   "astro-eslint-parser@3.2.0", "prettier-plugin-astro@0.14.1", "typescript@5.9.3")
+
+    def test_HARN_033_H33_14_1_a_script_parsed_as_plain_text_is_no_coverage(self):
+        """Breaker round 13: antfu's astro formatter lints .astro with its plain-text parser, where no astro, TypeScript
+        or core rule fires: a script by its extension, but no coverage. Without the formatter the rule is healthy."""
+        files = {"src/index.ts": "export const a = 1\n",
+                 "src/P.astro": "---\nconst x = '<b>'\n---\n\n<div set:html={x} set:text={x}></div>\n"}
+        for formatter, expect in (("true", 1), ("false", 0)):
+            config = ("import antfu from '@antfu/eslint-config'\n\n"
+                      f"export default antfu({{ astro: true, typescript: true, formatters: {{ astro: {formatter} }} }})\n")
+            for which in self.each():
+                code, out = self.ci(self.project(which, config, files, eslint=self.ANTFU_ASTRO,
+                                                 rules=("astro/no-conflict-set-directives",)))
+                self.assertEqual(code, expect, (formatter, out))
+                self.assertEqual(any("ERROR" in line for line in self.rule_lines(out)), bool(expect), (formatter, out))
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")

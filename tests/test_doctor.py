@@ -1249,10 +1249,6 @@ class DoctorTest(unittest.TestCase):
                     skip |= {id(n) for n in ast.walk(node)}
                 if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LOCKFILES" for t in node.targets):
                     skip |= {id(n) for n in ast.walk(node)}
-                # LINT_SCRIPT is the program node runs, not text the doctor prints: its plugin table names ESLint
-                # plugins by package (eslint-plugin-pnpm, HARN-033); the messages built from its answer are checked here
-                if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "LINT_SCRIPT" for t in node.targets):
-                    skip |= {id(n) for n in ast.walk(node)}
                 if isinstance(node, (ast.Module, ast.FunctionDef)) and ast.get_docstring(node, clean=False) is not None:
                     skip.add(id(node.body[0].value))
             texts = [ast.unparse(n) if isinstance(n, ast.JoinedStr) else n.value for n in ast.walk(tree)
@@ -1260,6 +1256,10 @@ class DoctorTest(unittest.TestCase):
                                                or isinstance(n, ast.Constant) and isinstance(n.value, str))]
             self.assertGreater(len(texts), 100, copy)
             for text in texts:
+                # identifiers the lint program matches on, never printed: an ESLint plugin's meta.name and the file
+                # it lints (HARN-033)
+                for name in ("'eslint-plugin-pnpm'", "'pnpm-workspace.yaml'"):
+                    text = text.replace(name, "''")
                 with self.subTest(copy=str(copy.relative_to(repo)), text=text[:80]):
                     self.assertNotRegex(text, r"\b(pnpm|pnpx|npm|npx|yarn|bun|bunx)\b",
                                         "a package manager in a doctor message: an adopted repo may have none")
