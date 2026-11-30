@@ -404,14 +404,31 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
     return killed, survived, 100.0 * killed / (killed + survived)
 
 
-def root_commands(work: Path) -> list[str]:
-    """Executables at the copy's root or in its bin/: a guard test runs the hooks from the root with a relative PATH
-    (`.`, an empty entry, `bin`), and their shell looked commands up there before trusted.py cleans the environment; a
-    python3 at the root ran for every mutant (ESC-507). A symlink to an executable counts as one."""
+# Where an executable may be (the coordinator's call, the threat model's trusted locations): besides the directories of
+# the area's own paths, the tests and the repo's tooling, reviewed like code (scripts/verify.sh and scripts/mutation.sh
+# are risky paths). A guard test runs the hooks with a relative PATH, and their shell looked commands up in the copy
+# before trusted.py cleaned the environment: a python3 at the root ran for every mutant (ESC-507, ESC-508).
+TRUSTED_EXECUTABLE_DIRS = ("tests", ".githooks", "template/.githooks", "hooks", "scripts", "template/scripts")
+
+
+def stray_executables(work: Path, area: dict) -> list[str]:
+    """Executables (a symlink to one included) anywhere in the copy but the trusted places. Each is judged by the path
+    a lookup would reach it by, so a directory reached through a symlink is walked under that name too (a root `bin`
+    linked to scripts/ is not scripts/); a symlink back into its own ancestry is not followed."""
+    allowed = set(TRUSTED_EXECUTABLE_DIRS) | {str(Path(p).parent) for p in area["paths"]}
     found = []
-    for d, prefix in ((work, ""), (work / "bin", "bin/")):
-        if d.is_dir():
-            found += [prefix + p.name for p in sorted(d.iterdir()) if p.is_file() and os.access(p, os.X_OK)]
+
+    def walk(directory: Path, rel: str, ancestry: frozenset) -> None:
+        for entry in sorted(directory.iterdir()):
+            name = f"{rel}/{entry.name}" if rel else entry.name
+            if entry.is_dir():
+                real = os.path.realpath(entry)
+                if name != ".git" and real not in ancestry:
+                    walk(entry, name, ancestry | {real})
+            elif entry.is_file() and os.access(entry, os.X_OK) and rel not in allowed:
+                found.append(name)
+
+    walk(work, "", frozenset({os.path.realpath(work)}))
     return found
 
 
@@ -528,15 +545,15 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
-        if commands := root_commands(work):
-            return None, (f"{', '.join(commands[:5])}: an executable at the copy's root or in its bin/ is a command to "
-                          "any shell a test starts there with a relative PATH; remove it")
         if shadows := importable(work):
             return None, (f"{', '.join(shadows)} at the repository's root would be imported by mutmut, which runs there "
                           "with the root first on its path, in place of its own modules; move them")
         if envs := environments(work):
             return None, (f"{', '.join(envs[:5])} came with the checkout: a Python environment there could supply the "
                           "interpreter or its packages; remove it")
+        if commands := stray_executables(work, area):
+            return None, (f"{', '.join(commands[:5])}: an executable outside the trusted places (the area's directories, "
+                          f"{', '.join(TRUSTED_EXECUTABLE_DIRS)}) can be a command a test's shell finds; remove it")
         if compiled := compiled_python(work):
             return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
                           "checking them against their source; remove them")
