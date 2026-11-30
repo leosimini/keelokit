@@ -23,7 +23,7 @@ jobs:
   mutation:
     name: Mutation score (${{ matrix.area }})
     runs-on: ubuntu-latest
-    timeout-minutes: 240 # guard 123 min at 1 in 4, doctor ~60 min at 1 in 20, measured on 4 CPUs (HARN-001)
+    timeout-minutes: 300 # guard 165 min at 1 in 4, doctor ~60 min at 1 in 20, measured on 4 CPUs (HARN-001)
     strategy:
       fail-fast: false
       matrix:

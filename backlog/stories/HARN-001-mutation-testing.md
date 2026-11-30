@@ -53,16 +53,17 @@ trailer on the completing commit, addendum if the result differs.
 ## Addendum — 2026-11-29
 What was built differs from the text above in these points:
 - **Measured scores and the break.** `scripts/mutation.sh` with each area's `sample` from critical.toml
-  (what the weekly job runs), 2026-11-30: guard **87.1% ±3.1** at 95% (399 killed, 59 survived, 458 of the
-  guard's 1935 mutants tested, 1 in 4; 7356 s on 4 CPUs), doctor **65.0% ±7.9** (91 killed, 49 survived, 140
+  (what the weekly job runs), 2026-11-30: guard **86.9% ±2.9** at 95% (463 killed, 70 survived, 533 of the
+  guard's 2214 mutants tested, 1 in 4, 1 sampled mutant did not compile; 9890 s on 4 CPUs, on the guard
+  as HARN-003 left it; 87.1% ±3.1 on 458 of 1935 before that merge), doctor **65.0% ±7.9** (91 killed, 49 survived, 140
   of 2964 tested, 1 in 20; 2 sampled mutants did not compile and are not counted). `mutation_break` goes from
-  the template's 70 to 55, under both intervals' lower bounds (84.0 and 57.1). History: at 1 in 20 the guard
+  the template's 70 to 55, under both intervals' lower bounds (84.0 and 57.1 percent). History: at 1 in 20 the guard
   scored 52.3% (65 tested), and 55.3% on another sample key, a three-point swing that a 65-mutant sample
   cannot rule out; hence a larger guard sample and the interval printed with every score.
 - **Stable by construction.** The sample is chosen by a hash of each mutant's line text and index, never at
   random, so the same code gives the same score, and each area has its own `sample` (`--sample` overrides
-  it for every area). The weekly job runs one area per matrix job, so the guard's 123 minutes have their
-  own `timeout-minutes: 240`, under GitHub's 360; if the guard outgrows it, it splits across two scheduled
+  it for every area). The weekly job runs one area per matrix job, so the guard's 165 minutes have their
+  own `timeout-minutes: 300`, under GitHub's 360; if the guard outgrows it, it splits across two scheduled
   jobs rather than shrinking the sample back.
 - **The guard's survivors, killed at the behaviour level.** `tests/test_guard_mutants.py` (28 tests)
   killed 148 of the 179 survivors the 1-in-4 sample first showed. Each test asserts what an agent or a
