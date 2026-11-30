@@ -4213,9 +4213,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     for n in candidates:
         cut[n] = removed(n)
         if len(graph[n]) > 1 and cut[n]:
-            # a merge's own part: less what the changes it brings took out, each judged on its own (ESC-474, ESC-478)
+            # a merge's own part: less what the changes it brings took out, each judged on its own (ESC-474, ESC-478),
+            # but only a change that is judged or itself undone: one a revert of the merge did not undo exactly leaves
+            # its removal with the merge (ESC-482)
             for b in brought_by(graph, n):
-                if b != n and b in cut:
+                if b != n and b in cut and (is_judged[b] or undone.get(b, False)):
                     cut[n] -= cut[b]
     bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]
     children: dict[str, list[str]] = {}

@@ -200,6 +200,11 @@ Scenario: [S23] A merge that takes a stale file, then reverted, un-widens nothin
   Given a reviewed widening, a stale branch merged with its older file, work under it, and the merge reverted
   Then the work is judged by the widened file
 
+Scenario: [S24] A reverted merge puts back what a brought change it did not undo removed
+  Given an unjudged narrowing merged after the trunk's file changed (or touched again on its branch), work under it,
+  and the merge reverted with rounds
+  Then the work is judged by the file before the narrowing
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

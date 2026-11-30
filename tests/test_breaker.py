@@ -6285,3 +6285,43 @@ class Harn025Round8Test(BreakerCase):
                 self.revert_merge(repo, m)
                 self.assertEqual((repo.path / RISKY).read_text(), self.WIDE)
                 self.assert_judged(repo, w)
+
+
+class Harn025Round9Test(BreakerCase):
+    """HARN-025 cold breaker, round 9 (past the cap, the coordinator's call; fail-open through merges): a merge's cut
+    less every change it brought, even one its revert did not undo exactly (the trunk's file changed meanwhile, or the
+    branch touched the file again), so neither the merge nor the brought change put back the removal and the work under
+    the reverted merge went unjudged (ESC-482). A brought change's cut is taken off the merge's only when that change is
+    judged or itself undone."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def reverted_merge(self, variant: str) -> tuple[GitRepo, str]:
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "Y-001": story("Y-001", touches=(RISKY,)),
+                             "WID-001": story("WID-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "nar")
+        harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        if variant == "two-steps":
+            harness(repo, "chore: note\n\nPart-of: Z-001", {RISKY: "# note\n" + self.NARROW})
+        repo.git("checkout", "-q", "main")
+        if variant == "trunk-moved":
+            self.rules_change(repo, "WID-001", "# reviewed note\n" + RISKY_TOML)
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge nar\n\nPart-of: Z-001", "nar", when=repo.next_date())
+        m = repo.sha()
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("revert", "--no-edit", "-m", "1", m, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f"Revert {m[:7]}\n\nThis reverts commit {m}.\n\nPart-of: Y-001")
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertIn("scripts/verify.sh", (repo.path / RISKY).read_text())
+        return repo, w
+
+    def test_HARN_025_S24_a_reverted_merge_puts_back_what_a_brought_change_it_did_not_undo_removed(self):
+        for variant in ("trunk-moved", "two-steps"):
+            with self.subTest(variant=variant):
+                repo, w = self.reverted_merge(variant)
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
