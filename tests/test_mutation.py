@@ -528,8 +528,10 @@ class MutationScriptTest(unittest.TestCase):
                 git(root, "add", "-A")
                 run = self.run_script(root)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name)} configures mutmut")
-                self.assertNotIn("% (95%", run.stdout)
+                # Since ESC-504 the file never reaches the copy: every mutant is measured, as without it.
+                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+                self.assertIsNotNone(line, run.stdout + run.stderr)
+                self.assertEqual(line.groups(), self.weak_score())
         root = self.repo(STRONG)  # a pyproject.toml without mutmut's section is no reason to refuse
         (root / "pyproject.toml").write_text('[tool.ruff]\nline-length = 120\n')
         (root / "setup.cfg").write_text("[flake8]\nmax-line-length = 120\n")
