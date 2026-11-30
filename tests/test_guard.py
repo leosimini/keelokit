@@ -2851,5 +2851,70 @@ class EnvironmentConfigTest(unittest.TestCase):
                                      content=json.dumps({"env": {"NODE_ENV": "test"}})), 0)
 
 
+    # Breaker round 6 (past the cap, the coordinator's call)
+
+    def test_HARN_032_S1_an_alias_or_an_include_from_a_config_file_gives_no_yes(self):
+        """Round 6: an alias in a config file can put `-c keelokit.allowTamper=true` (or `-c include.path=<file>`) before
+        the subcommand, which git hands the hooks as GIT_CONFIG_PARAMETERS like the person's own `-c`."""
+        opts = self.outside / "opts"
+        opts.write_text(self.tamper_cfg.read_text())
+        self.install_hook()
+        head = sh(self.repo, "git", "rev-parse", "HEAD").stdout.strip()
+        for alias in ("-c keelokit.allowTamper=true commit", f"-c include.path={opts} commit",
+                      "-c KEELOKIT.ALLOWTAMPER commit", f"--config-env=include.path=OPTS commit"):
+            with self.subTest(alias=alias):
+                sh(self.repo, "git", "config", "alias.ci", alias)
+                self.stage("src/app.ts", SKIP)
+                run = subprocess.run(["git", "ci", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                                     env={**self.env(), "OPTS": str(opts)})
+                sh(self.repo, "git", "reset", "-q", "--soft", head)
+                sh(self.repo, "git", "config", "--unset", "alias.ci")
+                self.assertNotEqual(run.returncode, 0, run.stderr)
+                self.assertIn("QA-4", run.stderr)
+        with self.subTest("an include on the command line names a file's values"):
+            self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_PARAMETERS": f"'include.path'='{opts}'"}), 1)
+        with self.subTest("the person's -c still allows, an ordinary alias beside it"):
+            sh(self.repo, "git", "config", "alias.lg", "log --oneline -c")
+            sh(self.repo, "git", "config", "alias.st", "status -sb")
+            self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 1, "an alias that passes -c: fails closed")
+            sh(self.repo, "git", "config", "--unset", "alias.lg")
+            self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+
+    def test_HARN_032_S1_a_value_that_is_no_boolean_in_a_config_file_denies_no_yes(self):
+        """Round 6: `keelokit.allowTamper = garbage` in .git/config made git's boolean read fail, so the person's
+        `-c keelokit.allowTamper=true` was refused (failing closed, but against the person)."""
+        sh(self.repo, "git", "config", "keelokit.allowTamper", "garbage")
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+        self.assertEqual(self.verdict("src/app.ts"), 1)
+        self.assertEqual(self.verdict("src/app.ts", env={"GIT_CONFIG_PARAMETERS": "'keelokit.allowTamper'='true' "
+                                                                                "'keelokit.allowTamper'='false'"}), 1)
+
+    def test_HARN_032_S1_an_edit_of_claude_codes_settings_is_judged_as_the_whole_file(self):
+        """Round 6: an Edit or MultiEdit adding a git key to the settings' env passed, since each new piece alone is no
+        JSON; the file as it will be after the call is what Claude Code reads."""
+        settings = self.repo / ".claude/settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text('{"env": {"NODE_ENV": "test"}}\n')
+        piece = '"NODE_ENV": "test", "GIT_CONFIG_PARAMETERS": "x"'
+        for key in ("GIT_CONFIG_PARAMETERS", "GIT_DIR", "LD_PRELOAD", "BASH_ENV", "PATH"):
+            with self.subTest(key=key, tool="Edit"):
+                self.assertEqual(self.claude("Edit", file_path=str(settings), old_string='"NODE_ENV": "test"',
+                                             new_string=piece.replace("GIT_CONFIG_PARAMETERS", key)), 2)
+            with self.subTest(key=key, tool="MultiEdit"):
+                self.assertEqual(self.claude("MultiEdit", file_path=str(settings), edits=[
+                    {"old_string": '"NODE_ENV": "test"', "new_string": piece.replace("GIT_CONFIG_PARAMETERS", key)}]), 2)
+        with self.subTest("a byte-order mark or a comment"):
+            self.assertEqual(self.claude("Write", file_path=str(settings),
+                                         content='﻿{"env": {"GIT_DIR": "/x"}}'), 2)
+            self.assertEqual(self.claude("Write", file_path=str(settings),
+                                         content='{\n// c\n"env": {"GIT_DIR": "/x"},\n}'), 2)
+        for key in ("GIT_PAGER", "GIT_EDITOR", "GIT_AUTHOR_NAME", "NODE_ENV"):
+            with self.subTest(key=key, allowed=True):
+                self.assertEqual(self.claude("Edit", file_path=str(settings), old_string='"NODE_ENV": "test"',
+                                             new_string=f'"NODE_ENV": "test", "{key}": "x"'), 0)
+                self.assertEqual(self.claude("Write", file_path=str(settings),
+                                             content=json.dumps({"env": {key: "x"}})), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
