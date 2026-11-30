@@ -112,3 +112,10 @@ Scenario: [S8] scripts/release.sh asks the gate first
     a round head on a pushed side branch reaching the work (a commit here, as the story says). Also fixed, LOW, in
     85be308's successor: `--release v1.1 --tip` ran while v1.1.0 was tagged. Pre-existing, noted: `--release` lists a
     story whose close was reverted.
+- Round 2 · head f5e98d0a15ad45e23d2796b2625a49df04ce6450 · 2 findings: ESC-432, ESC-433 · fixed in 2641d51
+  - ESC-432 (HIGH): closing the story with a round that judged nothing (a head that is no commit here, or findings
+    with no Decision) cleared the gate. ESC-433 (LOW): a story-led error blocked an old tag shipping none of the
+    story's risky commits. Not findings: closed plus open naming, two open stories, fake reverts, a close before the
+    rule, a deleted or re-identified story file, duplicate and unreadable files, an open upkeep story with a
+    Decision, nested tags, merge-parent reach, a cut history. Pre-existing: `check` gives only warnings for a closed
+    story whose round is invalid or unresolved (HARN-021/022 levels, unchanged here).
