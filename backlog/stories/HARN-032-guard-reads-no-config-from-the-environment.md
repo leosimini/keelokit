@@ -47,15 +47,18 @@ Scenario: [S1] allowTamper comes only from the repository's own config or the co
   Given a config file holding keelokit.allowTamper = true that an environment variable names (global, system, a
     whole-file override, or a home whose .gitconfig holds it)
   When a commit adds a skipped test, or changes .keelokit/guard-allow.toml
-  Then the pre-commit blocks it
-  And the Claude hook refuses a git command line that names such a file (a /dev/null one is fine)
+  Then the pre-commit blocks it, and so it does when the environment names another git dir
+  And the Claude hook refuses a git command that runs the project's hooks with such a file set (a /dev/null one is
+    fine), and any git config key spelled through the shell
   And `git -c keelokit.allowTamper=true commit` and the repository's local config still allow it
 
 Scenario: [S2] The hooks run what the project ships
-  When a command line runs git with a program search path that is not the session's with directories appended, or
-    with Python's or the dynamic loader's search settings changed
-  Then the Claude hook refuses it
-  And appending to the search path, or changing it for a command that runs no git, is fine
+  When a git command that runs the project's hooks (commit, merge, am, rebase, cherry-pick, revert, pull, push) gets
+    a program search path that is not the session's with directories appended, or Python's or the dynamic loader's
+    search settings changed, by any of the spellings a shell reads as setting it for that command
+  Then the Claude hook refuses it, in linear time
+  And appending to the search path, changing it for another command of the line, or a commit message that mentions
+    it, is fine
 
 Scenario: [S3] No setting makes the pre-commit read a file as binary
   Given a size threshold, an attributes file or a `-diff` attribute that makes git read every file as binary, or a
@@ -74,7 +77,8 @@ The guard still only blocks or lets a call through (INV-002).
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| allowTamper read by scope; the Claude hook's environment check | unit + real git | tests/test_guard.py (EnvironmentConfigTest) |
+| allowTamper read by scope, from the repository found from the root | unit + real git | tests/test_guard.py (EnvironmentConfigTest) |
+| the Claude hook's environment and config-key checks, linear | unit | tests/test_guard.py (EnvironmentConfigTest) |
 | the pre-commit's diff read as text | real git | tests/test_guard.py (EnvironmentConfigTest) |
 | qa4_allowed's lexical path | unit | tests/test_guard.py (EnvironmentConfigTest) |
 
@@ -83,3 +87,23 @@ The guard still only blocks or lets a call through (INV-002).
 `Story: HARN-032` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
+- Round 1 · head 38185523d81af7a9187fdd14198a7a44042c3c26 · 6 findings (2 HIGH, 3 MEDIUM, 1 LOW): ESC-433 to ESC-437 · fixed in the commit that records this round
+  - HIGH, in scope (a regression of this story): the Claude hook's first environment parser rescanned the rest of a
+    line at each grouping word or keyword, so a padded line outlived the hook's timeout, which lets a call through
+    (ESC-276's class). Rewritten to read each segment once. Probes: /tmp/breaker1-HARN-032/probes/p7c_timeout_bypass.sh,
+    p7b_isolate.py. ESC-433.
+  - HIGH, in scope: a git dir the environment names, of the agent's making, made its own config "local" to the
+    pre-commit's allowTamper read while the project's hooks still ran. allowTamper is now read from the repository git
+    finds from the project's root. Probe: p2_git_dir_shadow.sh. ESC-434.
+  - MEDIUM, in scope (older): a config key the shell assembles got past the guard's literal check of the allowTamper
+    key, on the command line and in git's config environment. Any config key spelled through the shell is refused.
+    Probe: p1_config_count_obfuscated.sh. ESC-435.
+  - MEDIUM, in scope: spellings a shell reads as setting a variable for a command (wrappers before env, a single `&`,
+    a case branch, git-core's programs, env's split string, a process substitution, a for loop, a quoted `git`) got
+    past the first parser. Probes: p3_env_spellings.sh, p3b_real_commits.sh. ESC-436.
+  - MEDIUM and LOW, in scope: the first parser refused ordinary lines (a search path set for a test runner, then a
+    commit; a path holding `/git/`; a commit message that mentions an assignment). A setting now counts for the git
+    command it reaches, and only one that runs the project's hooks. Probes: p6_overblock.sh, p6b_old_vs_new.py. ESC-437.
+  - Not findings: hookless commits (HARN-003's residual), aliases or a hooks path in a config file the environment
+    names, indirection the shell resolves later. Held: every binary-detection route against the text read, the QA-4
+    path spellings, INV-002 (no exit but 0 or 2).

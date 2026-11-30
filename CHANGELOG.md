@@ -5,9 +5,11 @@
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   pre-commit honours `keelokit.allowTamper` only from the repository's own config or the commit's command line
   (`git -c keelokit.allowTamper=true commit`), never from a global, system or other file an environment variable
-  names. Claude's hook refuses a git command line that names such a file (a `/dev/null` one is fine) or that changes
-  where the hooks find their programs (`PATH` other than appended to, `PYTHON*`, `LD_*`); `PATH=$PATH:dir` stays
-  fine. The pre-commit reads every staged file's diff as text, so no setting or attribute that makes git call a file
+  names, and from the repository git finds from the project's root, never a git dir the environment names. Claude's
+  hook refuses a git command that runs the project's hooks (commit, merge, push …) with such a file set (a
+  `/dev/null` one is fine) or with another place to find the hooks' programs (`PATH` other than appended to,
+  `PYTHON*`, `LD_*`); `PATH=$PATH:dir` and settings for other commands of the line stay fine. It also refuses a git
+  config key spelled through the shell (`${K}…`, `$(…)`), which it can't check. The pre-commit reads every staged file's diff as text, so no setting or attribute that makes git call a file
   binary hides its added lines from QA-4's check. A symlink inside the repository leading into a QA-4-listed file
   no longer passes when the path is given absolute.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
