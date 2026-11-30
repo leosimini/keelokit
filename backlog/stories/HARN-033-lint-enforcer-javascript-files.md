@@ -27,7 +27,8 @@ that provides languages (@eslint/markdown, jsonc, yml, toml, html-eslint) counts
 such rules run on other plugins' languages and on JS through a parser (breaker rounds 1 and 2). The plugin is named as
 ESLint names it (`@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to the first). A file
 that doesn't count for a rule is neither on nor a hole for it. Without a `language` in the resolved config (ESLint 8,
-early ESLint 9) every file counts, a core rule as a JavaScript rule. A JavaScript rule (a core rule, or one matched
+early ESLint 9) every file counts, a core rule as a JavaScript rule. A JavaScript rule (a core rule, an undeclared rule of a plugin that provides no languages and is no JSON, YAML or
+TOML plugin, or one matched
 through the JavaScript language) is on for a file only if the file is a script by its name's extension: .js .mjs .cjs
 .jsx .ts .mts .cts .tsx, and .vue .svelte .astro (eslint-plugin-vue, -svelte and -astro run JavaScript rules on their
 code); a processor's code block by its virtual name (`x.md/0.js`). JSON, YAML, TOML and the like that a parser lints as
@@ -35,15 +36,15 @@ JavaScript (eslint-plugin-jsonc's and -yml's presets, a parser recipe) never cou
 resolve to, and off or unset there they are still holes (the coordinator's final breaker at 55fc61d: a false pass).
 
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
-a JavaScript rule on only for such files, reads as not enabled: fail closed); limit an undeclared rule of a plugin that
-provides no languages to scripts (eslint-plugin-jsonc 2 and -yml 1 declare nothing and lint their own files as
-JavaScript, so their rules count on those files; a JavaScript plugin's rule, react or typescript-eslint, on only for
-JSON or YAML files would read as on: known, contrived), except that eslint-plugin-jsonc's, -yml's and -toml's
-undeclared rules (named by the plugin's `meta.name`) count only on their own plugin's extensions (.json .jsonc .json5,
+a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
+(typescript-eslint, eslint-plugin-n, @stylistic, react, unicorn up to 60) on a file that is no script: it is a
+JavaScript rule like a core rule, on only for scripts, so a token or stylistic plugin rule enforced only on JSON or
+YAML files reads as an error (fail closed; the coordinator's final breaker at 787558e). eslint-plugin-jsonc's, -yml's
+and -toml's undeclared rules (named by the plugin's `meta.name`) count only on their own plugin's extensions (.json .jsonc .json5,
 .yml .yaml, .toml), never on a script or another data plugin's files, where they never fire; a .vue file's <i18n>
 block counts only as a hole (a jsonc rule on only for .vue files reads as not enabled: fail closed); with no parser
-for its own files, such a rule on them still reads as on (no parser detection); without a `language` (ESLint 8) a plugin's
-rule counts on every file; limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
+for its own files, such a rule on them still reads as on (no parser detection); with .eslintrc (ESLint 8: plugin names, no
+plugin objects) a plugin's rule counts on every file; limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
 declared `meta.languages`. ESLint 10.1 ignores the field; ESLint 10.16 (what `^10.11` resolves to) enforces it, refusing a
@@ -253,3 +254,9 @@ completing commit, a cold breaker round recorded.
     2/1/0.12 and 3/3/1, vue 10 with i18n blocks and vue-i18n, svelte, astro, typescript-eslint, eslint-plugin-json 4
     and the template's config show no new false error; no project code in `--brief` or `--root`; odd `meta.name`
     values fall through; every flat-config release of jsonc, yml and toml sets `meta.name`; both copies identical.
+  - After the close, the coordinator's final cold breaker at 787558e5a388de68452081c2c40a4fa8ba3469d8 (PR #48)
+    reproduced the documented gap as a real false pass, a regression against main hitting the template's own enforcer:
+    a JavaScript plugin's undeclared rule (`@typescript-eslint/no-explicit-any`; @antfu/eslint-config 4.19's
+    `node/prefer-global/process`, `style/semi`, `unicorn/prefer-node-protocol`) off for every script read as on
+    through the JSON, YAML and TOML that jsonc 2, yml 1 and toml 0 lint as JavaScript. Fixed: such a rule is a
+    JavaScript rule, on only for scripts (plugins that aren't jsonc, yml or toml by `meta.name`).

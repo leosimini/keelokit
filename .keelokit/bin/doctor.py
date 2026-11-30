@@ -633,7 +633,8 @@ try {
   // runsOn: false where the rule never runs, 'js' where it runs only as a JavaScript rule (a core rule, a rule matched
   // through the JavaScript language), true elsewhere it runs.
   const runsOn = (config, rule) => {
-    if (!config.language || typeof config.language !== 'object') return rule.includes('/') ? true : 'js';
+    const noLanguage = !config.language || typeof config.language !== 'object';  // ESLint 8, early ESLint 9
+    if (noLanguage && (!config.plugins || Array.isArray(config.plugins))) return rule.includes('/') ? true : 'js';  // .eslintrc: plugin names only
     const plugins = config.plugins || {};
     const js = hasKey(plugins['@'], 'languages') ? plugins['@'].languages.js : undefined;
     const isJs = !js || config.language === js;
@@ -663,10 +664,10 @@ try {
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
     if (name === '@') return isJs ? 'js' : false;
-    if (!providesLanguages) {  // jsonc 2, yml 1 and toml 0 lint their own files as JavaScript, their rules undeclared:
-      if (!isJs) return false;  // never on a script (their rules never fire there), named by the plugin's meta.name
+    if (!providesLanguages) {  // an undeclared rule of a plugin that provides no languages is a JavaScript rule (on
+      if (!isJs) return false;  // only for scripts), unless the plugin, by its meta.name, is jsonc 2, yml 1 or toml 0:
       const named = own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '';
-      return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : true;
+      return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : 'js';  // they lint their own files as JavaScript
     }
     return true;
   };
