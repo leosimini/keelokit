@@ -544,6 +544,22 @@ class LintEnforcer:
             [line] = self.rule_lines(r.stdout)
             self.assertIn("couldn't resolve the ESLint config (no temporary directory", line)
 
+    # --- CI on the PR: a generated site has no file in UI-1's scope yet --------------------------------------
+
+    def test_HARN_002_a_rule_enabled_only_for_files_that_do_not_exist_yet_is_a_warning(self):
+        """The template's UI-1 sets no-restricted-syntax for apps/**/*.{ts,tsx}; a fresh site has only an .astro page."""
+        config = ("const preset = [{ files: ['apps/**/*.{ts,tsx}'], rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } }];\n"
+                  "export default [...preset];\n")
+        for which in self.each():
+            root = self.project(which, config, {"apps/site/src/pages/index.astro": "---\n---\n", "scripts/a.js": "export {};\n"},
+                                rules=("no-restricted-syntax",))
+            out = self.doctor(root)
+            self.assertNotIn("ERROR rule R-1", out)
+            self.assertIn("warn  rule R-1: lint rule 'no-restricted-syntax' is enabled only for files that don't exist yet "
+                          "(apps/**/*.{ts,tsx})", out)
+            self.assertEqual(subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
+                                            capture_output=True, text=True, timeout=300).returncode, 0, out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
