@@ -121,11 +121,18 @@ What was built differs from the text above in these points:
   - The workflow must match the reviewed text exactly; edit it only together with the test
     (REVIEWED_WORKFLOW in tests/test_mutation.py). Only the timeout's digits may change. A harmless reformat
     fails, on purpose (ESC-492, the coordinator's call).
-  - The threat model: an area's own tests are trusted, and the rest of the checkout is the threat. Tests can
-    always cheat (read the mutated file and fail); the rounds guard against config, files beside the code, and
-    the workflow making the measurement lie while those tests stay honest (the coordinator's call).
-  - The checks against the checkout are fail-closed: an importable module at the root, compiled Python, or
-    a module in tests/ named after a library fails the area, even where it would have been harmless.
+  - The threat model (the coordinator's call): The score trusts the area's code, its tests, and every
+    checkout file those tests execute (for example ledger.py, hooks/, template/.githooks, and modules beside
+    the area's file). Those files are reviewed like code and protected by the guard and, once Leo sets it,
+    CODEOWNERS. Everything else in the checkout is the threat: config, root modules, compiled code, tests/
+    shadows.
+  - So a change to a file the area's tests execute can make a mutant run fail where the baseline passed, and
+    raise the score (round 15): a module beside the area's file named after one the guard or doctor imports,
+    or a sibling script the area's code or tests run. A follow-up story widens the trusted set to the files
+    the tests execute and runs the guard's and doctor's test subprocesses with -I.
+  - The checks against the checkout are fail-closed: an importable module at the root, compiled code of any
+    kind, a package in tests/, or a module in tests/ named after a library fails the area, even where it would
+    have been harmless.
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -154,3 +161,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 14 run by the coordinator's call (2026-11-30)
 - Round 14 · head f48d25dff4adc913405757c474bba4ac08ffc939 · 1 finding: ESC-496 · fixed in f018271
   - Past the cap: round 15 run by the coordinator's call (2026-11-30)
+- Round 15 · head eaddac29425ef04f7a22610bf209824b1eb4cc3d · 1 finding: ESC-498 (two more recorded as known limitations, the coordinator's call) · fixed in c6d0fb5
+  - Past the cap: round 16 run by the coordinator's call (2026-11-30)
