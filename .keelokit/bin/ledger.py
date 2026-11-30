@@ -4168,7 +4168,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
 
     def dims_of(v) -> frozenset:
         r = version.get(v)
-        return frozenset() if r is None or r["problem"] else frozenset(r["dimensions"])
+        return frozenset() if r is None else frozenset(r["dimensions"])  # a broken file's dimensions count (ESC-494)
 
     order = sorted(topo_index(graph).items(), key=lambda kv: kv[1])  # parents first
     # every version in each commit's ancestry, its own included: the union of their paths and dimensions
@@ -4254,44 +4254,30 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # A commit that does not descend from every add of risky.toml (a branch forked before the rule, an orphan root,
     # however it lands) is judged by every add's version too: its own ancestry holds no rule it landed under (ESC-398,
     # ESC-462, ESC-486 to ESC-489). The adds' versions only, never the current rules: a later widening re-judges no
-    # landed work (ESC-492, ESC-493); and only the adds that do not descend from it, so a merge or a revert that adds
-    # the file later, with a widened version, re-judges no work it brings or comes after (ESC-495), unless the add x
-    # descends from was itself reverted.
+    # landed work (ESC-492, ESC-493).
     adds = [a for a in rule_adds(base) if a in graph]
-    if adds and not children:
-        for xx, qs in graph.items():
-            for q in qs:
-                children.setdefault(q, []).append(xx)
-
-    def walk(start: str, step) -> set:
-        seen: set = set()
-        stack = [start]
-        while stack:
-            y = stack.pop()
-            if y not in seen:
-                seen.add(y)
-                stack.extend(step(y))
-        return seen
-
-    down = [walk(a, lambda y: children.get(y, ())) for a in adds]
-    up = [walk(a, lambda y: graph.get(y, ())) for a in adds]
-    floor_of: dict = {}  # a commit -> the adds its floor reads (None: it descends from all of them)
-    undone = revert_status(records, graph) if adds and any(c["reverts"] for c in records) else {}
-    for x in shas:
-        # an add whose own revert stands is no rule x landed under: x is judged by every add (ESC-487)
-        rel = tuple(i for i in range(len(adds)) if not undone.get(adds[i]) and (x == adds[i] or x not in up[i])) \
-            or tuple(range(len(adds)))
-        floor_of[x] = None if all(x in down[i] for i in rel) else rel
-    floors: dict = {}
-
-    def floor(rel) -> dict | None:
-        if rel not in floors:
-            r = None
-            for i in rel or ():
-                r = merge_rules(r, version.get(blobs.get(adds[i])))
-            floors[rel] = now if r is None and not adds else r
-        return floors[rel]
-
+    floor_rules = None
+    for a in adds:
+        floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
+    if floor_rules is None:
+        floor_rules = now
+    below_all: dict = {}
+    if adds:
+        if not children:
+            for xx, qs in graph.items():
+                for q in qs:
+                    children.setdefault(q, []).append(xx)
+        down = [set() for _ in adds]
+        for i, a in enumerate(adds):
+            stack = [a]
+            while stack:
+                y = stack.pop()
+                if y in down[i]:
+                    continue
+                down[i].add(y)
+                stack.extend(children.get(y, ()))
+        for x in shas:
+            below_all[x] = all(x in d for d in down)
     rules: dict = {}
     of: dict = {}
     for x in shas:
@@ -4299,7 +4285,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         own = blobs.get(x)
         key = (RULES_NOW if x not in on_trunk else None, anc_p.get(x, frozenset()) - fp,
                anc_d.get(x, frozenset()) - fd, own if own is None or version.get(own) is None else
-               bool(version[own]["problem"]), seen_file.get(x, False), floor_of.get(x))
+               bool(version[own]["problem"]), seen_file.get(x, False), below_all.get(x, True))
         if key not in rules:
             r = None
             if key[4]:
@@ -4309,8 +4295,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                     r = merge_rules(r, removed_rules())
                 elif version.get(own) is not None and version[own]["problem"]:
                     r = merge_rules(r, version[own])
-            if key[5] is not None or not key[4]:  # not below the adds, or no version in its ancestry (ESC-398)
-                r = merge_rules(r, floor(key[5] if key[5] is not None else tuple(range(len(adds)))))
+            if not key[5] or not key[4]:
+                r = merge_rules(r, floor_rules)  # not below every add, or no version in its ancestry (ESC-398)
             rules[key] = merge_rules(now if key[0] == RULES_NOW else None, r)
         of[x] = key
     return {"of": of, "rules": rules}

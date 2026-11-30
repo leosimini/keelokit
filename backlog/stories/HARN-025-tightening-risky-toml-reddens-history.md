@@ -40,8 +40,7 @@ its own resolution, and `--release` listing a story whose close was reverted.
 How it reads (built, the union rule, after round 13): a commit is judged by the union of the risky paths and
 dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
 off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
-(a branch forked before the rule, an orphan root) by the version of every add that does not descend from it (every
-add, when the one it descends from was reverted), never the current rules. A narrowing (a commit with one
+(a branch forked before the rule, an orphan root) by every add's version too, never the current rules. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -94,6 +93,8 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
   upkeep story, the decider's Decision alone). A narrowing reviewed by a clean round only keeps judging its paths.
 - A branch forked before a widening is judged by the wider file only in its pull request (the base's rules); once
   landed, by its own ancestry. Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
+- After a widening, a later merge of a pre-rule branch or an unrelated history, or a reverted deletion of risky.toml,
+  re-judges landed work below it by the widened rules (fail-closed; main is red there too) (ESC-495).
 - A revert counts only as the exact inverse of its target (ESC-335); under the union rule a revert can only put paths
   back, never free any.
 - Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
@@ -256,10 +257,19 @@ Scenario: [S35] Landed pre-rule work is not re-judged by a later widening
   Given a branch forked before the rule, merged after it, and then a widening
   Then check stays green
 
-Scenario: [S37] An add after a widening re-judges no landed work
+Scenario: [S36] A broken version's dimensions stay in the union
+  Given a broken risky.toml naming a dimension, and a later version without it
+  Then a story with that dimension still needs its round
+
+Scenario: [S37] An add after a widening re-judges landed work below it, fail-closed (a known limitation)
   Given landed work and a closed story, a widening, then a pre-rule branch's merge, an unrelated history's merge or a
     reverted deletion of risky.toml
-  Then check and the gate stay green
+  Then that work is judged by the widened rules, as on main
+
+Scenario: [S38] A later add frees no earlier or pre-rule work
+  Given a reverted strict add and a narrower re-add, an unjudged narrow first add removed by `git rm` or a partial
+    revert, or a pre-rule branch landing after a widening (with or without an unrelated merge first)
+  Then the work under them is judged by the stricter rules
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
@@ -436,8 +446,8 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     parent can free anything. ESC-492 (HIGH, false error): a pre-rule branch's merge or a reverted deletion counted as
     an add, and the floor read the current rules, so a widening turned landed history red. ESC-493 (false error):
     landed pre-rule work re-judged by a later widening. Fixed: the floor reads the adds' versions only.
-  - Not a finding: a broken version's dimensions left out of the union (reported LOW); not reproduced, since a
-    broken version's dimension still reached the story in every variant tried.
+  - Reported LOW: a broken version's dimensions left out of the union. First recorded here as not reproduced, wrongly:
+    that check swapped the ledger copy the tests do not load. Reproduced at round 16 as ESC-494, fixed with round 16.
   - ESC-491 is fail-open against the union rule itself, so by the coordinator's rule this goes back to the coordinator.
 - Round 15 · head 2068092ccaaedcc4f370fb316e7e5593a96b4818 · 1 finding: ESC-495 · fixed in 89a50a3
   - Past the cap: round 15 run by the coordinator's call (2026-11-30); scope: the floor without the current rules,

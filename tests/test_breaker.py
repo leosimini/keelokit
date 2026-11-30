@@ -6659,17 +6659,19 @@ class Harn025Round14Test(BreakerCase):
 
 
 class Harn025Round15Test(BreakerCase):
-    """HARN-025 cold breaker, round 15 (past the cap, the coordinator's call): a merge of a branch forked before the
-    rule, an unrelated history or a reverted deletion counts as an add of risky.toml and carries the trunk's version
-    when it is made, so after a widening, landed work it descends from took the floor at the widened version and turned
-    red (ESC-495, false error). The floor of a commit reads only the adds that do not descend from it."""
+    """HARN-025 cold breaker, rounds 15 and 16 (past the cap, the coordinator's call). Round 15: a merge of a branch
+    forked before the rule, an unrelated history or a reverted deletion counts as an add of risky.toml and carries the
+    trunk's version when it is made, so after a widening, landed work it descends from takes the floor at the widened
+    version and turns red (ESC-495, false error). Its fix (a floor of the adds that do not descend from a commit) let
+    round 16 through three times (ESC-496 to ESC-498, fail-open) and was reverted, the coordinator's call: ESC-495 is a
+    known limitation, fail-closed (main is red there too)."""
 
     gate = Harn027Round1Test.gate
     errors = staticmethod(Harn025RulesInForceTest.errors)
     rules_change = Harn025RulesInForceTest.rules_change
     WIDE = Harn025RulesInForceTest.WIDE
 
-    def test_HARN_025_S37_an_add_after_a_widening_re_judges_no_landed_work(self):
+    def test_HARN_025_S37_an_add_after_a_widening_re_judges_landed_work_below_it_fail_closed(self):
         for case in ("pre-rule merge", "unrelated merge", "reverted deletion"):
             with self.subTest(case=case):
                 repo = self.project({"WID-001": story("WID-001", touches=(RISKY,)),
@@ -6703,7 +6705,76 @@ class Harn025Round15Test(BreakerCase):
                     repo.git("commit", "-q", "--amend", "-m", f"Revert oops\n\nThis reverts commit {d}.\n\nPart-of: FIX-001")
                     self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
                 repo.publish()
-                errs = self.errors(self.check(repo)[1])
-                self.assertNotIn(("RISKY_NO_STORY", w[:12]), errs)
-                self.assertNotIn(("BREAKER_MISSING", "OLD-001"), errs)
-                self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
+                errs = self.errors(self.check(repo)[1])  # the known limitation: red, as on main
+                self.assertIn(("RISKY_NO_STORY", w[:12]), errs)
+                self.assertIn(("BREAKER_MISSING", "OLD-001"), errs)
+
+    adopted = Harn025Round13Test.adopted
+    revert = Harn025Round13Test.revert
+    assert_judged = Harn025Round13Test.assert_judged
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S38_a_later_add_frees_no_earlier_or_pre_rule_work(self):
+        with self.subTest(case="reverted strict add, narrower re-add"):  # ESC-496
+            repo, since = self.adopted("work-s38a", ("A-001", "Y-001", "Z-001"))
+            a1 = harness(repo, "chore: rules\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+            self.close(repo, "A-001", rounds=round_line(1, HEAD))
+            self.revert(repo, a1, "Y-001")
+            self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+            harness(repo, "chore: rules again, narrower\n\nPart-of: Z-001", {RISKY: self.NARROW})
+            self.close(repo, "Z-001", rounds=round_line(1, HEAD))
+            repo.git("checkout", "-q", "-b", "side", since)
+            w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+            repo.git("checkout", "-q", "main")
+            repo.merge("side", "Merge side\n\nNo-story: docs")
+            repo.publish()
+            self.assert_judged(repo, w)
+        for how in ("plain rm", "partial revert"):  # ESC-497
+            with self.subTest(case=f"unjudged narrow first add, {how}"):
+                repo, since = self.adopted("work-s38b-" + how.replace(" ", "-"), ("A-001", "Z-001", "Y-001"))
+                a1 = harness(repo, "chore: first rules\n\nPart-of: Z-001", {RISKY: self.NARROW})
+                w0 = repo.commit("chore: tweak verify on trunk\n\nNo-story: harness",
+                                 {"scripts/verify.sh": "echo evil\n"})
+                if how == "plain rm":
+                    repo.git("rm", "-q", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: drop rules\n\nPart-of: Y-001", when=repo.next_date())
+                else:
+                    repo.git("revert", "--no-commit", a1)
+                    repo.write("docs/x.md", "x\n")
+                    repo.git("add", "docs/x.md")
+                    repo.git("commit", "-q", "-m", f"Revert {a1[:7]}\n\nThis reverts commit {a1}.\n\nPart-of: Y-001",
+                             when=repo.next_date())
+                self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+                harness(repo, "chore: risky stories\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+                self.close(repo, "A-001", rounds=round_line(1, HEAD))
+                repo.publish()
+                self.assert_judged(repo, w0)
+        for sibling in (False, True):  # ESC-498
+            with self.subTest(case=f"pre-rule branch after a widening, sibling merged first={sibling}"):
+                repo, since = self.adopted(f"work-s38c-{sibling}", ("A-001", "WID-001"))
+                if sibling:
+                    repo.git("checkout", "-q", "-b", "other", since)
+                    repo.commit("docs: other\n\nNo-story: docs", {"docs/o.md": "o\n"})
+                    repo.git("checkout", "-q", "main")
+                repo.git("checkout", "-q", "-b", "side", since)
+                w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                repo.git("checkout", "-q", "main")
+                harness(repo, "chore: rules\n\nPart-of: A-001", {RISKY: self.NARROW})
+                self.close(repo, "A-001", rounds=round_line(1, HEAD))
+                harness(repo, "chore: widen\n\nPart-of: WID-001", {RISKY: RISKY_TOML})
+                self.close(repo, "WID-001", rounds=round_line(1, HEAD))
+                if sibling:
+                    repo.merge("other", "Merge other\n\nNo-story: docs")
+                repo.merge("side", "Merge side\n\nNo-story: docs")
+                repo.publish()
+                self.assert_judged(repo, w)
+
+    def test_HARN_025_S36_a_broken_versions_dimensions_stay_in_the_union(self):  # ESC-494
+        money = RISKY_TOML.replace('dimensions = ["security"]', 'dimensions = ["security", "money"]') + "extra = 1\n"
+        repo = self.project({"DIM-001": story("DIM-001", touches=(RISKY,)),
+                             "DIM-002": story("DIM-002", touches=(RISKY,)),
+                             "PAY-001": story("PAY-001", touches=("apps/web/pay.ts",), dimensions=("money",))})
+        self.rules_change(repo, "DIM-001", money, decided=False)
+        self.rules_change(repo, "DIM-002", RISKY_TOML, decided=False)
+        self.close(repo, "PAY-001", {"apps/web/pay.ts": "x\n"})
+        self.assertIn(("BREAKER_MISSING", "PAY-001"), self.errors(self.check(repo)[1]))
