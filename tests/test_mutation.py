@@ -278,7 +278,9 @@ class MutationScriptTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, tmp, True)
         run = self.run_script(self.repo(slow, mutation_break=0), env={**os.environ, "TMPDIR": str(tmp)})
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertEqual(sorted(p.name for p in tmp.iterdir()), [], "files left in the run's TMPDIR")
+        # uv's own build locks (it builds mutmut in a throwaway cache, ESC-501) are not the mutants' tests' files.
+        left = sorted(p.name for p in tmp.iterdir() if not re.fullmatch(r"uv-[\w.-]+\.lock", p.name))
+        self.assertEqual(left, [], "files left in the run's TMPDIR")
 
     def test_HARN_001_S2_breaker3_a_path_with_a_space_is_measured_ESC_439(self):
         """mutmut split the baseline command on spaces: a checkout or TMPDIR with a space failed as 'mutmut did not
@@ -768,10 +770,9 @@ class MutationScriptTest(unittest.TestCase):
         git(root, "add", "-f", "-A")
         run = self.run_script(root)
         self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
-        self.assertIsNotNone(line, run.stdout + run.stderr)
-        self.assertEqual(line.groups(), self.weak_score())
-        # A .venv/bin/python of the checkout's own is never run.
+        self.assertNotIn("100.0%", run.stdout)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment", "refused since ESC-502")
+        # A .venv/bin/python of the checkout's own is never run, not even to be refused.
         root = self.repo(STRONG)
         marker = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, marker, True)
@@ -782,7 +783,7 @@ class MutationScriptTest(unittest.TestCase):
         git(root, "add", "-f", "-A")
         run = self.run_script(root)
         self.assertFalse((marker / "ran").exists(), "uv ran the checkout's .venv/bin/python")
-        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*environment")
 
     def test_HARN_001_S2_breaker17_no_cached_build_decides_the_score_ESC_501(self):
         """mutmut 2.5.1 is a source package: uv keeps the wheel it builds, `uv cache prune --ci` keeps it, and uv reuses
