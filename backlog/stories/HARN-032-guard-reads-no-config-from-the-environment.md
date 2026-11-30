@@ -37,7 +37,9 @@ isolated. A person who kept `keelokit.allowTamper = true` in .git/config gets no
 own messages always said `git -c`. The Claude hook's Bash check of the
 environment around a hook-running git is a speed bump, kept where it is cheap and doesn't over-block:
 - Further spellings of a setting in the Bash check (PATH, PYTHON*, GIT_CONFIG_* and the like reached through shell
-  syntax: blocks, eval, arithmetic, quoting) are not chased; rounds 1 to 3 showed the class has no end.
+  syntax: blocks, eval, arithmetic, quoting) are not chased; rounds 1 to 3 showed the class has no end. Round 13
+  recorded one more: a setting made inside a command or process substitution (`$( … )`, `<( … )`, backticks) that
+  starts partway through a segment.
 - A git command whose name or subcommand is built by an expansion other than a default (`gi${E}t`).
 - `eval` of a command substitution (`eval "$(…)"`): it runs a program's output, as a script by name does.
 - A variable set by `read`, `getopts`, `mapfile`, `declare -n` or `printf -v`.
@@ -121,7 +123,9 @@ check of a hook-running git's environment and the alias read are speed bumps (Re
 them past the cap by the coordinator's call; round 9 left only alias-read variants, residuals by the coordinator's
 stopping rule, after its two fix-class findings were fixed. The unit suite now runs in four CI shards (a shard of
 three hit the 10-minute timeout); round 10 covered that change after the first close and the merge of HARN-027, and
-its one LOW is fixed; round 11, on the fix, is clean. The coordinator's final cold breaker reviews the head.
+its one LOW is fixed; round 11, on the fix, is clean. The coordinator's final cold breaker found a MEDIUM (env
+names in any case, for Windows) and two LOWs, fixed; round 12 on them found one more Bash-check spelling, fixed;
+round 13, on that fix, is clean.
 
 ## Breaker rounds
 - Round 1 · head 38185523d81af7a9187fdd14198a7a44042c3c26 · 6 findings (2 HIGH, 3 MEDIUM, 1 LOW): ESC-433 to ESC-437 · fixed in the commit that records this round
@@ -300,3 +304,10 @@ its one LOW is fixed; round 11, on the fix, is clean. The coordinator's final co
   - Held: settings env names in any case (Unicode folding refuses more, never less), the options that set no config
     (checked against git 2.43's alias expansion; git takes no abbreviation of them), the index skip (identical results
     on 20,000 random token runs, linear time).
+- Round 13 · head 933feb39cbec3cebcfa6d9c532bdef7437291b75 · clean
+  - Narrow: round 12's fix. Refused: the five forms, several openers, openers mixed with `then`/`time`/`command`/
+    `builtin`, every declarer and env runner behind them. Not over-blocked: `! grep …`, `( cd sub && make )`,
+    `{ …; } > f`, `eval "$(ssh-agent -s)"` alone and inside openers, literal exports for other commands. INV-002 and
+    linear time up to 80,000 leading words. Probes: /tmp/breaker13-HARN-032/probe/probe.py, p2.py.
+  - Out of scope (a Bash-check spelling, older than this round's head too; Residuals): a setting inside a command or
+    process substitution that starts partway through a segment.
