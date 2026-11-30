@@ -368,7 +368,7 @@ class UnitShardTest(unittest.TestCase):
 
     def test_every_test_file_is_in_exactly_one_shard_and_the_split_is_stable(self):
         files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
-        for k in (1, 2, 3):
+        for k in (1, 2, 3, 4):
             with self.subTest(shards=k):
                 got = [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)]
                 flat = [m for s in got for m in s]
