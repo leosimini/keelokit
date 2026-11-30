@@ -4201,6 +4201,10 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             # no readable file there (deleted, broken): the versions it kept, together (ESC-485)
             for kept in sorted(good.get(ps[0], frozenset()), key=str):
                 before = merge_rules(before, version.get(kept))
+        if before is None and ps:
+            # nothing kept either (a branch forked before the rule): what judges such a commit, the start's version,
+            # or with no single start the current rules (ESC-462, ESC-486)
+            before = version.get(blobs.get(starts[0])) if starts else now
         if before is None:
             return set()
         after = version.get(blobs.get(n))

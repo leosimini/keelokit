@@ -229,6 +229,10 @@ Scenario: [S27] A reverted re-add after a deletion or a broken file narrows noth
   Given a reviewed deletion (or break) of risky.toml, an unjudged re-add of a narrower file, work under it, both reverted
   Then the work is judged by the file kept through the deletion
 
+Scenario: [S28] A reverted narrow add on a branch from before the rule narrows nothing
+  Given a branch forked before risky.toml, an unjudged add of a narrower file on it, work under it, the add reverted
+  Then the work is judged as the rest of that branch is (the start's version)
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

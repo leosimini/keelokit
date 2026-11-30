@@ -6438,3 +6438,35 @@ class Harn025Round11Test(BreakerCase):
                 self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
                 self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
                 self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round12Test(BreakerCase):
+    """HARN-025 cold breaker, round 12 (past the cap, the coordinator's call): on a branch forked before the rule, an
+    unjudged add of a narrower risky.toml took out nothing (its first parent kept no version either) and, reverted,
+    left the work under it judged by the narrower file where the rule start's version judged it otherwise (ESC-486,
+    fail-open). With nothing kept, a cut is measured against the start's version."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S28_a_reverted_narrow_add_on_a_branch_from_before_the_rule_narrows_nothing(self):
+        repo = GitRepo(self.tmp, name="work-s28")
+        ids = ("A-001", "Z-001", "Y-001")
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of(s): story(s, touches=(RISKY,)) for s in ids})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        harness(repo, "chore: risky stories\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        self.close(repo, "A-001", rounds=round_line(1, HEAD))
+        repo.git("checkout", "-q", "-b", "side", since)
+        r = harness(repo, "chore: narrow rules\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("revert", "--no-edit", r, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f"Revert narrow\n\nThis reverts commit {r}.\n\nPart-of: Y-001")
+        repo.git("checkout", "-q", "main")
+        repo.merge("side", "Merge side\n\nNo-story: harness")
+        repo.publish()
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)

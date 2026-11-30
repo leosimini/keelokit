@@ -244,7 +244,8 @@ the trunk (ESC-466), and so does one whose file cannot be read (broken, a direct
 that is really reverted and that no round judged (no round of a story it names, clean or followed by a decider's
 Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
 judged by what it removed too, the paths and dimensions the version before it had (with no readable file there,
-the versions kept through the deletion or break, ESC-485) and its own lacks, however it landed
+the versions kept through the deletion or break, ESC-485, and with none kept, on a branch forked before the rule, the
+version that judges such a commit: the start's, or with no single start the current rules, ESC-486) and its own lacks, however it landed
 and in however many steps (ESC-470, ESC-471, ESC-476), whatever later changes do: a later judged change carrying the
 same removal (a sync merge that only brought it in, or a reviewed re-removal) stops nothing (ESC-484; work under a
 reviewed re-removal is then judged too, fail-closed, a known limitation). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
