@@ -155,3 +155,10 @@ Scenario: [S8] scripts/release.sh asks the gate first
     for state.toml and risky.toml), broken risky.toml in every way tried, a partial clone, committed since moves,
     merges changing state.toml, rounds recorded on the tag only. Noted: `[ledger] trunk` and the stories glob still
     come from the work tree, as everywhere in the ledger.
+- Round 7 · head 64b356412b2062f481fd36201a1d99be00a582bf · 3 findings: ESC-446, ESC-447, ESC-448 · fixed in 8227349
+  - Past the cap: round 7 run by the coordinator's call (2026-11-30).
+  - ESC-446 (HIGH, a regression of round 6): blobless clones exited 2. ESC-447 (MEDIUM): a first risky.toml since on
+    a side branch exempted its later-merged work (pre-existing in breaker_start; fixed for RISKY_OPEN and the gate).
+    ESC-448 (LOW): `--tip` and the tag read different graphs. Not findings: odd tags, a realistic history (sync
+    merges, decided then clean rounds, GitHub merges, an upgrade closed by a Decision, a release commit, a later
+    note), reverts of merges, `-s ours` sync merges, revert of revert.
