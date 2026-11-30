@@ -543,3 +543,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     readable version after it, up to a decided narrowing. Work committed under a broken tree already judges every
     story (S42 asserts it).
   - Round 19 had findings, so it went to the coordinator; round 20 follows.
+- Round 20 · head 21431d7bbe278384168b48a3d785dbe2414e9af3 · 3 findings: ESC-504, ESC-505, ESC-506 · fixed in b26e36c, 25a36cd
+  - Past the cap: round 20 run by the coordinator's call (2026-11-30); scope: the floor lookup's stop at a decided
+    narrowing, the ancestry extension for broken versions, S33 to S43 (all held).
+  - ESC-504 (MEDIUM, fail-open): a decided fix dropping a dimension left the lookup with its own paths. ESC-505
+    (LOW/MEDIUM, fail-open): put-backs read a broken version without its fix. Both fixed monotonically.
+  - ESC-506 (MEDIUM, false error, a regression): fixes keyed by bytes let a later fix of the same broken bytes re-judge
+    earlier history, a pull request's included. Fixed by the coordinator's positional rule (a loosening the coordinator approved).
+  - The coordinator's stopping rule for round 21: in the broken-file class, fail-open findings are fixed; fail-closed
+    ones become a known limitation ("fix a broken risky.toml in the next commit and avoid re-introducing the same
+    broken bytes").
