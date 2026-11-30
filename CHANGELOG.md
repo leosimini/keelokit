@@ -16,6 +16,24 @@
   it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
+- **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
+  person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
+  (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass
+  `-c` on the commit, as the guard's messages always said. While a git alias can set config before git reads its
+  subcommand (an alias that starts with one of git's own options, such as `-c` or `--config-env`, or a shell alias
+  that mentions them), even `-c` gives no yes: remove that alias. An alias like `lg = log -c` doesn't count. This read needs git 2.18 or newer (`git config --show-origin --type=bool`); with an older
+  git the pre-commit honours no allowTamper (it fails closed). Claude Code settings may no longer set, in `env`, what git reads to
+  find its repository, config or programs (`GIT_DIR`, `GIT_CONFIG*`, `GIT_EXEC_PATH` …), `LD_*`, `DYLD_*` or `BASH_ENV`;
+  `GIT_PAGER`, `GIT_EDITOR` and the like stay fine.
+  The pre-commit reads every staged file's diff as text, so no setting, attribute or NUL byte that makes git call a
+  file binary hides its added lines from QA-4's check. Every git hook runs its Python with `python3 -I`, so no module
+  written next to its script, and no `PYTHON*` variable, changes what it runs. Claude's hook refuses a git command
+  that runs the project's hooks (commit, merge, push …) with such a config file set (a `/dev/null` one is fine), with
+  another place to find the hooks' programs (`PATH` other than appended to, `LD_*`),
+  or with a config key the shell spells (`${K}…`, `$(…)`). `PATH=$PATH:dir` and settings for other commands of the
+  line stay fine; a line that prepends to `PATH` and commits (`export PATH=dir:$PATH; git commit`) is refused by
+  design, so set it in its own call. That check is a speed bump: shell spellings it misses are accepted residuals.
+  A symlink inside the repository leading into a QA-4-listed file no longer passes when the path is given absolute.
 - **Risky work under a story that never closes is still judged (HARN-027).** A `Part-of:` commit of an open story
   that changes a risky path reached the trunk with no breaker round, since the breaker codes judged a story only when
   it closed. `ledger.py check` now warns `RISKY_OPEN` (on the trunk and in a pull request) for each open story whose

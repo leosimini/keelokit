@@ -95,7 +95,8 @@ The template owns infrastructure; the product owns its code. `copier.yml` lists 
   A QA-4 entry (HARN-003) names one exact file where QA-4's patterns may go (a rule's own tests); like any entry it
   never excepts the rule from the enforcer check.
   It is the human's: the Claude hook blocks every write to it (QA-4), a commit that changes it needs
-  `keelokit.allowTamper`, the Claude hook reads it as of the last commit and the pre-commit hook as
+  `keelokit.allowTamper` (the person's yes is `git -c keelokit.allowTamper=true commit` only: no git config file
+  counts, HARN-032), the Claude hook reads it as of the last commit and the pre-commit hook as
   staged, so an edit exempts nothing until a human commits it. Globs take only `*` and `?`; the file is
   scanned for secrets like any other. The template's CI gitleaks job is not told about it: a project
   whose CI runs gitleaks needs its own `.gitleaks.toml` allowlist for the files it registers. A secret in a shell command line stays blocked whatever the registry says. The doctor
