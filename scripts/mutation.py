@@ -173,6 +173,8 @@ def load_areas(root: Path) -> tuple[list[dict], int]:
         mutate, tests = a.get("mutate"), a.get("tests")
         if not isinstance(mutate, str) or not mutate.endswith(".py"):
             die(f"area '{name}': `mutate` names the Python file its unit tests run")
+        if (root / mutate).is_symlink():
+            die(f"area '{name}': {mutate} is a symlink; the mutated file is a regular file (ESC-506)")
         if mutate not in a.get("paths", []):
             die(f"area '{name}': `mutate` ({mutate}) is not one of its paths")
         if not tests or not all(isinstance(t, str) and t.startswith("tests/test_") and t.endswith(".py") for t in tests):
@@ -434,19 +436,12 @@ def compiled_python(work: Path) -> list[str]:
                   and (p.suffix in (".pyc", ".pyo", ".so", ".pyd") or p.name == "__pycache__"))
 
 
-def nested_python(tests: Path) -> list[str]:
-    """Python files in a directory under tests/: such a directory is a package to every test process, whether or not it
-    has an __init__ (a namespace package), so one named after a module the standard library imports only if it exists
-    ran in each of them (ESC-505). Tests are modules directly in tests/."""
-    return sorted(str(p.relative_to(tests.parent)) for p in tests.rglob("*")
-                  if p.parent != tests and p.is_file() and (p.suffix in (".py", ".pyc", ".so", ".pyd")))
-
-
-def test_packages(tests: Path) -> list[str]:
-    """Packages directly in tests/: Python imports a package before a module of the same name, so a
-    tests/test_guard/__init__.py would replace the trusted tests/test_guard.py (ESC-498). Tests are modules here."""
-    return sorted(f"{d.name}/" for d in tests.iterdir() if d.is_dir() and any(d.glob("__init__.*"))) \
-        if tests.is_dir() else []
+def not_plain_files(tests: Path) -> list[str]:
+    """Whatever in tests/ is not a regular file (a directory, a symlink of any kind): every test process starts there,
+    and a directory is a package to it, regular or namespace (ESC-498, ESC-505); a symlinked one got past a walk that
+    does not follow it (ESC-506). Tests are regular files directly in tests/."""
+    return sorted(f"tests/{p.name}" + ("/" if p.is_dir() else "") for p in tests.iterdir()
+                  if p.is_symlink() or not p.is_file()) if tests.is_dir() else []
 
 
 def library_names(tests: Path) -> list[str]:
@@ -531,12 +526,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if compiled := compiled_python(work):
             return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
                           "checking them against their source; remove them")
-        if nested := nested_python(work / "tests"):
-            return None, (f"{', '.join(nested[:5])} in tests/: Python in a directory there is a package every test "
-                          "process could import, namespace or not; tests are modules directly in tests/")
-        if packages := test_packages(work / "tests"):
-            return None, (f"{', '.join(packages)} in tests/ would be imported in place of a test module of that name; "
-                          "tests are modules here")
+        if irregular := not_plain_files(work / "tests"):
+            return None, (f"{', '.join(irregular[:5])} in tests/: a directory or a symlink there can be a package every "
+                          "test process imports, namespace or not; tests/ holds regular files only")
         if library := library_names(work / "tests"):
             return None, (f"{', '.join(library)} in tests/ would be imported by every test process, which starts there, "
                           "in place of the library of that name; rename them")
