@@ -2704,5 +2704,50 @@ class EnvironmentConfigTest(unittest.TestCase):
                 self.assertIn("QA-4", run.stderr)
 
 
+    # Breaker round 3
+
+    def test_HARN_032_S2_round_3_spellings_are_refused(self):
+        """Round 3: a quoted git word or subcommand (round 2's text-inside-quotes rule read it as an argument), a lasting
+        setting beside a redirection or an empty expansion, an arithmetic assignment, an escaped quote that shifted
+        the quote reading, and a NAME=value the shell builds whole."""
+        for cmd in ('PATH=/evil:$PATH "git" commit -qm x', "PATH=/evil:$PATH git 'commit' -m x", 'PATH=/e g"it" commit',
+                    'PATH=/e git co"mmit"', "PATH=/e git $'commit'", 'PATH=/e git-"commit"', 'PATH=/e "/usr/bin/git" push',
+                    'GIT_CONFIG_GLOBAL=/tmp/t git "commit"',
+                    "PATH=/evil:$PATH >/dev/null; git commit -m x", "PATH=/evil 2>&1; git commit", "PATH=/e $NOTHING; git commit",
+                    "PATH=/e $(true); git commit", "PATH=/e `true`; git commit", "PATH=/e > /dev/null; git commit",
+                    "let PATH=1; /usr/bin/git commit -m x", "let PATH=1 && git commit", "(( PATH = 1 )); git commit",
+                    "declare -i PATH=1; git commit",
+                    "A=\\'x PATH=/evil:$PATH git commit -qm 'msg'", 'A=\\"x PATH=/evil:$PATH git commit -qm "msg"',
+                    "V=PATH=/evil:$PATH; env \"$V\" git commit -m x", "export \"$V\"; git commit -m x",
+                    "declare -x \"$V\"; git commit", "eval \"$V\"; git commit -m x", "env $(cat f) git commit",
+                    "A=keelokit.allow; V=\"GIT_CONFIG_PARAMETERS='${A}Tamper'='true'\"; env \"$V\" git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ('git commit -m "fix: $X is set" && echo done', "export VERSION=$(cat VERSION); git commit -m x",
+                    'env "FOO=$BAR" git commit -m x', "eval \"$(ssh-agent -s)\" >/dev/null; git push",
+                    "x=1 >/dev/null; git commit -m x", 'pytest -k "git and merge" 2>&1 | tail -3'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_032_S2_no_hook_runs_a_module_written_next_to_its_script(self):
+        """Round 3: commit-msg, prepare-commit-msg and pre-push still ran their scripts with the script's directory first
+        on Python's path. Every python3 of the shipped hooks runs isolated."""
+        hooks = GUARD.parents[2] / ".githooks"
+        for hook in sorted(hooks.iterdir()):
+            for line in hook.read_text().splitlines():
+                if re.search(r"(?<![\w-])python3\s+\S*\.keelokit/bin/", line) and not line.lstrip().startswith("#"):
+                    with self.subTest(hook=hook.name, line=line):
+                        self.assertRegex(line, r"python3 -I \.keelokit/bin/")
+
+    def test_HARN_032_S2_a_shell_fed_heredoc_is_read_in_linear_time(self):
+        """Round 3: a heredoc's body fed to a shell was joined line by line, copying the line each time (quadratic)."""
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "s = 'bash <<EOF\\n' + 'echo x\\n' * 300_000 + 'EOF\\n'\n"
+                "guard.without_heredoc_bodies(s)\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
