@@ -46,6 +46,22 @@ How it is judged:
   what its first close reaches, so an upkeep story left open stays RISKY_OPEN until a decider closes it.
 - Only after the rule's start, as every breaker code: no `risky.toml` on the trunk, nothing.
 
+Known limitations (the coordinator's stopping rule, 2026-11-30: round 12 was the last; edges that appear only in
+partial or blobless clones are recorded here, not fixed, since the CI's checks job reads a full clone and decides):
+- In a partial clone where any revert message had to be taken on its word, RISKY_OPEN and the gate count no revert
+  at all (ESC-453): a real revert of a close is then not counted either, so a story whose only close was reverted
+  reads as closed. `check` and the summary say nothing for its risky work there, while the gate still refuses it,
+  as BREAKER_MISSING (ESC-454). The full clone reports RISKY_OPEN.
+- In a blobless clone that lacks the first risky.toml's blob, `check` and the gate exit 2 (as `check` did before);
+  the summary reads on with `risky_open` null (ESC-449).
+- The summary's cost grows with the open stories' risky commits (one `diff-tree --stdin` over them): a history where
+  nearly every commit is such work costs what reading their paths costs (ESC-450).
+- `check`'s closed-story codes keep their reading of `[ledger] since`, risky.toml's since on a side branch, reverts
+  made where their target never was, and reverts taken on their word in a partial clone; RISKY_OPEN and the gate do
+  not inherit them (ESC-441, ESC-442, ESC-451, ESC-453). The coordinator holds those for HARN-025.
+- The gate stops a release only where it is asked: Keelokit's `scripts/release.sh`. A generated project's
+  ship-release does not call it yet (a follow-up story on the coordinator's list).
+
 Does NOT do: change how a closed story's rounds are judged.
 
 ## User story
@@ -190,3 +206,10 @@ Scenario: [S8] scripts/release.sh asks the gate first
     Pre-existing in real_reverts (ESC-374); fixed here for RISKY_OPEN and the gate. Not findings: odd tags,
     uncommitted rounds or story files, a pull request moving since, `touching` against `git log`, deciders across a
     tag and the trunk, risky.toml added on a branch and merged, closed-story judgement unchanged, no crash.
+- Round 12 · head db0e02379af6bb5b93bb07434402bba710600f6c · 1 finding: ESC-454 · recorded as a known limitation (Context), not fixed
+  - Past the cap: round 12 run by the coordinator's call (2026-11-30), the last by the coordinator's stopping rule.
+  - ESC-454 (LOW, partial clones only): a story whose only close was reverted reads as closed to RISKY_OPEN when
+    the clone took any revert on its word; the gate still refuses its work. Not findings: `touching` against
+    `git log`, the bounded revert walk, revert chains and reverts of merges, commits naming two stories, ids with no
+    or several files, trailer case, odd tags, `--tip` spellings, the strict and committed since, the pull request's
+    merged view, no crash; the summary 0.28 s before and 0.33 s now on this repo, `check` unchanged.
