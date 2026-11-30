@@ -3304,5 +3304,71 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    # Breaker round 2
+
+    def test_HARN_034_S1_copy_options_in_every_form_gnu_reads(self):
+        """Round 2: a target directory attached to -t or given by an abbreviated long option, and an option's value
+        after the last operand (GNU reads options anywhere), hid the destination."""
+        e = self.outside / "x/.claude"
+        for cmd in (f"cp -t.claude {e}/settings.json", f"cp -vt.claude {e}/settings.json", f"cp -rt. {e}",
+                    f"cp --target-dir=.claude {e}/settings.json", f"cp --targ=.claude {e}/settings.json",
+                    f"cp --target .claude {e}/settings.json", f"cp -r --target . {e}",
+                    f"cp {e}/settings.json .claude -S x", f"cp -r {e} . -S .bak",
+                    f"install {e}/settings.json .claude -m 644", f"ln -sf {e}/settings.json .claude -S x",
+                    f"rsync -a {e} . --exclude foo", "rsync -a --delete /tmp/empty/ . --exclude foo"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cp -r .claude /tmp/bk", "cp -t /tmp/bk src/a.ts", "cp src/a.ts /tmp/bk -v",
+                    "rsync -a src/ /tmp/src/ --exclude foo"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_git_reads_abbreviations_and_short_magic(self):
+        """Round 2: an abbreviated --source, short pathspec magic after `:/` (an exclusion alone, the whole tree), and
+        `git clean` pathspecs that cover the settings without naming them."""
+        for cmd in ("git restore --so=HEAD~1 -- .", "git restore --sou HEAD~1 -- .", "git restore --sour=HEAD~1 :/",
+                    "git checkout HEAD~1 -- ':/!foo'", "git checkout HEAD~1 -- ':/^foo'",
+                    "git checkout HEAD~1 -- ':/:.claude'", "git checkout HEAD~1 -- ':/:'",
+                    "git checkout --no-overlay HEAD~1 -- ':/!foo'", "git clean -fdx ':/.claude'",
+                    "git clean -fdx ':(top).claude'", "git clean -fdx -- '*.json'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git restore --staged src/a.ts", "git checkout HEAD~1 -- ':/src'", "git clean -fd src",
+                    "git clean -fdx"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_a_contents_copy_into_the_root_from_an_unknown_source(self):
+        """Round 2: a contents copy into the root whose source got its `.claude` earlier on the line (or doesn't
+        exist yet) passed."""
+        for cmd in ("mkdir -p /tmp/e2/x && cp /tmp/s.json /tmp/e2/x/ && mv /tmp/e2/x /tmp/e2/.claude && "
+                    "cp -a /tmp/e2/. .", "cp -a /tmp/nonexist/. .", "cp -rT /tmp/nonexist .",
+                    "rsync -a /tmp/nonexist/ ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        (self.repo / "dist").mkdir()
+        (self.repo / "dist/i.html").write_text("x\n")
+        self.assertEqual(self.bash("cp -r dist/. ."), 0)
+
+    def test_HARN_034_S1_a_copy_from_huge_directories_is_read_in_bounded_time(self):
+        """Round 2: each entry of a directory copied into `.claude/` compiled a pattern of its own, so huge sources
+        ran past the hook's time limit (which lets the call through)."""
+        big = self.outside / "big"
+        big.mkdir()
+        for i in range(50_000):
+            (big / f"f{i}").touch()
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                f"guard.settings_replaced(' '.join(['cp -r'] + [{str(big)!r}] * 100 + ['.claude/']))\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env(),
+                           cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_HARN_034_S1_an_option_value_that_names_the_settings(self):
+        """Round 2 (older than this story): `of=.claude/settings.json` named the settings with no `/` before them."""
+        self.assertEqual(self.bash("dd if=/tmp/s.json of=.claude/settings.json"), 2)
+        self.assertEqual(self.bash("dd if=/tmp/s.json of=out.json"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
