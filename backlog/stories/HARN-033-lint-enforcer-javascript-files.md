@@ -43,7 +43,8 @@ makes a file count, only a processor the rule's own plugin exports (eslint-plugi
 plain text, scripts too (antfu's astro formatter on .astro), a rule whose plugin doesn't own that parser, a core rule
 too, counts only as a hole (breaker round 13); a processor of its plugin doesn't make it count there. Only where the
 file's language is JavaScript (or there is none): another language (markdown/gfm, css/css) ignores the parser
-(breaker round 14).
+(breaker round 14). Under another language an undeclared rule of a plugin that provides no languages runs only where
+the file's parser is the plugin's own (eslint-plugin-format's plain parser on markdown/gfm and css/css: breaker round 15).
 
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
 a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
@@ -325,3 +326,18 @@ completing commit, a cold breaker round recorded.
     crash on the css language; q3_antfu_css_formatter_eslint_css.py), so it has no test.
   - Held: test_CPY_1 scans LINT_SCRIPT apart from the two names; ownership by parser only as described; html-eslint 0.35
     and graphql-eslint as user blocks override antfu's plain parser; no crash.
+  - Past the cap: round 15 run by the coordinator's call (2026-11-30): a false pass or false error on a real published
+    preset, a crash, or project code outside the own copy; anything contrived is a note
+- Round 15 · head be8892d68bb899cff3a4d2937c87d334b6fe4375 · 1 finding (MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, a false error on a real setup (not from round 14: 787558e had it; against main a regression in the
+    @eslint/css case): eslint-plugin-format 2.0.1's `format/prettier` on .md (markdown/gfm, @antfu/eslint-config 10.0's
+    `formatters: true`) and on .css beside @eslint/css 0.14 (css/css) read as dead, though ESLint runs it there under the
+    plugin's own plain parser. Such a rule now counts under another language where its plugin owns the file's parser.
+    Probes: breaker33o/probes/r1_antfu10_format_prettier_md.py, r3_css_and_format.py.
+  - Notes: @html-eslint 0.69's `html/html` language beside antfu 10's formatters crashes `eslint .` itself (no config
+    anyone runs; r2_antfu10_html_eslint_language.py); a rule on but dead on a plain-parsed file is neither on nor a hole,
+    so it isn't named in "turned off for N files" (designed); jsonc 3's `jsonc/x` ignores languageOptions.parser too, so
+    skipping the plain-parser rule under other languages opens no false pass.
+  - Held: antfu 10 with formatters, vue, svelte, astro, react, markdown, json and yaml on 13 rules (every error a rule
+    really off, every rule ESLint reports healthy; r5_antfu10_wide.py); markdown's rules under antfu's plain parser now
+    count; no crash; no project code in `--brief` or the plugin's `--root`.
