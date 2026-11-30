@@ -4159,14 +4159,24 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     files = {st["id"]: st for st in ctx.get("stories", [])}
 
     def judged(n: str) -> bool:
+        """Some story n names records a round, clean or followed by a decider's Decision, whose head reaches n: once
+        judged, a later round with findings changes nothing (ESC-475). A merge is judged by the changes to risky.toml
+        it brings, when it brings any (ESC-474)."""
+        if len(graph.get(n, ())) > 1:
+            brought = [b for b in brought_by(graph, n) if b != n and b in changes and len(graph.get(b, ())) < 2]
+            if brought:
+                return all(judged(b) for b in brought)
         c = by_sha.get(n)
         for sid in dict.fromkeys((c["story"] + c["part_of"]) if c else []):
             st = files.get(sid)
             if not st or st.get("copies") or st.get("unreadable") or now is None:
                 continue
-            record = st.get("breaker") or {"entries": []}
-            if breaker_resolved(record, now):
-                head = resolve_head(last_entry(record)[2], graph)
+            entries = (st.get("breaker") or {"entries": []})["entries"]
+            for i, e in enumerate(entries):
+                if e[0] != "round" or not (e[3] or any(f[0] == "decision" and is_decider(f[1], now)
+                                                       for f in entries[i + 1:])):
+                    continue
+                head = resolve_head(e[2], graph)
                 if head in graph and n in reach_until(graph, [head], set()):
                     return True
         return False
@@ -4179,7 +4189,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 children.setdefault(p_, []).append(x)
     before_bad: dict[str, set] = {}
     for n in bad:
-        prior = blobs.get(graph[n][0])
+        prior = (blobs.get(graph[n][0]), blobs.get(n))  # what it removed: the version before it less its own (ESC-476)
         stack = [n]
         seen_n: set = set()
         while stack:
@@ -4207,8 +4217,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     rules: dict = {}
     of: dict = {}
     for x in shas:
-        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()) | frozenset(
-            v for v in before_bad.get(x, ()) if v is not None))
+        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()),
+               frozenset(v for v in before_bad.get(x, ()) if v[0] is not None))
         if key not in rules:
             own = version.get(key[1])
             if own is None and key[2]:
@@ -4216,6 +4226,14 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             r = merge_rules(now if key[0] == RULES_NOW else None, own)
             for kept in sorted(key[2], key=str):
                 r = merge_rules(r, version.get(kept))
+            for before_n, after_n in sorted(key[3], key=str):
+                was, now_n = version.get(before_n), version.get(after_n)
+                if was is not None:
+                    if now_n is not None and not now_n["problem"]:
+                        was = {**was, "paths": sorted(set(was["paths"]) - set(now_n["paths"]) | set(ALWAYS_RISKY)),
+                               "dimensions": sorted(set(was["dimensions"]) - set(now_n["dimensions"])),
+                               "all": was["all"] and not now_n["all"]}
+                    r = merge_rules(r, was)
             # no file in its tree or its ancestry: the start's version too (a pull request's commit as the trunk will
             # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
             raw = version.get(key[1])

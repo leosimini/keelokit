@@ -145,6 +145,18 @@ Scenario: [S15] A reviewed narrowing, reverted, re-judges nothing landed under i
   Given a narrowing with a clean round, work landed under it, and its revert with rounds
   Then the work landed under it keeps its verdict (no error)
 
+Scenario: [S16] Reverting the merge of a reviewed narrowing re-judges nothing
+  Given a narrowing with a clean round, merged, work landed under it, and the merge reverted with rounds
+  Then the work keeps its verdict
+
+Scenario: [S17] A reviewed narrowing stays judged after a later round with findings
+  Given a reviewed narrowing reverted, then its story records a later round with findings
+  Then the work landed under it keeps its verdict
+
+Scenario: [S18] Undoing an unjudged narrowing puts back only what it removed
+  Given an unjudged narrowing, then a reviewed one, work under both, and both reverted with rounds
+  Then the work is judged by what the unjudged one removed only
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

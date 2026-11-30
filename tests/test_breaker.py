@@ -6080,3 +6080,68 @@ class Harn025RevertedNarrowingTest(BreakerCase):
         self.close(repo, "UND-001", rounds=round_line(1, HEAD))
         self.assertEqual(self.errors(self.check(repo)[1]), [])
         self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
+
+
+class Harn025Round6Test(BreakerCase):
+    """HARN-025 cold breaker, round 6 (past the cap, the coordinator's call), on the reverted-narrowing rule: a merge
+    that brought a reviewed narrowing read as unjudged (it names no story, its own trailers name none a round reaches),
+    so reverting the merge re-judged the work landed under it (ESC-474); a reviewed narrowing read as unjudged once its
+    story recorded a later round with findings (ESC-475); undoing an unjudged narrowing put back every path the version
+    before it had, a later reviewed narrowing's too (ESC-476)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def green(self, repo: GitRepo) -> None:
+        self.assertEqual(self.errors(self.check(repo)[1]), [])
+        self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
+
+    def test_HARN_025_S16_reverting_the_merge_of_a_reviewed_narrowing_re_judges_nothing(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "UND-001": story("UND-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "nar")
+        n = harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        repo.git("checkout", "-q", "main")
+        m = repo.merge("nar", "Merge pull request #7 from me/nar")
+        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, n)
+        repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+        repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.git("revert", "--no-edit", "-m", "1", m)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert "Merge pull request #7"\n\nThis reverts commit {m}.\n\n'
+                 "Part-of: UND-001")
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        self.green(repo)
+
+    def test_HARN_025_S17_a_reviewed_narrowing_stays_judged_after_a_later_round_with_findings(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                             "UND-001": story("UND-001", touches=(RISKY,))})
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        n = repo.sha("HEAD~1")
+        repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.git("revert", "--no-edit", n)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert narrow\n\nThis reverts commit {n}.\n\nPart-of: UND-001')
+        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+        h = repo.commit("docs: more\n\nPart-of: NAR-001", {"docs/nar.md": "x\n"})
+        text = (repo.path / path_of("NAR-001")).read_text() + round_line(2, h, "1 finding: ESC-9")
+        repo.commit("docs: NAR-001 round 2\n\nPart-of: NAR-001", {path_of("NAR-001"): text})
+        repo.publish()
+        self.assertEqual([e for e in self.errors(self.check(repo)[1]) if e[0] == "RISKY_NO_STORY"], [])
+        self.assertNotIn("RISKY_NO_STORY", self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S18_undoing_an_unjudged_narrowing_puts_back_only_what_it_removed(self):
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "NAR-002": story("NAR-002", touches=(RISKY,)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        n1 = harness(repo, "chore: narrow 1\n\nPart-of: Z-001", {RISKY: RISKY_TOML.replace('"scripts/verify.sh", ', "")})
+        cur = (repo.path / RISKY).read_text()
+        self.rules_change(repo, "NAR-002", cur.replace(', "**/migrations/**"', ""))
+        n2 = repo.sha("HEAD~1")
+        repo.commit("db: tweak\n\nNo-story: harness", {"db/migrations/0001.sql": "x;\n"})
+        for sha in (n2, n1):
+            repo.git("revert", "--no-edit", sha)
+            repo.git("commit", "-q", "--amend", "-m", f'Revert {sha[:7]}\n\nThis reverts commit {sha}.\n\nPart-of: Y-001')
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+        self.green(repo)
