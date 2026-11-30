@@ -355,7 +355,9 @@ and into a release, with no round. So:
     off the trunk (a hotfix branch) as much as one on it, read with the same refs as the trunk and the tag;
   - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
     `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
-    no exemption, and the first `risky.toml`'s own `since` counts only when it descends from the add) and after
+    no exemption; the first `risky.toml`'s own `since`, the documented adoption of work done on a branch that lands
+    later, counts as `check` reads it: it is fixed as the file first reached the trunk and names a commit that
+    existed then, so it exempts only work made before the rule) and after
     `[ledger] since` as both the trunk and the tag have it (a committed since this clone cannot read is none; with a
     rule start, `[ledger] since` exempts nothing the start does not, since one past it is set by a state.toml change
     after the start and one on a side branch would exempt that branch) (only what both exempt is exempt;

@@ -5214,19 +5214,28 @@ class Harn027Round7Test(BreakerCase):
                 self.assertNotIn("Traceback", r.stderr)
                 self.assertIn(r.returncode, (0, 1), r.stdout + r.stderr)
 
-    def test_HARN_027_S7_breaker7_a_first_since_on_a_side_branch_exempts_nothing(self):
-        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))}, risky=None)
-        repo.git("checkout", "-q", "-b", "feature")
-        w = repo.commit("feat: risky\n\nPart-of: AUTH-001", {"scripts/verify.sh": "evil\n"})
-        repo.git("push", "-q", "origin", "feature")
-        repo.git("checkout", "-q", "main")
-        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML + f'since = "{w}"\n'})
-        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature", when=repo.next_date())
-        repo.publish()
-        self.assertEqual(len([d for d in self.check(repo)[1] if d["code"] == "RISKY_OPEN"]), 1)
-        r = self.gate(repo, "v1.0.0", "--tip")
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+    def test_HARN_027_S7_breaker10_a_first_risky_toml_since_exempts_the_branch_it_names(self):
+        """Round 7 read this as a hole (ESC-447) and round 10 as the documented adoption (ESC-452): the first
+        risky.toml's `since` names "work already done on a branch that lands later". It is fixed as the file first
+        reached the trunk and must name a commit that exists then, so it exempts only work made before the rule. The
+        gate and RISKY_OPEN honour it as `check` does."""
+        for close in (False, True):
+            with self.subTest(close=close):
+                repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))}, risky=None)
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("feat: risky\n\nPart-of: AUTH-001", {"scripts/verify.sh": "work\n"})
+                if close:
+                    repo.commit("feat: AUTH-001\n\nDone before adoption.\n\nStory: AUTH-001")
+                tip = repo.sha()
+                repo.git("push", "-q", "origin", "feature")
+                repo.git("checkout", "-q", "main")
+                harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML + f'since = "{tip}"\n'})
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature", when=repo.next_date())
+                repo.publish()
+                code, diffs = self.check(repo)
+                self.assertEqual([d for d in diffs if d["code"] == "RISKY_OPEN" or d["level"] == "error"], [])
+                r = self.gate(repo, "v1.0.0", "--tip")
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_HARN_027_S7_breaker7_tip_and_tag_read_the_same_graph(self):
         repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
