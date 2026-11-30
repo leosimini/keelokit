@@ -170,3 +170,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     deleted file, off-trunk tags, the bounded git calls, `--release`'s revert filtering, no crash.
   - The cap (3) is reached with this round's findings fixed but no clean round after them: another round, or landing
     as it is, is the coordinator's call (2026-11-30).
+- Round 4 · head 3f793548b84f2f2cd2723d5eeceabf8321f85fcf · 2 findings: ESC-467, ESC-468 · fixed in a179a07
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30), under the stopping rule in the coordinator's
+    note above.
+  - ESC-467 (LOW, divergence): check judged a closed story's commits by the rules it closed under while the gate read
+    their own trees only; the gate reads them as check does. ESC-468 (MEDIUM, false pass): a branch forked before the
+    rule with a broken risky.toml, or a directory at its path, in its own tree escaped the start's version; nothing
+    readable now takes it. Not findings: git calls grow per risky.toml version only (about 6 each), merges in
+    tree_versions, sync merges after a widening, the adoption flows, old and off-trunk tags, since_point, no crash.
+    Pre-existing: check's RISKY_NO_STORY ignores reverts where the gate drops a really reverted target; with no rule
+    start, check's and RISKY_OPEN's since readings can differ for an off-trunk since.
