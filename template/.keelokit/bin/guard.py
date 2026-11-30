@@ -2070,7 +2070,8 @@ def settings_replaced_as_written(cmd: str) -> bool:
     (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
     bare = unquoted(cmd)
     moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
-        any(w.lstrip("$\\") in ("cd", "pushd") for seg in segments(cmd) for w in shell_words(seg))  # round 10
+        any(x.lstrip("$\\") in ("cd", "pushd") for seg in segments(cmd) for w in shell_words(seg)
+            for x in [w, *((brace_expanded(w) or []) if "{" in w else [])])  # rounds 10 and 13 (`{,cd}`)
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:

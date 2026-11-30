@@ -66,7 +66,7 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   Braces are read as written and as bash expands them, empty words dropped (bash doesn't expand them in quotes),
   and a brace at or before git's subcommand is refused; the command is also read with its substitutions removed
   (rounds 11 and 12). A `cd`
-  counts however it is spelled (quoted, escaped, behind builtin or command), a backtick substitution is emptied like
+  counts however it is spelled (quoted, escaped, behind builtin or command, made by braces), a backtick substitution is emptied like
   `$(…)`, `~user` reads as a home and a positional parameter as one character (round 10).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
@@ -296,3 +296,13 @@ The guard still only blocks or lets a call through (INV-002).
     unseen. The word is read as written too. Probe: /tmp/breaker12-HARN-034/probes/FINDING_brace_drop.txt. ESC-511.
   - Held: bash's quoting in about fifteen command-word forms, the substitution reading, no regressions on 251 earlier
     test commands, no crash on 306 fuzzed lines.
+- Round 13 · head 1b1a0b5ae3f4e5b65de402d2e175ce58d2527cc3 · 1 finding (HIGH): ESC-512 · fixed in the commit that records this round
+  - Narrow and the coordinator's last for this story: the brace and quote interplay, and a regression sweep.
+  - HIGH, older than round 12: braces that expand to a `cd` or `pushd` (an empty alternative dropped) moved the
+    shell unseen, so a settings name after it passed. The move is also read from brace expansions. Probe:
+    /tmp/breaker13-HARN-034/FINDING_brace_cd.txt. ESC-512.
+  - Held: quoted, escaped, nested and sequence braces, partly quoted words, braces in git's options and subcommand
+    slot and env's, contents copies from brace paths, `git clean` and stash and rm pathspecs with braces. The sweep of
+    every hook call in this story's tests against rounds 11 and 12 and main found no regression (only round 11's
+    intended un-blocking of a `$` closing a quoted pattern); 36 ordinary brace and quote commands, no false block; a
+    400-line fuzz, no crash or timeout.
