@@ -365,3 +365,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     a narrowing merge is no exact inverse, so no revert. Not findings: a stale sync merge dropping a reviewed widening
     (RISKY_OPEN for its story, refused by the gate), reverts of reverts, a judged merge bringing an unjudged narrowing,
     reverse-order merges. By the coordinator's rule a fail-open finding goes back to the coordinator.
+- Round 11 · head 430ab42fc538b5d8e9f1b62575112ac1ac949a90 · 1 finding: ESC-485 · fixed in a78245d
+  - Past the cap: round 11 run by the coordinator's call (2026-11-30); scope: fail-open through merges, reverts and
+    landings, plus a cost check.
+  - ESC-485 (MEDIUM, fail-open, a regression of this story): an unjudged re-add of a narrower risky.toml after a
+    reviewed deletion or a broken file took out nothing by the rule and, reverted, left the work under it unjudged; a
+    cut is now measured against the versions the first parent kept. Cost: a synthetic 4998-commit history with 34
+    unjudged reverted narrowings, `check --ci` 2.2 s against main's 1.6 s and `--release --tip` 2.1 s against 1.5 s
+    (about 1.4x, under the 2x bound), the same verdicts. Notes (fail-closed): a non-exact merge revert leaves the
+    brought narrowing flagged; a `-m 2` revert of a reverse-merge landing likewise. The fix adds logic, so by the
+    coordinator's rule it goes back to the coordinator.
