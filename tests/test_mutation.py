@@ -873,7 +873,7 @@ class MutationScriptTest(unittest.TestCase):
     def listed(report: Path) -> list[str]:
         """Each survivor's diff in a report, one string per mutant."""
         text = report.read_text().split("\n", 2)[2]
-        return ["--- " + block for block in text.split("\n--- ") if block.strip()] if text.strip() else []
+        return [block.strip() for block in re.split(r"(?m)^(?=--- )", text) if block.strip()]
 
     def test_HARN_001_S2_shards_partition_the_sample_exactly(self):
         """The coordinator's split: the guard's sample runs as three scheduled jobs, `--shard i/3`, by the same hash as
@@ -985,14 +985,24 @@ REVIEWED_WORKFLOW = (
     '\n'
     'jobs:\n'
     '  mutation:\n'
-    '    name: Mutation score (${{ matrix.area }})\n'
+    '    name: Mutation score (${{ matrix.area }} ${{ matrix.shard }})\n'
     '    runs-on: ubuntu-latest\n'
-    "    # Each area's time on 4 CPUs is in .keelokit/critical.toml: this is the longer one plus a margin (HARN-001).\n"
+    "    # Each job's time on 4 CPUs (a third of the guard's sample, the doctor's) is in .keelokit/critical.toml: this is\n"
+    "    # the longest plus a margin, under GitHub's 360 (HARN-001).\n"
     '    timeout-minutes: N\n'
     '    strategy:\n'
     '      fail-fast: false\n'
+    "      # The guard's sample in three shards, each scored on its own against the break, so each job fits its timeout.\n"
     '      matrix:\n'
-    '        area: [guard, doctor]\n'
+    '        include:\n'
+    '          - area: guard\n'
+    '            shard: 1/3\n'
+    '          - area: guard\n'
+    '            shard: 2/3\n'
+    '          - area: guard\n'
+    '            shard: 3/3\n'
+    '          - area: doctor\n'
+    '            shard: 1/1\n'
     '    steps:\n'
     '      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n'
     '        with:\n'
@@ -1009,7 +1019,8 @@ REVIEWED_WORKFLOW = (
     '        env:\n'
     '          SAMPLE: ${{ inputs.sample }}\n'
     '          AREA: ${{ matrix.area }}\n'
-    '        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation\n'
+    '          SHARD: ${{ matrix.shard }}\n'
+    '        run: scripts/mutation.sh --area "$AREA" --shard "$SHARD" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation\n'
     '      - name: Survivors\n'
     '        if: always()\n'
     '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"\n'
@@ -1076,14 +1087,19 @@ class MutationWorkflowTest(unittest.TestCase):
         score = [s for s in steps if "scripts/mutation.sh" in s]
         self.assertEqual(len(score), 1, "one step runs the script")
         self.assertNotRegex(score[0], r"(?m)^\s*if:", "the score step always runs")
-        self.assertRegex(score[0], r'scripts/mutation\.sh --area "\$AREA" \$\{SAMPLE:\+--sample "\$SAMPLE"\}')
+        self.assertRegex(score[0], r'scripts/mutation\.sh --area "\$AREA" --shard "\$SHARD" \$\{SAMPLE:\+--sample "\$SAMPLE"\}')
         self.assertNotIn("--min-tested", jobs, "the job keeps the script's floor of tested mutants")
         for s in steps:
             self.assertNotRegex(s, r"(?m)^\s*(continue-on-error|working-directory):")
         areas = {a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]}
-        matrix = re.search(r"area: \[([^\]]*)\]", jobs)
-        self.assertIsNotNone(matrix)
-        self.assertEqual({a.strip() for a in matrix[1].split(",")}, areas, "every critical area has its job")
+        # Every critical area has its jobs, and each its shards 1 to N, all of them: a shard left out would leave its
+        # third of the sample unmeasured while every job stays green.
+        entries = re.findall(r"(?m)^          - area: (\S+)\n            shard: ([0-9]+)/([0-9]+)$", jobs)
+        self.assertEqual({a for a, _, _ in entries}, areas, "every critical area has its job")
+        for area in areas:
+            shards = sorted((int(i), int(n)) for a, i, n in entries if a == area)
+            n = shards[0][1]
+            self.assertEqual(shards, [(i, n) for i in range(1, n + 1)], f"{area}: shards 1/{n} to {n}/{n}")
 
 
     def test_HARN_001_S3_breaker3_the_job_is_only_the_pinned_actions_and_the_score_ESC_436(self):
@@ -1098,7 +1114,9 @@ class MutationWorkflowTest(unittest.TestCase):
                  '        env:\n'
                  "          SAMPLE: ${{ inputs.sample }}\n"
                  '          AREA: ${{ matrix.area }}\n'
-                 '        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation')
+                 '          SHARD: ${{ matrix.shard }}\n'
+                 '        run: scripts/mutation.sh --area "$AREA" --shard "$SHARD" ${SAMPLE:+--sample "$SAMPLE"} '
+                 '--report reports/mutation')
         survivors = ('name: Survivors\n'
                      '        if: always()\n'
                      '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"')
@@ -1154,11 +1172,12 @@ class MutationWorkflowTest(unittest.TestCase):
             "container": (job, job + "    container: ghcr.io/someone/image:latest\n"),
             "services": (job, job + "    services:\n      db:\n        image: someone/image\n"),
             "self-hosted": (job, "    runs-on: self-hosted\n"),
-            "matrix exclude": ("        area: [guard, doctor]\n",
-                               "        area: [guard, doctor]\n        exclude:\n          - area: guard\n"),
-            "matrix include": ("        area: [guard, doctor]\n",
-                               "        area: [guard, doctor]\n        include:\n          - area: extra\n"),
-            "matrix of one": ("        area: [guard, doctor]\n", "        area: [doctor]\n"),
+            "matrix exclude": ("        include:\n",
+                               "        exclude:\n          - area: guard\n        include:\n"),
+            "matrix include": ("            shard: 1/1\n",
+                               "            shard: 1/1\n          - area: extra\n            shard: 1/1\n"),
+            "matrix of one": ("          - area: doctor\n            shard: 1/1\n", ""),
+            "shard left out": ("          - area: guard\n            shard: 3/3\n", ""),
             "fail-fast": ("      fail-fast: false\n", "      fail-fast: true\n"),
             "checkout repository": (checkout, checkout + "          repository: someone/fork\n"),
             "checkout ref": (checkout, checkout + "          ref: any-branch\n"),
@@ -1248,8 +1267,9 @@ class MutationWorkflowTest(unittest.TestCase):
             "timeout sexagesimal": ("timeout-minutes: 300", "timeout-minutes: 5:00"),
             "timeout over 360": ("timeout-minutes: 300", "timeout-minutes: 361"),
             "timeout float": ("timeout-minutes: 300", "timeout-minutes: 300.0"),
-            "job name list": ("    name: Mutation score (${{ matrix.area }})", "    name: [Mutation score]"),
-            "job name expression": ("(${{ matrix.area }})", "(${{ matrix.area ) }})"),
+            "job name list": ("    name: Mutation score (${{ matrix.area }} ${{ matrix.shard }})",
+                              "    name: [Mutation score]"),
+            "job name expression": ("(${{ matrix.area }} ${{ matrix.shard }})", "(${{ matrix.area ) }})"),
             "workflow name map": ("name: Mutation\n", "name: {a: b}\n"),
             "description list": ("        description: '", "        description: ['"),
         }
