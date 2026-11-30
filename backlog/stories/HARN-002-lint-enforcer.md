@@ -190,4 +190,26 @@ trailer on the completing commit, addendum if the result differs.
     under `--ci` (7 lint enforcers, no lint warning, 1.7 s); a Promise default export, `defineConfig` with `extends`,
     nested `files`, `.cjs` configs and ESLint 8.57 flat configs read their blocks right; everything ignored stays an
     error. Not attempted by the breaker: the v0.17.0 upgrade (CI's template job runs it).
+- Round 5 · head 3c3d3b29c81fac38a48bffecc46e465c11fb0f5f · 5 findings (2 MEDIUM, 3 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope (round 4's sample check): a `**/*.js` scope whose files exist but are ignored (the block's own
+    `ignores`, or global ones) passed as a future scope, its sample landing outside the ignored directory. MEDIUM, in
+    scope: round 1's nested-config hole came back through the same branch (a root `**/*.js` scope, all the code under a
+    nested config that never sets the rule). A pattern is now a future scope only if no file git lists matches it
+    (ESLint's own minimatch, `dot: true`, relative to the block's base) before the sample is asked about. Probes:
+    breaker5/probes/p1_scope_escapes_ignores.py, p2_nested_config_masked.py.
+  - Kept a warning, by the scope decision (the template's UI-1 is `apps/**` with code in `packages/`): a root-only
+    `*.js` scope with all the code in `src/`, which no file matches yet (B5-1's third case).
+  - LOW, in scope (false errors): a directory pattern (`apps/web/**`, the sample had no extension), a negated class
+    (`[!_]`), an extglob (`+(js|mjs)`), an absolute `basePath`, an AND list, an `.eslintrc`'s relative `extends`. The
+    sample now fills classes, braces and extglobs, ends in a file name, keeps an AND list together (a path all its
+    members match), resolves an absolute basePath against the root; relative `extends` are followed (depth 8). Probes:
+    p4_future_scope_rejected.py, p5_eslintrc_extends_overrides.py, p6_more_scope_shapes.py.
+  - LOW, in scope (a false "couldn't resolve"): an `.eslintrc.json` with `/* */` and end-of-line `//` comments failed to
+    read, and every rule went unresolved. Comments are stripped as ESLint 8 does (strings kept); a config whose blocks
+    can't be read leaves only the rules on for no file unresolved. Probe: p7_eslintrc_comment_unresolved.py.
+  - LOW, in scope: future-scope patterns were printed whole (600 KB in one line); each is cut to 80 characters. Probe:
+    p8_long_pattern_flood.py.
+  - Held: the template's UI-1, I18N-1 and E2E-2 patterns in a fresh site stay warnings (scripts/test-template.sh
+    '["site"]' healthy); config-file decoys under other names and nested; the B4 cases; no project code in the judge,
+    `--root`, `--brief`; no traceback or hang.
 
