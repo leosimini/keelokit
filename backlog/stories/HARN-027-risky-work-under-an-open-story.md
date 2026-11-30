@@ -162,3 +162,11 @@ Scenario: [S8] scripts/release.sh asks the gate first
     ESC-448 (LOW): `--tip` and the tag read different graphs. Not findings: odd tags, a realistic history (sync
     merges, decided then clean rounds, GitHub merges, an upgrade closed by a Decision, a release commit, a later
     note), reverts of merges, `-s ours` sync merges, revert of revert.
+- Round 8 · head c4ee1cdfa91048d6cdb5aa678a991a03631e4592 · 2 findings: ESC-449, ESC-450 · fixed in 8223128
+  - Past the cap: round 8 run by the coordinator's call (2026-11-30).
+  - No logic hole in RISKY_OPEN or the gate. ESC-449 (MEDIUM): blobless clones with an edited risky.toml exited 2 on
+    the summary. ESC-450 (MEDIUM): the summary's cost (a whole-history walk per revert, a whole-history path scan).
+    Accepted residual: a history where nearly every commit is an open story's risky work (the breaker's synthetic,
+    10 300 of 10 303) costs what reading those commits' paths costs (about 5 s on 10k, a plain `git log` alike); the
+    summary then lists hundreds of such stories. Not findings: closes before the rule, reopenings, hotfix closes
+    merged back, merges naming open stories (blobless too), odd tags, a shallow clone, the speed with no reverts.
