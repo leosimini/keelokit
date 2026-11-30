@@ -1642,35 +1642,8 @@ def settings_dir(word: str, moved: bool = False) -> bool:
 SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "trash-put", "srm", "grm", "grmdir", "gunlink",
                      "gshred"}
 SETTINGS_WRITERS = {"cp", "mv", "install", "ln", "link", "rsync", "scp", "ditto", "gcp", "gmv", "gln", "ginstall"}
-WRAPPERS = PREFIXES | {"busybox", "coreutils", "toybox", "stdbuf", "ionice", "doas"}
-WRAPPER_TAKES = {"-u", "--unset", "-C", "--chdir", "-n", "-c", "-g", "-h", "-p", "-U", "-s", "-k", "--signal",
-                 "--kill-after"}  # wrapper options whose value is the next word
 CLAUDE_MENTION = re.compile(r"\.claude(?![\w.-])")
 SETTINGS_BARE = SETTINGS_NAMES | {"managed-settings.json"}
-
-
-def unwrapped(words: list[str]) -> tuple[list[str], bool]:
-    """(the command's words after the wrappers that run the rest, whether a wrapper moved it elsewhere): sudo, env,
-    nice, busybox, coreutils (with `--coreutils-prog=NAME`), toybox, `timeout [opts] DURATION`, their options, and
-    leading NAME=value words. `env -C dir` runs the command elsewhere."""
-    i, elsewhere = 0, False
-    while i < len(words):
-        w = words[i]
-        name = Path(w).name
-        if name in WRAPPERS or name in ("timeout", "gtimeout") or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w):
-            i += 1
-            while i < len(words) and words[i].startswith("-"):
-                o = words[i]
-                if o.startswith("--coreutils-prog="):
-                    words = words[:i] + [o.split("=", 1)[1]] + words[i + 1:]
-                    break
-                elsewhere = elsewhere or o in ("-C", "--chdir") or o.startswith(("--chdir=", "-C"))
-                i += 2 if o in WRAPPER_TAKES else 1
-            if name in ("timeout", "gtimeout"):
-                i += 1  # the duration
-        else:
-            break
-    return words[i:], elsewhere
 
 
 def option_values(word: str) -> list[str]:
@@ -1695,30 +1668,49 @@ def mentions_settings(word: str, moved: bool) -> bool:
 
 
 def bare_settings_name(word: str) -> bool:
-    w = settings_word(word)
-    return bool(w) and fold(posixpath.basename(posixpath.normpath(w))) in SETTINGS_BARE
+    """After a move of the shell: a word that may give a settings file on its own, joined to shell characters (`)`,
+    an attached redirect) or as an option's value (`of=`), its name starting like one (round 6: a backup suffix can
+    complete it)."""
+    for part in re.split(r"[()<>;&|`{}]", settings_word(word)):
+        for v in option_values(part) + ([part.split("=", 1)[1]] if "=" in part else []):
+            name = fold(posixpath.basename(posixpath.normpath(v)))
+            if name.startswith(("settings", "managed-settings")):
+                return True
+    return False
 
 
-def contents_into_home(head: str, args: list[str]) -> bool:
-    """A copy into the project's root or the home (where a `.claude` is read) that brings a directory's contents
-    (`dir/.`, rsync's `dir/`, -T, ditto) or deletes there (rsync --delete), unless every other operand is an existing
-    directory with no `.claude` in it now."""
+CONTENTS = re.compile(r"(?:^|/)\.\.?/*$")  # `dir/.`, `dir/.//`, `dir/..`: a directory's contents
+
+
+def contents_into_home(head: str, args: list[str], away: bool, changed: bool) -> bool:
+    """A copy of a directory's contents (`dir/.`, `dir/..`, rsync's `dir/`, -T, ditto) or an rsync --delete into the
+    project's root or the home, where a `.claude` is read: refused once the shell may be elsewhere (away), when an
+    earlier command of the line may have changed the source (changed), or unless every source is an existing
+    directory with no `.claude` now. The root counts as the destination only after the first operand or as an
+    option's value (round 6: a copy from the root, a deploy, is none into it)."""
+    plain = [a for a in args if not a.startswith("-")]
+    deletes = head == "rsync" and any(a.startswith("--del") for a in args)
+    contents = head == "ditto" or any(CONTENTS.search(a) for a in plain) or \
+        (head == "rsync" and any(a.endswith("/") for a in plain)) or \
+        any(re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", a) or a.startswith("--no-t") for a in args)
+    if not (contents or deletes):
+        return False
+    if away:
+        return True
     roots = {os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~"))}
 
     def is_root(v: str) -> bool:
         try:
-            return os.path.realpath(full_path(v)) in roots
+            return ":" not in v and os.path.realpath(full_path(v)) in roots  # host:path is remote
         except (OSError, ValueError):
             return False
-    if not any(is_root(v) for a in args for v in option_values(a)):
+    into = any(is_root(a) for a in plain[1:]) or \
+        any(is_root(v) for a in args if a.startswith("-") for v in option_values(a)[1:]) or \
+        any((args[i] == "-t" or (args[i].startswith("--t") and "=" not in args[i])) and is_root(args[i + 1])
+            for i in range(len(args) - 1))
+    if not into:
         return False
-    plain = [a for a in args if not a.startswith("-")]
-    if head == "rsync" and any(a.startswith("--del") for a in args):
-        return True
-    contents = head == "ditto" or any(a.endswith(("/.", "/./")) for a in plain) or \
-        (head == "rsync" and any(a.endswith("/") for a in plain)) or \
-        any(re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", a) or a.startswith("--no-t") for a in args)
-    return contents and not all(
+    return deletes or changed or not all(
         os.path.isdir(full_path(a)) and not os.path.lexists(posixpath.join(full_path(a), ".claude"))
         for a in plain if not is_root(a))
 
@@ -1781,7 +1773,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     while rest and rest[0].startswith("-"):
         if rest[0] == "-C" and len(rest) > 1:
             base = posixpath.normpath(posixpath.join(base, expand_word(rest[1])))
-        away = away or rest[0] in ("-C", "--work-tree", "--git-dir") or rest[0].startswith(("--work-tree=", "--git-dir="))
+        # Config before the subcommand can change what clean ignores (round 6), as -C or a work tree moves it.
+        away = away or rest[0] in ("-C", "--work-tree", "--git-dir", "-c", "--config-env") or \
+            rest[0].startswith(("--work-tree=", "--git-dir=", "--config-env=", "-c"))
         rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
     if not rest:
         return False
@@ -1791,7 +1785,8 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     if moved and any(bare_settings_name(w) for w in tail):
         return True
     if sub == "clean" and (away or any(w.startswith("-") and not w.startswith("--") and ("x" in w or "X" in w)
-                                       for w in tail) or any(mentions_settings(w, moved) for w in tail)):
+                                       for w in tail) or any("!" in w for w in tail)  # `-e '!…'` un-ignores
+                           or any(mentions_settings(w, moved) for w in tail)):
         return True
 
     def at(w: str) -> str:  # a path as git reads it, from where `-C` put it (round 3)
@@ -1843,42 +1838,77 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     return any(covers_settings(spec, base, moved) for spec in specs if not excludes(spec))
 
 
+GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
+SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
+
+
 def settings_replaced(cmd: str) -> bool:
     """HARN-034: a shell command that puts other settings in place or takes them away without naming a write the
-    other checks read. Conservative token rules (round 5: every round found an option spelling that defeated a
-    parser of cp's or git's options): a copy, move, link or install that mentions a `.claude`, a settings file or a
-    settings directory in any word, whichever is the destination; a contents copy into the root or the home; a
-    removal of a settings directory or file; the git routes of git_restores_settings; and, once the line moved the
-    shell (cd, pushd), a settings file named on its own. Best effort like every shell rule (Residuals)."""
-    moved = bool(CHDIR.search(unquoted(cmd))) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", unquoted(cmd)))
+    other checks read. Conservative token rules (rounds 5 and 6: every round found an option spelling that defeated a
+    parser of cp's, git's or a wrapper's options): a writer, remover or git found at any word of a segment is judged
+    from there, whatever runs it; a copy, move, link or install that mentions a `.claude`, a settings file or a
+    settings directory in any word; a contents copy into the root or the home; a removal of a settings directory or
+    file; the git routes of git_restores_settings and any alias set on the line; and, once the line moved the shell
+    (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
+    bare = unquoted(cmd)
+    moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare))
+    changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        words, elsewhere = unwrapped(words)
         if not words:
             continue
-        head, args = Path(OPENERS.sub("", words[0])).name, words[1:]
-        if head == "gio" and args:  # GNOME's file tool (round 3)
-            head, args = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}.get(
-                args[0], "gio"), args[1:]
+        names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
+                 for w in words]  # GNU's multi-call binary names its program in an option
+        elsewhere = "env" in names and any(w in ("-C", "--chdir") or w.startswith(("--chdir=", "-C")) for w in words)
+        away = moved or elsewhere
         if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
             return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
-        if head == "git":
-            if git_restores_settings(args, moved, elsewhere):
-                return True
-        elif head in SETTINGS_REMOVERS or head in SETTINGS_WRITERS:
-            if (moved or elsewhere) and any(bare_settings_name(a) for a in args):
-                return True
-            if head in SETTINGS_REMOVERS:
-                if any(settings_dir(a, moved) or claude_settings(a) for a in args if not a.startswith("-")):
-                    return True
-            elif any(mentions_settings(a, moved) for a in args) or contents_into_home(head, args):
-                return True
-        elif (moved or elsewhere) and WRITE_CMD.search(unquoted(segment)) and \
-                any(bare_settings_name(t) for t in write_targets(segment)):
+        if away and WRITE_CMD.search(unquoted(segment)) and any(bare_settings_name(w) for w in words[1:]):
             return True
+        positions = []
+        for k, name in enumerate(names):
+            if name in SETTINGS_HEADS:
+                positions.append((k, name))
+            elif name == "gio" and k + 1 < len(words) and words[k + 1] in GIO_VERBS:
+                positions.append((k + 1, GIO_VERBS[words[k + 1]]))
+        if not positions:
+            continue
+        if any(name == "git" for _, name in positions) and any(
+                "alias." in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
+                                         w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w))
+                for k, w in enumerate(words)):
+            return True  # an alias set for the command (`-c`, git's config environment) hides its subcommand (round 6)
+        # Each word judged once; a position looks at the words after it (linear in the segment).
+        n = len(words)
+        after_bare, after_mention, after_removes = [False] * (n + 1), [False] * (n + 1), [False] * (n + 1)
+        for k in range(n - 1, -1, -1):
+            w = words[k]
+            after_bare[k] = after_bare[k + 1] or (away and bare_settings_name(w))
+            after_mention[k] = after_mention[k + 1] or mentions_settings(w, moved)
+            after_removes[k] = after_removes[k + 1] or (not w.startswith("-") and (settings_dir(w, moved) or
+                                                                                 claude_settings(w)))
+        gits, copied = 0, False
+        for k, head in positions:
+            if head == "git":
+                gits += 1
+                if gits <= 8 and git_restores_settings(words[k + 1:], moved, elsewhere):
+                    return True
+                continue
+            if after_bare[k + 1]:
+                return True
+            if head in SETTINGS_REMOVERS and after_removes[k + 1]:
+                return True
+            if head in SETTINGS_WRITERS:
+                if after_mention[k + 1]:
+                    return True
+                if not copied:  # the first writer's words hold every later one's
+                    copied = True
+                    if contents_into_home(head, words[k + 1:], away, changed):
+                        return True
+        changed = changed or any(head != "git" for _, head in positions)
     return False
 
 

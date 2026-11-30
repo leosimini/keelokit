@@ -3566,6 +3566,7 @@ class SettingsReplacedTest(unittest.TestCase):
         evil.mkdir()
         (evil / "settings.json").write_text("{}\n")
         (self.repo / "t2/sub").mkdir(parents=True)
+        (self.repo / "t2/.claude").mkdir()
         for cmd in (f"cd .claude && cp -a {evil}/. .", f"cd .claude && rsync -a {evil}/ .", f"cd .claude && cp -rT {evil} .",
                     "pushd .claude && cp -a evil/. .", f"env -C .claude cp -a {evil}/. .",
                     f"env --chdir=.claude rsync -a {evil}/ ./", f"cd .claude && cp -b -S .json {evil}/x settings",
@@ -3575,11 +3576,14 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
         for cmd in ("rsync -avz --delete ./ user@server:/var/www/app/", "rsync -avz ./ user@server:/var/www/app/",
-                    "rsync -a ./ /tmp/newbackup/", "rsync -a --exclude node_modules ./ ../copy/", "cp -a ./. /tmp/newbackup",
+                    "rsync -a ./ /tmp/newbackup/", "rsync -a --exclude=node_modules ./ ../copy/", "cp -a ./. /tmp/newbackup",
                     "rsync -a ~/ /backup/", 'rsync -a "$PWD/" /tmp/snap/', "rsync -az --delete-after . host:/srv/",
                     "cp -a -b -S ~ src/. build/", "cp -r src/. ./"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
+        # An option's value in its own word before the root reads as an operand: the root may be the destination
+        # (an intended over-block; `--exclude=node_modules` passes).
+        self.assertEqual(self.bash("rsync -a --exclude node_modules ./ ../copy/"), 2)
 
     def test_HARN_034_S1_a_settings_name_joined_to_shell_characters_after_a_cd(self):
         """Round 6: a settings name joined to `)`, an attached redirect or given as `of=` after a cd."""

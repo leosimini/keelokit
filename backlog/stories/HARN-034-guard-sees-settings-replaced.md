@@ -51,19 +51,29 @@ person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODE
   neither `.claude` nor a link to it.
 
 The shell rule (since round 5, the coordinator's call: every round found an option spelling that defeated a parser
-of cp's or git's options, so the guard no longer parses them):
+of cp's, git's or a wrapper's options, so the guard no longer parses them):
+- A writer, remover or git found at any word of a segment is judged from there, whatever runs it (sudo, time, exec,
+  a multi-call binary, any wrapper with any options; round 6).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
-  spellings, behind any wrapper) that mentions a `.claude`, a settings file or a settings directory in any word, in
-  any position, an option's value included, is refused, whichever word is the destination. So is a contents copy
-  into the project's root or the home unless every other operand is an existing directory with no `.claude` now.
-- `git clean` is refused when it can remove ignored files (`-x` or `-X` in any cluster), names a settings path, or can
-  run anywhere but the root (`-C`, `--work-tree`, `--git-dir`, `env -C`, a `cd` or `pushd` earlier on the line or in a
-  subshell). No dry run is read.
-- Once a line moves the shell (`cd`, `pushd`, `env -C`), a settings file named on its own by a git work-tree command,
-  a copy, move, removal or write is refused.
+  spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
+  value included, is refused, whichever word is the destination.
+- A contents copy (`dir/.`, `dir/..`, rsync's `dir/`, -T, ditto) or an rsync --delete into the project's root or the
+  home is refused once the shell may be elsewhere, after an earlier writer or remover on the line, or unless every
+  source is an existing directory with no `.claude` now. The root counts as the destination after the first operand
+  or as an option's value; a copy from the root (a deploy) is none into it.
+- `git clean` is refused when it can remove ignored files (`-x` or `-X` in any cluster, an exclude pattern holding
+  `!`, config set before it), names a settings path, or can run anywhere but the root (`-C`, `--work-tree`,
+  `--git-dir`, `env -C`, a `cd` or `pushd` earlier on the line or in a subshell). No dry run is read. A git command
+  given an alias for itself (`-c alias.…`, git's config environment) is refused.
+- Once a line moves the shell (`cd`, `pushd`, `env -C`), a word that may give a settings file on its own (joined to
+  shell characters, as `of=`, or a name starting like one) after a git work-tree command, a copy, move, removal or
+  write is refused.
 - Intended over-blocks: copying `.claude` elsewhere or anything into it (`cp agent.md .claude/`), a copy whose source
   path merely mentions `.claude`, a dry run `git clean -nx`, any `git clean -x`, `git clean` after a `cd`, a file
-  named `settings.json` copied after a `cd`, a contents copy into the root with an option's value among the operands.
+  named `settings…` written after a `cd`, a contents copy after a `cd` or after another writer on the line, an
+  option's value in its own word among a contents copy's operands into the root (`--exclude node_modules ./ dest`),
+  any word `rm` followed by a settings path (`echo rm .claude`).
+- Residual (HARN-032's, the same class): a git alias kept in a config file hides the subcommand.
 
 ## User story
 As the person who owns the project, I want the guard to refuse what replaces Claude Code's settings, not only what
@@ -193,3 +203,16 @@ The guard still only blocks or lets a call through (INV-002).
   - Notes: a subdirectory's or another project's `.claude` (Residuals), a whole-tree rsync removal.
   - Held: plain `--` in every copier, `-e`/`--exclude` values, `-C` in every form tried, rsync's older removal option,
     the wrappers named directly, no regressions on ordinary commands, no crashes or timeouts.
+- Round 6 · head aced556b31b747b9133d193f7a6fcb6c0afe8a35 · 8 findings (1 HIGH, 6 MEDIUM, 1 LOW–MEDIUM): ESC-495 to ESC-498 · fixed in the commit that records this round, by the shell rule above
+  - Past the cap by the coordinator's call, against the token rules.
+  - HIGH and MEDIUM, in scope: wrapper options read wrongly (a flag taken for a value hid the command), wrappers not
+    listed. Writers, removers and git are now found at any word. Probe: /tmp/breaker6-HARN-034/probes/a.txt. ESC-495.
+  - MEDIUM ×2, in scope: a contents copy into the directory a `cd` moved to, a source changed earlier on the line,
+    contents spellings other than `/.`. Probes: probes/a.txt, probes/e.txt. ESC-496.
+  - MEDIUM, in scope: a settings name joined to shell characters or given as `of=` after a `cd`. Probes:
+    probes/j.txt, probes/k.txt. ESC-496.
+  - MEDIUM ×2, in scope: `git clean` un-ignoring through an exclude pattern or config, an alias set on the line.
+    Probes: probes/b.txt, probes/c.txt. ESC-497.
+  - LOW–MEDIUM, a false block against main: copies from the root (a deploy). Probe: probes/h.txt. ESC-498.
+  - Notes: a search that deletes, a remote destination, a glob of a `.claude`, an unreadable new managed file (Claude
+    Code drops it), linear time well under the bound.
