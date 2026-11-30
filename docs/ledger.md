@@ -355,13 +355,15 @@ and into a release, with no round. So:
     `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
     no exemption) and after `[ledger] since` as both the trunk and the tag have it (only what both exempt is exempt;
     a since that would exempt a change to `state.toml` the rule's start does not exempts nothing, so a since can
-    never exempt the change that set it); a commit that a commit it also ships really reverts, with the target among
+    never exempt the change that set it; the work tree's `since` counts only with the trunk's committed one beside it,
+    RISKY_OPEN's too); a commit that a commit it also ships really reverts, with the target among
     the reverter's ancestors, is none (a later revert on the trunk changes nothing it ships; a "revert" made where
     its target never was reverts nothing); a `No-story: release` commit of the release files only is none;
   - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
     round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
     story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
-    closed upkeep story's decider's Decision alone by its first close; with two `deciders` lists that share no name,
+    closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
+    the tag have it, over every commit of either); with two `deciders` lists that share no name,
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
     changes nothing;
   - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),

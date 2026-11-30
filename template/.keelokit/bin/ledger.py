@@ -4989,6 +4989,11 @@ def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dic
     # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
     in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
     if strict and in_range is not None:
+        # and the since committed at the tip too: an uncommitted edit exempts only what both exempt (ESC-445)
+        committed = since_range(read_config(committed_state(ctx["trunk_sha"])), ctx["log"], ctx["graph"])
+        keep = None if committed is None else {c["sha"] for c in in_range} | {c["sha"] for c in committed}
+        in_range = None if keep is None else [c for c in ctx["log"] if c["sha"] in keep]
+    if strict and in_range is not None:
         # `strict` (RISKY_OPEN): a since that exempts a change to state.toml the rule's start does not exempts nothing:
         # it would exempt the change that set it (ESC-441)
         kept = {c["sha"] for c in in_range}
@@ -6283,7 +6288,9 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     ships = reach_until(graph, [at], set())
     starts, _ = breaker_start({**ctx, "graph": graph, "rule_base": trunk}, rules)
     exempt = set(first_reach(graph, starts)) if starts else set()
-    sinces = [ctx["cfg"]["since"]] + ([] if tip else [read_config(committed_state(at))["since"]])
+    # the work tree's since, the trunk's committed one (ESC-445) and the tag's: only what all exempt is exempt
+    sinces = [ctx["cfg"]["since"], read_config(committed_state(trunk))["since"]] + \
+        ([] if tip else [read_config(committed_state(at))["since"]])
     by_since = []
     for since in sinces:
         matches = [x for x in graph if since and x.startswith(since.lower())]
@@ -6316,7 +6323,12 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
                 live.setdefault(sid, []).append(c["sha"])
     for sid in live:
         files.setdefault(sid, [missing_story(sid)])
-    upkeep = upkeep_kinds(trunk, ctx["cfg"], ctx["stories"], ctx["log"], rules)
+    # an upkeep story is one both as the trunk has it and as the tag does, over every commit of either (ESC-444)
+    upkeep = upkeep_kinds(trunk, ctx["cfg"], ctx["stories"], log, rules)
+    if not on_trunk:
+        at_kinds = upkeep_kinds(at, ctx["cfg"], read_stories(at, ctx["cfg"], tag_tree)[0], log, rules)
+        upkeep = {sid: v if at_kinds.get(sid, (None, ""))[0] == v[0] else (None, "not one on the tag")
+                  for sid, v in upkeep.items()}
     cover: dict[str, tuple[str, set]] = {}
 
     def judged_by(sid: str) -> tuple[str, set]:
@@ -6368,7 +6380,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
         if why == "RISKY_OPEN":
             w = {"id": what, "path": ", ".join(v["path"] for v in files[what]), "commits": shas, "oldest": oldest,
                  "files": len(files[what])}
-            lines.append(f"error RISKY_OPEN {risky_open_detail(w, 'the trunk')}")
+            lines.append(f"error RISKY_OPEN {risky_open_detail(w, 'the trunk' if on_trunk else 'this version')}")
         elif why == "RISKY_NO_STORY":
             lines.append(f"error RISKY_NO_STORY {short(what)} {subjects[what]!r}: changes a risky path and names no "
                          "story")
