@@ -119,7 +119,9 @@ reads every staged diff as text, every git hook runs its Python isolated (`pytho
 may not add what changes git's repository, config or programs, or the hooks' loader, in `env`. The Claude hook's Bash
 check of a hook-running git's environment and the alias read are speed bumps (Residuals). Nine breaker rounds, six of
 them past the cap by the coordinator's call; round 9 left only alias-read variants, residuals by the coordinator's
-stopping rule, after its two fix-class findings were fixed. The coordinator's final cold breaker reviews the head.
+stopping rule, after its two fix-class findings were fixed. The unit suite now runs in four CI shards (a shard of
+three hit the 10-minute timeout); round 10 covered that change after the first close and the merge of HARN-027, and
+its one LOW is fixed. The coordinator's final cold breaker reviews the head.
 
 ## Breaker rounds
 - Round 1 · head 38185523d81af7a9187fdd14198a7a44042c3c26 · 6 findings (2 HIGH, 3 MEDIUM, 1 LOW): ESC-433 to ESC-437 · fixed in the commit that records this round
