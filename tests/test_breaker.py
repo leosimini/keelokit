@@ -6920,3 +6920,64 @@ class Harn025Round17Test(BreakerCase):
             repo.merge("old", "Merge old\n\nNo-story: docs")
             repo.publish()
             self.assertIn(("BREAKER_MISSING", "SEC-001"), self.errors(self.check(repo)[1]))
+
+
+class Harn025Round19Test(BreakerCase):
+    """HARN-025 cold breaker, round 19 (past the cap, the coordinator's call), both fail-open with a broken first add
+    whose paths do not read (not TOML, or `paths` of the wrong type): No-story work made under it, before the fixing
+    edit, was judged by the always-risky paths alone (ESC-502); a pre-rule branch landed by a sync of main and a
+    fast-forward found a later, undecided narrowing as the broken add's fix on its first-parent chain (ESC-503). A broken
+    version counts with the first readable versions after it, in a commit's ancestry too; the floor reads a broken add
+    as the union of every readable version after it, up to a decided narrowing, so the landing decides nothing."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+    BROKEN = ("paths = [scripts/verify.sh\n", 'paths = "scripts/verify.sh"\n')
+
+    def adoption(self, name: str) -> tuple[GitRepo, str]:
+        repo = GitRepo(self.tmp, name=name)
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of(s): story(s, touches=(RISKY,))
+                                                    for s in ("FIX-001", "NAR-001", "BRK-001")})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        return repo, since
+
+    def test_HARN_025_S42_work_under_a_broken_first_add_is_judged_once_it_is_fixed(self):
+        for broken in self.BROKEN:
+            with self.subTest(broken=broken.strip()):
+                repo, _ = self.adoption("work-s42-" + str(self.BROKEN.index(broken)))
+                harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: broken})
+                w = repo.commit("chore: mid\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                repo.commit("feat: BRK-001\n\nWhy.\n\nStory: BRK-001", {"docs/b.md": "b\n"})
+                harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: RISKY_TOML})
+                self.close(repo, "FIX-001", rounds=round_line(1, HEAD))
+                errors = self.errors(self.check(repo)[1])
+                self.assertIn(("RISKY_NO_STORY", w[:12]), errors)
+                self.assertIn(("BREAKER_MISSING", "BRK-001"), errors)  # closed while its tree's file was broken
+                self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S43_a_broken_adds_floor_is_one_however_a_pre_rule_branch_lands(self):
+        for broken in self.BROKEN:
+            for landing in ("merge", "sync and fast-forward"):
+                with self.subTest(broken=broken.strip(), landing=landing):
+                    repo, since = self.adoption(f"work-s43-{self.BROKEN.index(broken)}-{landing[0]}")
+                    repo.git("checkout", "-q", "-b", "old")
+                    w = repo.commit("chore: pre\n\nNo-story: harness", {"scripts/verify.sh": "pre\n"})
+                    repo.git("checkout", "-q", "main")
+                    harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: broken})
+                    harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: RISKY_TOML})
+                    self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
+                    harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+                    self.close(repo, "NAR-001", rounds=round_line(1, HEAD), publish=False)
+                    if landing == "merge":
+                        repo.merge("old", "Merge old\n\nNo-story: docs")
+                    else:
+                        repo.git("checkout", "-q", "old")
+                        repo.git("merge", "-q", "--no-ff", "-m", "Merge main into old\n\nNo-story: docs", "main",
+                                 when=repo.next_date())
+                        repo.git("checkout", "-q", "main")
+                        repo.git("merge", "-q", "--ff-only", "old")
+                    repo.publish()
+                    self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                    self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)

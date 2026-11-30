@@ -41,8 +41,9 @@ How it reads (built, the union rule, after round 13): a commit is judged by the 
 dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
 off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
 (a branch forked before the rule, an orphan root) by every add's version too, never the current rules, less what a
-decided narrowing it descends from freed; a broken add counts there as its own paths and dimensions and those of the first
-readable version after it on the trunk (every story risky when none follows). A narrowing (a commit with one
+decided narrowing it descends from freed; a broken add counts there as its own paths and dimensions and those of every
+readable version after it up to a decided narrowing (every story risky when none follows). In any ancestry, a broken
+version counts with the readable versions that fix it. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -286,6 +287,14 @@ Scenario: [S40] A broken add fixed by the next edit floors by the fixed version
 Scenario: [S41] A broken add's narrower fix frees nothing in the floor
   Given a broken first add listing a path or a dimension, fixed by a narrower version with no Decision
   Then pre-rule work on that path, and a story with that dimension closed before the rule, are still judged
+
+Scenario: [S42] Work under a broken first add is judged once it is fixed
+  Given a first adoption whose risky.toml does not read, No-story work and a story closed under it, then the fixing edit
+  Then the work is judged by the fixed rules and the story by every story being risky, in check and the gate
+
+Scenario: [S43] A broken add's floor is one however a pre-rule branch lands
+  Given an unreadable first add, its fix, an undecided narrowing, and a pre-rule branch's work on a fixed path
+  Then the work is judged, landed by merge or by a sync of main and a fast-forward
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

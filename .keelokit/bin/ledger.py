@@ -4171,6 +4171,23 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         return frozenset() if r is None else frozenset(r["dimensions"])  # a broken file's dimensions count (ESC-494)
 
     order = sorted(topo_index(graph).items(), key=lambda kv: kv[1])  # parents first
+
+    def readable(v) -> bool:
+        return version.get(v) is not None and not version[v]["problem"]
+
+    # a broken version counts with the first readable versions after it, those of the commits that fix it: work made
+    # under a broken file is judged once it is back, a first add's included (ESC-502)
+    fix_p: dict = {}
+    fix_d: dict = {}
+    for x, ps in graph.items():
+        v = blobs.get(x)
+        if v is None or not readable(v):
+            continue
+        for q in ps:
+            bv = blobs.get(q)
+            if bv is not None and bv != v and version.get(bv) is not None and version[bv]["problem"]:
+                fix_p[bv] = fix_p.get(bv, frozenset()) | paths_of(v)
+                fix_d[bv] = fix_d.get(bv, frozenset()) | dims_of(v)
     # every version in each commit's ancestry, its own included: the union of their paths and dimensions
     anc_p: dict = {}
     anc_d: dict = {}
@@ -4180,8 +4197,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         up = frozenset().union(*(anc_p.get(q, frozenset()) for q in ps))
         ud = frozenset().union(*(anc_d.get(q, frozenset()) for q in ps))
         v = blobs.get(x)
-        anc_p[x] = up | paths_of(v) if v is not None else up
-        anc_d[x] = ud | dims_of(v) if v is not None else ud
+        anc_p[x] = up | paths_of(v) | fix_p.get(v, frozenset()) if v is not None else up
+        anc_d[x] = ud | dims_of(v) | fix_d.get(v, frozenset()) if v is not None else ud
         seen_file[x] = v is not None or any(seen_file.get(q, False) for q in ps)
 
     # the narrowings a decider accepted: a change whose version lacks paths or dimensions its first parent's had
@@ -4213,6 +4230,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
 
     freed: dict = {}
     children: dict = {}
+    decided_ns: list = []
     for n in sorted(changes):
         ps = graph.get(n, ())
         if n not in graph or len(ps) != 1:
@@ -4223,6 +4241,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         cut_p, cut_d = paths_of(before) - paths_of(after), dims_of(before) - dims_of(after)
         if not (cut_p or cut_d) or not decided(n):
             continue
+        decided_ns.append(n)
         if not children:
             for x, qs in graph.items():
                 for q in qs:
@@ -4274,24 +4293,25 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 stack.extend(children.get(y, ()))
         for x in shas:
             below_all[x] = all(x in d for d in down)
-    # A broken add counts in the floor as the first readable version after it on the trunk's first-parent chain (its
-    # fixing edit), by its own and that version's paths and dimensions; with none, the broken version, which judges
-    # every story (ESC-500, ESC-501)
-    chain: list = []
-    y = base
-    while y in graph:
-        chain.append(y)
-        y = graph[y][0] if graph.get(y) else None
-    chain.reverse()  # oldest first
+    # A broken add counts in the floor as its own paths and dimensions and those of every readable version after it,
+    # up to a narrowing a decider accepted, wherever it sits, so how a branch lands decides nothing; with none, the
+    # broken version, which judges every story (ESC-500, ESC-501, ESC-503)
+    beyond: set = set()
+    if decided_ns:
+        stack = list(decided_ns)
+        while stack:
+            y = stack.pop()
+            if y not in beyond:
+                beyond.add(y)
+                stack.extend(children.get(y, ()))
     floor_rules = None
     for i, a in enumerate(adds):
         v = version.get(blobs.get(a))
         if v is not None and v["problem"]:
-            fix = next((version[blobs[c]] for c in chain if c in down[i] and version.get(blobs.get(c)) is not None
-                        and not version[blobs[c]]["problem"]), None)
-            if fix is not None:
-                v = {**risky_config(b"", True), "paths": sorted(set(v["paths"]) | set(fix["paths"])),
-                     "dimensions": sorted(set(v["dimensions"]) | set(fix["dimensions"]))}  # its own count too (ESC-501)
+            later = {blobs[c] for c in down[i] if c not in beyond and readable(blobs.get(c))}
+            if later:
+                v = {**risky_config(b"", True), "paths": sorted(set(v["paths"]).union(*(paths_of(b) for b in later))),
+                     "dimensions": sorted(set(v["dimensions"]).union(*(dims_of(b) for b in later)))}
         floor_rules = merge_rules(floor_rules, v)
     if floor_rules is None:
         floor_rules = now
