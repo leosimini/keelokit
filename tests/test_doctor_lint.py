@@ -638,6 +638,70 @@ class LintEnforcer:
             self.assertEqual(code, 0, out)
             self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled only for files that don't exist yet (apps/**/*.ts)", out)
 
+    # --- Breaker round 5 ---------------------------------------------------------------------------------------
+
+    def test_HARN_002_B5_1_a_scope_existing_files_match_is_no_future_scope(self):
+        files = {"src/a.js": "console.log(1);\n", "src/lib/b.js": "console.log(2);\n"}
+        cases = {"own ignores": "export default [{ files: ['**/*.js'], ignores: ['src/**'], rules: { 'no-console': 'error' } }];\n",
+                 "global ignores": "export default [{ ignores: ['src/**'] }, { files: ['**/*.js'], rules: { 'no-console': 'error' } }];\n"}
+        for which in self.each():
+            for name, config in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, files))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+
+    def test_HARN_002_B5_2_a_nested_config_that_drops_the_rule_masks_no_scope(self):
+        files = {"apps/web/eslint.config.mjs": "export default [{ files: ['**/*.js'] }];\n",
+                 "apps/web/src/a.js": "console.log(1);\n"}
+        for which in self.each():
+            code, out = self.ci(self.project(which, "export default [{ files: ['**/*.js'], rules: { 'no-console': 'error' } }];\n", files))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1", out)
+
+    def test_HARN_002_B5_3_future_scopes_of_every_shape_are_warnings(self):
+        rule = "rules: { 'no-console': 'error' }"
+        cases = {"a directory": f"export default [{{ files: ['apps/web/**'], {rule} }}];\n",
+                 "a negated class": f"export default [{{ files: ['apps/web/**/[!_]*.js'], {rule} }}];\n",
+                 "an extglob": f"export default [{{ files: ['apps/web/**/*.+(js|mjs)'], {rule} }}];\n",
+                 "an absolute basePath": ("import path from 'node:path';\n"
+                                          f"export default [{{ basePath: path.join(import.meta.dirname, 'apps/web'), files: ['**/*.js'], {rule} }}];\n"),
+                 "an AND array": f"export default [{{ files: [['apps/**', '**/*.ts']], {rule} }}];\n"}
+        for which in self.each():
+            for name, config in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"src/a.ts": "export {};\n"}))
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled only for files that don't exist yet", out)
+
+    def test_HARN_002_B5_3_an_eslintrc_extends_s_overrides_are_read(self):
+        for which in self.each():
+            root = self.project(which, None, {
+                ".eslintrc.json": '{"root": true, "extends": ["./config/base.json"]}\n',
+                "config/base.json": '{"overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n',
+                "src/a.js": "export {};\n"}, eslint="8.57.1")
+            code, out = self.ci(root)
+            self.assertEqual(code, 0, out)
+            self.assertIn("enabled only for files that don't exist yet (apps/**/*.ts)", out)
+
+    def test_HARN_002_B5_4_an_eslintrc_json_with_comments_is_read(self):
+        rc = ('{\n  /* the house rules */\n  "root": true, // only this one\n  "rules": {"no-console": "error"},\n'
+              '  "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-debugger": "error"}}]\n}\n')
+        for which in self.each():
+            root = self.project(which, None, {".eslintrc.json": rc, "src/a.js": "export {};\n"}, eslint="8.57.1",
+                                rules=("no-console", "no-debugger"))
+            code, out = self.ci(root)
+            self.assertEqual(code, 0, out)
+            self.assertNotIn("couldn't resolve", out)
+            self.assertIn("rule R-2: lint rule 'no-debugger' is enabled only for files that don't exist yet (apps/**/*.ts)", out)
+
+    def test_HARN_002_B5_5_a_long_pattern_is_cut(self):
+        long = "apps/" + "a" * 5000 + "/**/*.ts"
+        for which in self.each():
+            out = self.doctor(self.project(which, f"export default [{{ files: ['{long}'], rules: {{ 'no-console': 'error' }} }}];\n"))
+            [line] = self.rule_lines(out)
+            self.assertLess(len(line), 1000)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
