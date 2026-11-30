@@ -1511,7 +1511,23 @@ SETTINGS_WHY = ("QA-2: Claude Code's settings decide whether Keelokit's hooks an
 
 
 def claude_settings(target: str) -> bool:
-    return bool(SETTINGS_FILE.search(posixpath.normpath(expand_word(target.lstrip(">")))))
+    """Claude Code's settings by the name given, or by what it reaches through a link (round 9 of HARN-032: a directory
+    link to .claude, or a link to the file, gave the settings another name)."""
+    word = expand_word(target.lstrip(">"))
+    if SETTINGS_FILE.search(posixpath.normpath(word)):
+        return True
+    try:
+        real = ((ROOT / word) if not os.path.isabs(word) else Path(word)).resolve()
+        if SETTINGS_FILE.search(real.as_posix()):
+            return True
+        if real.is_file():
+            for known in (ROOT / ".claude/settings.json", ROOT / ".claude/settings.local.json",
+                          Path(os.path.expanduser("~")) / ".claude/settings.json"):
+                if known.is_file() and os.path.samefile(real, known):
+                    return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return False
 
 
 # What git reads to find its repository, its config or its programs, and what the hooks' loader or bash read (HARN-032).
@@ -1764,13 +1780,42 @@ def real_rel(path: str) -> str | None:
     return norm
 
 
-def settings_after_problem(tool: str, args: dict, path: str) -> bool:
-    """An Edit or MultiEdit of Claude Code's settings judged as the whole file it leaves (round 6: each new piece alone
-    is no JSON); a call whose result can't be read counts as a change."""
-    if tool not in ("Edit", "MultiEdit"):
-        return False
+def settings_risks(text: str) -> set[tuple]:
+    """What in Claude Code's settings turns hooks or the plugin off or changes what the hooks run or git reads: each
+    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled. Text that is no strict JSON is
+    read for the keys it names (a lenient reader may still take it)."""
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        env = data.get("env") if isinstance(data.get("env"), dict) else {}
+        plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+        return ({("env", str(k), json.dumps(v)) for k, v in env.items() if settings_env_risky(str(k))}
+                | ({("disableAllHooks",)} if data.get("disableAllHooks") else set())
+                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True})
+    found = {("env", k) for k in (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text)) if settings_env_risky(k)}
+    if "disableAllHooks" in text:
+        found.add(("disableAllHooks",))
+    if "enabledPlugins" in text and "keelokit" in text.lower():
+        found.add(("plugin",))
+    return found
+
+
+def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) -> bool:
+    """A call that adds or changes what counts in Claude Code's settings (settings_risks), judged as the whole file it
+    leaves against the file as it is (rounds 6 and 9: each new piece alone is no JSON, and a counted key the person
+    already has must not refuse every other edit). A call whose result can't be read counts as a change; one that only
+    removes what counts is fine."""
+    if tool not in ("Write", "Edit", "MultiEdit"):
+        return any(turns_hooks_off(x) for x in parts)
+    try:
+        current = read_data((ROOT / expand_word(path)) if not os.path.isabs(path) else Path(expand_word(path))).decode(
+            "utf-8", "replace")
+    except OSError:
+        current = ""
     after = state_after(tool, args, expand_word(path))
-    return after is None or turns_hooks_off(after)
+    return after is None or not settings_risks(after) <= settings_risks(current)
 
 
 def tool_problem(tool: str, args: dict) -> str | None:
@@ -1784,7 +1829,7 @@ def tool_problem(tool: str, args: dict) -> str | None:
         return GIT_INTERNALS_WHY
     if path and in_plugin(path):
         return PLUGIN_WHY
-    if path and claude_settings(path) and (any(turns_hooks_off(x) for x in parts) or settings_after_problem(tool, args, path)):
+    if path and claude_settings(path) and settings_change_problem(tool, args, path, parts):
         return SETTINGS_WHY
     if path and hooked(path):
         return HOOKS_ON_WHY

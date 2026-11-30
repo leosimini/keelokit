@@ -45,6 +45,10 @@ environment around a hook-running git is a speed bump, kept where it is cheap an
   builds its `-c` from pieces, before git runs leaves nothing the pre-commit can read afterwards (round 7).
   So does an alias removed while the commit runs, by another job of the same command line, after git expanded it
   and before the hook reads it (round 8): no read after the fact can see it.
+- The alias read is defence in depth (the coordinator's stopping rule, 2026-11-30): any alias that bypasses it is a
+  residual with the same backstop, a person's review of `.keelokit/`. Round 9 recorded four: a HOME or
+  XDG_CONFIG_HOME of the agent's own for the git command, a shell alias in another repository or in a repository
+  nested inside the project, and an alias that clears git's numbered config environment before it runs.
 - An agent that sets GIT_CONFIG_PARAMETERS (the environment `git -c` gives the hooks) through a shell spelling the Bash
   check misses gets the person's yes: the same speed-bump residual as the other spellings, with the same backstop, a
   person's review of `.keelokit/` (CODEOWNERS, branch protection). An alias that sets config before its subcommand
@@ -244,3 +248,19 @@ The guard still only blocks or lets a call through (INV-002).
   - Held: a visible `-c` alias, an includeIf alias through a linked path, relative includes from the command line
     (git refuses them), INV-002. Not finished by the breaker: worktree config, aliases in git's config environment,
     HOME and XDG tricks against the account-home read, alias chains; a linked worktree's flow (round 7 held it).
+  - Past the cap: round 9 run by the coordinator's call (2026-11-30), the last: an alias-read variant is recorded as a
+    residual; fixed are crashes or timeouts that let a call through, regressions in the person's flow, over-blocking,
+    and anything that breaks the core design.
+- Round 9 · head f44470749a5ed2e5414ddfbdf2707bf2c83c652f · 6 findings (2 MEDIUM fixed: ESC-461, ESC-462; 4 alias-read variants recorded as residuals) · fixed in the commit that records this round
+  - MEDIUM, over-blocking (a regression of round 6's whole-file check): with a counted key already in the settings'
+    env, every Edit of the file was refused. A call is refused only when it adds or changes what counts against the
+    file as it is. Probe: /tmp/breaker9-HARN-032/probes/p5_settings_whole_file_overblock.sh. ESC-461.
+  - MEDIUM, core design (older): a directory link to .claude, or a link to the settings file, gave the settings
+    another name the check didn't read. The settings are also recognised by what a path reaches. Probes:
+    p8_settings_via_dir_link.sh, p7_settings_via_link.sh. ESC-462.
+  - Alias-read variants, residuals by the stopping rule: a HOME or XDG_CONFIG_HOME of the agent's own, a shell alias
+    in another or a nested repository, an alias that clears git's numbered config environment. Probes:
+    p3_home_xdg_alias.sh, p9_alias_from_other_repo.sh, p2_alias_in_config_env.sh.
+  - Held: the person's flow (plain clone, linked worktree, a subdirectory, `git -C`, worktree config), aliases in
+    git's config environment and chains, the account-home read, the command-line-only read, `--text`, `-I`, INV-002,
+    34 ordinary git lines against main.
