@@ -951,7 +951,8 @@ HARNESS_WHY = ("QA-2: removing or moving .keelokit/ (or its bin/) as a whole tur
                "for this project; that is the person's call")
 
 
-PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|~\+)(?=/|$)")  # `~+`: the current directory (HARN-034)
+# `~+`, `~0`, `~+N`, `~-N`, `~N`: the directory stack, read as the current directory, toward refusing (HARN-034)
+PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|~(?:[+-]\d*|\d+))(?=/|$)")
 HOME_FORMS = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
 
 
@@ -1839,11 +1840,16 @@ EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")  # kept whole by the pieces (
 BRACE_CAP = 64
 
 
+PIECE_TOKEN = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|[()<>;&|`{}]|[^()<>;&|`{}$]+|\$")
+STRIPPED = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$\w+")
+
+
 def with_pieces(words: list[str]) -> list[str]:
     """The words, each followed by its pieces when a shell character is glued to it (round 7: a subshell's `)` or a
-    redirection made `.)` or `.claude>/dev/null` of the last word). Words are only added, never dropped: every rule
-    refuses on more words, never less. A word holding a blank is another command's argument. `${…}` and `$(…)` stay
-    whole, and a pathspec's long magic (`:(top)x`) is split only after it (round 8)."""
+    redirection made `.)` or `.claude>/dev/null` of the last word), and by itself with its expansions emptied
+    (round 9: `${X}.claude` is `.claude` when X is empty). Words are only added, never dropped: every rule refuses on
+    more words, never less. A word holding a blank is another command's argument. `${…}` and `$(…)` stay whole within
+    a piece, and a pathspec's long magic (`:(top)x`) is split only after it (round 8)."""
     out = []
     for w in words:
         out.append(w)
@@ -1852,31 +1858,23 @@ def with_pieces(words: list[str]) -> list[str]:
         magic = ""
         if w.startswith(":(") and ")" in w:
             magic, w = w[:w.index(")") + 1], w[w.index(")") + 1:]
-        kept = EXPANSION.findall(w)
-        masked = EXPANSION.sub("\0", w)
-        pieces = [p for p in re.split(r"[()<>;&|`{}]", masked) if p or magic]
-        for k, piece in enumerate(pieces):
-            while "\0" in piece:
-                piece = piece.replace("\0", kept.pop(0), 1)
-            pieces[k] = piece
+        pieces, cur = [], ""
+        for m in PIECE_TOKEN.finditer(w):
+            tok = m.group(0)
+            if len(tok) == 1 and tok in "()<>;&|`{}":
+                if cur:
+                    pieces.append(cur)
+                cur = ""
+            else:
+                cur += tok
+        if cur:
+            pieces.append(cur)
         if magic:
-            pieces = [magic + (pieces[0] if pieces else "")] + pieces[1:]
-            out += pieces
+            out += [magic + (pieces[0] if pieces else "")] + pieces[1:]
         elif pieces != [OPENERS.sub("", w)]:
             out += pieces
+        out += [e for p in pieces if (e := STRIPPED.sub("", p)) != p and e]
     return out
-
-
-def ansi_c_decoded(segment: str) -> str:
-    """`$'…'` and `$"…"` as bash reads them (round 8): the escapes decoded, quoted as plain text."""
-    def decode(m: re.Match) -> str:
-        try:
-            text = m.group(1).encode("latin-1", "backslashreplace").decode("unicode_escape")
-        except (UnicodeDecodeError, ValueError):
-            text = m.group(1)
-        return shlex.quote(text)
-    segment = re.sub(r"\$'((?:[^'\\]|\\.)*)'", decode, segment)
-    return re.sub(r'\$"((?:[^"\\]|\\.)*)"', lambda m: '"' + m.group(1) + '"', segment)
 
 
 def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
@@ -1915,6 +1913,14 @@ def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
     return out
 
 
+def guarded_git(args: list[str]) -> bool:
+    """A git command whose subcommand writes the work tree (the ones git_restores_settings judges)."""
+    rest = list(args)
+    while rest and rest[0].startswith("-"):
+        rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
+    return bool(rest) and rest[0] in GIT_WRITES | {"checkout-index", "clean"}
+
+
 GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
 SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
 
@@ -1932,7 +1938,7 @@ def settings_replaced(cmd: str) -> bool:
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
-            words = shlex.split(ansi_c_decoded(segment), posix=True)
+            words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
         if not words:
@@ -1940,7 +1946,9 @@ def settings_replaced(cmd: str) -> bool:
         braces, too_many = [], False  # brace expansion's words added (round 8); past the cap, refused below
         for w in words:
             more = brace_expanded(w) if "{" in w else [w]
-            too_many = too_many or more is None
+            # Braces holding a comma or `..` that the guard can't expand (a brace nested inside, a quoted or escaped
+            # one) count as past the cap (round 9).
+            too_many = too_many or more is None or (more == [w] and re.search(r"\{[^ ]*(?:,|\.\.)[^ ]*\}", w))
             braces += [w] + [x for x in (more or []) if x != w]
         words = with_pieces(braces)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
@@ -1960,7 +1968,9 @@ def settings_replaced(cmd: str) -> bool:
         if not positions:
             continue
         if too_many:
-            return True  # braces past the cap name more paths than the guard reads
+            return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
+        if re.search(r"\$['\"]", segment) and any(head != "git" or guarded_git(words[k + 1:]) for k, head in positions):
+            return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
         if any(name == "git" for _, name in positions) and any(
                 "alias." in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
                                          w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w))

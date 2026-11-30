@@ -55,8 +55,10 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
 - A writer, remover or git found at any word of a segment is judged from there, whatever runs it (sudo, time, exec,
   a multi-call binary, any wrapper with any options; round 6).
   A word with a shell character glued to it (`)`, a redirection) is read with its pieces as well (round 7).
-  `${…}` and `$(…)` stay whole, a long magic pathspec is split after its magic, `$'…'` is decoded, braces are
-  expanded (past a cap of 64 words, refused) and `~+` reads as the current directory (round 8).
+  `${…}` and `$(…)` stay whole (and the word is read with them emptied too), a long magic pathspec is split after
+  its magic, braces are expanded (past a cap of 64 words, or when the guard can't expand them, refused) and the
+  directory stack (`~+`, `~0`, `~-`) reads as the current directory (rounds 8 and 9). A writer, remover or git
+  work-tree command whose segment holds bash's `$'…'` or `$"…"` quoting is refused (round 9).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
   value included, is refused, whichever word is the destination.
@@ -78,6 +80,8 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   any word `rm` followed by a settings path (`echo rm .claude`).
   A git checkout, restore, rm, stash or clean with any redirect on the same segment is refused; drop the redirect
   (round 8; lifting it needs a shell-faithful lexer, its own story).
+  `$'…'` or `$"…"` quoting on a guarded command, braces past the cap (`log.{1..100}`) or that the guard can't
+  expand, and a directory-stack tilde (`~1`) read as the current directory (round 9).
 - Residual (HARN-032's, the same class): a git alias kept in a config file hides the subcommand.
 
 ## User story
@@ -239,3 +243,14 @@ The guard still only blocks or lets a call through (INV-002).
   - MEDIUM, a false block from round 7's fix (git work-tree commands with a redirect): an intended over-block by the
     coordinator's call, kept by a test.
   - Notes: about 2.4 times slower than round 7's head on glue-heavy lines, still linear.
+- Round 9 · head 0e87cabc7a7f897b2f0f2e319d0cc6a5bb450322 · 6 findings (3 HIGH, 2 MEDIUM, 1 LOW–MEDIUM): ESC-502 to ESC-504 · fixed in the commit that records this round
+  - Narrow, on round 8's readings; monotonic fixes by the coordinator's standing rule.
+  - HIGH, a regression of round 8 (its decoding missed bash's short escapes), and HIGH, older: `$'…'` quotes misled
+    the segment split. No decoding now: `$'…'` on a guarded command is refused. LOW–MEDIUM, a false block from the
+    decoding (a NUL crashed the guard), gone with it. Probe: /tmp/breaker9-HARN-034/findings.txt. ESC-502.
+  - HIGH, older: a brace nested inside another stopped the outer one expanding; braces the guard can't expand are
+    refused. ESC-503.
+  - MEDIUM ×2: the directory stack's other tildes; an expansion glued before a name (a regression of round 8's
+    keeping expansions whole). ESC-504.
+  - Notes: a recursion limit on about a thousand brace groups blocks (never lets through); variables with defaults
+    (Residuals).
