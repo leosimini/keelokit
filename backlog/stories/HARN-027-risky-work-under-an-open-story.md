@@ -184,3 +184,9 @@ Scenario: [S8] scripts/release.sh asks the gate first
     ahead of the trunk, a release commit), the open and closed sets, revert ordering, `touching`, trailer parsing, the
     `show` card's line cap, null risky_open in shallow and snapshot reads. Noted for the coordinator: ship-release
     runs `--release` and pushes on the next line, so generated projects get no gate yet (the follow-up story).
+- Round 11 · head 65fed8d47389363c8e1aab7e08cb8bddb4a6b624 · 1 finding: ESC-453 · fixed in 2a603d2
+  - Past the cap: round 11 run by the coordinator's call (2026-11-30).
+  - ESC-453 (MEDIUM): in a partial clone a revert naming no commit made every revert message count on its word.
+    Pre-existing in real_reverts (ESC-374); fixed here for RISKY_OPEN and the gate. Not findings: odd tags,
+    uncommitted rounds or story files, a pull request moving since, `touching` against `git log`, deciders across a
+    tag and the trunk, risky.toml added on a branch and merged, closed-story judgement unchanged, no crash.
