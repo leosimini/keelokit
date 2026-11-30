@@ -561,6 +561,36 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(mixed.returncode, 1, mixed.stdout + mixed.stderr)
         self.assertEqual(re.search(line, mixed.stdout).groups(), re.search(line, weak.stdout).groups(), mixed.stdout)
 
+    def test_HARN_001_S2_breaker8_a_runner_that_crashes_kills_no_mutant_ESC_485(self):
+        """mutmut counts exit status 1 as killed, and an uncaught exception in the per-mutant runner exits 1: a test
+        writing bytes that aren't UTF-8 to stderr (read back strictly) scored a weak suite 85.7% and passed it."""
+        interfering = TEST_HEAD.replace("class ClampTest", "STATE = []\n\n\nclass ClampTest") + """\
+    def test_a_middle(self):
+        STATE.append(1)
+        self.assertIn(clamp(9, 5), ("pass", "fail"))
+
+    def test_b_middle(self):
+        import os
+        if STATE:
+            os.write(2, b"caf\\xe9\\n")
+        self.assertEqual(STATE, [], "a test before me left state behind")
+        self.assertIn(clamp(9, 5), ("pass", "fail"))
+"""
+        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
+        weak = self.run_script(self.repo(WEAK), "--jobs", "1")
+        mixed = self.run_script(self.repo(interfering), "--jobs", "1")
+        self.assertEqual(mixed.returncode, 1, mixed.stdout + mixed.stderr)
+        self.assertEqual(re.search(line, mixed.stdout).groups(), re.search(line, weak.stdout).groups(), mixed.stdout)
+        # Any other error in the runner fails the area through the hook's error file, never as a kill.
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "python3",
+                              str(ROOT / "scripts/mutation.py"), "--jobs", "1", "--run-tests", str(root / "no-tests"),
+                              "test_x.T.test_y"], capture_output=True, text=True)
+        self.assertNotEqual(run.returncode, 1, "1 is mutmut's kill")
+        self.assertNotEqual(run.returncode, 0, "0 is mutmut's survivor")
+        self.assertIn("no-tests", (root / ".mutation/errors").read_text())
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
