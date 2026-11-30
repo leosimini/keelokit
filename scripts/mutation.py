@@ -446,7 +446,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     if report:
         report.unlink(missing_ok=True)  # no earlier run's survivors beside this run's verdict (ESC-440)
     # mutmut makes no mutant on such a line (its test, verbatim): a comment would drop survivors unseen (ESC-437).
-    marked = [n for n, line in enumerate((root / area["mutate"]).read_text().splitlines(), 1)
+    # Lines as mutmut cuts them, at "\n" only: splitlines also breaks at a form feed or U+2028, which hid a pragma
+    # split by one from this check while mutmut still read it (ESC-486).
+    marked = [n for n, line in enumerate((root / area["mutate"]).read_text().split("\n"), 1)
               if "# pragma:" in line and "no mutate" in line.partition("# pragma:")[-1]]
     if marked:
         return None, (f"{area['mutate']} marks line{'s' if len(marked) > 1 else ''} {', '.join(map(str, marked))} "
