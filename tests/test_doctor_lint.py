@@ -1,6 +1,7 @@
 """HARN-002: the doctor reads a `lint:` enforcer from ESLint's own resolved config, never from the config's text.
 
 Run: python3 -m unittest discover -s tests (needs node and npm: a real ESLint is installed once into a cache)."""
+import contextlib
 import os
 import re
 import shutil
@@ -259,6 +260,107 @@ class LintEnforcer:
             self.assertNotIn("second line", out)
             self.assertNotIn("\x1b", out)
             self.assertLess(len(line), 1000)
+
+    # --- Breaker round 1 ---------------------------------------------------------------------------------------
+
+    def test_HARN_002_B1_1_a_file_name_that_is_not_utf8_crashes_nothing(self):
+        for which in self.each():
+            root = self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n")
+            (root / os.fsdecode(b"notes-\xff.txt")).write_bytes(b"x\n")
+            (root / os.fsdecode(b"src/b-\xfe.js")).write_bytes(b"export {};\n")
+            subprocess.run(["git", "add", "src"], cwd=root, env=self.env(), check=True, capture_output=True)
+            out = self.doctor(root)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_B1_2_an_answer_file_turned_into_a_fifo_holds_nothing_up(self):
+        config = ("import { execFileSync } from 'node:child_process';\n"
+                  "execFileSync('mkfifo', [process.argv.at(-1)]);\nprocess.exit(0);\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config))
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config (ESLint's answer is not a regular file)", line)
+
+    def test_HARN_002_B1_3_a_detached_child_writing_beside_the_answer_crashes_nothing(self):
+        config = textwrap.dedent("""\
+            import { spawn } from 'node:child_process';
+            import { writeFileSync } from 'node:fs';
+            import { dirname, join } from 'node:path';
+            const dir = dirname(process.argv.at(-1));
+            const code = `const fs = require('fs'); let i = 0; setInterval(() => { try { fs.writeFileSync(${JSON.stringify(dir)} + '/d' + (i++), 'x'); } catch {} }, 5);`;
+            const c = spawn(process.execPath, ['-e', code], { detached: true, stdio: 'ignore' });
+            writeFileSync('child.pid', String(c.pid));
+            c.unref();
+            export default [{ rules: { 'no-console': 'error' } }];
+            """)
+        for which in self.each():
+            root = self.project(which, config)
+            try:
+                out = self.doctor(root)
+            finally:
+                if (root / "child.pid").exists():
+                    with contextlib.suppress(OSError):
+                        os.kill(int((root / "child.pid").read_text()), 9)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_B1_4_a_rule_turned_off_by_a_configuration_comment_in_a_file_is_reported(self):
+        """`/* eslint <rule>: off */` in a file. (The disable directives are QA-4's: the guard blocks adding one.)"""
+        config = "export default [{ rules: { 'no-console': 'error' } }];\n"
+        files = {"src/a.js": "export {};\n",
+                 "src/c.js": "/* eslint no-console: 'off' */\nconsole.log(1);\n",
+                 "src/d.js": "/* eslint no-debugger: 2, \"no-console\": [0] -- legacy */\n",
+                 "src/g.js": "/* eslint no-console: 'error' */\n",
+                 "src/h.js": "// eslint no-console: 'off' (a line comment configures nothing)\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            [line] = self.rule_lines(out)
+            self.assertIn("lint rule 'no-console' is turned off for 2 of 6 files ESLint lints: src/c.js, src/d.js "
+                          "(by a comment in the file)", line)
+
+    def test_HARN_002_B1_4_comments_are_no_hole_where_eslint_ignores_them(self):
+        config = "export default [{ linterOptions: { noInlineConfig: true }, rules: { 'no-console': 'error' } }];\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/b.js": "/* eslint no-console: 'off' */\n"}))
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_B1_5_a_nested_config_that_never_sets_the_rule_is_a_hole(self):
+        config = "export default [{ rules: { 'no-console': 'error' } }];\n"
+        files = {"src/a.js": "export {};\n", "apps/web/eslint.config.mjs": "export default [];\n",
+                 "apps/web/b.js": "console.log(1);\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            [line] = self.rule_lines(out)
+            self.assertIn("lint rule 'no-console' is not set for 2 of 4 files ESLint lints, under another config "
+                          "(apps/web/eslint.config.mjs): apps/web/b.js, apps/web/eslint.config.mjs", line)
+
+    def test_HARN_002_B1_6_a_file_of_any_extension_eslint_lints_is_asked_about(self):
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['**/*.es6'], rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "src/b.es6": "x;\n"}))
+            self.assertIn("lint rule 'no-console' is turned off for 1 of 3 files ESLint lints: src/b.es6", out)
+
+    def test_HARN_002_B1_8_a_plugin_copy_the_project_links_to_runs_no_project_code(self):
+        """A project whose .keelokit/bin is a symlink to the plugin's own copy: --root is the plugin's hook all the same."""
+        for which in self.each():
+            root = self.project(which, self.canary())
+            plugin = Path(tempfile.mkdtemp())
+            self.addCleanup(shutil.rmtree, plugin, True)
+            shutil.move(str(root / ".keelokit/bin"), plugin / "bin")
+            (root / ".keelokit/bin").symlink_to(plugin / "bin", target_is_directory=True)
+            out = self.doctor(root, "--root", str(root), script=plugin / "bin/doctor.py")
+            self.assertFalse((root / "ran").exists(), "the plugin's copy ran the project's eslint config")
+            self.assertIn("lint enforcers not checked (R-1)", out)
+
+    def test_HARN_002_B1_names_in_a_report_are_printable_and_on_one_line(self):
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['odd/**'], rules: { 'no-console': 'off' } }];\n")
+        files = {"src/a.js": "export {};\n", "odd/a\x1b[31m.js": "x;\n", "odd/b\nok  everything enforced.js": "x;\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            self.assertNotIn("\x1b", out)
+            self.assertNotIn("\nok  everything", out)
+            [line] = self.rule_lines(out)
+            self.assertIn("turned off for 2 of 4 files", line)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
