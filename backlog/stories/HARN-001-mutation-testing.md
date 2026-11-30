@@ -204,3 +204,5 @@ What was built differs from the text above in these points:
 - Round 26 · head 71b8550fdb3be718ce3b93093d7ff32ed5edf46b · 1 finding: ESC-509 · fixed in cc48dc8
   - Past the cap: round 27 run by the coordinator's call (2026-11-30)
 - Round 27 · head 186b90888b0ffb84729327dede6f18260bee0679 · 2 findings: ESC-510 · fixed in 6683f55
+  - Past the cap: round 28 run by the coordinator's call (2026-11-30)
+- Round 28 · head d0abfe4bc76b1762213190ca439f95d1894e9f81 · clean
