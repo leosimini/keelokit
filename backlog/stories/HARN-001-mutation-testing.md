@@ -133,6 +133,8 @@ What was built differs from the text above in these points:
   - The checks against the checkout are fail-closed: an importable module at the root, compiled code of any
     kind, a package in tests/, or a module in tests/ named after a library fails the area, even where it would
     have been harmless.
+  - A directory at the copy's root with no Python in it, named after a module some library imports only if it
+    exists, can change that library's behaviour; the one seen made mutmut crash, failing the run (round 17).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -165,3 +167,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 16 run by the coordinator's call (2026-11-30)
 - Round 16 · head 3e0f37cff946c5aa34dcf1bab504a8c9af2f0574 · 1 finding: ESC-499 · fixed in 7d16141
   - Past the cap: round 17 run by the coordinator's call (2026-11-30)
+- Round 17 · head 99a3a78113825cbb65ee76cbcdb020fb8a9f89f1 · 2 findings: ESC-500, ESC-501 · fixed in f81d028, 5b2c84c
+  - Past the cap: round 18 run by the coordinator's call (2026-11-30)
