@@ -183,3 +183,5 @@ What was built differs from the text above in these points:
 - Round 19 · head 8607917653ce4d4015ea5e447d2673a48e96e603 · clean
 - Round 20 · head 098a6589dea3f88849b9212d8b2dc3af49b7e0d8 · 1 finding: ESC-504 · fixed in b0ab20d (the coordinator's final cold breaker, after the close)
   - Past the cap: round 21 run by the coordinator's call (2026-11-30)
+- Round 21 · head d52cf53c70a9aa89824f5f4d1c9dc17db2ce8293 · 1 finding: ESC-505 · fixed in beb792c
+  - Past the cap: round 22 run by the coordinator's call (2026-11-30)
