@@ -564,3 +564,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - The coordinator's stopping rule for round 21: in the broken-file class, fail-open findings are fixed; fail-closed
     ones become a known limitation ("fix a broken risky.toml in the next commit and avoid re-introducing the same
     broken bytes").
+- Round 21 · head 29c585e324e55965f5b64a9f54168c0dd8a8e488 · 2 findings: ESC-507, ESC-508 · fixed in e52f7d3
+  - Past the cap: round 21 run by the coordinator's call (2026-11-30); scope: the per-commit fixes, the lookup's stop,
+    the put-backs, S33 to S46 (all held).
+  - ESC-507 (MEDIUM, fail-open, broken-file class, a regression against main): a broken file edited again before its
+    fix left the work under its first broken version unjudged. ESC-508 (LOW/MEDIUM, fail-open, broken-file class, a
+    regression against main): an unrelated decided narrowing dropped a broken add's fix from the floor. Both fixed
+    monotonically, as the coordinator's rule asks for fail-open findings in that class.
+  - Note, fail-closed, broken-file class (a known limitation by the coordinator's rule): a wider fix on a branch forked
+    under a broken file re-judges work landed under it on the trunk (main is red too).
+  - Fail-open findings, so back to the coordinator before round 22.
