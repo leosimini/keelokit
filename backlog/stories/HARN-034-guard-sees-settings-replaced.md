@@ -40,13 +40,13 @@ judge whole-tree git operations.
 Residuals (accepted; the guard is a speed bump, not a sandbox, consistent with HARN-003 and HARN-032; backstop: a
 person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODEOWNERS and branch protection):
 - Whole-tree git operations that bring another commit's settings: switching branches, merging, resetting, rebasing,
-  `stash pop`, `read-tree`, `sparse-checkout`, `checkout-index --all`, `git rm` or `git clean` of the whole tree, a restore from the index that an index-only command staged first.
-- Archives and patches whose contents hold settings (`tar`, `unzip`, `git apply`, `patch`).
-- Further spellings of a path (expansions, brace lists, a `cd` the guard can't follow, `find … -delete`), Windows-only
-  aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and runs by name, inline
-  interpreter code among them.
-- Paths a command reads from its input (`xargs`), and a setting made through an array subscript (`PATH[0]=…`,
-  round 1).
+  `stash pop`, `read-tree`, a sparse checkout, `checkout-index --all`, `git rm` or `git clean` of the whole tree, a
+  restore from the index that an index-only command staged first.
+- Archives and patches whose contents hold settings (archive and patch tools).
+- Further spellings of a path (expansions, brace lists, a `cd` the guard can't follow, a search that deletes what it
+  finds), Windows-only aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and
+  runs by name, inline interpreter code among them.
+- Paths a command reads from its input, and a setting of the search path made through an array subscript (round 1).
 - A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
   neither `.claude` nor a link to it.
 
@@ -113,7 +113,7 @@ The guard still only blocks or lets a call through (INV-002).
   - LOW, over-blocking (a regression against main): another project's `.claude` with no `cd` on the line, a
     directory copied into `.claude`. ESC-478.
   - LOW (blocked by the plugin's time bound, never let through): mv's sources expanded as globs. ESC-479.
-  - Residual (a Bash-check spelling, older than this story): an array subscript (`PATH[0]=…`) sets the search path.
+  - Residual (a Bash-check spelling, older than this story): an array subscript sets the search path.
     Not tested by the breaker: keys only managed settings honour (they do nothing in a project's file).
   - Held: checkout and restore from a commit in every spelling tried, moves, links, copies and removals over `.claude`
     with every option tried, case variants and the user's and managed files, the plugin entry and marketplace, strict
@@ -143,8 +143,8 @@ The guard still only blocks or lets a call through (INV-002).
   - LOW–MEDIUM, in scope: the marketplace named by the plugin's `@` entry. Probe: probes/c2.jsonl. ESC-488.
   - LOW (blocked by the plugin's time bound, never let through): many operands after options, quadratic. Probe:
     probes/e2_*.jsonl. ESC-489.
-  - MEDIUM, residual (a whole-tree operation, now named under Residuals): `git sparse-checkout` drops `.claude` from
-    the work tree.
+  - MEDIUM, residual (a whole-tree operation, now named under Residuals; the coordinator accepted it): a sparse
+    checkout can leave `.claude` out of the work tree.
   - Held: checkout and restore in every spelling tried, clean's pathspecs, copy options after rounds 1 and 2, other
     names, every Write and Edit of the entry, marketplace and strict JSON, the search path in any case, no crashes,
     no over-blocking against main on about 150 commands beyond the intended differences.
