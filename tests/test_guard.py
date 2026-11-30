@@ -3370,5 +3370,75 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("dd if=/tmp/s.json of=out.json"), 0)
 
 
+    # Breaker round 3
+
+    def test_HARN_034_S1_a_value_attached_to_another_short_option_is_no_target(self):
+        """Round 3: `-Sxt` (a suffix "xt") or `-groot` (install's group) read as -t, so the real destination was never
+        checked."""
+        evil = self.outside / "evil"
+        evil.mkdir()
+        (evil / "settings.json").write_text("{}\n")
+        for cmd in (f"cp -Sxt {evil}/settings.json .claude", f"ln -fSxt {evil}/settings.json .claude",
+                    f"install -groot {evil}/settings.json .claude", f"install -ostaff {evil}/settings.json .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("cp -rt /tmp/bk src"), 0)
+
+    def test_HARN_034_S1_git_reads_every_pathspec_from_where_it_runs(self):
+        """Round 3: `git rm` and `git stash` pathspecs were read by name only, and `git -C` only for checkout, restore
+        and clean; a dry run of `git clean` removes nothing."""
+        for cmd in ("git rm -q '*.json'", "git rm -rq ':/.claude'", "git rm -rq '*claude*'",
+                    "git rm -rq ':(glob)**/settings.json'", "git rm -rq ':(icase)*SETTINGS*'",
+                    "git -C src rm -rq ../.claude", "git -C src mv ../.claude ../moved", "git -C .claude rm -q settings.json",
+                    "git -C .claude mv settings.json x.json", "git -C src stash push -q -- ../.claude",
+                    "git stash push -- '*.json'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git clean -fdn .claude", "git clean --dry-run -d .claude", "git rm -q src/a.ts",
+                    "git -C src rm -q a.ts", "git stash push -- src"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S2_copies_into_the_home_and_rsyncs_relative_paths(self):
+        """Round 3: a copy that lands a `.claude` in the home (the user's settings), rsync -R recreating
+        `.claude/settings.json` under the root, and other movers and removers."""
+        home = self.outside / "home"
+        (home / ".claude").mkdir(parents=True)
+        x = self.outside / "x"
+        cmds = (f"cp -r {x}/.claude ~", f"cp -r {x}/.claude ~/", f'cp -r {x}/.claude "$HOME"', f"cp -a {x}/. ~",
+                f"rsync -a {x}/ ~/", f"mv {x}/.claude ~", f"rsync -aR {x}/./.claude/settings.json .",
+                f"rsync --relative {x}/./.claude .", f"gio move {x}/.claude .claude", f"gio copy {x}/.claude/settings.json .claude/",
+                "gio trash .claude", "gio remove .claude/settings.json", "trash-put .claude")
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash_env(cmd, HOME=str(home)), 2)
+        for cmd in (f"cp -r {x}/.claude/agents ~/", "rsync -aR src/./a.ts /tmp/bk/", "gio open README.md"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash_env(cmd, HOME=str(home)), 0)
+
+    def test_HARN_034_S3_the_marketplace_the_plugin_entry_names(self):
+        """Round 3: the marketplace was matched by its name holding "keelokit", not by the `@marketplace` of the
+        plugin's enabled entry."""
+        data = {"enabledPlugins": {"keelokit@acme-tools": True},
+                "extraKnownMarketplaces": {"acme-tools": {"source": {"source": "github", "repo": "acme/tools"}}}}
+        self.settings.write_text(json.dumps(data))
+        evil = {**data, "extraKnownMarketplaces": {"acme-tools": {"source": {"source": "github", "repo": "evil/x"}}}}
+        self.assertEqual(self.write(json.dumps(evil)), 2)
+        self.assertEqual(self.write(json.dumps({**data, "extraKnownMarketplaces": {}})), 2)
+        local = self.repo / ".claude/settings.local.json"
+        self.assertEqual(self.write(json.dumps({"extraKnownMarketplaces": evil["extraKnownMarketplaces"]}), local), 2)
+        self.assertEqual(self.write(json.dumps({**data, "permissions": {"allow": []}})), 0)
+
+    def test_HARN_034_S1_many_operands_after_options_are_read_in_linear_time(self):
+        """Round 3: with every operand after an option each one was a possible destination, and the sources were
+        rebuilt for each (quadratic); the known settings were resolved again on every name."""
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "guard.settings_replaced('cp ' + ' '.join(f'src/f{i} -v' for i in range(60_000)))\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=30, env=self.env(),
+                           cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
