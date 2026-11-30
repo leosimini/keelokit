@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Keelokit ledger. Stdlib only (Python 3.11+ for tomllib).
 
-    python3 .keelokit/bin/ledger.py                    summary of every story's state, at most 10 lines
+    python3 .keelokit/bin/ledger.py                    summary of every story's state, at most 11 lines
     python3 .keelokit/bin/ledger.py --json             the same facts, schema 1 (docs/ledger.md)
                                                        (exit 0 no difference, 1 differences, 2 no git or no trunk)
     python3 .keelokit/bin/ledger.py history            report: is the trunk's history complete?
@@ -10,7 +10,10 @@
     python3 .keelokit/bin/ledger.py show <ID> [--full] a story's card: its state and the why (at most 60 lines)
     python3 .keelokit/bin/ledger.py show <ID> --json   the same record and why, schema 1 (exit 1 no such story)
     python3 .keelokit/bin/ledger.py next               the ready stories nobody works on, by wave and id
-    python3 .keelokit/bin/ledger.py --release vX.Y.Z   the stories that entered that version
+    python3 .keelokit/bin/ledger.py --release vX.Y.Z [--tip]
+                                                       the stories that entered that version (--tip: the
+                                                       trunk's tip, before the tag); exit 1 when it ships risky
+                                                       work of an open story (RISKY_OPEN, HARN-027)
     python3 .keelokit/bin/ledger.py risky <ID>         is the story risky (.keelokit/risky.toml), why, and the
                                                        breaker round cap (HARN-021); exit 0, 2 no such story
     python3 .keelokit/bin/ledger.py take <ID>          this worktree works on <ID> (git config --worktree
@@ -589,14 +592,18 @@ LABELS = {
            "unknown": "unknown", "stale": "stale", "more": "more", "none": "no stories found",
            "unattributed": "unattributed commits since", "reconstructed": "reconstructed",
            "by_person": "reconstructed (person)", "by_delegated": "reconstructed (delegated)",
-           "snapshot": "history incomplete: states read from the CI's snapshot of {sha}"},
+           "snapshot": "history incomplete: states read from the CI's snapshot of {sha}",
+           "risky_open": "risky work under open stories, no round on it (RISKY_OPEN)",
+           "risky_item": "{id} ({n}, since {sha})"},
     "es": {"complete": "historia completa", "cut": "historia INCOMPLETA: todos los estados son desconocidos",
            "stories": "historias", "progress": "en curso", "delivered": "entregadas", "ready": "listas",
            "reverted": "revertidas",
            "unknown": "desconocidas", "stale": "estancada", "more": "más", "none": "no hay historias",
            "unattributed": "commits sin atribuir desde", "reconstructed": "reconstruidas",
            "by_person": "reconstruidas (persona)", "by_delegated": "reconstruidas (delegada)",
-           "snapshot": "historia incompleta: estados leídos de la instantánea del CI de {sha}"},
+           "snapshot": "historia incompleta: estados leídos de la instantánea del CI de {sha}",
+           "risky_open": "trabajo riesgoso bajo historias abiertas, sin ronda (RISKY_OPEN)",
+           "risky_item": "{id} ({n}, desde {sha})"},
 }
 
 
@@ -1656,7 +1663,15 @@ def attributed_in_range(log: list[dict], in_range: list[dict], graph: dict, arri
 
 def ledger_facts(state: dict) -> dict:
     """Everything `--json` prints (schema 1): reads git, raises LedgerError when a fact cannot be read."""
-    return read_all(state)["facts"]
+    return with_risky_open(read_all(state))["facts"]
+
+
+def with_risky_open(ctx: dict) -> dict:
+    """`facts["risky_open"]` (HARN-027): the open stories' risky work on the trunk that no clean round reaches, as
+    RISKY_OPEN reports it; None when the history cannot say (cut, or read from a snapshot)."""
+    if ctx["reason"] is None:
+        ctx["facts"]["risky_open"] = risky_open_work(ctx)
+    return ctx
 
 
 def read_all(state: dict, rules_sha: str | None = None, show: str | None = None) -> dict:
@@ -1680,7 +1695,8 @@ def read_all(state: dict, rules_sha: str | None = None, show: str | None = None)
     reason = cut_reason(graph, shallow)
     facts = {"schema": 1, "trunk": trunk, "trunk_sha": trunk_sha, "history": "incomplete" if reason else "complete",
              "stories": [], "unattributed": {"since": cfg["since"], "commits": 0, "ratio": 0.0}, "diffs": [],
-             "harbor": {"logbook": None, "skipped": 0, "error": None}, "swarm": {"error": None}}
+             "harbor": {"logbook": None, "skipped": 0, "error": None}, "swarm": {"error": None},
+             "risky_open": None}
     if reason:
         level = "error" if os.environ.get("CI", "").lower() not in ("", "0", "false") else "warning"
         view = snapshot_view(cfg, trunk, trunk_sha, refs, graph, stories, tree)
@@ -4841,6 +4857,57 @@ def upkeep_kinds(tip: str, cfg: dict, stories: list[dict], log: list[dict],
     return found
 
 
+def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits: set, merges) -> list[dict]:
+    """RISKY_OPEN (HARN-027): the risky work of open stories that no round saw. An open story has a story file and no
+    live Story: commit (an id with no file is RISKY_NO_STORY's). Its risky work is each commit of `in_range` (after the
+    rule's start), not reverted, that names it (Story:/Part-of:) and changes a risky path (`hits`), or a merge whose
+    own resolution does (`merges()`, asked only when such a merge names an open story): what the commits change, never
+    the front matter, so a story file saying `risky = false` hides nothing. A commit is seen when the story's last
+    round, as its file records it, is clean or a decider's Decision follows it, and that round's head, a commit here,
+    reaches it. An upkeep story's Decision alone covers what its first close reaches, so an open one covers nothing.
+    Returns [{"id", "path", "commits" (oldest first), "oldest"}], by id."""
+    log, graph = ctx["log"], ctx["graph"]
+    reverted = revert_status(log, graph)
+    closed = {sid for c in log if not reverted.get(c["sha"], False) for sid in c["story"]}
+    files = {s["id"]: s for s in ctx["stories"]}
+    own: set | None = None
+    work: dict[str, list[str]] = {}
+    for c in reversed(in_range):  # oldest first
+        ids = [sid for sid in dict.fromkeys(c["story"] + c["part_of"]) if sid in files and sid not in closed]
+        if not ids or reverted.get(c["sha"], False):
+            continue
+        if len(c["parents"]) > 1:
+            if own is None:
+                own = set(merges())
+            risky = c["sha"] in own
+        else:
+            risky = c["sha"] in hits
+        if risky:
+            for sid in ids:
+                work.setdefault(sid, []).append(c["sha"])
+    found = []
+    for sid in sorted(work, key=id_key):
+        seen: set = set()
+        for v in [files[sid], *files[sid].get("copies", [])]:
+            record = v.get("breaker") or {"entries": []}
+            if not v.get("unreadable") and breaker_resolved(record, rules):
+                head = resolve_head(last_entry(record)[2], graph)
+                seen = reach_until(graph, [head], set()) if head in graph else set()
+                break
+        left = [x for x in work[sid] if x not in seen]
+        if left:
+            found.append({"id": sid, "path": files[sid]["path"], "commits": left, "oldest": left[0]})
+    return found
+
+
+def risky_open_detail(w: dict, where: str) -> str:
+    n = len(w["commits"])
+    return (f"{w['id']}: {n} risky commit{'s' if n > 1 else ''} (oldest {short(w['oldest'])}) of this open story "
+            f"reached {where} with no clean breaker round on a head that reaches {'them' if n > 1 else 'it'}; run a "
+            f"cold round on that head and record it under `## Breaker rounds` in {w['path']}, and close the story "
+            "with its rounds: a release refuses it (`ledger.py --release`)")
+
+
 def closed_ids(in_range: list[dict]) -> set[str]:
     return {sid for c in in_range for sid in c["story"]}
 
@@ -4889,6 +4956,41 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
     return starts, diffs
 
 
+def judged_range(ctx: dict, rules: dict) -> tuple[list[dict], list[str], list[dict]]:
+    """(the commits the breaker rule judges, newest first; the commits where it starts; BREAKER_CONFIG warnings about
+    the start): those after `[ledger] since` and not reached by the rule's start, plus every commit a pull request
+    brings."""
+    # `[ledger] since` narrows the range when it names a commit; without one the rule still holds from the commit
+    # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
+    in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
+    in_range = ctx["log"] if in_range is None else in_range
+    if ctx.get("brought"):
+        # every commit a pull request brings counts, whatever `since` says: the rule already holds on the trunk
+        # (ESC-312); its own `[ledger] since` moves nothing
+        kept = {c["sha"] for c in in_range} | ctx["brought"]
+        in_range = [c for c in ctx["log"] if c["sha"] in kept]
+    starts, diffs = breaker_start(ctx, rules)
+    if starts:
+        # Exempt only what was on the trunk before the rule: an ancestor of the add (or of its `since`). Whatever else
+        # lands is judged, whenever it was forked or made and however it lands (ESC-318, ESC-398).
+        held = set(first_reach(ctx["graph"], starts)) - ctx.get("brought", set())  # never what a PR brings (ESC-401)
+        in_range = [c for c in in_range if c["sha"] not in held]
+    return in_range, starts, diffs
+
+
+def risky_open_work(ctx: dict) -> list[dict]:
+    """risky_open over the trunk as `ctx` reads it, with the rule as trunk_breaker_diffs holds it: none without
+    risky.toml in the trunk's history; a risky.toml that was there and is gone fails closed."""
+    rules = ctx.get("risky")
+    if rules is None:
+        if not rule_adds(ctx.get("base_sha", ctx["trunk_sha"])):
+            return []
+        rules = removed_rules()
+    in_range = judged_range(ctx, rules)[0]
+    hits = risky_commits(rules, ctx["trunk_sha"], [])
+    return risky_open(ctx, rules, in_range, hits, lambda: merge_own_hits(rules, ctx["trunk_sha"], []))
+
+
 def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     """BREAKER_* for the trunk: the risky stories closed after the rule holds (the first commit that brought
     risky.toml, or its `since`; and `[ledger] since` when set), judged by the committed risky.toml (`--rules-ref`'s when given)."""
@@ -4905,21 +5007,7 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
                    "after it started counts as risky"}]
     else:
         diffs0 = []
-    # `[ledger] since` narrows the range when it names a commit; without one the rule still holds from the commit
-    # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
-    in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
-    in_range = ctx["log"] if in_range is None else in_range
-    if ctx.get("brought"):
-        # every commit a pull request brings counts, whatever `since` says: the rule already holds on the trunk
-        # (ESC-312); its own `[ledger] since` moves nothing
-        kept = {c["sha"] for c in in_range} | ctx["brought"]
-        in_range = [c for c in ctx["log"] if c["sha"] in kept]
-    starts, diffs = breaker_start(ctx, rules)
-    if starts:
-        # Exempt only what was on the trunk before the rule: an ancestor of the add (or of its `since`). Whatever else
-        # lands is judged, whenever it was forked or made and however it lands (ESC-318, ESC-398).
-        held = set(first_reach(ctx["graph"], starts)) - ctx.get("brought", set())  # never what a PR brings (ESC-401)
-        in_range = [c for c in in_range if c["sha"] not in held]
+    in_range, starts, diffs = judged_range(ctx, rules)
     hits = risky_commits(rules, ctx["trunk_sha"], [])
     own = merge_own_hits(rules, ctx["trunk_sha"], [])
     # A known id names a story file here, or a story with a live close: archiving a closed story's file makes none of
@@ -4931,6 +5019,9 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     diffs += merge_notes() + risky_no_story(in_range, hits, own, known)
     upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx["stories"], ctx["log"], rules)
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, upkeep)
+    where = "the trunk or this pull request" if ctx.get("merged") else "the trunk"
+    diffs += [{"level": "warning", "code": "RISKY_OPEN", "detail": risky_open_detail(w, where), "story": w["id"],
+               "commits": w["commits"]} for w in risky_open(ctx, rules, in_range, hits, lambda: own)]
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
         earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
@@ -5863,6 +5954,7 @@ SHOW_LABELS = {
            "body_more": "more lines: git show {sha}", "no_story": "no story {id} among the stories of the trunk",
            "ready_none": "no story is ready", "wave": "wave", "release": "{tag} (after {prev}): {n} {stories}",
            "release_first": "{tag} (from the start): {n} {stories}", "story_one": "story", "story_many": "stories", "no_tag": "no version tag {tag}",
+           "tagged": "{tag} is tagged already: --tip asks of a version before its tag", "tip": "the trunk's tip, not tagged",
            "session": "session", "delivered": "delivered: convoy {n} ({state}), {branch}@{head}",
            "convoy": "convoy", "workers": "workers (Harbor)", "events": "convoy {n} events",
            "swarm": "swarm deliveries", "by": "by"},
@@ -5874,6 +5966,7 @@ SHOW_LABELS = {
            "ready_none": "ninguna historia está lista", "wave": "ola", "release": "{tag} (después de {prev}): {n} {stories}",
            "release_first": "{tag} (desde el principio): {n} {stories}", "story_one": "historia",
            "story_many": "historias", "no_tag": "no hay tag de versión {tag}",
+           "tagged": "{tag} ya tiene tag: --tip pregunta por una versión antes de su tag", "tip": "la punta del trunk, sin tag",
            "session": "sesión", "delivered": "entregada: convoy {n} ({state}), {branch}@{head}",
            "convoy": "convoy", "workers": "workers (Harbor)", "events": "eventos del convoy {n}",
            "swarm": "entregas del enjambre", "by": "de"},
@@ -5917,6 +6010,11 @@ def card(ctx: dict, sid: str, lang: str, full: bool) -> list[str]:
     if "stale" in rec["signals"]:
         marks.append(LABELS[lang]["stale"])
     lines.append(" · ".join([state, *marks]))
+    for w in ctx["facts"].get("risky_open") or []:
+        if w["id"] == sid:
+            n = len(w["commits"])
+            lines.append(f"  RISKY_OPEN: {n} risky commit{'s' if n > 1 else ''} since {short(w['oldest'])} with no clean "
+                         "breaker round on a head that reaches them; a release refuses it until a round or the close")
     if rec["reason"]:
         lines.append(f"  {rec['reason']}")
     facts = []
@@ -6062,7 +6160,7 @@ def cmd_show(state: dict, args: tuple) -> int:
     trunk has no such story."""
     sid, mode = args
     lang = read_config(state)["lang"]
-    ctx = read_all(state, show=sid)
+    ctx = with_risky_open(read_all(state, show=sid))
     found = story_named(ctx, sid)
     if found is None:
         message = SHOW_LABELS[lang]['no_story'].format(id=sid)
@@ -6071,7 +6169,10 @@ def cmd_show(state: dict, args: tuple) -> int:
     if mode == "json":
         rec = next(r for r in ctx["facts"]["stories"] if r["id"] == found)
         why = why_of(ctx, found, rec) if ctx["reason"] is None else None
-        print(json.dumps({"schema": 1, **rec, "history": ctx["facts"]["history"], "why": why}, indent=1))
+        work = ctx["facts"]["risky_open"]
+        risky = None if work is None else next((w["commits"] for w in work if w["id"] == found), [])
+        print(json.dumps({"schema": 1, **rec, "risky_open": risky, "history": ctx["facts"]["history"], "why": why},
+                         indent=1))
         return 0
     full = mode == "full"
     print("\n".join(bounded(card(ctx, found, lang, full), found, lang, full)))
@@ -6107,9 +6208,11 @@ def cmd_next(state: dict) -> int:
     return 0
 
 
-def cmd_release(state: dict, tag: str) -> int:
+def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
     """The stories whose commit (Story:, or a correction's) is in the tag and not in the previous final version
-    tag (in version order); the first version takes everything before it."""
+    tag (in version order); the first version takes everything before it. `tip`: the version the trunk's tip would
+    ship, before its tag exists (scripts/release.sh asks it first). Either way the release gate (HARN-027): risky work
+    of an open story inside what the version ships (RISKY_OPEN) is an error, exit 1."""
     lang = read_config(state)["lang"]
     t = SHOW_LABELS[lang]
     ctx = read_all(state)
@@ -6119,22 +6222,33 @@ def cmd_release(state: dict, tag: str) -> int:
     refs = ctx.get("refs", {})
     tags = version_tags(refs)
     key = version_key(tag)
-    if key is None or f"refs/tags/{tag}" not in refs:
-        print(f"Keelokit: {t['no_tag'].format(tag=tag)}")
+    if key is None or (f"refs/tags/{tag}" in refs) == tip:
+        print(f"Keelokit: {t['tagged' if tip and key is not None else 'no_tag'].format(tag=tag)}")
         return 1
     previous = [(k, name, sha) for k, name, sha in tags if k[1] == 1 and k < key and name != tag]
     held = set(first_reach(ctx["graph"], [previous[-1][2]])) if previous else set()
-    inside = set(first_reach(ctx["graph"], [refs[f"refs/tags/{tag}"]])) - held
+    inside = set(first_reach(ctx["graph"], [ctx["trunk_sha"] if tip else refs[f"refs/tags/{tag}"]])) - held
     records = ctx["records"]
     entered = {sid for c in ctx["log"] if c["sha"] in inside for sid in c["story"] if sid in records}
     entered |= {r["story"] for r in ctx["corrections"]["active"] if r["commit"] in inside and r["story"] in records}
     entered |= {sid for sid, r in records.items() if r["commit"] in inside}
     stories = sorted((records[sid] for sid in entered), key=lambda r: id_key(r["id"]))
     word = t["story_one"] if len(stories) == 1 else t["story_many"]
-    head = (t["release"].format(tag=tag, prev=previous[-1][1], n=len(stories), stories=word) if previous
-            else t["release_first"].format(tag=tag, n=len(stories), stories=word))
+    shown = f"{tag} ({t['tip']})" if tip else tag
+    head = (t["release"].format(tag=shown, prev=previous[-1][1], n=len(stories), stories=word) if previous
+            else t["release_first"].format(tag=shown, n=len(stories), stories=word))
     print("\n".join([head, *(terminal_line(f"{r['id']}  {r['title']}") for r in stories)]))
-    return 0
+    # The gate: everything the version ships counts, what earlier versions shipped too (it ships it again), so the
+    # whole reach of its commit; the stories as the trunk has them now (closed with their rounds since: cleared).
+    ships = set(first_reach(ctx["graph"], [ctx["trunk_sha"] if tip else refs[f"refs/tags/{tag}"]]))
+    gate = []
+    for w in risky_open_work(ctx):
+        kept = [x for x in w["commits"] if x in ships]
+        if kept:
+            gate.append({**w, "commits": kept, "oldest": kept[0]})
+    for w in gate:
+        print(terminal_line(f"error RISKY_OPEN {risky_open_detail(w, 'the trunk')}; {tag} would ship it"))
+    return 1 if gate else 0
 
 
 # ── take and drop (LEDGER-008) ──
@@ -6818,8 +6932,8 @@ def parse_command(argv: list[str]) -> tuple | None:
         return "take", argv[1]
     if argv[:1] == ["drop"] and len(argv) == 4 and STORY_ID.fullmatch(argv[1]) and argv[2] == "--motivo":
         return "drop", (argv[1], argv[3])
-    if argv[:1] == ["--release"] and len(argv) == 2 and not argv[1].startswith("-"):
-        return "release", argv[1]
+    if argv[:1] == ["--release"] and len(argv) in (2, 3) and not argv[1].startswith("-") and argv[2:] in ([], ["--tip"]):
+        return "release", (argv[1], argv[2:] == ["--tip"])
     if argv == ["backfill", "--accept"]:
         return "accept", None
     if argv[:3] == ["backfill", "--accept", "--delegated"] and len(argv) == 4:
@@ -6872,7 +6986,7 @@ def run_command(state: dict, command: str, args) -> int:
         if command == "drop":
             return cmd_drop(state, *args)
         if command == "release":
-            return cmd_release(state, args)
+            return cmd_release(state, *args)
         if command == "propose":
             return cmd_propose(state, args)
         if command == "correct":
@@ -6900,7 +7014,7 @@ def listed(items: list[str], more: str, limit: int = 6) -> str:
 
 
 def summary(facts: dict, lang: str) -> list[str]:
-    """At most 10 lines: trunk and history, counts per state, then what needs a look."""
+    """At most 11 lines: trunk and history, counts per state, then what needs a look."""
     t = LABELS[lang]
     head = f"{facts['trunk']}@{facts['trunk_sha'][:7]}"
     stories = facts["stories"]
@@ -6928,6 +7042,9 @@ def summary(facts: dict, lang: str) -> list[str]:
                          ("by_person", person), ("by_delegated", delegated)):
         if items:
             lines.append(f"{t[label]}: {listed(items, t['more'])}")
+    if facts.get("risky_open"):
+        items = [t["risky_item"].format(id=w["id"], n=len(w["commits"]), sha=w["oldest"][:7]) for w in facts["risky_open"]]
+        lines.append(f"{t['risky_open']}: {listed(items, t['more'])}")
     loose = facts["unattributed"]
     if loose["commits"]:
         lines.append(f"{t['unattributed']} {loose['since'][:7]}: {loose['commits']} ({loose['ratio']:.0%})")

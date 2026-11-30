@@ -42,6 +42,10 @@ Three facts shape the process:
    `.gitmodules` setting may hide a change from the ledger's git reads). HARN-024 (a harness upgrade,
    and an accepted correction, land without RISKY_NO_STORY: each gets an upkeep story) was the last one before it;
    `python3 .keelokit/bin/ledger.py show HARN-024` says whether it is on the trunk.
+   No risky work of an open story may ship either (HARN-027): `python3 .keelokit/bin/ledger.py --release vX.Y.Z --tip`
+   lists what the trunk's tip would ship and reports each open story whose risky commits no clean breaker round
+   reaches as `RISKY_OPEN`, an error (exit 1); `scripts/release.sh` asks it first and refuses while there is any.
+   Close each story it names with its rounds (an upkeep story with a decider's Decision), then release.
 2. Pick the version:
    - **patch** (0.5.1): fixes and wording.
    - **minor** (0.6.0): new skills, agents or rules, template changes, anything with upgrade

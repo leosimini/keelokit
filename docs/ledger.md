@@ -119,14 +119,14 @@ A story has one state: the most advanced one the facts prove. From lowest to hig
 
 | Command | Does |
 |---|---|
-| `ledger.py` | The summary in at most 10 lines |
+| `ledger.py` | The summary in at most 11 lines |
 | `ledger.py show <ID> [--full\|--json]` | The story's card (`--json`: the record and the why as data, below): state, date (exact or approximate), commits with subject and `Claude-Session:`, version, environments, branches, the file and its *Addendum* headings, and the why: bodies of its `Story:`/`Part-of:` commits, rows of `docs/escapes.md` and findings of `docs/bugbash/` that name it or arrive through `Finding:`, attempts (`Dropped:`), corrections, convoy events. At most 60 lines without `--full`; paths, not long contents |
 | `ledger.py next` | `ready` stories not `in-progress`, by wave and id |
 | `ledger.py take <ID>` / `take --clear` | Sets or clears `git config --worktree keelokit.story` (see LEDGER-008); with Harbor, `harbor.py story take`/`release` first (LEDGER-013) |
 | `ledger.py drop <ID> --motivo "…"` | Records an abandoned attempt (see LEDGER-008) |
 | `ledger.py check [--ci] [--json]` | Every difference, with its code |
 | `ledger.py --json` | Everything, for the dashboard, the coordinator, Harbor and the CI |
-| `ledger.py --release vX.Y.Z` | The stories that entered that version |
+| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists); exit 1 when it ships risky work of an open story (`RISKY_OPEN`, the release gate: HARN-027) |
 | `ledger.py history --ensure` | Completes the trunk's history (SessionStart) |
 | `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only); with the breaker rule on the trunk, accepting also writes the rows' upkeep story (below) and says how a person closes it |
 | `ledger.py upkeep harness-upgrade <from> <to>` | Writes a harness upgrade's upkeep story and prints its id (HARN-024, "Upkeep stories"); `harness-upgrade` runs it |
@@ -154,6 +154,9 @@ change meaning within schema 1.
 LEDGER-013 added `harbor` (`logbook`: the logbook commit read or null, `skipped`, `error`) and, on each story,
 `delivered` (null or `{convoy, convoy_state, branch, head}`) and `workers` (the active Harbor workers holding it).
 LEDGER-014 added `swarm` (`error`) and fills each story's `swarm` list ("What the ledger reads of Swarm").
+HARN-027 added `risky_open`: null when the history cannot say, else `[{id, path, commits, oldest}]`, the open
+stories' risky work no round saw ("Risky work under an open story"); `show <ID> --json` has the story's commits as
+`risky_open`.
 
 ### Exit codes and difference codes
 
@@ -170,6 +173,7 @@ Exit 0: no difference. 1: differences or a refusal. 2: the environment (no git, 
 | `RISKY_NO_STORY` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path and names no story; a `No-story: release` commit touching only the release files excepted; a harness upgrade or an accepted correction names its upkeep story instead, HARN-024) | error | `check` (a pull request too) |
 | `RISKY_AFTER_CLOSE` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path under `Story:`/`Part-of:` of stories all closed by a live `Story:` commit of an earlier landing; commits the close reaches, commits the commit recording the resolved story's last round reaches, and reverts excepted) | error | `check` (a pull request too) |
 | `BREAKER_STALE` (a risky commit of the story that does not come after its close — every minimal close reaches it, or it runs beside the close — is not reached by the head of its last clean round; a last round a person decided covers, besides its head's ancestry, what its first close after the decided round reaches, never a later re-close) | error | `check` (a pull request too) |
+| `RISKY_OPEN` (after the breaker rule's start, risky commits of an open story, on the trunk or in what a pull request brings, that no clean round of the story reaches; with the story, its oldest such commit and how many, HARN-027) | warning (an error of `--release`) | `check` (a pull request too), the summary, `show`, `--release` |
 | `BREAKER_UNRESOLVED` (the last round left findings with no person's Decision after it; the last round decides, past the cap too), `BREAKER_BAD_ENTRY` (a line under `## Breaker rounds` that is neither a round nor a Decision) | warning | `check` (a pull request too) |
 | `MERGED_VIEW_BASE` (in a pull request, the checked-out HEAD is no merge into the trunk, so the pull request is judged against the merge base of HEAD and the trunk, not the commit GitHub merged it into) | warning | `check --ci` (a pull request) |
 | `NO_STORY`, `STORY_TAKEN`, `STORY_ON_TRUNK`, `LEDGER_DIFF` | refusal | `harbor.py` (Harbor's plan) |
@@ -287,7 +291,7 @@ file in the same commit), and a `Story: <ID>` commit with a body closes it, afte
 
 Every command that writes an upkeep story prints `Upkeep story: <ID> <path>` first. The delegated review
 (workflows/ledger-review-flow.js) is an agent's: it commits the story with the corrections and `Part-of: <ID>`, never
-a Decision, and the story stays open until a decider closes it (an open story's risky work is HARN-027's question).
+a Decision, and the story stays open until a decider closes it (its risky work is RISKY_OPEN until then: HARN-027).
 Ids come from what the branch sees: two branches that each write an upkeep story from the same trunk pick the same
 id, which the story file's add/add conflict shows; renumber one before it lands (known, low: it fails closed).
 
@@ -319,6 +323,30 @@ doctor asks it for scenarios and their tests like any story. `ledger.py upkeep -
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
 to test), but only on a story the ledger holds valid. Upkeep stories all have wave 0 and their kind's touches, and
 wait for a person, not a builder: two open at once are no wave clash, and the doctor never offers one as next.
+
+### Risky work under an open story (HARN-027)
+
+The breaker codes judge a story when it closes; a story that never closes would carry its risky work to the trunk,
+and into a release, with no round. So:
+
+- **`RISKY_OPEN`** (a warning, in `check` on the trunk and in a pull request): each **open** story (a story file and
+  no live `Story:` commit: none, or only reverted ones) with **risky work** after the rule's start: a commit, not
+  reverted, that names it (`Story:`/`Part-of:`) and changes a risky path, or a merge whose own resolution does, as
+  `BREAKER_STALE` reads merges. It names the story, its oldest such commit and how many. A commit is **seen** when
+  the story's last round, as its file records it, is clean (or a decider's Decision follows it) and the round's head,
+  a commit here, reaches it. Closing the story with its rounds clears it too; from then on `BREAKER_*` and
+  `RISKY_AFTER_CLOSE` judge it, unchanged. An upkeep story's Decision alone covers what its first close reaches, so
+  an open upkeep story stays `RISKY_OPEN` until a decider closes it.
+- Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
+  `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
+  `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
+  closed story and an open one is the open one's work.
+- The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it.
+- **The release gate**: `ledger.py --release vX.Y.Z` reports the open stories' risky work inside what the version
+  ships (everything its commit reaches, earlier versions' too: it ships them again) as `error RISKY_OPEN` and exits 1;
+  `--release vX.Y.Z --tip` asks the same of the trunk's tip before the tag exists. Keelokit's `scripts/release.sh`
+  asks it first and refuses (docs/releasing.md, step 1). The stories are read as the trunk has them now: one closed
+  with its rounds since the tag clears it.
 
 ### Corrections file
 
