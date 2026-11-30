@@ -404,6 +404,17 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
     return killed, survived, 100.0 * killed / (killed + survived)
 
 
+def root_commands(work: Path) -> list[str]:
+    """Executables at the copy's root or in its bin/: a guard test runs the hooks from the root with a relative PATH
+    (`.`, an empty entry, `bin`), and their shell looked commands up there before trusted.py cleans the environment; a
+    python3 at the root ran for every mutant (ESC-507). A symlink to an executable counts as one."""
+    found = []
+    for d, prefix in ((work, ""), (work / "bin", "bin/")):
+        if d.is_dir():
+            found += [prefix + p.name for p in sorted(d.iterdir()) if p.is_file() and os.access(p, os.X_OK)]
+    return found
+
+
 def importable(work: Path) -> list[str]:
     """What at the copy's root Python would import by name: a module file or a package. mutmut puts the root first on
     sys.path and imports toml, parso, click, glob2, pony and its config from it, so a committed toml.py replaced the
@@ -517,6 +528,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
+        if commands := root_commands(work):
+            return None, (f"{', '.join(commands[:5])}: an executable at the copy's root or in its bin/ is a command to "
+                          "any shell a test starts there with a relative PATH; remove it")
         if shadows := importable(work):
             return None, (f"{', '.join(shadows)} at the repository's root would be imported by mutmut, which runs there "
                           "with the root first on its path, in place of its own modules; move them")
