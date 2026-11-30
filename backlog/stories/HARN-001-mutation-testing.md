@@ -163,3 +163,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 15 run by the coordinator's call (2026-11-30)
 - Round 15 · head eaddac29425ef04f7a22610bf209824b1eb4cc3d · 1 finding: ESC-498 (two more recorded as known limitations, the coordinator's call) · fixed in c6d0fb5
   - Past the cap: round 16 run by the coordinator's call (2026-11-30)
+- Round 16 · head 3e0f37cff946c5aa34dcf1bab504a8c9af2f0574 · 1 finding: ESC-499 · fixed in 7d16141
+  - Past the cap: round 17 run by the coordinator's call (2026-11-30)
