@@ -710,6 +710,23 @@ class MutationScriptTest(unittest.TestCase):
         git(root, "add", "-A")
         self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
+    def test_HARN_001_S2_breaker14_no_uv_config_of_the_checkout_chooses_what_measures_ESC_496(self):
+        """`uv run --no-project` still reads uv.toml, or pyproject.toml's [tool.uv], from the repo root it runs in: a
+        committed `find-links` to a fake mutmut 2.5.1 wheel scored a weak suite 100% and passed. Here a config that
+        would refuse every install (no cache, an index nothing answers) shows whether uv reads it."""
+        hostile = 'no-cache = true\nindex-url = "http://127.0.0.1:9/simple"\n'
+        for name, text in {"uv.toml": hostile,
+                           "pyproject.toml": '[project]\nname = "x"\nversion = "0"\n\n[tool.uv]\n' + hostile}.items():
+            with self.subTest(file=name):
+                root = self.repo(WEAK)
+                (root / name).write_text(text)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+                self.assertIsNotNone(line, run.stdout + run.stderr)
+                self.assertEqual(line.groups(), self.weak_score())
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -1097,6 +1114,16 @@ class MutationWorkflowTest(unittest.TestCase):
             with self.subTest(timeout=minutes):
                 self.assertEqual(self.problems(self.TEXT.replace("    timeout-minutes: 300\n",
                                                                   f"    timeout-minutes: {minutes}\n")), [])
+
+    def test_HARN_001_S3_breaker14_the_workflow_is_a_file_git_tracks_as_one_ESC_497(self):
+        """The byte check reads the file through a symlink, while GitHub reads what git tracks: the workflow must be
+        a regular file, committed as one (round 14, suspected)."""
+        path = ROOT / ".github/workflows/mutation.yml"
+        self.assertFalse(path.is_symlink())
+        mode = subprocess.run(["git", "ls-files", "-s", ".github/workflows/mutation.yml"], cwd=ROOT, capture_output=True,
+                              text=True).stdout.split()
+        if mode:  # in a git checkout
+            self.assertEqual(mode[0], "100644")
 
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
