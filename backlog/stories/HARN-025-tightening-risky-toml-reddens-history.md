@@ -180,3 +180,17 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     tree_versions, sync merges after a widening, the adoption flows, old and off-trunk tags, since_point, no crash.
     Pre-existing: check's RISKY_NO_STORY ignores reverts where the gate drops a really reverted target; with no rule
     start, check's and RISKY_OPEN's since readings can differ for an off-trunk since.
+- Round 5 · head 51cba18bbe69ed44b00daa63b16a1a52deae40b1 · 2 findings: ESC-469, ESC-470 · fixed in 431e95c
+  - Past the cap: round 5 run by the coordinator's call (2026-11-30), the last by the coordinator's stopping rule.
+  - ESC-469 (MEDIUM, divergence): round 4's fix made the gate count a closed story's commits after its close by the
+    rules it closed under, so a Part-of commit after a reviewed narrowing was green in check and refused by the gate;
+    the gate counts by the close's rules only what does not come after the first close, as check does. ESC-470
+    (MEDIUM, false pass): an unjudged narrowing, No-story risky work under it, then the narrowing really reverted under
+    a story with rounds left the work judged by nothing; a version a really reverted commit brought now counts with the
+    one before it. Not findings: a narrowing branch's later work red only in its pull request (by design), a closed
+    story re-judged by the wider rules at its close, a pre-widening commit beside a close (BREAKER_STALE in both),
+    deleted, broken, odd and gitlink files, merges in tree_versions, old and off-trunk tags, sync merges, widening, the
+    adoption start, bounded git calls, no crash. Pre-existing: check's RISKY_NO_STORY ignores reverts.
+  - The story closes with this round's findings fixed and no clean round after them, by the coordinator's stopping
+    rule (2026-11-30): a Decision on it, or another round, is the coordinator's call. Known limitations: partial-clone
+    edges, exotic `--rules-ref` targets, and the pre-existing later-since mismatch and RISKY_NO_STORY revert reading.
