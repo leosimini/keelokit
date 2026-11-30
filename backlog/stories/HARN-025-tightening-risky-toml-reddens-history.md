@@ -270,3 +270,14 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     own narrowing and closing with a clean round (that round judged it; noted for the coordinator, since nobody judged
     the work under it), a revert made after a later change to risky.toml (no exact inverse, so no revert: the existing
     rule), an unjudged narrowing merged in two steps and reverted with `-m 1`, the gate's ordering, bounded cost.
+- Round 7 · head db58022f1a8b079243b2795a287ff23917a06eba · 3 findings: ESC-477, ESC-478, ESC-479 · fixed in a85fb79
+  - Past the cap: round 7 run by the coordinator's call (2026-11-30); scope: the reverted-narrowing rule and how
+    merges are judged.
+  - ESC-477 (HIGH, fail-open): a merge whose own resolution narrowed risky.toml further than both parents was judged
+    by the changes it brought, so reverting it left that removal unjudged; such a merge is a change of its own, judged
+    by a round reaching it. ESC-478 (MEDIUM, fail-closed): a reverted merge bringing a reviewed and an unjudged
+    narrowing put back what both removed; each brought change is judged on its own. ESC-479 (LOW, fail-closed): an
+    unjudged removal kept judging a path a later reviewed change removed again; a put-back stops there. Not findings:
+    reviewed, reverted, re-applied and reverted again (direct and merged), `-m 2` reverts, octopus (reduces to
+    ESC-478), a criss-cross sync merge's own narrowing (stays red on the sync merge), bounded cost, no crash.
+  - The coordinator ruled a narrow round 8 (2026-11-30, a plain note, not a Decision): fail-open only, through merges.
