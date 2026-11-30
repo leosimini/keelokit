@@ -133,12 +133,13 @@ What was built differs from the text above in these points:
     (scripts/verify.sh and scripts/mutation.sh are risky paths). An executable anywhere else fails the area
     (ESC-507, ESC-508).
   - So a change to a file the area's tests execute can make a mutant run fail where the baseline passed, and
-    raise the score (round 15): a module beside the area's file named after one the guard or doctor imports,
-    or a sibling script the area's code or tests run. A follow-up story widens the trusted set to the files
-    the tests execute and runs the guard's and doctor's test subprocesses with -I.
+    raise the score (rounds 15 and 24). A module beside any script the area's tests run (the area's file, its
+    siblings, and scripts under skills/*/scripts/ that tests execute) is trusted; the follow-up story closes this
+    by running those test subprocesses with -I, tests/test_doctor.py's dashboard subprocess included, and widens
+    the trusted set to the files the tests execute (the coordinator's call).
   - The checks against the checkout are fail-closed: an importable module at the root, compiled code of any
     kind, anything in tests/ but regular files (a directory, a symlink), a module in tests/ named after a
-    library, or an executable at the root or in its bin/ fails the area, even where it would have been harmless.
+    library, or an executable outside the trusted places fails the area, even where it would have been harmless.
   - A directory at the copy's root with no Python in it, named after a module some library imports only if it
     exists, can change that library's behaviour; the one seen made mutmut crash, failing the run (round 17).
   - The guard's sample runs in three shards, each scored on its own against the break (the coordinator's design,
@@ -193,3 +194,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 23 run by the coordinator's call (2026-11-30)
 - Round 23 · head 02354f0b579127d3444f08f091d64160b1493af7 · 1 finding: ESC-507 · fixed in 88ac1e2
   - Past the cap: round 24 run by the coordinator's call (2026-11-30)
+- Round 24 · head 100b2027e27901935fc121db93877d95b7ffa12e · 1 finding, a module beside a script the doctor's tests run, made a known limitation by the coordinator's call
+  - Past the cap: round 25 run by the coordinator's call (2026-11-30)
