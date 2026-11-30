@@ -53,15 +53,14 @@ trailer on the completing commit, addendum if the result differs.
 ## Addendum — 2026-11-29
 What was built differs from the text above in these points:
 - **Measured scores and the break.** `scripts/mutation.sh` with each area's `sample` from critical.toml
-  (what the weekly job runs), 2026-11-30. Interim, on a machine shared with the breaker rounds and pushes:
-  the guard, 2912 mutants since HARN-032, at **88.1% (95%: 84.6–90.9)** with 405 of its 1-in-4 sample tested
-  (357 killed, 48 survived); the whole run projects to ~370 min unsplit. The doctor at **65.0%** (91 killed,
-  49 survived, 140 of 2964 tested, 1 in 20), measured before the later rounds and re-measured next. Earlier,
-  on the guard as HARN-003 left it: 86.9% on 533 of 2214. `mutation_break` goes from the template's 70 to 55,
-  under both lower bounds. History: at 1 in 20 the guard scored 52.3% (65 tested), and 55.3% on another
-  sample key, a three-point swing that a 65-mutant sample cannot rule out; hence a larger guard sample and the
-  interval printed with every score. The final numbers follow in a commit to critical.toml's comment and this
-  text only.
+  (what the weekly job runs), 2026-11-30, on a machine shared with the breaker rounds and pushes: the guard,
+  2912 mutants since HARN-032, at **81.2% (95%: 78.2–83.9)**, 592 killed and 137 survived of 729 tested (1 in 4;
+  1 sampled did not compile), in ~338 min unsplit; the doctor, 2996 mutants, at **67.1% (95%: 59.1–74.3)**, 96
+  killed and 47 survived of 143 tested (1 in 20; 2 did not compile), in 44 min. Earlier, on the guard as
+  HARN-003 left it: 86.9% on 533 of 2214. `mutation_break` goes from the template's 70 to 55, under both lower
+  bounds. History: at 1 in 20 the guard scored 52.3% (65 tested), and 55.3% on another sample key, a
+  three-point swing that a 65-mutant sample cannot rule out; hence a larger guard sample and the interval
+  printed with every score.
 - **Stable by construction.** The sample is chosen by a hash of each mutant's line code, the count of
   identical lines before it and its index, never at random, so the same code gives the same score; the key
   is the code as Python's tokenizer reads it, so the script runs on one Python, 3.12 (the weekly job's),
