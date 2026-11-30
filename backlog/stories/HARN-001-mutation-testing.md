@@ -118,6 +118,14 @@ What was built differs from the text above in these points:
     config check; mutmut then fails on it, loudly (round 9).
   - A worker mutmut loses mid-mutant (SIGKILL, out of memory) hangs mutmut until the job's timeout, and an
     exception in mutmut's mutate_file leaves mutants untested; both fail the run (round 10).
+  - The workflow must match the reviewed text exactly; edit it only together with the test
+    (REVIEWED_WORKFLOW in tests/test_mutation.py). Only the timeout's digits may change. A harmless reformat
+    fails, on purpose (ESC-492, the coordinator's call).
+  - The threat model: an area's own tests are trusted, and the rest of the checkout is the threat. Tests can
+    always cheat (read the mutated file and fail); the rounds guard against config, files beside the code, and
+    the workflow making the measurement lie while those tests stay honest (the coordinator's call).
+  - The checks against the checkout are fail-closed: an importable module at the root, compiled Python, or
+    a module in tests/ named after a library fails the area, even where it would have been harmless.
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -142,3 +150,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 12 run by the coordinator's call (2026-11-30)
 - Round 12 · head dcd3362d934697224d1f745f93379eb76f15370d · 2 findings: ESC-490, ESC-491 · fixed in eac4ca1, d2ba222
   - Past the cap: round 13 run by the coordinator's call (2026-11-30)
+- Round 13 · head b64f2660e326e0cd1d7bd213d1a3ea17ac1acb20 · 3 findings: ESC-493, ESC-494, ESC-495 · fixed in 633e7f3
+  - Past the cap: round 14 run by the coordinator's call (2026-11-30)
