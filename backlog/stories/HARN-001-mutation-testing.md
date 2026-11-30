@@ -141,6 +141,9 @@ What was built differs from the text above in these points:
     the guard having grown to 2912 mutants): a shard can fail on its own even when the combined score would pass.
   - A dangling symlink in tests/ whose target exists only while a mutant runs was suspected; the one attempt
     failed the run (round 18).
+  - The doctor's tests use the repo's own workflow files as fixtures, so a change to them can change which of the
+    doctor's ci_job mutants are killed; every such kill is a real behaviour change, and few mutants are concerned
+    (the coordinator's final breaker).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -178,3 +181,5 @@ What was built differs from the text above in these points:
 - Round 18 · head 977a26d62b59e8497a2cff321f56210ec8b361c1 · clean
   - Past the cap: round 19 run by the coordinator's call (2026-11-30), on the guard's split into shards after round 18
 - Round 19 · head 8607917653ce4d4015ea5e447d2673a48e96e603 · clean
+- Round 20 · head 098a6589dea3f88849b9212d8b2dc3af49b7e0d8 · 1 finding: ESC-504 · fixed in b0ab20d (the coordinator's final cold breaker, after the close)
+  - Past the cap: round 21 run by the coordinator's call (2026-11-30)
