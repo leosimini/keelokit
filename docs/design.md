@@ -122,7 +122,7 @@ security review, ship-setup, ship-release and the dashboard read it to decide wh
 ## What `doctor` checks — and what it can't
 
 It checks that each MUST rule has an enforcer and that the enforcer looks alive: a test file
-that names the rule and has active tests, a lint rule that is on, a CI job with real steps, no
+that names the rule and has active tests, a lint rule that is on (as ESLint itself resolves the config, below), a CI job with real steps, no
 `continue-on-error` and no `if: false` (bare, `${{ false }}` or quoted, at any indent), a git hook that is installed, a config line that is present. It checks
 exceptions (complete, not expired), `docs/context` (files present, no vague phrases, every gap
 tracked, every invariant with an id and a class), critical areas (their paths exist), the
@@ -141,6 +141,18 @@ It can't tell whether a test really fails when its rule breaks. For critical cod
 testing measures exactly that (MUT-1); everywhere else it is the reviewer's and the verifier's
 job, and what `/keelokit:check-bugbash` tightens when a bug gets through. The guard is a speed
 bump for agents, not a sandbox; the git hooks and CI are the backstop.
+
+A `lint:<rule>` enforcer is read from ESLint's own view (HARN-002): one `node` process loads the project's installed
+ESLint and asks it for the resolved config of every file `eslint .` could lint (git's files with a script extension,
+less what ESLint ignores). A rule a spread preset enables is on; a rule a `files` block never sets is a scope, not a
+hole; a rule explicitly `off` for some files is reported with those files. Without node, without
+`node_modules/eslint`, or when ESLint fails, takes longer than 60 s or answers out of shape, the doctor says it
+couldn't resolve the config: an error, never a guess. Reading the config runs it (it is JavaScript), so only the
+project's own copy of the doctor does it, never for `--brief`: the base's judge in CI (which runs no code of the pull
+request) and the plugin's hooks (which run no code of the repo) warn that the lint enforcers went unchecked, and the
+own copy on main (after the dependencies are installed) and `scripts/verify.sh` check them. It can't tell whether
+the lint script lints every file the config covers, and a config written to lie to the doctor (it is the project's
+own code) is not something it can catch.
 
 ## The ledger
 

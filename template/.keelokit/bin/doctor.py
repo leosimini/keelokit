@@ -23,7 +23,7 @@ unknown, not low: the Backlog line says unknown with the reason, an error in CI 
 warning elsewhere; rules that need "not done" become warnings.
 
 Checks: every MUST rule has an enforcer, and each enforcer looks alive (a test that cites the rule
-and has active cases, a lint rule that is on, a CI job with real steps, no continue-on-error and no
+and has active cases, a lint rule ESLint's resolved config turns on and nowhere off (HARN-002), a CI job with real steps, no continue-on-error and no
 `if: false` (bare, `${{ false }}` or quoted) at any indent, a git hook that is installed) unless an approved exception
 is active; exceptions are complete and not expired; every file it reads is UTF-8 (TOML ones valid, with values of the kinds SHAPES
 expects) and every path it looks up from them (enforcers, `when`, critical areas) stays inside the
@@ -508,6 +508,156 @@ def py_test_titles(text: str) -> list[str]:
     return titles
 
 
+# --- lint: enforcers, read from ESLint's own resolved config (HARN-002) -----------------------------------------
+# Never the config's text: a rule a spread preset enables is on, and one turned off for some files is off there. One
+# node process, the project's own ESLint (node_modules/eslint, never a download), asks ESLint for the config of every
+# file it would lint. That runs the project's config (JavaScript), so only the project's own copy of the doctor does it,
+# and not for --brief: the base's judge in CI (ESC-426) and the plugin's hooks (HARN-004) run no project code and say
+# the lint enforcers went unchecked. Bounded: LINT_TIMEOUT for the whole process group, its stdout and stderr dropped,
+# the answer read from a file of at most LINT_RESULT_MAX bytes; any other outcome is "couldn't resolve", never a guess.
+LINT_TIMEOUT = 60
+LINT_MAX_FILES = 20000  # past it, the first ones in git's order, and a warning says so
+LINT_SHOWN = 10  # files named per rule turned off
+LINT_RESULT_MAX = 1 << 20
+LINT_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro")
+LINT_SCRIPT = r"""
+const fs = await import('node:fs');
+const [input, output] = process.argv.slice(-2);
+const done = (answer) => { fs.writeFileSync(output, JSON.stringify(answer)); process.exit(0); };
+const say = (e) => String((e && e.message) || e);
+let eslintModule;
+try { eslintModule = await import('eslint'); } catch (e) { done({ error: 'ESLint could not be loaded: ' + say(e) }); }
+try {
+  const { rules, files, shown } = JSON.parse(fs.readFileSync(input, 'utf8'));
+  const ESLint = typeof eslintModule.loadESLint === 'function' ? await eslintModule.loadESLint() : eslintModule.ESLint;
+  const eslint = new ESLint({ cwd: process.cwd() });
+  const level = (v) => {
+    const s = Array.isArray(v) ? v[0] : v;
+    const t = typeof s === 'string' ? s.toLowerCase() : s;
+    return t === 'error' || t === 2 ? 2 : t === 'warn' || t === 1 ? 1 : 0;
+  };
+  const answer = rules.map((rule) => ({ rule, on: 0, off: 0, files: [] }));
+  let linted = 0;
+  for (const file of files) {
+    if (await eslint.isPathIgnored(file)) continue;
+    const config = await eslint.calculateConfigForFile(file);
+    if (!config) continue;
+    linted += 1;
+    const set = config.rules || {};
+    for (const r of answer) {
+      if (!Object.prototype.hasOwnProperty.call(set, r.rule)) continue;
+      if (level(set[r.rule]) > 0) r.on += 1;
+      else { r.off += 1; if (r.files.length < shown) r.files.push(file); }
+    }
+  }
+  done({ linted, rules: answer });
+} catch (e) { done({ error: say(e) }); }
+"""
+LINT_RUNS = False  # main() sets it: the project's own copy, not --brief
+_lint: dict = {"targets": set(), "skipped": [], "answer": None}
+
+
+def one_line(text: str, limit: int = 300) -> str:
+    line = next((s for s in str(text).splitlines() if s.strip()), "")
+    line = "".join(c if c.isprintable() else "?" for c in line).strip()
+    return line if len(line) <= limit else line[:limit] + "…"
+
+
+def lint_files() -> tuple[list[str], int]:
+    """The files `eslint .` could lint: git's tracked and untracked-not-ignored ones with a script extension."""
+    seen = dict.fromkeys(f for f in git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split("\0")
+                         if f.endswith(LINT_EXTS))
+    files = list(seen)
+    return files[:LINT_MAX_FILES], len(files)
+
+
+def run_lint_script(node: str, payload: dict) -> tuple[dict | None, str | None]:
+    import signal
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="keelokit-lint-") as tmp:
+        inp, out = Path(tmp) / "in.json", Path(tmp) / "out.json"
+        inp.write_text(json.dumps(payload), encoding="utf-8")
+        try:
+            proc = subprocess.Popen([node, "--input-type=module", "-e", LINT_SCRIPT, "--", str(inp), str(out)],
+                                    cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError as e:
+            return None, f"node could not start: {one_line(e)}"
+        timed_out = False
+        try:
+            proc.wait(timeout=LINT_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+        finally:  # the whole group: a child the config started holds nothing up and outlives nothing
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except (OSError, AttributeError):
+                proc.kill()
+            proc.wait()
+        if timed_out:
+            return None, f"ESLint did not finish within {LINT_TIMEOUT} s"
+        try:
+            with out.open("rb") as f:
+                raw = f.read(LINT_RESULT_MAX + 1)
+        except OSError:
+            return None, f"ESLint stopped (exit {proc.returncode}) without an answer"
+        if len(raw) > LINT_RESULT_MAX:
+            return None, "ESLint's answer is too large"
+        try:
+            answer = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            return None, "ESLint's answer is not valid JSON"
+    if isinstance(answer, dict) and isinstance(answer.get("error"), str):
+        return None, one_line(answer["error"])
+    rules = answer.get("rules") if isinstance(answer, dict) else None
+    count = lambda v: isinstance(v, int) and not isinstance(v, bool) and v >= 0
+    if not (isinstance(rules, list) and count(answer.get("linted")) and all(
+            isinstance(r, dict) and isinstance(r.get("rule"), str) and count(r.get("on")) and count(r.get("off"))
+            and isinstance(r.get("files"), list) and all(isinstance(f, str) for f in r["files"]) for r in rules)):
+        return None, "ESLint's answer is not in the expected shape"
+    return {"linted": answer["linted"], "rules": {r["rule"]: r for r in rules}}, None
+
+
+def lint_answer() -> tuple[dict | None, str | None]:
+    """ESLint's view of every lint rule the rules name, asked once: (answer, None) or (None, why it couldn't)."""
+    if _lint["answer"] is None:
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            _lint["answer"] = (None, "node is not on PATH")
+        elif not any((d / "node_modules/eslint/package.json").is_file() for d in (ROOT, *ROOT.parents)):
+            _lint["answer"] = (None, "ESLint is not installed in this project: no node_modules/eslint; install the "
+                                     "project's dependencies")
+        else:
+            files, total = lint_files()
+            if total > len(files):
+                warnings.append(f"lint enforcers: ESLint was asked about the first {len(files)} of {total} files")
+            _lint["answer"] = run_lint_script(node, {"rules": sorted(_lint["targets"]), "files": files,
+                                                      "shown": LINT_SHOWN})
+    return _lint["answer"]
+
+
+def lint_problem(rid: str, target: str) -> str | None:
+    if not LINT_RUNS:
+        _lint["skipped"].append(rid)
+        return None
+    if not [*ROOT.glob("eslint.config.*"), *ROOT.glob(".eslintrc*")]:
+        return f"lint rule '{target}' is not enabled (no ESLint config at the repository root)"
+    answer, why = lint_answer()
+    if not why and (seen := answer["rules"].get(target)) is None:
+        why = "ESLint's answer leaves the rule out"
+    if why:
+        return f"couldn't resolve the ESLint config ({why}), so lint rule '{target}' is not checked"
+    if not seen["on"]:
+        return (f"lint rule '{target}' is not enabled for any file ESLint lints" if answer["linted"]
+                else f"ESLint lints no file in this repository, so lint rule '{target}' enforces nothing")
+    if seen["off"]:
+        more = seen["off"] - len(seen["files"])
+        names = ", ".join(seen["files"]) + (f" (+{more} more)" if more > 0 else "")
+        return f"lint rule '{target}' is turned off for {seen['off']} of {answer['linted']} files ESLint lints: {names}"
+    return None
+
+
 def enforcer_problem(rid: str, ref: str) -> str | None:
     """Why this enforcer can't be trusted to enforce the rule, or None if it looks alive."""
     kind, _, target = ref.partition(":")
@@ -551,13 +701,7 @@ def enforcer_problem(rid: str, ref: str) -> str | None:
         rel = ", ".join(str(f.relative_to(ROOT)) for f in files)
         return f"{rel}: no active test that names {rid} (add a comment or title citing it)"
     if kind == "lint":
-        configs = [*ROOT.glob("eslint.config.*"), *ROOT.glob(".eslintrc*")]
-        texts = [t for c in configs if (t := read(c)) is not None]
-        rule = re.escape(target)
-        if any(re.search(rf"['\"]{rule}['\"]\s*:\s*\[?\s*['\"]?(off|0)\b", t) for t in texts):
-            return f"lint rule '{target}' is turned off somewhere"
-        on = any(re.search(rf"['\"]{rule}['\"]\s*:\s*\[?\s*['\"]?(error|warn|2|1)\b", t) for t in texts)
-        return None if on else f"lint rule '{target}' is not enabled"
+        return lint_problem(rid, target)
     if kind in ("script", "file"):
         path, _, needle = target.partition("#")  # file:tsconfig.base.json#"strict": true
         if not (ROOT / path).exists():
@@ -1216,6 +1360,8 @@ def report_rule(rid: str, problem: str, excepted: bool, shared: bool = False) ->
 
 
 def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None = None) -> None:
+    _lint["targets"].update(ref.partition(":")[2] for r in rules.values() for ref in r.get("enforced_by", [])
+                            if isinstance(ref, str) and ref.startswith("lint:"))  # ESLint is asked once, for all
     for rid, r in rules.items():
         when = r.get("when")
         whens = [when] if isinstance(when, str) else when or []
@@ -1234,6 +1380,10 @@ def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None
             report_rule(rid, problem, rid in excepted, shared=ref.startswith("git-hook:"))
         if must and refs and all(ref.startswith("review:") for ref in refs):
             warnings.append(f"rule {rid}: MUST rule enforced only by review (inferential)")
+    if _lint["skipped"]:
+        warnings.append(f"lint enforcers not checked ({', '.join(_lint['skipped'])}): this copy of the doctor runs no "
+                        "project code (the base's judge, the plugin's hooks, --brief), and reading the ESLint config "
+                        f"runs it; `{DOCTOR_CMD}` checks them")
 
 
 def check_context() -> tuple[int, int]:
@@ -2006,6 +2156,8 @@ def main() -> int:
     check_guard_allow()
     if mode == "--launch":
         return check_launch()
+    global LINT_RUNS
+    LINT_RUNS = mode != "--brief" and HERE == (ROOT / ".keelokit/bin").resolve()
     check_rules(rules, excepted, profile)
     check_corrections()
     ledger_line = check_ledger(rules, excepted)
