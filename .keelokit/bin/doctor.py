@@ -598,16 +598,19 @@ try {
                                         enabling: new Set() }));
   const per = Math.max(1, Math.min(shown, Math.floor(100 / Math.max(1, rules.length))));  // names per list, all rules in 1 MiB
   const note = (list, file) => { if (list.length < per) list.push(file.length > 200 ? file.slice(0, 200) + '…' : file); };
-  // A rule runs on the languages of its plugin (HARN-033): a core rule on the core plugin's (JavaScript), a rule of a
-  // plugin that provides languages on those, any other plugin's on JavaScript. ESLint declares no languages per rule;
-  // a resolved config without a language (ESLint 8, early 9) runs every rule.
+  // A rule counts on a file of a language it can run on (HARN-033). ESLint declares no languages per rule: a JavaScript
+  // file counts for every rule (plugins that provide languages, jsonc, yml, toml, html-eslint, also run their rules on
+  // JS through a parser), a file of another language only for the rules of a plugin that provides that language. The
+  // plugin is named as ESLint names it: `@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to
+  // the first. A resolved config without a language (ESLint 8, early 9) counts every file.
   const runsOn = (config, rule) => {
     if (!config.language || typeof config.language !== 'object') return true;
     const plugins = config.plugins || {};
     const js = plugins['@'] && plugins['@'].languages && plugins['@'].languages.js;
-    const own = plugins[rule.includes('/') ? rule.slice(0, rule.lastIndexOf('/')) : '@'];
-    const langs = own && own.languages && Object.keys(own.languages).length ? Object.values(own.languages) : js ? [js] : [];
-    return !langs.length || langs.includes(config.language);
+    if (!js || config.language === js) return true;
+    const name = !rule.includes('/') ? '@' : rule.startsWith('@') ? rule.slice(0, rule.lastIndexOf('/')) : rule.slice(0, rule.indexOf('/'));
+    const own = Object.prototype.hasOwnProperty.call(plugins, name) ? plugins[name] : null;
+    return Boolean(own && own.languages && Object.values(own.languages).includes(config.language));
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
