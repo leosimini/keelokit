@@ -136,7 +136,7 @@ def choose(context):
         context.config.test_command = shlex.join([MAP["python"], "-c", "pass"])  # no test reaches it: it survives
         return
     # mutmut runs the command without a shell (shlex.split) and counts exit status 1, and only 1, as killed.
-    context.config.test_command = shlex.join([MAP["python"], MAP["script"], "--jobs", str(MAP["jobs"]),
+    context.config.test_command = shlex.join([MAP["python"], "-I", MAP["script"], "--jobs", str(MAP["jobs"]),
                                               "--deadline", str(MAP["deadline"]), "--run-tests", MAP["tests_dir"], *tests])
 '''
 
@@ -408,6 +408,29 @@ def importable(work: Path) -> list[str]:
     return found
 
 
+def compiled_python(work: Path) -> list[str]:
+    """Compiled Python anywhere in the copy (a .pyc, a .pyo, a __pycache__): Python may load one without checking it
+    against its source, and a committed __pycache__/mutmut_config.*.pyc replaced the hook (ESC-494). Ignored ones never
+    come along; this is what a checkout tracks, or leaves untracked and unignored."""
+    return sorted(str(p.relative_to(work)) for p in work.rglob("*")
+                  if ".git" not in p.relative_to(work).parts
+                  and (p.suffix in (".pyc", ".pyo") or p.name == "__pycache__"))
+
+
+def library_names(tests: Path) -> list[str]:
+    """The modules in tests/ named after the standard library or a module this environment has (unittest, coverage):
+    each test process starts in tests/, first on its path, so one stood in for the real one (ESC-495). This process runs
+    with -I, so tests/ is not on its own path and find_spec sees only the real ones."""
+    import importlib.util
+    found = []
+    for entry in sorted(tests.iterdir()) if tests.is_dir() else []:
+        name = entry.stem if entry.is_file() and entry.suffix in (".py", ".pyd", ".so") else (
+            entry.name if entry.is_dir() and (entry / "__init__.py").exists() else None)
+        if name and (name in sys.stdlib_module_names or importlib.util.find_spec(name) is not None):
+            found.append(entry.name)
+    return found
+
+
 def stop_group(proc: subprocess.Popen) -> None:
     """SIGTERM to the process's group, then SIGKILL to what is left of it after 30 seconds. The wait is for the whole
     group, not its leader: mutmut goes at once, and its runner, still cleaning up, must not be killed half way."""
@@ -474,6 +497,12 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if shadows := importable(work):
             return None, (f"{', '.join(shadows)} at the repository's root would be imported by mutmut, which runs there "
                           "with the root first on its path, in place of its own modules; move them")
+        if compiled := compiled_python(work):
+            return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
+                          "checking them against their source; remove them")
+        if library := library_names(work / "tests"):
+            return None, (f"{', '.join(library)} in tests/ would be imported by every test process, which starts there, "
+                          "in place of the library of that name; rename them")
         (work / "mutmut_config.py").write_text(HOOK)
         env = {**os.environ, "MUTATION_MAP": str(work / ".mutation/map.json")}
         me = Path(__file__).resolve()
