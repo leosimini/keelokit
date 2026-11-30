@@ -50,13 +50,15 @@ trailer on the completing commit, addendum if the result differs.
 ## Addendum (2026-11-30): how the doctor asks ESLint
 - **One node process, the project's own ESLint.** `node --input-type=module -e <script>` with cwd at the root
   imports `eslint` as the project resolves it (`node_modules/eslint`, checked first; never `npx` or a download) and
-  asks `calculateConfigForFile` (after `isPathIgnored`) about every file git lists, tracked and untracked-not-ignored,
-  script extensions first, at most 20000 (ESLint answers for the ones it lints, whatever their extension; names that
+  asks `calculateConfigForFile` (after `isPathIgnored`) about every file git lists, tracked (inside submodules too)
+  and untracked-not-ignored, script extensions first, at most 20000 (ESLint 8's eslintrc mode answers for any file,
+  so there only script extensions are asked about; a failed listing is "couldn't resolve" (ESLint answers for the ones it lints, whatever their extension; names that
   are not UTF-8 are counted in a warning, not asked about). A rule at warn/error for some file is on. A hole, the S2
   report (an error naming up to 10 files and the count): a file where the config turns it `off`; one where a
-  configuration comment does (`/* eslint rule: off */`, unless `linterOptions.noInlineConfig`); one where the rule is
-  not set under another config file than the ones that enable it (ESLint 10's per-directory lookup:
-  `findConfigFile`, a nested config that does not extend the root's). Not set under an enabling config is that
+  configuration comment does as ESLint itself reads it (the files that hold `/* eslint ` are linted with an in-memory
+  probe rule, alone where ESLint has `ruleFilter`, that asks `SourceCode#applyInlineConfig`; the last comment for the
+  rule wins; none where `noInlineConfig`); one where the rule is not set under another config file than the ones that
+  enable it (ESLint 10's per-directory lookup, `findConfigFile`; ESLint 8's cascade of `.eslintrc` files). Not set under an enabling config is that
   config's scope, not a hole (the template's own UI-1 sets `no-restricted-syntax` for `apps/**` only). The disable
   directives in comments are QA-4's: the guard blocks adding one (and the word itself, so the doctor can't name it).
 - **Bounded.** 60 s for the whole process group (`start_new_session`, then `killpg` whether it finished or not, so a
@@ -113,3 +115,25 @@ trailer on the completing commit, addendum if the result differs.
     a directory named eslint.config.mjs, a .ts config without jiti, odd rule names (`__proto__`, NUL) resolve or say
     couldn't resolve; ESLint 8.57 with .eslintrc `overrides`; executing the config widens nobody's trust (`pnpm lint`
     runs it in the same places). Probes under the session's scratchpad breaker1/probes/.
+- Round 2 · head a7c187e2f0c57ead3366560802bd09af56180889 · 10 findings (1 MEDIUM, 9 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope (round 1's comment fix): severities ESLint reads as off in a comment (`-0`, `00`, `0x0`, `.0`,
+    `0e0`) read as on. B2-2 (a comment past the first MiB), B2-3 (a linked file), B2-6 (comment text in a string, a
+    comment turned back on: false fails) and B2-7 (a file of unclosed `/*`: quadratic regex, every rule unresolved)
+    came from the same text scan. All five are gone with it: ESLint reads the comments (the probe rule above), and a
+    file is only searched, linearly and whole, for `/* eslint `. Probes: breaker2/probes/p1_comment_severity_forms.py,
+    p2_comment_reads.py, p5_symlinked_source.py, p7_comment_regex_quadratic.py.
+  - LOW, in scope: files inside a git submodule were never asked about (`git ls-files` lists the gitlink). The tracked
+    list now recurses into submodules. Probe: p9_submodule_files.py.
+  - LOW, in scope: ESLint 8's `.eslintrc` cascade (a nested `root: true` that never sets the rule) read as scope. The
+    governing config there is the nearest `.eslintrc*`. Probe: p8_eslintrc_cascade.py.
+  - LOW, in scope (fails closed): a looping `.keelokit/bin` link crashed the judge on Python 3.11 and 3.12 (`resolve()`
+    raises there). The links are tested first and a failed resolve means not the own copy. Probe:
+    p3_judge_symlink_loop.py.
+  - LOW, in scope: an unreadable `node_modules` above the project raised PermissionError; now "couldn't resolve".
+    Probe: p4_unreadable_parent_node_modules.py.
+  - LOW, in scope: a failed `git ls-files` (dubious ownership) read as "ESLint lints no file"; now "couldn't resolve
+    (git ls-files failed: …)". Probe: p6_git_listing_fails.py.
+  - Held: the judge, the plugin's `--root` and `--brief` ran no config; round 1's fixes (FIFO, non-UTF-8 names,
+    control characters, nested flat configs, other extensions) re-run clean; the answer's size and shape checks.
+    Pre-existing, noted: nested configs with none at the root read as "no ESLint config at the repository root"; the
+    own copy's git calls inherit `GIT_*` from the environment, as every other git call of the own copy does.

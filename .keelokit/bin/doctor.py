@@ -495,11 +495,12 @@ def py_test_titles(text: str) -> list[str]:
 # --- lint: enforcers, read from ESLint's own resolved config (HARN-002) -----------------------------------------
 # Never the config's text: a rule a spread preset enables is on, and one turned off for some files is off there. One
 # node process, the project's own ESLint (node_modules/eslint, never a download), asks ESLint for the config of every
-# file git lists (script extensions first); ESLint answers for the ones it would lint. A rule is a hole in a file where
-# the config turns it off, where a configuration comment in the file turns it off (`/* eslint rule: off */`;
-# the disable directives are QA-4's: the guard blocks adding one), or where it is not set under another config file than the
-# ones that enable it (a nested eslint.config.* that does not extend the root's); not set under an enabling config is
-# that config's scope (`files: [...]`). Reading the config runs it (JavaScript), so only the project's own copy of the
+# file git lists, submodules' too (script extensions first); ESLint answers for the ones it would lint. A rule is a hole
+# in a file where the config turns it off, where a configuration comment in the file does as ESLint itself reads it
+# (`/* eslint rule: off */`: the files holding one are linted with a probe rule that asks SourceCode#applyInlineConfig,
+# the last comment for the rule wins; the disable directives are QA-4's: the guard blocks adding one), or where it is not
+# set under another config file than the ones that enable it (a nested eslint.config.*, or an .eslintrc that is
+# `root: true`, that does not extend the root's); not set under an enabling config is that config's scope. Reading the config runs it (JavaScript), so only the project's own copy of the
 # doctor does it, never --brief: the base's judge in CI (ESC-426) and the plugin's hooks (HARN-004), also through a
 # linked .keelokit, run no project code and say the lint enforcers went unchecked. Bounded: LINT_TIMEOUT for the process
 # group (a child that leaves the group is out of reach: nothing waits for it), stdout and stderr dropped, the answer
@@ -508,7 +509,6 @@ LINT_TIMEOUT = 60
 LINT_MAX_FILES = 20000  # past it, the first ones (script extensions first, then git's order), and a warning says so
 LINT_SHOWN = 10  # files named per hole
 LINT_RESULT_MAX = 1 << 20
-LINT_READ_MAX = 1 << 20  # bytes of a file searched for disabling comments
 LINT_EXTS = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx", ".vue", ".svelte", ".astro")
 LINT_SCRIPT = r"""
 const fs = await import('node:fs');
@@ -519,50 +519,50 @@ const say = (e) => String((e && e.message) || e);
 let eslintModule;
 try { eslintModule = await import('eslint'); } catch (e) { done({ error: 'ESLint could not be loaded: ' + say(e) }); }
 try {
-  const { rules, files, shown, readMax } = JSON.parse(fs.readFileSync(input, 'utf8'));
+  let { rules, files, shown } = JSON.parse(fs.readFileSync(input, 'utf8'));
   const ESLint = typeof eslintModule.loadESLint === 'function' ? await eslintModule.loadESLint() : eslintModule.ESLint;
   const cwd = process.cwd();
   const eslint = new ESLint({ cwd });
+  const legacy = ESLint.configType === 'eslintrc';
+  // ESLint 8's eslintrc mode answers for any file; `eslint .` lints scripts there (overrides aside): ask about those
+  const listed = files;
+  if (legacy) files = files.filter((f) => /\.[cm]?[jt]sx?$/.test(f));
   const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
-  const level = (v) => {
+  const level = (v) => {  // 0, 1, 2, or null for what ESLint would not take as a severity
     const s = Array.isArray(v) ? v[0] : v;
-    const t = typeof s === 'string' ? s.toLowerCase() : s;
-    return t === 'error' || t === 2 ? 2 : t === 'warn' || t === 1 ? 1 : 0;
+    if (typeof s === 'string' && /^(off|warn|error)$/i.test(s.trim())) return ['off', 'warn', 'error'].indexOf(s.trim().toLowerCase());
+    const n = Number(s);
+    return n === 0 || n === 1 || n === 2 ? Math.abs(n) : null;
   };
-  const head = (file) => {
-    try {
-      if (!fs.lstatSync(file).isFile()) return '';
-      const fd = fs.openSync(file, 'r');
-      try { const b = Buffer.alloc(readMax); return b.subarray(0, fs.readSync(fd, b, 0, readMax, 0)).toString('utf8'); }
-      finally { fs.closeSync(fd); }
-    } catch { return ''; }
-  };
-  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\\/]/g, '\\$&');
-  const offByComment = (text, rule) => {
-    const offInConfig = new RegExp('(?:^|[\\s,{])["\']?' + escape(rule) + '["\']?\\s*:\\s*\\[?\\s*["\']?(?:off|0)\\b');
-    for (const m of text.matchAll(/\/\*([\s\S]*?)\*\//g)) {
-      const body = m[1].split(/\s--\s/)[0].trim();
-      if (/^eslint\s/.test(body) && offInConfig.test(body.slice(6))) return true;
+  const rcName = /^\.eslintrc(\.(c?js|ya?ml|json))?$/;
+  const rcFiles = new Map(listed.filter((f) => rcName.test(path.posix.basename(f))).map((f) => [path.posix.dirname(f), f]));
+  const configOf = async (file) => {  // the config file that governs this one: ESLint 10's lookup, or the eslintrc cascade
+    if (legacy) {
+      for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) {
+        if (rcFiles.has(dir)) return dir === '.' ? '' : rcFiles.get(dir);
+        if (dir === '.' || dir === '/' || dir === '') return '';
+      }
     }
-    return false;
+    if (typeof eslint.findConfigFile !== 'function') return '';
+    const found = await eslint.findConfigFile(path.resolve(cwd, file));
+    return found ? path.relative(cwd, found).split(path.sep).join('/') : '';
+  };
+  const mayComment = (file) => {  // a file ESLint may read a configuration comment in: it holds `/* eslint `
+    try { return fs.statSync(file).isFile() && /\/\*\s*eslint\s/.test(fs.readFileSync(file, 'utf8')); } catch { return false; }
   };
   const answer = rules.map((rule) => ({ rule, on: 0, off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
                                         enabling: new Set() }));
   const note = (list, file) => { if (list.length < shown) list.push(file); };
+  const asked = new Map();  // file → the rules on there by the config, to check against its comments
   let linted = 0;
   for (const file of files) {
     if (await eslint.isPathIgnored(file)) continue;
     const config = await eslint.calculateConfigForFile(file);
     if (!config) continue;
     linted += 1;
-    let where = '';
-    if (typeof eslint.findConfigFile === 'function') {
-      const found = await eslint.findConfigFile(path.resolve(cwd, file));
-      where = found ? path.relative(cwd, found).split(path.sep).join('/') : '';
-    }
+    const where = await configOf(file);
     const set = config.rules || {};
-    const comments = !(config.linterOptions && config.linterOptions.noInlineConfig);
-    let text = null;
+    const comments = !(config.linterOptions && config.linterOptions.noInlineConfig) && !config.noInlineConfig;
     for (const r of answer) {
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
@@ -571,8 +571,37 @@ try {
         r.off += 1; note(r.files, file);
       } else {
         r.enabling.add(where);
-        if (comments && offByComment(text ??= head(file), r.rule)) { r.inline += 1; note(r.inlineFiles, file); }
+        if (comments && (asked.has(file) || mayComment(file))) asked.set(file, [...(asked.get(file) || []), r]);
         else r.on += 1;
+      }
+    }
+  }
+  if (asked.size) {  // ESLint's own reading of the comments: lint those files with one probe rule
+    const read = new Map();
+    const probe = { meta: { schema: [] }, create(context) {
+      const source = context.sourceCode || context.getSourceCode();
+      const name = path.resolve(cwd, context.filename || context.getFilename());
+      read.set(name, typeof source.applyInlineConfig === 'function' ? source.applyInlineConfig().configs : null);
+      return {};
+    } };
+    const plugin = { rules: { inline: probe } };
+    const rule = { 'keelokit-probe/inline': 'error' };
+    const options = legacy ? { cwd, plugins: { 'keelokit-probe': plugin }, overrideConfig: { plugins: ['keelokit-probe'], rules: rule } }
+                           : { cwd, overrideConfig: { plugins: { 'keelokit-probe': plugin }, rules: rule } };
+    let prober;
+    try { prober = new ESLint({ ...options, ruleFilter: ({ ruleId }) => ruleId === 'keelokit-probe/inline' }); }
+    catch { prober = new ESLint(options); }  // an ESLint without ruleFilter runs every rule on them
+    await prober.lintFiles([...asked.keys()]);
+    for (const [file, on] of asked) {
+      const configs = read.get(path.resolve(cwd, file));
+      if (configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
+      for (const r of on) {
+        let last = null;
+        for (const c of configs || []) {
+          const rs = (c && c.config && c.config.rules) || {};
+          if (has(rs, r.rule) && level(rs[r.rule]) !== null) last = level(rs[r.rule]);
+        }
+        if (last === 0) { r.inline += 1; note(r.inlineFiles, file); } else r.on += 1;
       }
     }
   }
@@ -595,24 +624,29 @@ def one_line(text: str, limit: int = 300) -> str:
     return line if len(line) <= limit else line[:limit] + "…"
 
 
-def lint_files() -> tuple[list[str], int, int]:
-    """Every file git lists, tracked or untracked-not-ignored, script extensions first (ESLint decides which it
-    lints); names that are not UTF-8 are counted apart, not asked about. → (asked, total, not UTF-8)."""
-    try:
-        out = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=ROOT,
-                             capture_output=True)
-    except OSError:
-        return [], 0, 0
+def lint_files() -> tuple[list[str], int, int, str | None]:
+    """Every file git lists: tracked (inside submodules too) and untracked-not-ignored, script extensions first (ESLint
+    decides which it lints); names that are not UTF-8 are counted apart, not asked about.
+    → (asked, total, not UTF-8, why git could not list them)."""
+    raw: list[bytes] = []
+    for args in (["--cached", "--recurse-submodules"], ["--others", "--exclude-standard"]):
+        try:
+            out = subprocess.run(["git", "ls-files", "-z", *args], cwd=ROOT, capture_output=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            return [], 0, 0, f"git ls-files failed: {one_line(e)}"
+        if out.returncode != 0:
+            return [], 0, 0, f"git ls-files failed: {one_line(out.stderr.decode('utf-8', 'replace')) or out.returncode}"
+        raw += out.stdout.split(b"\0")
     names, bad = [], 0
-    for raw in dict.fromkeys(out.stdout.split(b"\0") if out.returncode == 0 else []):
-        if not raw:
+    for name in dict.fromkeys(raw):
+        if not name:
             continue
         try:
-            names.append(raw.decode("utf-8"))
+            names.append(name.decode("utf-8"))
         except UnicodeDecodeError:
             bad += 1
     files = [f for f in names if f.endswith(LINT_EXTS)] + [f for f in names if not f.endswith(LINT_EXTS)]
-    return files[:LINT_MAX_FILES], len(files), bad
+    return files[:LINT_MAX_FILES], len(files), bad, None
 
 
 def read_answer(path: Path) -> tuple[bytes | None, str | None]:
@@ -688,25 +722,46 @@ def run_lint_script(node: str, payload: dict) -> tuple[dict | None, str | None]:
     return {"linted": answer["linted"], "rules": {r["rule"]: r for r in answer["rules"]}}, None
 
 
+def eslint_installed() -> tuple[bool, str | None]:
+    try:
+        return any((d / "node_modules/eslint/package.json").is_file() for d in (ROOT, *ROOT.parents)), None
+    except OSError as e:
+        return False, f"node_modules/eslint could not be read: {one_line(e)}"
+
+
 def lint_answer() -> tuple[dict | None, str | None]:
     """ESLint's view of every lint rule the rules name, asked once: (answer, None) or (None, why it couldn't)."""
     if _lint["answer"] is None:
         import shutil
         node = shutil.which("node")
+        installed, why = eslint_installed() if node else (False, None)
         if not node:
             _lint["answer"] = (None, "node is not on PATH")
-        elif not any((d / "node_modules/eslint/package.json").is_file() for d in (ROOT, *ROOT.parents)):
+        elif why:
+            _lint["answer"] = (None, why)
+        elif not installed:
             _lint["answer"] = (None, "ESLint is not installed in this project: no node_modules/eslint; install the "
                                      "project's dependencies")
+        elif (listed := lint_files())[3]:
+            _lint["answer"] = (None, listed[3])
         else:
-            files, total, bad = lint_files()
+            files, total, bad, _ = listed
             if total > len(files):
                 warnings.append(f"lint enforcers: ESLint was asked about the first {len(files)} of {total} files")
             if bad:
                 warnings.append(f"lint enforcers: {bad} file name(s) are not UTF-8, so ESLint was not asked about them")
             _lint["answer"] = run_lint_script(node, {"rules": sorted(_lint["targets"]), "files": files,
-                                                      "shown": LINT_SHOWN, "readMax": LINT_READ_MAX})
+                                                      "shown": LINT_SHOWN})
     return _lint["answer"]
+
+
+def own_copy() -> bool:
+    """This file is the project's own .keelokit/bin/doctor.py, reached through no link (the plugin's copy never is)."""
+    try:
+        links = any(p.is_symlink() for p in (ROOT / ".keelokit", ROOT / ".keelokit/bin"))
+        return not links and HERE == (ROOT / ".keelokit/bin").resolve()
+    except (OSError, RuntimeError):  # a loop, on Python before 3.13
+        return False
 
 
 def name_list(files: list[str], count: int) -> str:
@@ -1952,8 +2007,7 @@ def main() -> int:
     profile = load_profile()
     excepted = check_exceptions(set(rules))
     global LINT_RUNS
-    LINT_RUNS = (mode != "--brief" and not PLUGIN_MODE and HERE == (ROOT / ".keelokit/bin").resolve()
-                 and not any(p.is_symlink() for p in (ROOT / ".keelokit", ROOT / ".keelokit/bin")))
+    LINT_RUNS = mode != "--brief" and not PLUGIN_MODE and own_copy()
     check_rules(rules, excepted, profile)
     check_guard_allow()
     check_corrections()

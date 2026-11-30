@@ -145,8 +145,9 @@ bump for agents, not a sandbox; the git hooks and CI are the backstop.
 A `lint:<rule>` enforcer is read from ESLint's own view (HARN-002): one `node` process loads the project's installed
 ESLint and asks it for the resolved config of every file git lists (ESLint answers for the ones it lints). A rule a
 spread preset enables is on; a rule a `files` block never sets is that config's scope, not a hole; a rule turned off
-for some files, by the config or by a `/* eslint rule: off */` comment in them, or never set under a nested config
-that doesn't extend the one enabling it, is reported with those files. Disable directives in comments are QA-4's:
+for some files, by the config or by a `/* eslint rule: off */` comment in them (as ESLint reads it: the files holding
+one are linted with a probe rule), or never set under a nested config that doesn't extend the one enabling it, is
+reported with those files. Disable directives in comments are QA-4's:
 the guard blocks adding one. Without node, without
 `node_modules/eslint`, or when ESLint fails, takes longer than 60 s or answers out of shape, the doctor says it
 couldn't resolve the config: an error, never a guess. Reading the config runs it (it is JavaScript), so only the
