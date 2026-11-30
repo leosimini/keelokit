@@ -129,3 +129,12 @@ Scenario: [S8] scripts/release.sh asks the gate first
     BREAKER_MISSING (risky_reasons reads `hits`, not merge own-hits; not reproduced).
   - The cap (3) is reached with this round's findings fixed but no clean round after them: another round, or landing
     as it is, is the coordinator's call (2026-11-30).
+- Round 4 · head 1d77d395006bb90d54fe8c6ca9a82702233ac0cc · 4 findings: ESC-437, ESC-438, ESC-439, ESC-440 · fixed in 605a3d7
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30).
+  - ESC-437 (MEDIUM): moving `[ledger] since` cleared an old tag. ESC-438 (MEDIUM): a round no close reaches cleared
+    an off-trunk tag. ESC-439 (LOW, over-blocking): a re-close with its round never cleared a RISKY_AFTER_CLOSE commit
+    a tag ships. ESC-440 (LOW, over-blocking): a note under the rounds refused a judged tag. The fix replaces the
+    gate's reading of `check`'s verdicts with a commit-by-commit judgement (release_gate). Not findings: open-story
+    rounds with findings or short heads, duplicate files, an open upkeep story's Decision, misnumbered rounds,
+    reverted closes, closed plus open naming, annotated, nested, orphan and rc tags, rule narrowing and widening in
+    the tag view, release.sh's order.
