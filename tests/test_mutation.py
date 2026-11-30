@@ -624,6 +624,11 @@ class Loader(yaml.SafeLoader):
                     raise ValueError(f"key {key.value!r} written twice (line {key.start_mark.line + 1})")
                 seen.add(key.value)
         return super().construct_mapping(node, deep)
+    def bool_or_text(self, node):
+        # YAML 1.2's booleans only, as GitHub reads them: `on`, `off`, `yes`, `no` stay text (ESC-483).
+        text = self.construct_scalar(node)
+        return {"true": True, "false": False}[text.lower()] if text in ("true", "True", "TRUE", "false", "False", "FALSE") else text
+Loader.add_constructor("tag:yaml.org,2002:bool", Loader.bool_or_text)
 def keys(v):
     if isinstance(v, dict):
         return {k if isinstance(k, str) else "\\0" + repr(k): keys(x) for k, x in v.items()}
@@ -634,15 +639,21 @@ except ValueError as e:
     print(json.dumps({"\\0error": str(e)}))
 """
 
-# mutation.yml's steps as parsed: each action (its `with:`, its sha checked on the text), then the two run steps.
+# mutation.yml's steps as parsed: each action at the commit reviewed (ci.yml's; GitHub runs any sha under the action's
+# name, a fork's too, ESC-483) with its `with:`, then the two run steps.
 WORKFLOW_STEPS = [
-    ("actions/checkout", {"fetch-depth": 0, "persist-credentials": False}),
-    ("actions/setup-python", {"python-version": "3.12"}),
-    ("astral-sh/setup-uv", None),
+    ("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", {"fetch-depth": 0, "persist-credentials": False}),
+    ("actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97", {"python-version": "3.12"}),
+    ("astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7", None),
     {"name": "Mutation score", "env": {"SAMPLE": "${{ inputs.sample }}", "AREA": "${{ matrix.area }}"},
      "run": 'scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation'},
     {"name": "Survivors", "if": "always()", "run": 'cat reports/mutation/*.txt 2>/dev/null || echo "no report"'},
 ]
+
+
+def same(a, b) -> bool:
+    """Equal and of the same types: in Python 0 == False, though a workflow's `0` is no boolean (ESC-483)."""
+    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
 
 
 class MutationWorkflowTest(unittest.TestCase):
@@ -751,7 +762,7 @@ class MutationWorkflowTest(unittest.TestCase):
         # and each action's `with:` as written here.
         if extra := set(data) - {"name", "on", "\0True", "concurrency", "permissions", "jobs"}:
             found.append(f"workflow keys: {sorted(extra)}")
-        if data.get("concurrency") != {"group": "mutation", "cancel-in-progress": False}:
+        if not same(data.get("concurrency"), {"group": "mutation", "cancel-in-progress": False}):
             found.append(f"concurrency: {data.get('concurrency')}")
         jobs = data.get("jobs") or {}
         if set(jobs) != {"mutation"}:
@@ -767,12 +778,12 @@ class MutationWorkflowTest(unittest.TestCase):
                 found.append(f"job {name} keys: {sorted(extra)}")
             if job.get("runs-on") != "ubuntu-latest":
                 found.append(f"job {name} runs-on: {job.get('runs-on')}")
-            if job.get("strategy") != {"fail-fast": False, "matrix": {"area": areas}}:
+            if not same(job.get("strategy"), {"fail-fast": False, "matrix": {"area": areas}}):
                 found.append(f"job {name} strategy: {job.get('strategy')}")
             # The steps exactly, as parsed: text checks skip comments, and a quoted scalar can swallow lines (ESC-477).
-            steps = [(str(s["uses"]).split("@")[0], s.get("with"))
+            steps = [(s["uses"], s.get("with"))
                      if isinstance(s, dict) and "uses" in s and set(s) <= {"uses", "with"} else s for s in job.get("steps") or []]
-            if steps != WORKFLOW_STEPS:
+            if not same(steps, WORKFLOW_STEPS):
                 found.append(f"job {name} steps: {steps}")
         return found
 
