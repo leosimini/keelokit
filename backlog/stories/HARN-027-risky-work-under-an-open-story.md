@@ -105,3 +105,10 @@ Scenario: [S8] scripts/release.sh asks the gate first
 `Story: HARN-027` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
+- Round 1 · head 815247a1ad7d5b0c3606f7f83b137264cc717052 · 3 findings: ESC-429, ESC-430, ESC-431 · fixed in d8b7741
+  - ESC-429 (MEDIUM, two repros): a close with no round, or a deleted story file, cleared the release gate. ESC-430
+    (LOW): a tag off the trunk was never judged. ESC-431 (LOW): a second file of the id recorded the clearing round.
+    Not findings: a merge's own resolution, a reverted close, a throwaway file in a pull request, naming two stories,
+    a round head on a pushed side branch reaching the work (a commit here, as the story says). Pre-existing, noted:
+    `--release` lists a story whose close was reverted; `--release v1.1 --tip` runs while v1.1.0 is tagged
+    (version_key equates them).
