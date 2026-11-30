@@ -103,6 +103,17 @@ What was built differs from the text above in these points:
   reports. They are kept as pushed, since pushed history is never rewritten (the coordinator's call); from
   64223f7 on, test edits go only in test() commits. The merge simulation's `doctor --ci` and `ledger check
   --ci` show no error from it.
+- **Known limitations (2026-11-30, the coordinator's stopping rule).** Rounds fix every fail-open finding
+  (a score better than the truth, or a guard or doctor regression passing CI); these fail closed and stay:
+  - Tests that share a process can mask a kill: a test that would kill a mutant alone may pass after
+    another left state behind, so the mutant survives. That lowers the score, never raises it, and the
+    amount depends on `--jobs` (which tests share a worker); the weekly job and the measurement both run
+    on 4 CPUs (round 8).
+  - A SIGTERM while the baseline maps coverage leaves that test's own temporary files in TMPDIR; a
+    mutant's tests have their own TMPDIR, removed with them (round 8).
+  - A second Ctrl-C during the 30 seconds `stop_group` waits skips that wait (round 8, not reproduced).
+  - The sample key is pinned to Python 3.12, not to a patch release; a 3.12 patch that changed the
+    tokenizer would draw another sample (round 8, not reproduced).
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
@@ -117,3 +128,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 7 run by the coordinator's call (2026-11-30)
 - Round 7 · head 64223f7c950a711942e34cad89bb7ee0b4e2c0c1 · 4 findings: ESC-481, ESC-482, ESC-483, ESC-484 · fixed in 2c28292, 626d7f9
   - Past the cap: round 8 run by the coordinator's call (2026-11-30)
+- Round 8 · head 2f58277771f51ba9c739fc46028fe51f13fb1522 · 1 finding: ESC-485 · fixed in 353a486
+  - Past the cap: round 9 run by the coordinator's call (2026-11-30)
