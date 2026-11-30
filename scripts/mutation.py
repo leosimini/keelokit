@@ -395,6 +395,19 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
     return killed, survived, 100.0 * killed / (killed + survived)
 
 
+def importable(work: Path) -> list[str]:
+    """What at the copy's root Python would import by name: a module file or a package. mutmut puts the root first on
+    sys.path and imports toml, parso, click, glob2, pony and its config from it, so a committed toml.py replaced the
+    hook (ESC-490). Every process this script starts runs with -I, so nothing else reads the root or scripts/."""
+    found = []
+    for entry in sorted(work.iterdir()):
+        if entry.is_file() and entry.suffix in (".py", ".pyc", ".pyd", ".so"):
+            found.append(entry.name)
+        elif entry.is_dir() and any((entry / f"__init__{s}").exists() for s in (".py", ".pyc")):
+            found.append(f"{entry.name}/")
+    return found
+
+
 def stop_group(proc: subprocess.Popen) -> None:
     """SIGTERM to the process's group, then SIGKILL to what is left of it after 30 seconds. The wait is for the whole
     group, not its leader: mutmut goes at once, and its runner, still cleaning up, must not be killed half way."""
@@ -458,16 +471,19 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
     work = Path(tempfile.mkdtemp(prefix=f"mutation-{area['name']}-"))
     try:
         scratch_copy(root, work)
+        if shadows := importable(work):
+            return None, (f"{', '.join(shadows)} at the repository's root would be imported by mutmut, which runs there "
+                          "with the root first on its path, in place of its own modules; move them")
         (work / "mutmut_config.py").write_text(HOOK)
         env = {**os.environ, "MUTATION_MAP": str(work / ".mutation/map.json")}
         me = Path(__file__).resolve()
         # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
-        baseline = shlex.join([sys.executable, str(me), "--root", str(work), "--build-map", area["name"],
+        baseline = shlex.join([sys.executable, "-I", str(me), "--root", str(work), "--build-map", area["name"],
                                "--sample", str(sample), "--jobs", str(args.jobs)])
         # mutmut leads its own group, with the runner it starts: whatever ends this run (SIGTERM to this process
         # alone, Ctrl-C, an error) passes SIGTERM to that group, so the runner stops its workers and removes their
         # TMPDIR, where killing mutmut alone left them running until the mutant's deadline (ESC-482).
-        mutmut = subprocess.Popen([sys.executable, "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
+        mutmut = subprocess.Popen([sys.executable, "-I", "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
                                    "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
                                   cwd=work, env=env, text=True, start_new_session=True,
                                   stdout=None if args.verbose else subprocess.PIPE,
@@ -496,7 +512,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
             out.parent.mkdir(parents=True, exist_ok=True)
             with sqlite3.connect(work / ".mutmut-cache") as db:
                 ids = [i for (i,) in db.execute("SELECT id FROM Mutant WHERE status = 'bad_survived' ORDER BY id")]
-            shows = [subprocess.run([sys.executable, "-m", "mutmut", "show", str(i)], cwd=work, env=env,
+            shows = [subprocess.run([sys.executable, "-I", "-m", "mutmut", "show", str(i)], cwd=work, env=env,
                                     capture_output=True, text=True).stdout for i in ids]
             out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
         low, high = interval(killed, killed + survived)

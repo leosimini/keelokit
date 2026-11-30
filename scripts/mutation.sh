@@ -15,4 +15,5 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY G
 cd "$(git rev-parse --show-toplevel)"
 command -v uv >/dev/null || { echo "scripts/mutation.sh needs uv (https://docs.astral.sh/uv/)" >&2; exit 2; }
 # --python: the sample depends on the tokenizer, so one Python, the weekly job's (scripts/mutation.py, ESC-475).
-exec uv run --quiet --no-project --python 3.12 --with mutmut==2.5.1 --with coverage==7.17.5 python3 scripts/mutation.py "$@"
+# -I: neither scripts/ nor the environment's PYTHONPATH puts a module of the checkout before the ones it imports (ESC-490).
+exec uv run --quiet --no-project --python 3.12 --with mutmut==2.5.1 --with coverage==7.17.5 python3 -I scripts/mutation.py "$@"
