@@ -133,8 +133,8 @@ What was built differs from the text above in these points:
     or a sibling script the area's code or tests run. A follow-up story widens the trusted set to the files
     the tests execute and runs the guard's and doctor's test subprocesses with -I.
   - The checks against the checkout are fail-closed: an importable module at the root, compiled code of any
-    kind, anything in tests/ but regular files (a directory, a symlink), or a module in tests/ named after a
-    library fails the area, even where it would have been harmless.
+    kind, anything in tests/ but regular files (a directory, a symlink), a module in tests/ named after a
+    library, or an executable at the root or in its bin/ fails the area, even where it would have been harmless.
   - A directory at the copy's root with no Python in it, named after a module some library imports only if it
     exists, can change that library's behaviour; the one seen made mutmut crash, failing the run (round 17).
   - The guard's sample runs in three shards, each scored on its own against the break (the coordinator's design,
@@ -187,3 +187,5 @@ What was built differs from the text above in these points:
   - Past the cap: round 22 run by the coordinator's call (2026-11-30)
 - Round 22 · head 2e6c71040fa14a44ed8a4bfe5cf2b3d606b312bd · 1 finding: ESC-506 · fixed in 898142c
   - Past the cap: round 23 run by the coordinator's call (2026-11-30)
+- Round 23 · head 02354f0b579127d3444f08f091d64160b1493af7 · 1 finding: ESC-507 · fixed in 88ac1e2
+  - Past the cap: round 24 run by the coordinator's call (2026-11-30)
