@@ -60,8 +60,10 @@ What was built differs from the text above in these points:
   the template's 70 to 55, under both intervals' lower bounds (84.0 and 57.1 percent). History: at 1 in 20 the guard
   scored 52.3% (65 tested), and 55.3% on another sample key, a three-point swing that a 65-mutant sample
   cannot rule out; hence a larger guard sample and the interval printed with every score.
-- **Stable by construction.** The sample is chosen by a hash of each mutant's line text and index, never at
-  random, so the same code gives the same score, and each area has its own `sample` (`--sample` overrides
+- **Stable by construction.** The sample is chosen by a hash of each mutant's line code, the count of
+  identical lines before it and its index, never at random, so the same code gives the same score; the key
+  is the code as Python's tokenizer reads it, so the script runs on one Python, 3.12 (the weekly job's),
+  and refuses another. Each area has its own `sample` (`--sample` overrides
   it for every area). The weekly job runs one area per matrix job, so the guard's 165 minutes have their
   own `timeout-minutes: 300`, under GitHub's 360; if the guard outgrows it, it splits across two scheduled
   jobs rather than shrinking the sample back.
@@ -102,5 +104,7 @@ What was built differs from the text above in these points:
 - Round 2 · head 7223f4eb9c49ce6fd7b81ae8b68918bffee1316b · 3 findings: ESC-433, ESC-434, ESC-435 · fixed in 7c53683, 5534108
 - Round 3 · head bc51d6f708e53d42f20bf067f0610daa7290e3ef · 5 findings: ESC-436, ESC-437, ESC-438, ESC-439, ESC-440 · fixed in bea2e29, 876158c
   - Past the cap: round 4 run by the coordinator's call (2026-11-30)
-- Round 4 · head 7e620b87fcd9ea3792edb7e92ac34207b31a4032 · 3 findings: ESC-455, ESC-456, ESC-457 · fixed in d83a38e
+- Round 4 · head 7e620b87fcd9ea3792edb7e92ac34207b31a4032 · 3 findings: ESC-468, ESC-469, ESC-470 · fixed in d83a38e
   - Past the cap: round 5 run by the coordinator's call (2026-11-30)
+- Round 5 · head ba9234fdc7a9d70f11027157ac27cd0e4defafd3 · 6 findings: ESC-471, ESC-472, ESC-473, ESC-474, ESC-475, ESC-476 · fixed in e847390
+  - Past the cap: round 6 run by the coordinator's call (2026-11-30)
