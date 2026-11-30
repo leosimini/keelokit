@@ -963,6 +963,20 @@ class LintEnforcer:
             self.assertEqual(code, 1, out)
             self.assertIn("ERROR rule R-1", out)
 
+    def test_HARN_033_H33_3_1_a_rule_set_only_where_it_never_runs_is_no_future_scope(self):
+        md = "import markdown from '@eslint/markdown';\n"
+        cases = {"on only for markdown": md + "export default [{ files: ['**/*.md'], plugins: { markdown }, language: 'markdown/commonmark', rules: { 'no-console': 'error' } }];\n",
+                 "on for docs, off for its markdown": md + ("export default [{ files: ['**/*.md'], plugins: { markdown }, language: 'markdown/commonmark' },\n"
+                                                            "  { files: ['docs/**'], rules: { 'no-console': 'error' } }, { files: ['docs/**/*.md'], rules: { 'no-console': 'off' } }];\n")}
+        for which in self.each():
+            for name, config in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "console.log(1);\n"},
+                                                     eslint=self.MARKDOWN))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+                    self.assertNotIn("enabled for no file in the repository yet", out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
