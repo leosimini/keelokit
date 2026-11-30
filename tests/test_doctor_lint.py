@@ -828,6 +828,39 @@ class LintEnforcer:
             self.assertNotIn("too large", out)
             self.assertEqual(code, 0, out)
 
+    # --- Breaker round 10 (the last, by the coordinator's stopping rule: bounds only) ---------------------------
+
+    def test_HARN_002_B10_2_many_same_extension_blocks_cost_linear_time(self):
+        config = ("const split = { preprocess: (text) => text.split('\\n').filter(Boolean).map((t, i) => ({ text: t, filename: i + '.js' })),\n"
+                  "  postprocess: (m) => m.flat() };\n"
+                  "export default [{ rules: { 'no-console': 'error' } }, { files: ['src/big.js'], plugins: { p: { processors: { split } } }, processor: 'p/split' }];\n")
+        big = "".join(f"export const v{i} = '{'x' * 360}'; // eslint is fine\n" for i in range(8000))  # 3 MB
+        for which in self.each():
+            text = DOCTORS[which].read_text().replace("LINT_TIMEOUT = 60\n", "LINT_TIMEOUT = 12\n")
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "src/big.js": big}, doctor_text=text))
+            self.assertNotIn("did not finish", out)
+
+    def test_HARN_002_B10_3_many_rules_with_long_paths_keep_the_answer_and_lines_bounded(self):
+        rules = tuple(f"no-{r}" for r in ("console", "debugger", "alert", "eval", "var", "caller", "proto", "iterator",
+                                           "label-var", "octal", "with", "script-url", "new-func", "new-wrappers",
+                                           "implied-eval", "extend-native", "throw-literal", "self-compare",
+                                           "sequences", "void", "useless-call", "useless-concat", "unused-expressions",
+                                           "multi-str", "lone-blocks", "loop-func", "new", "return-assign",
+                                           "octal-escape", "extra-bind"))
+        root = "export default [{ rules: { " + ", ".join(f"'{r}': 'error'" for r in rules) + " } }];\n"
+        files = {"src/a.js": "export {};\n"}
+        deep = "/".join(["d" * 60] * 5)
+        for i in range(11):
+            files[f"packages/p{i:02}/eslint.config.mjs"] = "export default [{}];\n"
+            for j in range(10):
+                files[f"packages/p{i:02}/{deep}/f{j}.js"] = "export {};\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, root, files, rules=rules))
+            self.assertNotIn("too large", out)
+            self.assertEqual(code, 0, out[:3000])
+            self.assertLess(max(len(line) for line in out.splitlines()), 5000)
+            self.assertLess(len(out), 300_000)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
