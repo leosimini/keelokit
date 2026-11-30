@@ -953,7 +953,7 @@ HARNESS_WHY = ("QA-2: removing or moving .keelokit/ (or its bin/) as a whole tur
 
 # `~+`, `~0`, `~+N`, `~-N`, `~N`: the directory stack, read as the current directory, toward refusing (HARN-034)
 PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|~(?:[+-]\d*|\d+))(?=/|$)")
-HOME_FORMS = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+HOME_FORMS = re.compile(r"^(?:~[A-Za-z_][\w.-]*|~|\$HOME|\$\{HOME\})(?=/|$)")  # `~user`: a home, toward refusing (HARN-034)
 
 
 def expand_word(word: str) -> str:
@@ -1840,8 +1840,9 @@ EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")  # kept whole by the pieces (
 BRACE_CAP = 64
 
 
-PIECE_TOKEN = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|[()<>;&|`{}]|[^()<>;&|`{}$]+|\$")
-STRIPPED = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$\w+")
+PIECE_TOKEN = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|[()<>;&|`{}]|[^()<>;&|`{}$]+|\$")
+# A positional or special parameter is one character (`$9aude` is `$9` then `aude`; round 10).
+STRIPPED = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$(?:[A-Za-z_]\w*|\d|[@*#?$!-])")
 
 
 def with_pieces(words: list[str]) -> list[str]:
@@ -1913,6 +1914,40 @@ def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
     return out
 
 
+COMMAND_RUNNERS = {"sudo", "doas", "env", "nice", "nohup", "time", "exec", "command", "builtin", "timeout", "gtimeout",
+                   "stdbuf", "ionice", "setsid", "flock", "taskset", "chronic", "unbuffer", "busybox", "coreutils",
+                   "toybox", "xargs", "gio"}
+
+
+def shell_words(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment, posix=True)
+    except ValueError:
+        return segment.split()
+
+
+def ansi_c_command(words: list[str], names: list[str]) -> bool:
+    """A segment with bash's `$'…'` or `$"…"` where a command is named: its first word, any word after a command
+    runner (sudo, env, busybox, gio, git's subcommand or options …), read by shlex as a word starting with `$`
+    (round 10: `$'mv'` named no command the guard knew)."""
+    seen_runner = False
+    for k, w in enumerate(words):
+        if w.startswith("$") and (k == 0 or seen_runner):
+            return True
+        if names[k] == "git":  # its options and subcommand, not its arguments (`git commit -m $'…'`)
+            rest, i = words[k + 1:], 0
+            while i < len(rest) and rest[i].startswith(("-", "$")):
+                if rest[i].startswith("$") or (rest[i] in GIT_OPTION_TAKES and rest[i + 1:i + 2][:1] and
+                                               rest[i + 1].startswith("$")):
+                    return True
+                i += 2 if rest[i] in GIT_OPTION_TAKES else 1
+            if i < len(rest) and rest[i].startswith("$"):
+                return True
+            continue
+        seen_runner = seen_runner or names[k] in COMMAND_RUNNERS
+    return False
+
+
 def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges)."""
     rest = list(args)
@@ -1934,7 +1969,8 @@ def settings_replaced(cmd: str) -> bool:
     file; the git routes of git_restores_settings and any alias set on the line; and, once the line moved the shell
     (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
     bare = unquoted(cmd)
-    moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare))
+    moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
+        any(w.lstrip("$\\") in ("cd", "pushd") for seg in segments(cmd) for w in shell_words(seg))  # round 10
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
@@ -1943,7 +1979,8 @@ def settings_replaced(cmd: str) -> bool:
             words = segment.split()
         if not words:
             continue
-        braces, too_many = [], False  # brace expansion's words added (round 8); past the cap, refused below
+        # Braces holding a quote or an escape (a quoted `}` and a blank) aren't expanded here either (round 10).
+        braces, too_many = [], bool(re.search(r"\{[^}]*['\"\\]", segment))
         for w in words:
             more = brace_expanded(w) if "{" in w else [w]
             # Braces holding a comma or `..` that the guard can't expand (a brace nested inside, a quoted or escaped
@@ -1965,11 +2002,15 @@ def settings_replaced(cmd: str) -> bool:
                 positions.append((k, name))
             elif name == "gio" and k + 1 < len(words) and words[k + 1] in GIO_VERBS:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
+        if re.search(r"\$['\"]", segment) and ansi_c_command(words, names):
+            return True  # `$'…'` where a command is named: what runs can't be read (round 10)
         if not positions:
             continue
-        if too_many:
+        gits = [k for k, head in positions if head == "git"][:8]  # bounded: `git git git …` stays linear
+        guarded = any(head != "git" for _, head in positions) or any(guarded_git(words[k + 1:]) for k in gits)
+        if too_many and guarded:  # on git, only one that writes the work tree (round 10, the coordinator's call)
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
-        if re.search(r"\$['\"]", segment) and any(head != "git" or guarded_git(words[k + 1:]) for k, head in positions):
+        if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
         if any(name == "git" for _, name in positions) and any(
                 "alias." in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
@@ -1979,12 +2020,16 @@ def settings_replaced(cmd: str) -> bool:
         # Each word judged once; a position looks at the words after it (linear in the segment).
         n = len(words)
         after_bare, after_mention, after_removes = [False] * (n + 1), [False] * (n + 1), [False] * (n + 1)
+        judged: dict[str, tuple[bool, bool, bool]] = {}  # a repeated word is judged once (each resolves paths)
         for k in range(n - 1, -1, -1):
             w = words[k]
-            after_bare[k] = after_bare[k + 1] or (away and bare_settings_name(w))
-            after_mention[k] = after_mention[k + 1] or mentions_settings(w, moved)
-            after_removes[k] = after_removes[k + 1] or (not w.startswith("-") and (settings_dir(w, moved) or
-                                                                                 claude_settings(w)))
+            if w not in judged:
+                judged[w] = (away and bare_settings_name(w), mentions_settings(w, moved),
+                             not w.startswith("-") and (settings_dir(w, moved) or claude_settings(w)))
+            bare_w, mention_w, removes_w = judged[w]
+            after_bare[k] = after_bare[k + 1] or bare_w
+            after_mention[k] = after_mention[k + 1] or mention_w
+            after_removes[k] = after_removes[k + 1] or removes_w
         gits, copied = 0, False
         for k, head in positions:
             if head == "git":

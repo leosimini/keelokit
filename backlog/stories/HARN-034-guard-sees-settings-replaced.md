@@ -47,6 +47,8 @@ person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODE
   finds), Windows-only aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and
   runs by name, inline interpreter code among them.
 - Paths a command reads from its input, and a setting of the search path made through an array subscript (round 1).
+- Comment and heredoc quoting, and backslash-newline continuations, are not read the way bash reads them (round
+  10; the coordinator moved this class, which the whole guard shares, to its own story on shell-faithful lexing).
 - A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
   neither `.claude` nor a link to it.
 
@@ -58,7 +60,10 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   `${…}` and `$(…)` stay whole (and the word is read with them emptied too), a long magic pathspec is split after
   its magic, braces are expanded (past a cap of 64 words, or when the guard can't expand them, refused) and the
   directory stack (`~+`, `~0`, `~-`) reads as the current directory (rounds 8 and 9). A writer, remover or git
-  work-tree command whose segment holds bash's `$'…'` or `$"…"` quoting is refused (round 9).
+  work-tree command whose segment holds bash's `$'…'` or `$"…"` quoting is refused (round 9), and so is that quoting
+  where a command is named: the first word, after a command runner, git's options or subcommand (round 10). A `cd`
+  counts however it is spelled (quoted, escaped, behind builtin or command), a backtick substitution is emptied like
+  `$(…)`, `~user` reads as a home and a positional parameter as one character (round 10).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
   value included, is refused, whichever word is the destination.
@@ -80,8 +85,10 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   any word `rm` followed by a settings path (`echo rm .claude`).
   A git checkout, restore, rm, stash or clean with any redirect on the same segment is refused; drop the redirect
   (round 8; lifting it needs a shell-faithful lexer, its own story).
-  `$'…'` or `$"…"` quoting on a guarded command, braces past the cap (`log.{1..100}`) or that the guard can't
-  expand, and a directory-stack tilde (`~1`) read as the current directory (round 9).
+  `$'…'` or `$"…"` quoting on a guarded command or where a command is named, braces past the cap
+  (`log.{1..100}`) or that the guard can't expand (holding a quote or an escape, nested) on a writer, remover or git
+  work-tree command, a directory-stack tilde (`~1`) read as the current directory, and `~user` read as a home
+  (rounds 9 and 10).
 - Residual (HARN-032's, the same class): a git alias kept in a config file hides the subcommand.
 
 ## User story
@@ -254,3 +261,16 @@ The guard still only blocks or lets a call through (INV-002).
     keeping expansions whole). ESC-504.
   - Notes: a recursion limit on about a thousand brace groups blocks (never lets through); variables with defaults
     (Residuals).
+- Round 10 · head c41481778ba0bc31fae68d4cde4a97d4ce5ec261 · 8 findings (3 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-505 to ESC-507 · six fixed in the commit that records this round, two moved to their own story
+  - Narrow, on round 9's fixes. Rounds 9 and 10 both had findings, so the coordinator chose: monotonic fixes, one
+    scoped loosening, and the lexing class moved out.
+  - HIGH, a regression of round 9: bash's quoting where a command is named. ESC-505.
+  - MEDIUM–HIGH: a `cd` spelled with quotes, an escape or a wrapper. ESC-505.
+  - MEDIUM ×2 and LOW–MEDIUM: a backtick substitution inside a name, a brace holding a quote and a blank, `~user`,
+    a positional parameter read as a longer name. ESC-506.
+  - LOW, a false block from round 9 (read-only git commands with nested braces in quotes): the can't-expand test is
+    gated to commands that write the work tree, the coordinator's call. ESC-507.
+  - HIGH ×2, older and on main too, moved by the coordinator to the story on shell-faithful lexing (Residuals):
+    comment and heredoc quoting, and backslash-newline continuations, are not read the way bash reads them.
+  - Notes: the can't-expand test is quadratic on a word of thousands of braces (blocked by the plugin's bound, never
+    let through).
