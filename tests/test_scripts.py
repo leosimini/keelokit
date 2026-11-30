@@ -403,6 +403,44 @@ class UnitShardTest(unittest.TestCase):
                 loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
                 self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
 
+    def ci_shards(self) -> tuple[str, list[int], int]:
+        """The unit job's name, its shard matrix and the shard count it passes unit_shard.py."""
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        name = re.search(r"(?m)^    name: (Unit tests .*)$", ci)
+        matrix = re.search(r"shard: \[([\d, ]+)\]", ci)
+        call = re.search(r"unit_shard\.py \$\{\{ matrix\.shard \}\} (\d+)", ci)
+        self.assertTrue(name and matrix and call, "the unit job's name, matrix or unit_shard.py call is missing")
+        return name.group(1), [int(x) for x in matrix.group(1).split(",")], int(call.group(1))
+
+    def test_HARN_001_the_job_name_the_matrix_and_the_shard_count_agree(self):
+        """Branch protection lists the jobs by name: "… 1/N" to "… N/N" must be the N shards that run, so a name,
+        the matrix and unit_shard.py's count changed apart fail here."""
+        name, matrix, k = self.ci_shards()
+        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/" + str(k))
+        self.assertEqual(matrix, list(range(1, k + 1)))
+
+    def test_HARN_001_every_test_file_is_in_exactly_one_of_the_shards_ci_runs(self):
+        files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
+        k = self.ci_shards()[2]
+        got = [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)]
+        flat = [m for s in got for m in s]
+        self.assertEqual(sorted(flat), files)
+        self.assertEqual(len(flat), len(set(flat)))
+        self.assertTrue(all(got), "no shard runs nothing")
+
+    def test_HARN_001_each_shard_ci_runs_weighs_at_most_six_minutes(self):
+        """The four-shard split weighed 580 s a shard and its CI runs took up to 9m44s of the 10-minute timeout
+        (setup included): every shard now weighs at most 360 s by SECONDS, so even a slow runner keeps three minutes.
+        More shards when it doesn't fit, never a longer timeout. Reads the table, never a clock."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
+        loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(self.ci_shards()[2])]
+        self.assertLessEqual(max(loads), 360, [round(x) for x in loads])
+
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
