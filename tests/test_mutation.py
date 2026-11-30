@@ -3,6 +3,7 @@
 scripts/mutation.sh runs mutmut against the critical areas of .keelokit/critical.toml; these tests run it on a
 small throwaway repo with one area, so they need uv (CI's unit job installs it) and skip without it. The rest
 reads this repo's own files: the areas, the weekly workflow and the doctor's view of MUT-1."""
+import json
 import os
 import re
 import runpy
@@ -502,10 +503,23 @@ class MutationWorkflowTest(unittest.TestCase):
     @staticmethod
     def problems(text: str) -> list[str]:
         """What the workflow, as GitHub reads it (YAML, not its text), does beyond a weekly and by-hand read."""
-        import yaml
-        data = yaml.safe_load(text)
+        # PyYAML through uv, pinned like mutmut: CI's unit job has uv, not PyYAML. A non-string key (YAML 1.1
+        # reads a bare `on` as True) comes back as "\0" plus its repr, so it can't pass for a quoted "True".
+        if not UV:
+            if os.environ.get("CI"):
+                raise AssertionError("uv not installed; CI's unit job needs astral-sh/setup-uv")
+            raise unittest.SkipTest("needs uv to read the workflow with PyYAML")
+        load = ("import json, sys, yaml\n"
+                "def keys(v):\n"
+                "    if isinstance(v, dict): return {k if isinstance(k, str) else '\\0' + repr(k): keys(x) for k, x in v.items()}\n"
+                "    if isinstance(v, list): return [keys(x) for x in v]\n"
+                "    return v\n"
+                "print(json.dumps(keys(yaml.safe_load(sys.stdin)), default=str))\n")
+        out = subprocess.run([UV, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python3", "-I", "-c", load],
+                             input=text, capture_output=True, text=True, check=True).stdout
+        data = json.loads(out)
         found = []
-        on = data.get("on", data.get(True))  # YAML 1.1 reads a bare `on` key as True
+        on = data.get("on", data.get("\0True"))  # YAML 1.1 reads a bare `on` key as True
         if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch"}:
             found.append(f"triggers: {sorted(map(str, on or []))}")
         else:
