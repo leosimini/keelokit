@@ -679,9 +679,13 @@ try {
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
     if (name === '@') return isJs ? 'js' : false;
-    if (!providesLanguages) return isJs;  // a plugin rule: jsonc 2 and yml 1 lint their own files as JavaScript, undeclared
+    if (!providesLanguages) {  // jsonc 2, yml 1 and toml 0 lint their own files as JavaScript, their rules undeclared:
+      if (!isJs) return false;  // never on a script (their rules never fire there), named by the plugin's meta.name
+      return DATA_PLUGINS.has(own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '') ? 'data' : true;
+    }
     return true;
   };
+  const DATA_PLUGINS = new Set(['eslint-plugin-jsonc', 'eslint-plugin-yml', 'eslint-plugin-toml']);
   // A script, by its name's extension alone (a processor's code block by its virtual name, `x.md/0.js`). A JavaScript
   // rule (runsOn 'js') is on for a file only if it is a script: JSON, YAML, TOML and the like that a parser lints as
   // JavaScript (jsonc's and yml's presets, a parser recipe) never count as on for it, whatever language they resolve
@@ -691,6 +695,7 @@ try {
   const isScript = (file) => SCRIPTS.has(path.extname(String(file)));
   const counts = (config, rule, file) => {  // 0: never runs there; 1: counts; 2: counts only as a hole (on is not on)
     const runs = runsOn(config, rule);
+    if (runs === 'data') return isScript(file) ? 0 : 1;
     return !runs ? 0 : runs === 'js' && !isScript(file) ? 2 : 1;
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
@@ -780,7 +785,8 @@ try {
         const config = same ? p.config : await eslint.calculateConfigForFile(block);
         if (!config) continue;
         classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
-        for (const r of answer) if (counts(config, r.rule, block) === 1 && has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
+        // a block linted with the rule on, wherever it counts: its file is not one a processor lints without it
+        for (const r of answer) if (has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
       }
       if (!own && p.config.processor && blocks.length) for (const r of answer) {  // on for the file, its blocks without it
         const set = p.config.rules || {};

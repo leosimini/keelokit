@@ -38,7 +38,10 @@ Does NOT do: detect parsers (the script extensions are a fixed list: a script un
 a JavaScript rule on only for such files, reads as not enabled: fail closed); limit an undeclared rule of a plugin that
 provides no languages to scripts (eslint-plugin-jsonc 2 and -yml 1 declare nothing and lint their own files as
 JavaScript, so their rules count on those files; a JavaScript plugin's rule, react or typescript-eslint, on only for
-JSON or YAML files would read as on: known, contrived); limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
+JSON or YAML files would read as on: known, contrived), except that eslint-plugin-jsonc's, -yml's and -toml's
+undeclared rules (named by the plugin's `meta.name`) never count on a script, where they never fire (a jsonc rule
+on only for a .vue file's i18n block reads as not enabled: fail closed); without a `language` (ESLint 8) a plugin's
+rule counts on every file; limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
 declared `meta.languages`. ESLint 10.1 ignores the field; ESLint 10.16 (what `^10.11` resolves to) enforces it, refusing a
@@ -202,3 +205,20 @@ completing commit, a cold breaker round recorded.
     lint as JavaScript made a core rule off for every script read as on (ESLint 10.16 and 9.39). Fixed: a JavaScript
     rule is on only for a script by its extension (the coordinator's allowlist), off or unset elsewhere still a hole.
     Its two notes (the own-property rule lookup, huge `meta.languages` arrays: contrived, fail closed) go to the backlog.
+  - Past the cap: round 9 run by the coordinator's call (2026-11-30), narrow: the script allowlist, the parser-based
+    false pass, no false error on real setups
+- Round 9 · head 103f09e3d25f36d6da595e3cdaa0e8a33d64da6b · 2 findings (2 LOW) · fixed in the commit that records this round
+  - LOW, a false warning on a real setup (made worse by 103f09e): with @eslint/markdown 7.5's processor and jsonc's
+    and yml's presets, a README's json and yaml fences are linted as JavaScript with a core rule on, yet were not
+    counted as blocks linted with it, so the README read as "on for files whose code blocks a processor lints without
+    it". A block linted with the rule on now counts as such, wherever the rule counts. Probes:
+    breaker33i/probes/p_md_json_block_replaced*.py.
+  - LOW, a false pass (in main too): eslint-plugin-jsonc 2.21's and -yml 1.19's rules turned on by a files-less block
+    with no parser for their files ran only on scripts, where they never fire, and read as enforced. Their undeclared
+    rules (the plugin's `meta.name`: jsonc, yml, toml) no longer count on a script. Probe: p_jsonc_rule_on_scripts_only.py.
+  - Notes, known limitation: jsonc 2's and yml 1's presets turn core rules off for their files, which read as holes
+    (a warning, fail closed, the coordinator's off-is-a-hole ruling; p_jsonc_preset_off_hole.py).
+  - Held: the parser false pass closed under ESLint 9.5 (no language) and 8.57 (.eslintrc); `.svelte.js`, virtual block
+    names and string-block processors judged right; typescript-eslint 8.74, eslint-plugin-astro 3.2, vue 10.13, react
+    7.37, unicorn 80, @eslint/markdown 9, jsonc 3.4, yml 3.10, toml 1.5 and svelte 3.24 agree with ESLint; the template's
+    config unaffected; no project code in `--brief` or `--root`; both copies identical.
