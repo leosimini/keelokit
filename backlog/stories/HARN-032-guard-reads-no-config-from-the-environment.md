@@ -111,6 +111,16 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-032` on the completing commit, its breaker rounds recorded below.
 
+## Result (2026-11-30)
+The person's yes is `git -c keelokit.allowTamper=true commit` only: the pre-commit reads keelokit.allowTamper outside
+any repository and counts a value only when its origin is the command line; no config file counts, the repository's
+own included, and an alias that can set config before its subcommand voids the yes (and is named). The pre-commit
+reads every staged diff as text, every git hook runs its Python isolated (`python3 -I`), and Claude Code's settings
+may not add what changes git's repository, config or programs, or the hooks' loader, in `env`. The Claude hook's Bash
+check of a hook-running git's environment and the alias read are speed bumps (Residuals). Nine breaker rounds, six of
+them past the cap by the coordinator's call; round 9 left only alias-read variants, residuals by the coordinator's
+stopping rule, after its two fix-class findings were fixed. The coordinator's final cold breaker reviews the head.
+
 ## Breaker rounds
 - Round 1 · head 38185523d81af7a9187fdd14198a7a44042c3c26 · 6 findings (2 HIGH, 3 MEDIUM, 1 LOW): ESC-433 to ESC-437 · fixed in the commit that records this round
   - HIGH, in scope (a regression of this story): the Claude hook's first environment parser rescanned the rest of a
