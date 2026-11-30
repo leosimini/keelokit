@@ -7,7 +7,7 @@ refs=
 # checks only a push to the trunk (nothing unattributed, a merge attributes what it brings, a squash keeps its
 # branch's trailers) and refuses under [ledger] enforce = "block"; when it cannot run, the CI checks the same.
 if [ -n "$refs" ] && [ -f .keelokit/bin/ledger.py ]; then
-  printf '%s\n' "$refs" | python3 .keelokit/bin/ledger.py prepush "$1" "$2"
+  printf '%s\n' "$refs" | python3 -I .keelokit/bin/ledger.py prepush "$1" "$2"
   case $? in
     0) ;;
     1) exit 1 ;;

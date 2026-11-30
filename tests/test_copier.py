@@ -307,7 +307,7 @@ class CommitHooksShipTest(unittest.TestCase):
                 self.assertIn(name, code[0], "the python3 message names the hook")
                 self.assertIn("Python 3.11+", code[0])
                 self.assertIn("exit 1", code[0])
-                self.assertEqual(code[1], f'exec python3 .keelokit/bin/ledger.py hook {cmd} "$@"')
+                self.assertEqual(code[1], f'exec python3 -I .keelokit/bin/ledger.py hook {cmd} "$@"')
 
     def test_LEDGER_009_S8_this_repo_s_githooks_has_the_same_two_files(self):
         for name in self.HOOKS:
