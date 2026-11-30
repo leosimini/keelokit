@@ -427,12 +427,21 @@ class MutationScriptTest(unittest.TestCase):
     def test_HARN_001_S2_breaker5_a_terminated_run_leaves_no_test_and_no_copy_behind_ESC_476(self):
         """SIGTERM (a cancelled job, `timeout`, `kill`) skipped every cleanup: the mutant's tests, each leading its
         own session, kept running under init, and the repo's scratch copy and the mutant's TMPDIR stayed."""
+        self.terminated(top=False)
+
+    def test_HARN_001_S2_breaker7_a_kill_of_the_script_alone_reaches_the_mutant_tests_ESC_482(self):
+        """SIGTERM to the script's own process (not its group): mutmut was SIGKILLed under it, so the mutant's test
+        runner and its workers never heard, and ran on, with their TMPDIR, until the mutant's deadline."""
+        self.terminated(top=True)
+
+    def terminated(self, top: bool):
         sleepy = TEST_HEAD + """\
     def test_bounds(self):
         import os, time
         if "mutant-" in os.environ.get("TMPDIR", ""):
             Path(os.environ["MUTATION_TEST_PIDS"], str(os.getpid())).touch()
             time.sleep(300)
+        time.sleep(15)  # the baseline: a mutant's deadline is 5 times the map's time, so over a minute
         self.assertEqual(clamp(5, 5), "pass")
 """
         root = self.repo(sleepy)
@@ -455,7 +464,10 @@ class MutationScriptTest(unittest.TestCase):
             time.sleep(0.25)
         worker = [int(p.name) for p in pids.iterdir()]
         self.assertTrue(worker, "a mutant's test started")
-        kill(signal.SIGTERM)
+        if top:  # `kill <pid>` of the script alone (uv, which mutation.sh becomes), not its group (ESC-482)
+            os.kill(run.pid, signal.SIGTERM)
+        else:
+            kill(signal.SIGTERM)
         run.wait(timeout=120)
 
         def alive(pid):
@@ -464,7 +476,7 @@ class MutationScriptTest(unittest.TestCase):
                 return True
             except ProcessLookupError:
                 return False
-        for _ in range(240):
+        for _ in range(80):  # well inside the mutant's deadline: its own runner would stop the test at that
             if not alive(worker[0]) and not [p for p in tmp.iterdir() if p.name.startswith(("mutant-", "mutation-"))]:
                 break
             time.sleep(0.25)
@@ -529,6 +541,25 @@ class MutationScriptTest(unittest.TestCase):
         run = self.run_script(tree)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
+    def test_HARN_001_S2_breaker7_a_kill_is_a_test_that_fails_alone_as_the_baseline_runs_it_ESC_481(self):
+        """The baseline runs each test alone; a mutant ran its tests together, one process per worker. A test that
+        fails only after another (state left in its module) passed the baseline, then failed for every mutant: a weak
+        suite that fails when run whole scored 85.7% and passed, against 57.1% without the interference."""
+        interfering = TEST_HEAD.replace("class ClampTest", "STATE = []\n\n\nclass ClampTest") + """\
+    def test_a_middle(self):
+        STATE.append(1)
+        self.assertIn(clamp(9, 5), ("pass", "fail"))
+
+    def test_b_middle(self):
+        self.assertEqual(STATE, [], "a test before me left state behind")
+        self.assertIn(clamp(9, 5), ("pass", "fail"))
+"""
+        line = r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived"
+        weak = self.run_script(self.repo(WEAK), "--jobs", "1")
+        mixed = self.run_script(self.repo(interfering), "--jobs", "1")
+        self.assertEqual(mixed.returncode, 1, mixed.stdout + mixed.stderr)
+        self.assertEqual(re.search(line, mixed.stdout).groups(), re.search(line, weak.stdout).groups(), mixed.stdout)
 
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
@@ -825,6 +856,31 @@ class MutationWorkflowTest(unittest.TestCase):
                     self.assertIn(old, text)
                     text = text.replace(old, new, 1)
                 self.assertNotEqual(self.problems(text), [])
+
+    def test_HARN_001_S3_breaker7_each_action_is_the_reviewed_commit_and_each_value_as_github_types_it_ESC_483(self):
+        """Any 40-hex sha passed for every action (GitHub runs a fork's commit under the action's name), and PyYAML's
+        YAML 1.1 read `cancel-in-progress: off` (or `0`) as false, which GitHub's YAML 1.2 reads as a string and
+        refuses: the workflow would not run, while the tests passed."""
+        checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
+        edits = {
+            "fork sha": (checkout, "actions/checkout@deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"),
+            "python sha": ("setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97",
+                           "setup-python@0123456789abcdef0123456789abcdef01234567"),
+            "off": ("cancel-in-progress: false", "cancel-in-progress: off"),
+            "no": ("cancel-in-progress: false", "cancel-in-progress: no"),
+            "zero": ("cancel-in-progress: false", "cancel-in-progress: 0"),
+            "fail-fast off": ("fail-fast: false", "fail-fast: off"),
+            "required no": ("        required: false", "        required: no"),
+            "credentials 0": ("persist-credentials: false", "persist-credentials: 0"),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        for step in WORKFLOW_STEPS[:3]:
+            with self.subTest(action=step[0]):
+                self.assertIn(f"uses: {step[0]} ", ci, "the same reviewed commit as ci.yml's")
 
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
