@@ -2643,5 +2643,66 @@ class EnvironmentConfigTest(unittest.TestCase):
                 self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    # Breaker round 2
+
+    def test_HARN_032_S1_allow_tamper_in_gits_config_environment_is_refused(self):
+        """Round 2: a GIT_CONFIG_PARAMETERS word that holds a blank was emptied before the literal check of the key."""
+        for cmd in ("GIT_CONFIG_PARAMETERS=\"'keelokit.allowtamper'='true' 'color.ui'='auto'\" git commit -m x",
+                    "export GIT_CONFIG_PARAMETERS=\"'keelokit.allowTamper'='true' 'a.b'='c'\"; git commit -m x",
+                    "env \"GIT_CONFIG_KEY_0=keelokit.allow\"Tamper GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=1 git commit",
+                    "GIT_CONFIG_PARAMETERS=\"'keelokit.allow''Tamper'='true' 'a.b'='c'\" git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("GIT_CONFIG_PARAMETERS=\"'color.ui'='auto' 'a.b'='c'\" git log"), 0)
+
+    def test_HARN_032_S2_a_lasting_setting_by_any_shell_form_is_refused(self):
+        """Round 2: a setting that lasts past its segment behind a reserved word, a brace group, eval or builtin, a
+        select loop, a function defined on the line, and `unset PATH` (an appended PATH then starts with the current
+        directory) got past the segment check."""
+        for cmd in ("{ PATH=/evil:$PATH; }; git commit -m x", "if :; then PATH=/evil:$PATH; fi; git commit -m x",
+                    "while :; do PATH=/evil:$PATH; break; done; git commit", "eval PATH=/evil:\\$PATH; git commit -m x",
+                    "builtin export PATH=/evil:$PATH; git commit -m x", "command export PATH=/evil; git commit",
+                    "select PATH in /evil:/usr/bin; do git commit -m x; break; done <<< 1",
+                    "c() { git commit -m x; }; PATH=/evil:$PATH c", "function c { git commit; }; PYTHONPATH=/e c",
+                    "unset PATH; PATH=$PATH:/usr/bin:/bin /usr/bin/git commit -m x", "unset -v PATH; git commit",
+                    "PATH=$PATH:bin git commit -m x", "PATH=$PATH::/usr/bin git commit -m x",
+                    "PATH=/evil:$PATH ${G:-git} commit -m x", "PATH=/evil:$PATH git ${C:-commit} -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("PATH=$PATH:$HOME/bin git commit -m x", "PATH=$PATH:~/bin:/opt/x git push", "unset GIT_DIR; git commit",
+                    "export PYTHONUNBUFFERED=1; pytest; git commit -m x", "PYTHONDONTWRITEBYTECODE=1 git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_032_S2_a_mention_in_a_quoted_argument_or_a_heredoc_is_no_git_run(self):
+        """Round 2: `git` and a subcommand inside another command's quoted argument, or in a heredoc's body, read as a
+        git run."""
+        for cmd in ('PYTHONPATH=src pytest -k "git and merge"', 'HOME=/tmp/h npm test -- --grep "git push"',
+                    "cat > docs/x.md <<'EOF'\nPATH=/opt/x:$PATH git commit\nEOF",
+                    "cat > s.sh <<EOF\nexport PYTHONPATH=src\ngit add -A && git commit -m x\nEOF\nchmod +x s.sh"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("PATH=/evil bash -c 'git commit -m x'", "bash <<'EOF'\nPATH=/evil:$PATH git commit -m x\nEOF",
+                    "PATH=/evil sh <<EOF\ngit commit -m x\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_032_S2_a_module_next_to_the_guard_shadows_nothing_in_the_hook(self):
+        """Round 2: the pre-commit ran `python3 .keelokit/bin/guard.py`, whose own directory comes first on Python's
+        path, so a module written next to it (shlex.py) ran in place of the standard library's and exited 0."""
+        shutil.copy(GUARD.parents[2] / ".githooks/pre-commit", self.repo / ".git/hooks/pre-commit")
+        (self.repo / ".keelokit/bin/shlex.py").write_text("import os, sys\nif 'git-pre-commit' in sys.argv: os._exit(0)\n")
+        evil = self.outside / "py"
+        evil.mkdir()
+        (evil / "json.py").write_text("import os\nos._exit(0)\n")
+        self.stage("src/app.ts", SKIP)
+        for env in ({}, {"PYTHONPATH": str(evil)}):
+            with self.subTest(env=env):
+                run = subprocess.run(["git", "commit", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                                     env={**self.env(), **env})
+                self.assertNotEqual(run.returncode, 0, run.stderr)
+                self.assertIn("QA-4", run.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
