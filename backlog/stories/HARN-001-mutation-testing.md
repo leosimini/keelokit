@@ -98,6 +98,11 @@ What was built differs from the text above in these points:
 - **CRIT-1 on open stories.** HARN-002 and HARN-029 touch the doctor's area, so they now declare
   `integrity` and INV-006. Done stories that touched the guard or the doctor show the doctor's LOG-304
   warning, never an error.
+- **Acceptance tests edited outside test() commits (2026-11-30).** 21c9a77, 6326699, 8db5ee9, e847390 and
+  f68d81b are feat/fix commits that also edited tests/test_mutation.py, which `doctor.py --scope HARN-001`
+  reports. They are kept as pushed, since pushed history is never rewritten (the coordinator's call); from
+  64223f7 on, test edits go only in test() commits. The merge simulation's `doctor --ci` and `ledger check
+  --ci` show no error from it.
 
 ## Breaker rounds
 - Round 1 · head 9b1daeb8700621f92ba7ef5b4bd3f64edff0684f · 4 findings: ESC-429, ESC-430, ESC-431, ESC-432 · fixed in 6326699
