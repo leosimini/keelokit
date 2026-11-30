@@ -486,6 +486,50 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr[-3000:])
 
 
+    def test_HARN_001_S2_breaker6_a_mutmut_config_in_the_checkout_decides_nothing_ESC_478(self):
+        """mutmut 2 reads `[mutmut]` from setup.cfg and `[tool.mutmut]` from pyproject.toml in the copy: a committed
+        `disable_mutation_types = operator,number` dropped most mutants unseen and turned a failing score into a pass,
+        the class of ESC-429's cache."""
+        for name, text in {"setup.cfg": "[mutmut]\ndisable_mutation_types = operator,number\n",
+                           "pyproject.toml": '[tool.mutmut]\ndisable_mutation_types = "operator,number"\n'}.items():
+            with self.subTest(file=name):
+                root = self.repo(WEAK, mutation_break=60)
+                (root / name).write_text(text)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name)} configures mutmut")
+                self.assertNotIn("% (95%", run.stdout)
+        root = self.repo(STRONG)  # a pyproject.toml without mutmut's section is no reason to refuse
+        (root / "pyproject.toml").write_text('[tool.ruff]\nline-length = 120\n')
+        (root / "setup.cfg").write_text("[flake8]\nmax-line-length = 120\n")
+        git(root, "add", "-A")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_HARN_001_S2_breaker6_a_git_worktree_gets_its_history_in_the_copy_ESC_479(self):
+        """In a linked worktree `.git` is a file, and the copy took no history: every test that asks git (the doctor's
+        do) failed the baseline, so the area could not be measured from a story's worktree."""
+        asks = TEST_HEAD + """\
+    def test_git_sees_the_checkout(self):
+        root = Path(__file__).resolve().parents[1]
+        branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], cwd=root, capture_output=True, text=True)
+        files = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True).stdout.split()
+        self.assertEqual(branch.stdout.strip(), "story", branch.stderr)
+        self.assertIn("tests/test_clamp.py", files)
+        self.assertEqual(clamp(4, 5), "fail")
+        self.assertEqual(clamp(5, 5), "pass")
+"""
+        root = self.repo(asks)
+        git(root, "-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q", "-m", "all")
+        tree = Path(tempfile.mkdtemp()) / "wt"
+        self.addCleanup(shutil.rmtree, tree.parent, True)
+        git(root, "worktree", "add", "-q", "-b", "story", str(tree))
+        self.assertTrue((tree / ".git").is_file())
+        run = self.run_script(tree)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -720,6 +764,33 @@ class MutationWorkflowTest(unittest.TestCase):
                 self.assertIn(old, self.TEXT)
                 self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
 
+    def test_HARN_001_S3_breaker6_the_steps_and_inputs_github_reads_are_the_ones_written_ESC_477(self):
+        """The checks read the steps' text without comments, then the YAML for triggers and permissions only: a
+        single-quoted step name running to a trailing `#'` comment folded the score and survivors steps into a
+        name, a second `on:` beside an escaped `"o\\x6e":` triggered on pull_request_target while the check read
+        the other, and a quoted `default: "20"` gave every hand run one sample for every area."""
+        uv = "      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n"
+        comment = "      # The survivors (each mutant's diff) land in the log: read them, then kill them with a test.\n"
+        last = '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"\n'
+        on = re.search(r"(?ms)^on:\n.*?(?=^\S)", self.TEXT)[0]
+        edits = {
+            "quoted name": [(uv + comment, uv + "        name: 'Set up uv\n" + comment.replace("mutant's", "mutant")),
+                            (last, last + "      #'\n")],
+            "two on keys": [(on, '"o\\x6e":' + on[3:] + "on:\n  schedule:\n    - cron: '23 3 * * 0'\n  workflow_dispatch:\n"
+                                 '  "pull\\x5frequest_target":\n    types: [opened]\n\n')],
+            "duplicate job key": [("    timeout-minutes:", "    timeout-minutes: 1\n    timeout-minutes:")],
+            "quoted default": [("        required: false\n", '        required: false\n        default: "20"\n')],
+            "second input": [("        required: false\n", "        required: false\n      area:\n        required: false\n")],
+            "step order": [(uv, ""), (comment, comment + uv)],
+        }
+        for name, pairs in edits.items():
+            with self.subTest(edit=name):
+                text = self.TEXT
+                for old, new in pairs:
+                    self.assertIn(old, text)
+                    text = text.replace(old, new, 1)
+                self.assertNotEqual(self.problems(text), [])
+
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
         dispatch = self.head().split("workflow_dispatch:", 1)[1]
@@ -730,8 +801,20 @@ class DoctorMutationTest(unittest.TestCase):
     def test_HARN_001_S4_no_MUT_1_exception_and_the_doctor_reports_no_MUT_1_problem(self):
         exceptions = tomllib.loads((ROOT / ".keelokit/exceptions.toml").read_text()).get("exception", [])
         self.assertNotIn("MUT-1", [e.get("rule") for e in exceptions])
-        out = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=ROOT, capture_output=True, text=True)
-        self.assertNotRegex(out.stdout + out.stderr, r"rule MUT-1\b")
+        # The doctor's own rule check, in process: its output alone also lacked MUT-1 when it crashed first (ESC-480).
+        code = ("import json, sys; sys.argv = ['doctor.py']; sys.path.insert(0, '.keelokit/bin'); import doctor\n"
+                "rules = doctor.load_rules(); mut = rules['MUT-1']\n"
+                "doctor.check_rules({'MUT-1': mut}, doctor.check_exceptions(set(rules)))\n"
+                "real = [line for line in doctor.errors + doctor.warnings if 'MUT-1' in line]\n"
+                "doctor.errors.clear(); doctor.warnings.clear()\n"
+                "doctor.check_rules({'MUT-1': {**mut, 'enforced_by': ['ci:no-such-job']}}, set())\n"
+                "print(json.dumps({'enforcers': mut['enforced_by'], 'real': real, 'control': doctor.errors}))\n")
+        out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-3000:])
+        seen = json.loads(out.stdout.splitlines()[-1])
+        self.assertIn("ci:mutation", seen["enforcers"])
+        self.assertEqual(seen["real"], [], "the doctor reports no MUT-1 problem")
+        self.assertTrue(seen["control"], "and it does report one for a missing job, so it checked")
 
     def test_HARN_001_S3_the_doctor_sees_the_mutation_job_alive(self):
         code = ("import sys; sys.argv = ['doctor.py']; sys.path.insert(0, '.keelokit/bin'); import doctor; "
