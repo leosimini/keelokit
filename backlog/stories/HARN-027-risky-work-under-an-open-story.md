@@ -138,3 +138,12 @@ Scenario: [S8] scripts/release.sh asks the gate first
     rounds with findings or short heads, duplicate files, an open upkeep story's Decision, misnumbered rounds,
     reverted closes, closed plus open naming, annotated, nested, orphan and rc tags, rule narrowing and widening in
     the tag view, release.sh's order.
+- Round 5 · head 446809d20d2c88bdf194e801b54417fb0eaa1bd1 · 3 findings: ESC-441, ESC-442, ESC-443 · fixed in 04ddb35
+  - Past the cap: round 5 run by the coordinator's call (2026-11-30).
+  - ESC-441 (HIGH): a since equal to its own commit's sha exempted itself and earlier work. ESC-442 (MEDIUM): a
+    revert made where its target never was counted. ESC-443 (LOW): disjoint deciders let anyone decide in the gate.
+    The first two hold in `check` too (since_range, real_reverts): pre-existing there, fixed here only for RISKY_OPEN
+    and the gate, noted for the coordinator. Not findings: a moved story file, re-closes, real, fake and nested
+    reverts, a revert the tag does not ship, a deleted story file falling back to the tag's record, annotated tags.
+    Pre-existing: `release_only` exempts a `No-story: release` commit of any `*/package.json` even when risky.toml
+    lists it.
