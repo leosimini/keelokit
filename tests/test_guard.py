@@ -3716,5 +3716,58 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("rm -rf ${X}build"), 0)
 
 
+    # Breaker round 10 (past the cap, the coordinator's call)
+
+    def test_HARN_034_S1_ansi_c_quoting_where_a_command_is_named(self):
+        """Round 10: `$'…'` on the command word, a wrapper's command or git's subcommand was never read as a guarded
+        command (round 9 stopped decoding it). Such a segment is refused."""
+        x = self.outside / "x"
+        (x / ".claude").mkdir(parents=True, exist_ok=True)
+        for cmd in ("$'mv' .claude bak/", '$"mv" .claude bak/', "$'\\x6dv' .claude bak/", "$'rm' -r .claude",
+                    f"$'cp' -rT {x} ~", "$'git' checkout HEAD~1 -- .claude", "git $'checkout' HEAD~1 -- .claude",
+                    "git $'restore' -s HEAD~1 .claude", "git $'clean' -fdx", "git $'stash' push -- .claude",
+                    "git $'-C' . checkout HEAD~1 -- .claude", "git -C . $'checkout' HEAD~1 -- .claude",
+                    "sudo $'mv' .claude bak/", "busybox $'mv' .claude bak/", "$'gio' move .claude bak/",
+                    "gio $'move' .claude bak/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("echo $'a\\tb'", "git commit -m $'line\\n'", "printf $'%s\\n' x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_a_cd_however_it_is_spelled(self):
+        """Round 10: a quoted or wrapped cd (quotes, an escape, builtin, command, ANSI-C) moved the shell unseen."""
+        for cmd in ('"cd" .claude && mv settings.json ../bak/', "$'cd' .claude && mv settings.json ../bak/",
+                    "c''d .claude && mv settings.json ../bak/", "\\cd .claude && mv settings.json ../bak/",
+                    "builtin cd .claude && mv settings.json ../bak/", "command cd .claude && mv settings.json ../bak/",
+                    "$'pushd' .claude && mv settings.json ../bak/", '"cd" .claude && git clean -fd'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_backticks_braces_tildes_and_positional_parameters(self):
+        """Round 10: a backtick substitution inside a name was never emptied, a brace holding a quote and a blank
+        escaped the can't-expand test, `~user` wasn't read as a home, and `$9aude` was read as one variable."""
+        x = self.outside / "x"
+        (x / ".claude").mkdir(parents=True, exist_ok=True)
+        for cmd in ("mv .cl`:`aude bak/", "rm -r .cl`:`aude", "rm .claude/sett`:`ings.json", "mv .cla{'x }',}ude bak/",
+                    "git checkout HEAD~1 -- .cla{\"} \",}ude", "git checkout HEAD~1 -- {'x }',.claude}",
+                    "rm -r {'x }',.claude}", "mv .cla{\\}\\ ,}ude bak/", f"cp -rT {x} ~root", f"rsync -a {x}/ ~root",
+                    "rm -rf ~root/.claude", "mv .cl$9aude bak/", "mv .cl$@aude bak/", "mv .cl$*aude bak/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_braces_on_git_that_writes_no_work_tree(self):
+        """Round 10 (the coordinator's call, a scoped loosening of round 9's over-block): braces the guard can't
+        expand are refused only on a git command that writes the work tree, not on one that reads or commits."""
+        for cmd in ("git log --pretty=format:'{\"commit\":\"%H\",\"author\":{\"name\":\"%an\"}}' -5",
+                    "git for-each-ref --format='{\"ref\":\"%(refname)\",\"obj\":{\"t\":\"%(objecttype)\"}}'",
+                    'git commit -m "fix: handle {x,{y}} case"', 'git commit -m "range {1..} done"'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("git checkout HEAD~1 -- {.claude,{}}", "git rm -r {.claude,{}}", "git clean -fd {src,{}}"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
