@@ -87,8 +87,8 @@ trailer on the completing commit, addendum if the result differs.
 - **Who runs project code.** Reading an ESLint config runs it (JavaScript). The doctor already ran none: the base's
   judge in CI runs before the pull request's code and must run none of it (ESC-424, ESC-426), and the plugin's hooks
   run their own copy with `--root` so that opening a repo runs none of its code (HARN-004). So only the project's own
-  copy (`.keelokit/bin/doctor.py` next to the project, not run with `--root`, with neither `.keelokit` nor
-  `.keelokit/bin` a link) resolves, and not for `--brief` (the SessionStart summary, which
+  copy (`.keelokit/bin/doctor.py` next to the project, not run with `--root` naming another directory, with neither
+  `.keelokit` nor `.keelokit/bin` a link) resolves, and not for `--brief` (the SessionStart summary, which
   prints no rule lines anyway); every other run warns once that the lint enforcers went unchecked, naming the rules.
   Same trust as `pnpm lint` in verify.sh and CI, which runs the same config. Trade-off: on a pull request the judge
   no longer flags a lint enforcer (it used to, by grep); the own copy does on main (after `pnpm install`) and in
@@ -249,4 +249,20 @@ trailer on the completing commit, addendum if the result differs.
     (scripts/test-template.sh '["site"]' healthy); 20000 files with 300 blocks in seconds; no traceback, no hang.
     Pre-existing, noted: a broken nested config in an ignored directory makes ESLint's own isPathIgnored throw, so
     every rule is "couldn't resolve" while `eslint .` passes (a false error, never a guess).
+- Round 8 · head fd5239c4add7ecf5e3b942f2abf25242c11b5a56 · 4 findings (2 MEDIUM, 2 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope: a processor's own file (README.md under @eslint/markdown's processor) counted as on, though
+    ESLint lints only its code blocks, so a rule off for every JS file and every block passed as a warning. A
+    processor's file the probe never reached is not counted; its code blocks are. Probe:
+    breaker8/probes/p1_processor_physical_on.py.
+  - MEDIUM, in scope: a rule configuration comments turn off in every file it is on for passed as a partial-coverage
+    warning. On for no file is an error whatever turns it off, naming the comment files. Probes:
+    p3_off_by_comment_everywhere.py, p3b_off_by_comment_eslint8.py.
+  - LOW, in scope: the probe pass scanned every read for each pending file (quadratic: 20000 files timed out). The
+    reads are grouped by physical file once. Probe: p2_pending_quadratic.py.
+  - LOW, in scope: one "not set under another config" hole per nested config, uncapped (1.1 MB on one line). At
+    most 10 configs, then "(+N more configs)". Probe: p4_unset_flood.py.
+  - Held: the judge, `--root` (another directory), `--brief` and `--scope` ran no config; odd file names in the comment
+    probe; the template's site (healthy, UI-1/UX-4 warn) and a generated api+web monorepo (healthy, no lint warning,
+    1.85 s); no traceback. Noted: `doctor.py --root .` from the project's own copy resolves (its own code; the
+    addendum now says "`--root` naming another directory").
 

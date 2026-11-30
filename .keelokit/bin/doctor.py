@@ -653,14 +653,21 @@ try {
       if (seen.configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
       return seen.configs;
     };
+    const byPhysical = new Map();  // physical file → its code blocks' reads (a processor's), grouped once
+    for (const [name, seen] of read) {
+      if (name === seen.physical) continue;
+      if (!byPhysical.has(seen.physical)) byPhysical.set(seen.physical, []);
+      byPhysical.get(seen.physical).push([name, seen]);
+    }
     for (const p of pending) {
       const abs = path.resolve(cwd, p.file);
       const own = read.get(abs);
-      const blocks = [...read].filter(([name, seen]) => seen.physical === abs && name !== abs);
+      const blocks = byPhysical.get(abs) || [];
       if (!own && !blocks.length && !p.config.processor && !fatal.has(abs)) {
         done({ error: `ESLint did not lint ${p.file} when asked for its configuration comments` });
       }
-      classify(p.file, p.config, p.where, own && inlineOn(p.config) ? comments(own) : []);
+      // a processor's own file that ESLint never lints itself (only its code blocks) is not counted as on
+      if (own || !p.config.processor) classify(p.file, p.config, p.where, own && inlineOn(p.config) ? comments(own) : []);
       for (const [name, seen] of blocks) {  // a processor's code block: its own config, its own comments
         const block = path.relative(cwd, name).split(path.sep).join('/');
         const config = await eslint.calculateConfigForFile(block);
@@ -917,9 +924,10 @@ def lint_problem(rid: str, target: str) -> str | None:
         warnings.append(f"rule {rid}: {rule} is enabled for no file in the repository yet"
                         + (" (" + ", ".join(cut(p) for p in seen["declared"]) + ")" if seen["declared"] else ""))
         return None
-    if not seen["on"] and not seen["inline"]:
+    if not seen["on"]:  # comments turning it off wherever it is on leave it on for no file (round 8)
+        by_comment = ("; a comment turns it off in " + name_list(seen["inlineFiles"], seen["inline"])) if seen["inline"] else ""
         return (f"{rule} is not enabled for any file ESLint lints" + (" but its config files" if seen["onConfig"] else "")
-                if linted
+                + by_comment if linted
                 else f"ESLint lints no file in this repository, so {rule} enforces nothing")
     holes = []
     if seen["off"]:
@@ -928,9 +936,11 @@ def lint_problem(rid: str, target: str) -> str | None:
     if seen["inline"]:
         holes.append(f"{rule} is turned off for {seen['inline']} of {linted} files ESLint lints: "
                      + name_list(seen["inlineFiles"], seen["inline"]) + " (by a comment in the file)")
-    for u in seen["unset"]:
+    for u in seen["unset"][:LINT_SHOWN]:
         holes.append(f"{rule} is not set for {u['count']} of {linted} files ESLint lints, under another config "
                      f"({printable(u['config']) or 'none'}): " + name_list(u["files"], u["count"]))
+    if len(seen["unset"]) > LINT_SHOWN:
+        holes[-1] += f" (+{len(seen['unset']) - LINT_SHOWN} more configs)"
     if holes:  # partial coverage: a carve-out is ordinary configuration, so a warning that names the files
         warnings.append(f"rule {rid}: " + "; ".join(holes))
     return None
