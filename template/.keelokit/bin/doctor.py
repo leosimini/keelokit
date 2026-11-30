@@ -614,19 +614,45 @@ try {
                                         enabling: new Set() }));
   const per = Math.max(1, Math.min(shown, Math.floor(100 / Math.max(1, rules.length))));  // names per list, all rules in 1 MiB
   const note = (list, file) => { if (list.length < per) list.push(file.length > 200 ? file.slice(0, 200) + '…' : file); };
-  // A rule counts on a file of a language it can run on (HARN-033). ESLint declares no languages per rule: a JavaScript
-  // file counts for every rule (plugins that provide languages, jsonc, yml, toml, html-eslint, also run their rules on
-  // JS through a parser), a file of another language only for the rules of a plugin that provides that language. The
-  // plugin is named as ESLint names it: `@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to
-  // the first. A resolved config without a language (ESLint 8, early 9) counts every file.
+  // A rule counts on a file of a language it can run on (HARN-033). A rule that declares `meta.languages` (@eslint/json,
+  // @eslint/css, markdown-preferences) counts where it says, matched against the file's language name (`plugin/name`,
+  // `plugin/*`). An undeclared core rule, or one of a plugin that provides no languages (typescript-eslint, react),
+  // runs on JavaScript only. An undeclared rule of a plugin that provides languages (@eslint/markdown, jsonc, yml,
+  // html-eslint) counts on every file: such rules run on other plugins' languages and on JS through a parser. The
+  // plugin is named as ESLint names it (`@scope/…` up to the last `/`, an unscoped id up to the first). A resolved config
+  // without a language (ESLint 8, early 9) counts every file.
+  const hasKey = (o, k) => Boolean(o) && typeof o === 'object' && Object.prototype.hasOwnProperty.call(o, k);
+  const languageNames = new Map();  // language object → `plugin/name` (JavaScript is `js/js`), found once
+  const languageName = (config) => {
+    if (!languageNames.has(config.language)) {
+      let found = null;
+      for (const [pn, plugin] of Object.entries(config.plugins || {})) {
+        for (const [ln, language] of Object.entries((plugin && plugin.languages) || {})) {
+          if (language === config.language) { found = `${pn === '@' ? 'js' : pn}/${ln}`; break; }
+        }
+        if (found) break;
+      }
+      languageNames.set(config.language, found);
+    }
+    return languageNames.get(config.language);
+  };
   const runsOn = (config, rule) => {
     if (!config.language || typeof config.language !== 'object') return true;
     const plugins = config.plugins || {};
-    const js = plugins['@'] && plugins['@'].languages && plugins['@'].languages.js;
-    if (!js || config.language === js) return true;
+    const js = hasKey(plugins['@'], 'languages') ? plugins['@'].languages.js : undefined;
+    const isJs = !js || config.language === js;
     const name = !rule.includes('/') ? '@' : rule.startsWith('@') ? rule.slice(0, rule.lastIndexOf('/')) : rule.slice(0, rule.indexOf('/'));
-    const own = Object.prototype.hasOwnProperty.call(plugins, name) ? plugins[name] : null;
-    return Boolean(own && own.languages && Object.values(own.languages).includes(config.language));
+    const own = hasKey(plugins, name) ? plugins[name] : null;
+    const id = name === '@' ? rule : rule.slice(name.length + 1);
+    const def = own && hasKey(own.rules, id) ? own.rules[id] : null;
+    const declared = def && def.meta && Array.isArray(def.meta.languages) ? def.meta.languages.filter((d) => typeof d === 'string') : null;
+    if (declared) {
+      const lang = isJs ? 'js/js' : languageName(config);
+      return lang !== null && declared.some((d) => d === lang || (d.endsWith('/*') && lang.startsWith(d.slice(0, -1))));
+    }
+    const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
+    if (name === '@' || !providesLanguages) return isJs;
+    return true;
   };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};

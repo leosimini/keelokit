@@ -4,8 +4,9 @@
 
 - **A lint rule counts only on files of a language it runs on (HARN-033).** A markdown, JSON or CSS file (a non-JS
   `language` in the ESLint config) no longer counts as coverage for a JS rule, so a rule off for all your code is not
-  read as enforced because a files-less block also reaches your README or package.json. A rule of a language plugin
-  (`markdown/*`, `json/*`) still counts on that plugin's languages.
+  read as enforced because a files-less block also reaches your README or package.json. A rule that declares its
+  languages (`json/*`, `css/*`) counts where it says; an undeclared rule of a language plugin (`markdown/*`, jsonc, yml)
+  still counts everywhere, as before.
 - **A `lint:` enforcer is read from ESLint's own resolved config, not the config's text (HARN-002).** The doctor asks
   the project's installed ESLint (one `node` process, at most 60 s) for the config of every file it would lint: a rule
   a spread preset enables now counts, a rule set only for some files (`files: [...]`) is its scope, and a rule turned

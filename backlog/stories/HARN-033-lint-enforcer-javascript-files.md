@@ -16,15 +16,19 @@ when ESLint lints that file in a non-JS `language` (markdown/commonmark, json/js
 runs. With a files-less `{ rules: { … } }` block and a non-JS language block, HARN-002's "off everywhere → error" and
 "on only for config files → error" were bypassed: the markdown or JSON files read as coverage.
 
-ESLint 10 declares no languages per rule, so the doctor reads them from the rule's plugin. A JavaScript file counts
-for every rule, as before (plugins that provide languages, jsonc, yml, toml, html-eslint, also run their rules on JS
-through a parser: breaker round 1). A file of another language (markdown/commonmark, json/json, css/css) counts only
-for the rules of a plugin that provides that language, the plugin named as ESLint names it (`@scope/rule` and
-`@scope/plugin/rule` up to the last `/`, an unscoped id up to the first). A file that doesn't count for a rule is
-neither on nor a hole for it. Without a `language` in the resolved config (ESLint 8, early ESLint 9) every file counts.
+A rule counts on a file of a language it can run on. A rule that declares `meta.languages` (@eslint/json, @eslint/css,
+eslint-plugin-markdown-preferences) counts where it says, matched against the file's language name (`plugin/name`,
+`plugin/*`; JavaScript is `js/js`). An undeclared core rule, or an undeclared rule of a plugin that provides no
+languages (typescript-eslint, react), runs on JavaScript only: that is the found case. An undeclared rule of a plugin
+that provides languages (@eslint/markdown, jsonc, yml, toml, html-eslint) counts on every file, as before HARN-033:
+such rules run on other plugins' languages and on JS through a parser (breaker rounds 1 and 2). The plugin is named as
+ESLint names it (`@scope/rule` and `@scope/plugin/rule` up to the last `/`, an unscoped id up to the first). A file
+that doesn't count for a rule is neither on nor a hole for it. Without a `language` in the resolved config (ESLint 8,
+early ESLint 9) every file counts.
 
-Does NOT do: read a rule's own declared languages (ESLint has no such field yet); count a core or JS-plugin rule on a
-file of a language its plugin doesn't provide, even where a plugin makes it run there.
+Does NOT do: limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
+@eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
+HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on.
 
 ## User story
 As someone whose project lints markdown or JSON beside its code, I want the doctor to count a JS rule only where
@@ -68,4 +72,19 @@ completing commit, a cold breaker round recorded.
     yml, html all healthy; the JS language's identity on ESLint 9.6, 9.7, 9.39 and 10.1; scoped ids; odd ids bounded;
     a processor and a language on one file; no project code in the judge, `--root`, `--brief`. Outside: the "N of M
     files" denominators still count files of other languages (cosmetic).
+- Round 2 · head f7a0c4d23b0ae48e32037b6cda350f828137f984 · 2 findings (1 HIGH, 1 MEDIUM) · fixed in the commit that records this round, the markdown half of the MEDIUM recorded
+  - HIGH, in scope (a regression of HARN-002): a rule can run on a language another plugin provides:
+    eslint-plugin-markdown-preferences' recommended runs its rules on @eslint/markdown's `markdown/gfm`, its README recipe
+    runs `markdown/*` rules on its own `extended-syntax`; the doctor counted a non-JS file only for a plugin providing
+    that language, so a dead rule passed `--ci` as "enabled for no file yet" and a healthy recipe got a false warning.
+    A rule's declared `meta.languages` now decides where it has one; an undeclared rule of a language-providing
+    plugin counts everywhere, as before HARN-033; only an undeclared core or JS-plugin rule is held to JavaScript.
+    Probes: breaker33b/probes/p_md_third_party_language.py, p_md_preferences_recipe.py.
+  - MEDIUM, not a regression: a markdown or JSON rule counted on JS files, where it never fires. Fixed where the rule
+    declares its languages (@eslint/json, @eslint/css: a JSON rule off for every .json file is an error); recorded for
+    undeclared ones (@eslint/markdown: the story's "Does NOT do"). Probes: p_md_rule_on_js_only.py,
+    p_json_rule_on_js_only.py.
+  - Held: no project code in the judge, `--root`, `--brief`; throwing or Proxy `languages` bounded; ids split as ESLint
+    does; the template projects (no `language`) unchanged; both copies identical. Outside: a 200000-entry `languages`
+    map with 300 files took 46 s (the language name is now looked up once per language object).
 
