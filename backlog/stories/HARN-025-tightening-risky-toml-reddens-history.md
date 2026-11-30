@@ -439,3 +439,15 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - Not a finding: a broken version's dimensions left out of the union (reported LOW); not reproduced, since a
     broken version's dimension still reached the story in every variant tried.
   - ESC-491 is fail-open against the union rule itself, so by the coordinator's rule this goes back to the coordinator.
+- Round 15 · head 2068092ccaaedcc4f370fb316e7e5593a96b4818 · 1 finding: ESC-495 · fixed in 89a50a3
+  - Past the cap: round 15 run by the coordinator's call (2026-11-30); scope: the floor without the current rules,
+    ESC-491's shape with octopus merges and single-parent squashes, false errors on documented flows.
+  - ESC-495 (MEDIUM, false error): a merge of a pre-rule branch or an unrelated history, or a reverted deletion, made
+    after a widening counted as an add carrying the widened version, so landed work below it took that floor. Fixed:
+    a commit's floor reads only the adds that do not descend from it, unless the add it descends from was reverted.
+  - Not findings: the floor without the current rules opened nothing beyond the union rule and known limitation (a);
+    octopus sync merges free nothing. Notes: a squashed sync of main (or a cherry-picked narrowing reworded to the
+    story) is a single-parent change naming the story, so that story's decided round frees it, as the contract reads;
+    adopting through a merged upgrade branch flags risky work made beside it (ESC-398's design, as on main), against
+    skills/harness-upgrade/SKILL.md step 3's wording, which is outside this story.
+  - The fix loosens the floor, so a fresh round follows.
