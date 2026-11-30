@@ -3650,7 +3650,7 @@ class SettingsReplacedTest(unittest.TestCase):
         """Round 8 (older than this story): ANSI-C quoting, brace expansion and `~+` (the current directory) gave
         `.claude`, a settings name or the root in a shape the rules didn't read. Braces past a cap are refused."""
         evil = self.outside / "evil"
-        evil.mkdir()
+        (evil / ".claude").mkdir(parents=True)
         for cmd in ("rm -rf $'.claude'", 'rm -rf $".claude"', "rm -rf $'\\x2eclaude'",
                     "cp /tmp/s.json $'\\x2eclaude/settings.json'", "cd sub && cp a $'settings.json'",
                     "rm -rf .clau{d,}e", "rm -rf {x,.claude}", "rm -rf .{claude,x}", "mv .clau{d,}e /tmp/x",

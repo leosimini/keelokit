@@ -55,6 +55,8 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
 - A writer, remover or git found at any word of a segment is judged from there, whatever runs it (sudo, time, exec,
   a multi-call binary, any wrapper with any options; round 6).
   A word with a shell character glued to it (`)`, a redirection) is read with its pieces as well (round 7).
+  `${…}` and `$(…)` stay whole, a long magic pathspec is split after its magic, `$'…'` is decoded, braces are
+  expanded (past a cap of 64 words, refused) and `~+` reads as the current directory (round 8).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
   value included, is refused, whichever word is the destination.
@@ -74,6 +76,8 @@ of cp's, git's or a wrapper's options, so the guard no longer parses them):
   named `settings…` written after a `cd`, a contents copy after a `cd` or after another writer on the line, an
   option's value in its own word among a contents copy's operands into the root (`--exclude node_modules ./ dest`),
   any word `rm` followed by a settings path (`echo rm .claude`).
+  A git checkout, restore, rm, stash or clean with any redirect on the same segment is refused; drop the redirect
+  (round 8; lifting it needs a shell-faithful lexer, its own story).
 - Residual (HARN-032's, the same class): a git alias kept in a config file hides the subcommand.
 
 ## User story
@@ -224,3 +228,14 @@ The guard still only blocks or lets a call through (INV-002).
     pathspec checks. Each such word is now read with its pieces as well, a monotonic fix. Probe:
     /tmp/breaker7-HARN-034/g.sh. ESC-499.
   - Notes: whole-tree clean from the top, globs after a `cd`, indirection (Residuals).
+- Round 8 · head 59241bb0e4d7896180b390405ddcbe6dd6f2aa03 · 5 findings (1 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW): ESC-500, ESC-501 · fixed in the commit that records this round, one MEDIUM an intended over-block
+  - Narrow, on round 7's fix. Rounds 7 and 8 both had findings, so the coordinator chose the way: monotonic readings,
+    no shell lexer (logged as its own story).
+  - HIGH and MEDIUM–HIGH, in scope (gaps in round 7's fix): glue after a long magic pathspec, `${PWD}`/`$(pwd)`
+    split apart. Probe: /tmp/breaker8-HARN-034/findings.sh. ESC-500.
+  - LOW, a regression of round 7's fix: a redirect piece flipped the rm and stash value-skip; the skip is gone.
+    ESC-500.
+  - MEDIUM, older than this story: ANSI-C quoting, brace expansion and `~+` not read. ESC-501.
+  - MEDIUM, a false block from round 7's fix (git work-tree commands with a redirect): an intended over-block by the
+    coordinator's call, kept by a test.
+  - Notes: about 2.4 times slower than round 7's head on glue-heavy lines, still linear.

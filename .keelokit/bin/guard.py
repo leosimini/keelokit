@@ -951,7 +951,7 @@ HARNESS_WHY = ("QA-2: removing or moving .keelokit/ (or its bin/) as a whole tur
                "for this project; that is the person's call")
 
 
-PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`)(?=/|$)")
+PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|~\+)(?=/|$)")  # `~+`: the current directory (HARN-034)
 HOME_FORMS = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
 
 
@@ -1796,12 +1796,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
         return True
     from_file = any(w.startswith("--pathspec-from-file") for w in tail)
     if sub in ("clean", "rm", "stash"):  # what they remove or put back, by pathspec (rounds 2 and 3); with none, or
-        specs, skip = [], False        # the whole tree, a residual
+        specs = []                     # the whole tree, a residual
         words = tail[tail.index("--") + 1:] if sub == "stash" and "--" in tail else tail
-        for w in words:
-            if skip or w in ("-e", "--exclude", "-m", "--message"):  # a value, not a pathspec
-                skip = not skip
-                continue
+        for w in words:  # an option's value is read as a pathspec too (round 8: no value-skip a piece can flip)
             if not w.startswith("-") and not (sub == "stash" and w in ("push", "save")):
                 specs.append(w)
         if sub == "stash" and "--" not in tail and tail[:1] != ["push"]:
@@ -1838,19 +1835,83 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     return any(covers_settings(spec, base, moved) for spec in specs if not excludes(spec))
 
 
+EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")  # kept whole by the pieces (round 8)
+BRACE_CAP = 64
+
+
 def with_pieces(words: list[str]) -> list[str]:
     """The words, each followed by its pieces when a shell character is glued to it (round 7: a subshell's `)` or a
     redirection made `.)` or `.claude>/dev/null` of the last word). Words are only added, never dropped: every rule
-    refuses on more words, never less. A word holding a blank is another command's argument; a pathspec's long magic
-    (`:(exclude)x`) keeps its parentheses."""
+    refuses on more words, never less. A word holding a blank is another command's argument. `${…}` and `$(…)` stay
+    whole, and a pathspec's long magic (`:(top)x`) is split only after it (round 8)."""
     out = []
     for w in words:
         out.append(w)
-        if any(c.isspace() for c in w) or w.startswith(":("):
+        if any(c.isspace() for c in w):
             continue
-        pieces = [p for p in re.split(r"[()<>;&|`{}]", w) if p]
-        if pieces != [OPENERS.sub("", w)]:
+        magic = ""
+        if w.startswith(":(") and ")" in w:
+            magic, w = w[:w.index(")") + 1], w[w.index(")") + 1:]
+        kept = EXPANSION.findall(w)
+        masked = EXPANSION.sub("\0", w)
+        pieces = [p for p in re.split(r"[()<>;&|`{}]", masked) if p or magic]
+        for k, piece in enumerate(pieces):
+            while "\0" in piece:
+                piece = piece.replace("\0", kept.pop(0), 1)
+            pieces[k] = piece
+        if magic:
+            pieces = [magic + (pieces[0] if pieces else "")] + pieces[1:]
             out += pieces
+        elif pieces != [OPENERS.sub("", w)]:
+            out += pieces
+    return out
+
+
+def ansi_c_decoded(segment: str) -> str:
+    """`$'…'` and `$"…"` as bash reads them (round 8): the escapes decoded, quoted as plain text."""
+    def decode(m: re.Match) -> str:
+        try:
+            text = m.group(1).encode("latin-1", "backslashreplace").decode("unicode_escape")
+        except (UnicodeDecodeError, ValueError):
+            text = m.group(1)
+        return shlex.quote(text)
+    segment = re.sub(r"\$'((?:[^'\\]|\\.)*)'", decode, segment)
+    return re.sub(r'\$"((?:[^"\\]|\\.)*)"', lambda m: '"' + m.group(1) + '"', segment)
+
+
+def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
+    """The words bash makes of `{a,b}` and `{x..y}` (round 8), or None past the cap. `${` is no brace expansion."""
+    m = None
+    for found in re.finditer(r"(?<!\$)\{([^{}]*)\}", word):
+        body = found.group(1)
+        if "," in body or re.fullmatch(r"-?\w+\.\.-?\w+(?:\.\.-?\d+)?", body):
+            m = found
+            break
+    if m is None:
+        return [word]
+    body = m.group(1)
+    if "," in body:
+        alts = body.split(",")
+    else:
+        lo, hi = body.split("..")[:2]
+        if lo.lstrip("-").isdigit() and hi.lstrip("-").isdigit():
+            a, b = int(lo), int(hi)
+            if abs(b - a) > cap:
+                return None
+            alts = [str(i) for i in (range(a, b + 1) if a <= b else range(a, b - 1, -1))]
+        elif len(lo) == 1 and len(hi) == 1:
+            a, b = ord(lo), ord(hi)
+            if abs(b - a) > cap:
+                return None
+            alts = [chr(i) for i in (range(a, b + 1) if a <= b else range(a, b - 1, -1))]
+        else:
+            return [word]
+    out = []
+    for alt in alts:
+        more = brace_expanded(word[:m.start()] + alt + word[m.end():], cap)
+        if more is None or len(out) + len(more) > cap:
+            return None
+        out += more
     return out
 
 
@@ -1871,12 +1932,17 @@ def settings_replaced(cmd: str) -> bool:
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
-            words = shlex.split(segment, posix=True)
+            words = shlex.split(ansi_c_decoded(segment), posix=True)
         except ValueError:
             words = segment.split()
         if not words:
             continue
-        words = with_pieces(words)
+        braces, too_many = [], False  # brace expansion's words added (round 8); past the cap, refused below
+        for w in words:
+            more = brace_expanded(w) if "{" in w else [w]
+            too_many = too_many or more is None
+            braces += [w] + [x for x in (more or []) if x != w]
+        words = with_pieces(braces)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
                  for w in words]  # GNU's multi-call binary names its program in an option
         elsewhere = "env" in names and any(w in ("-C", "--chdir") or w.startswith(("--chdir=", "-C")) for w in words)
@@ -1893,6 +1959,8 @@ def settings_replaced(cmd: str) -> bool:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
         if not positions:
             continue
+        if too_many:
+            return True  # braces past the cap name more paths than the guard reads
         if any(name == "git" for _, name in positions) and any(
                 "alias." in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
                                          w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w))
