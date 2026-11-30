@@ -6778,3 +6778,62 @@ class Harn025Round15Test(BreakerCase):
         self.rules_change(repo, "DIM-002", RISKY_TOML, decided=False)
         self.close(repo, "PAY-001", {"apps/web/pay.ts": "x\n"})
         self.assertIn(("BREAKER_MISSING", "PAY-001"), self.errors(self.check(repo)[1]))
+
+
+class Harn025Round17Test(BreakerCase):
+    """HARN-025 cold breaker, round 17 (past the cap, the coordinator's call): the floor never subtracted what a decided
+    narrowing freed, so a later add of the ESC-495 kinds (a pre-rule branch's merge, an unrelated history's merge, a
+    reverted deletion) judged landed work on the freed paths by the first add's wider version again, a shipped tag
+    included (ESC-499, false error). A commit that descends from a narrowing a decider accepted keeps it freed in its
+    floor too; pre-rule and orphan commits keep the whole floor."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S39_a_later_add_keeps_a_decided_narrowing_freed(self):
+        for case in ("pre-rule merge", "unrelated merge", "reverted deletion"):
+            with self.subTest(case=case):
+                repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                                     "FIX-001": story("FIX-001", touches=(RISKY,))})
+                if case == "pre-rule merge":
+                    repo.git("checkout", "-q", "-b", "old", self.since)
+                    repo.commit("docs: unrelated\n\nNo-story: docs", {"docs/o.md": "o\n"})
+                    repo.git("checkout", "-q", "main")
+                self.rules_change(repo, "NAR-001", self.NARROW)
+                w = repo.commit("chore: plain now\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+                repo.publish()
+                repo.tag("v1.0.0")
+                repo.git("push", "-q", "origin", "--tags")
+                self.assertEqual(self.errors(self.check(repo)[1]), [])
+                if case == "pre-rule merge":
+                    repo.merge("old", "Merge old\n\nNo-story: docs")
+                elif case == "unrelated merge":
+                    repo.git("checkout", "-q", "--orphan", "vendor")
+                    repo.git("rm", "-rqf", ".")
+                    repo.commit("vendor: lib\n\nNo-story: docs", {"vendor/lib/a.txt": "a\n"})
+                    repo.git("checkout", "-q", "main")
+                    repo.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m",
+                             "Merge vendor\n\nNo-story: docs", "vendor", when=repo.next_date())
+                else:
+                    repo.git("rm", "-q", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: oops\n\nPart-of: FIX-001", when=repo.next_date())
+                    d = repo.sha()
+                    repo.git("revert", "--no-edit", d, when=repo.next_date())
+                    repo.git("commit", "-q", "--amend", "-m", f"Revert oops\n\nThis reverts commit {d}.\n\nPart-of: FIX-001")
+                    self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
+                repo.publish()
+                self.assertNotIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
+                self.assertNotIn("RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.1.0", "--tip").stdout)
+
+    def test_HARN_025_S39_a_pre_rule_branch_keeps_the_whole_floor_after_a_decided_narrowing(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "old", self.since)
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("checkout", "-q", "main")
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))

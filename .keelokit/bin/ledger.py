@@ -4285,7 +4285,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         own = blobs.get(x)
         key = (RULES_NOW if x not in on_trunk else None, anc_p.get(x, frozenset()) - fp,
                anc_d.get(x, frozenset()) - fd, own if own is None or version.get(own) is None else
-               bool(version[own]["problem"]), seen_file.get(x, False), below_all.get(x, True))
+               bool(version[own]["problem"]), seen_file.get(x, False), below_all.get(x, True),
+               (fp, fd) if fp or fd else None)
         if key not in rules:
             r = None
             if key[4]:
@@ -4295,8 +4296,12 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                     r = merge_rules(r, removed_rules())
                 elif version.get(own) is not None and version[own]["problem"]:
                     r = merge_rules(r, version[own])
-            if not key[5] or not key[4]:
-                r = merge_rules(r, floor_rules)  # not below every add, or no version in its ancestry (ESC-398)
+            if not key[5] or not key[4]:  # not below every add, or no version in its ancestry (ESC-398)
+                fl = floor_rules
+                if fl is not None and key[6]:  # less what a decided narrowing it descends from freed (ESC-499)
+                    fl = {**fl, "paths": [q for q in fl["paths"] if q not in fp or q in ALWAYS_RISKY],
+                          "dimensions": [q for q in fl["dimensions"] if q not in fd]}
+                r = merge_rules(r, fl)
             rules[key] = merge_rules(now if key[0] == RULES_NOW else None, r)
         of[x] = key
     return {"of": of, "rules": rules}

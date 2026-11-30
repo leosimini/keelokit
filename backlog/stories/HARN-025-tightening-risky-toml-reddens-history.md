@@ -40,7 +40,8 @@ its own resolution, and `--release` listing a story whose close was reverted.
 How it reads (built, the union rule, after round 13): a commit is judged by the union of the risky paths and
 dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
 off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
-(a branch forked before the rule, an orphan root) by every add's version too, never the current rules. A narrowing (a commit with one
+(a branch forked before the rule, an orphan root) by every add's version too, never the current rules, less what a
+decided narrowing it descends from freed. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -270,6 +271,11 @@ Scenario: [S38] A later add frees no earlier or pre-rule work
   Given a reverted strict add and a narrower re-add, an unjudged narrow first add removed by `git rm` or a partial
     revert, or a pre-rule branch landing after a widening (with or without an unrelated merge first)
   Then the work under them is judged by the stricter rules
+
+Scenario: [S39] A later add keeps a decided narrowing freed
+  Given a decided narrowing, landed and shipped work on a path it freed, then a pre-rule branch's merge, an unrelated
+    history's merge or a reverted deletion of risky.toml
+  Then that work stays green in check and the gate, while a pre-rule branch's own work keeps the whole floor
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

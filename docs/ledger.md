@@ -244,7 +244,8 @@ from every add of `risky.toml` (a branch forked before the rule, an orphan root,
 add's version too (ESC-398), never the current file, so a later widening re-judges none of it (ESC-492). Known
 limitation, fail-closed (main is red there too): after a widening, a later merge of a pre-rule branch or an unrelated
 history, or a reverted deletion of `risky.toml`, counts as an add with the widened version and re-judges landed work
-below it by the widened rules (ESC-495). A broken file's paths and dimensions stay in the union (ESC-494). Only a commit with one parent can be a
+below it by the widened rules (ESC-495). A commit that descends from a narrowing a decider accepted keeps it freed in
+that floor too (ESC-499). A broken file's paths and dimensions stay in the union (ESC-494). Only a commit with one parent can be a
 narrowing: a merge names its branch's story, not the change (ESC-491). An off-trunk tag's commits take the stricter of the tag's file and
 the trunk's too. A closed story is judged by the rules in force at its live closes, together: its front matter and what
 its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`,
