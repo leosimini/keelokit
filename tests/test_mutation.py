@@ -665,6 +665,8 @@ class Loader(yaml.SafeLoader):
     def construct_mapping(self, node, deep=False):
         seen = set()
         for key, _ in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":  # `<<`: PyYAML folds it in, GitHub refuses it (ESC-487)
+                raise ValueError(f"merge key `<<` (line {key.start_mark.line + 1})")
             if isinstance(key, yaml.ScalarNode):
                 if key.value in seen:
                     raise ValueError(f"key {key.value!r} written twice (line {key.start_mark.line + 1})")
