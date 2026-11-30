@@ -422,3 +422,14 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     direct, PR merge, fast-forward; no since, since before, since at the adoption; the add under No-story or a story)
     and harness upgrades replacing risky.toml (12 variants), all errorless in check, `check --ci` and the gate.
   - Rounds 12 and 13 both had findings, so by the coordinator's rule this goes back to the coordinator.
+- Round 14 · head 4c8e2846324a819f71ce52ff472c5a4161a32e2f · 3 findings: ESC-491, ESC-492, ESC-493 · fixed in 46d4212
+  - Past the cap: round 14 run by the coordinator's call (2026-11-30), the first on the union rule; scope: fail-open
+    against the union rule, plus false errors on documented flows.
+  - ESC-491 (fail-open, against the union rule): a merge syncing main into a story's branch, naming that story, read
+    as a narrowing, so the story's decided round freed a narrowing nobody decided. Fixed: only a commit with one
+    parent can free anything. ESC-492 (HIGH, false error): a pre-rule branch's merge or a reverted deletion counted as
+    an add, and the floor read the current rules, so a widening turned landed history red. ESC-493 (false error):
+    landed pre-rule work re-judged by a later widening. Fixed: the floor reads the adds' versions only.
+  - Not a finding: a broken version's dimensions left out of the union (reported LOW); not reproduced, since a
+    broken version's dimension still reached the story in every variant tried.
+  - ESC-491 is fail-open against the union rule itself, so by the coordinator's rule this goes back to the coordinator.
