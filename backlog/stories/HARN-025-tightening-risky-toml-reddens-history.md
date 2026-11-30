@@ -293,7 +293,8 @@ Scenario: [S41] A broken add's narrower fix frees nothing in the floor
 
 Scenario: [S42] Work under a broken first add is judged once it is fixed
   Given a first adoption whose risky.toml does not read, No-story work and a story closed under it, then the fixing edit
-  Then the work is judged by the fixed rules and the story by every story being risky, in check and the gate
+  Then the work is judged by the fixed rules, in check and the gate, and the story by every story being risky, in check
+    (the gate judges stories by their risky commits, as before)
 
 Scenario: [S43] A broken add's floor is one however a pre-rule branch lands
   Given an unreadable first add, its fix, an undecided narrowing, and a pre-rule branch's work on a fixed path
@@ -574,3 +575,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - Note, fail-closed, broken-file class (a known limitation by the coordinator's rule): a wider fix on a branch forked
     under a broken file re-judges work landed under it on the trunk (main is red too).
   - Fail-open findings, so back to the coordinator before round 22.
+- Round 22 · head 328e19708ec034ad3f75e8a751b07e1f97746e85 · clean
+  - Past the cap: round 22 run by the coordinator's call (2026-11-30); scope: the walk back through broken versions
+    (modes, renames, deletions and merges in between, a directory, symlink or submodule at the path) and the floor with
+    no stop. Four contract-derived fuzzers over random graphs (`check`, `check --ci`, `--release --tip`, closed
+    stories), 0 mismatches; S33 to S48 held.
+  - Notes, not findings: the release gate does not list a story that is risky only by a broken or deleted file, its
+    front matter, a dimension or a touch (it judges stories by their risky commits, on main too), so S42 now says
+    `check` for the story; the fix walk is quadratic in a contrived graph (3,000 fixes off one broken run); a
+    directory at the path that loses one of its files reads as no file (no wrong verdict: the floor covers it).
+  - Clean, so HARN-025 closes again.
