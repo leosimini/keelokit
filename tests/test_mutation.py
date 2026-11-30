@@ -971,6 +971,45 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
                 self.assertNotIn("% (95%", run.stdout)
 
+    def test_HARN_001_S2_breaker22_tests_hold_regular_files_only_and_the_area_is_one_ESC_506(self):
+        """A symlinked directory in tests/ got past ESC-505's check (Path.rglob does not follow one): its namespace
+        package ran in every test process again. tests/ now holds regular files only, no directory and no symlink of
+        any kind, and the area's file is a regular file, not a symlink (the coordinator's call)."""
+        payload = "import os, sys\nif '-f' in sys.argv:\n    os._exit(1)\nraise ImportError('x')\n"
+        def symlinked_dir(root):
+            (root / "support/_winapi").mkdir(parents=True)
+            (root / "support/_winapi/LCMapStringEx.py").write_text(payload)
+            os.symlink("../support/_winapi", root / "tests/_winapi")
+        def symlinked_file(root):
+            (root / "support").mkdir()
+            (root / "support/helper.py").write_text("X = 1\n")
+            os.symlink("../support/helper.py", root / "tests/helper.py")
+        def data_dir(root):
+            (root / "tests/fixtures").mkdir()
+            (root / "tests/fixtures/data.txt").write_text("x\n")
+        for name, make, shown in (("symlinked directory", symlinked_dir, "tests/_winapi"),
+                                  ("symlinked file", symlinked_file, "tests/helper.py"),
+                                  ("plain directory", data_dir, "tests/fixtures")):
+            with self.subTest(case=name):
+                root = self.repo(WEAK)
+                make(root)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(shown)}")
+                self.assertNotIn("% (95%", run.stdout)
+        with self.subTest(case="the area's file a symlink"):
+            root = self.repo(WEAK)
+            mutate = root / "template/.keelokit/bin/clamp.py"
+            (root / "src").mkdir()
+            mutate.rename(root / "src/clamp.py")
+            os.symlink("../../../src/clamp.py", mutate)
+            git(root, "add", "-A")
+            run = self.run_script(root)
+            self.assertNotEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertRegex(run.stdout + run.stderr, r"template/\.keelokit/bin/clamp\.py.*symlink|symlink.*clamp\.py")
+            self.assertNotIn("% (95%", run.stdout)
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
