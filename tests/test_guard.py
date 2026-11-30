@@ -2991,5 +2991,44 @@ class EnvironmentConfigTest(unittest.TestCase):
         self.assertIn("alias.lg", run.stderr)
 
 
+    # Breaker round 9 (the last, the coordinator's call)
+
+    def test_HARN_032_S1_an_edit_that_leaves_the_settings_env_as_it_was_passes(self):
+        """Round 9: with a counted key already in the settings' env (the person's), every Edit of the file was refused,
+        even one that only added a permission. A call is refused only when it adds or changes what counts."""
+        settings = self.repo / ".claude/settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        text = json.dumps({"env": {"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1"}, "permissions": {"allow": []}}, indent=2)
+        settings.write_text(text)
+        self.assertEqual(self.claude("Edit", file_path=str(settings), old_string='"allow": []',
+                                     new_string='"allow": ["Bash(npm run lint)"]'), 0)
+        self.assertEqual(self.claude("MultiEdit", file_path=str(settings), edits=[
+            {"old_string": '"allow": []', "new_string": '"allow": ["Bash(npm test)"]'}]), 0)
+        self.assertEqual(self.claude("Write", file_path=str(settings),
+                                     content=text.replace('"allow": []', '"allow": ["Bash(ls)"]')), 0)
+        self.assertEqual(self.claude("Edit", file_path=str(settings), old_string='"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1"',
+                                     new_string='"NODE_ENV": "test"'), 0, "removing a counted key")
+        for new in ('"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "2"', '"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1", "GIT_DIR": "/x"'):
+            with self.subTest(new=new):
+                self.assertEqual(self.claude("Edit", file_path=str(settings),
+                                             old_string='"CLAUDE_CODE_MAX_OUTPUT_TOKENS": "1"', new_string=new), 2)
+
+    def test_HARN_032_S1_claude_codes_settings_are_judged_through_any_link(self):
+        """Round 9: a directory link to .claude (or a link to the file) made the settings check read another name."""
+        settings = self.repo / ".claude/settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        settings.write_text("{}\n")
+        (self.repo / "c").symlink_to(self.repo / ".claude")
+        (self.repo / "s.json").symlink_to(settings)
+        os.link(settings, self.repo / "h.json")
+        risky = json.dumps({"env": {"GIT_CONFIG_PARAMETERS": "x"}})
+        for name in ("c/settings.json", "s.json", "h.json"):
+            with self.subTest(name=name):
+                self.assertEqual(self.claude("Write", file_path=str(self.repo / name), content=risky), 2)
+                self.assertEqual(self.claude("Edit", file_path=str(self.repo / name), old_string="{}",
+                                             new_string=risky), 2)
+        self.assertEqual(self.claude("Write", file_path=str(self.repo / "c/other.json"), content=risky), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
