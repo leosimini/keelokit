@@ -149,3 +149,22 @@ The guard still only blocks or lets a call through (INV-002).
     names, every Write and Edit of the entry, marketplace and strict JSON, the search path in any case, no crashes,
     no over-blocking against main on about 150 commands beyond the intended differences.
   - Cap of 3 reached with these fixes unverified by a fresh round: another round is the coordinator's call.
+  - Past the cap: round 4 run by the coordinator's call (2026-11-30), scoped to the story's contract as written and
+    round 3's fixes; a new spelling inside an accepted residual category is a note, a bypass that also passes on main
+    outside the story's routes goes to the backlog. The coordinator accepted the sparse checkout as a whole-tree
+    residual.
+- Round 4 · head e6625ffb9c5004c110cbf90549d4e94033ed42af · 5 findings in scope (1 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-490 to ESC-492 · fixed in the commit that records this round
+  - HIGH, in scope (a route this story blocks; main had no such check): a decoy target after `--` hid a copy's real
+    destination. Probe: /tmp/breaker4-HARN-034/probes/i.txt. ESC-490.
+  - MEDIUM, in scope (round 3's dry-run fix): a dry-run letter given as another option's value. Probes: probes/a.txt,
+    probes/l.txt. ESC-490.
+  - MEDIUM, in scope (round 3's `-C`): `git clean` run inside a settings directory. Probe: probes/d.txt. ESC-491.
+  - LOW–MEDIUM and LOW, in scope (round 1's lists): rsync's older removal option, multi-call tool binaries.
+    Probes: probes/c.txt, probes/a.txt. ESC-492.
+  - Backlog (older than this story, other tools; the coordinator logs it): further tools that write or move a file
+    they name.
+  - Notes (inside residual categories): Windows-only name aliases, exclusion-only pathspecs of whole-tree commands,
+    mounts and permissions (outside the contract), a strict-JSON file that breaks Claude Code's schema (outside S4).
+  - Held: round 3's option clusters, copies into the home, rsync -R, gio and trash, git's pathspecs from `-C`, other
+    names, the plugin entry and marketplace, strict JSON, the search path in any case, linear time, no false blocks
+    on about 55 ordinary commands against main.

@@ -1657,7 +1657,7 @@ SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "trash-put", "sr
                      "gshred"}
 SETTINGS_MOVERS = {"mv", "gmv"}
 SETTINGS_COPIERS = {"cp", "install", "ln", "link", "rsync", "scp", "ditto", "gcp", "gln", "ginstall"} | SETTINGS_MOVERS
-WRAPPERS = PREFIXES | {"busybox", "stdbuf", "ionice", "doas"}
+WRAPPERS = PREFIXES | {"busybox", "coreutils", "toybox", "stdbuf", "ionice", "doas"}
 RECURSIVE = re.compile(r"-[a-zA-Z]*[rRa][a-zA-Z]*|--recursive|--archive")
 
 
@@ -1707,6 +1707,10 @@ def copy_ends(head: str, args: list[str]) -> tuple[list[str], list[str], bool]:
     after_option = []  # per operand: whether the word before it is an option with no `=`
     while i < len(args):
         w = args[i]
+        if w == "--":  # every word after it is an operand (round 4: a decoy `-t` there named no target)
+            plain += args[i + 1:]
+            after_option += [False] * (len(args) - i - 1)
+            break
         name, eq, value = w.partition("=")
         short = short_target(head, w)
         if head in TARGET_HEADS and short is not None:
@@ -1821,6 +1825,27 @@ def covers_settings(spec: str, base: str, moved: bool, whole: bool = True) -> bo
         fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
 
 
+def clean_dry_run(tail: list[str]) -> bool:
+    """`git clean -n`/`--dry-run` as git reads its options: up to `--`, a cluster's `e` taking the rest or the next
+    word as its value, and `-e`/`--exclude`'s value no option (round 4: `-e -n` excludes "-n" and removes)."""
+    i = 0
+    while i < len(tail) and tail[i] != "--":
+        w = tail[i]
+        i += 1
+        if w in ("--exclude", "-e"):
+            i += 1
+        elif w == "--dry-run":
+            return True
+        elif w.startswith("-") and not w.startswith("--"):
+            for k, c in enumerate(w[1:], 1):
+                if c == "n":
+                    return True
+                if c == "e":
+                    i += 0 if w[k + 1:] else 1
+                    break
+    return False
+
+
 def git_restores_settings(args: list[str], moved: bool) -> bool:
     """A git command that writes or removes `.claude` or its settings: a work-tree writer (clean among them) naming
     them, or a checkout or restore from another commit whose pathspecs cover them (a list of exclusions alone is the
@@ -1835,7 +1860,7 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
     sub, tail = rest[0], rest[1:]
     if sub not in GIT_WRITES | {"checkout-index", "clean"}:
         return False
-    if sub == "clean" and any(w == "--dry-run" or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", w) for w in tail):
+    if sub == "clean" and clean_dry_run(tail):
         return False  # a dry run removes nothing (round 3)
 
     def at(w: str) -> str:  # a path as git reads it, from where `-C` put it (round 3)
@@ -1855,6 +1880,8 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
                 specs.append(w)
         if sub == "stash" and "--" not in tail and tail[:1] != ["push"]:
             return False
+        if sub == "clean" and not specs:  # it cleans the directory it runs in (round 4: `-C .claude`)
+            specs = ["."]
         return from_file or any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
     if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
         if "--" in tail:
@@ -1921,7 +1948,8 @@ def settings_replaced(cmd: str) -> bool:
                 return True
         elif head in SETTINGS_COPIERS:
             operands, dests, contents = copy_ends(head, args)
-            moves = head in SETTINGS_MOVERS or (head == "rsync" and "--remove-source-files" in args)
+            moves = head in SETTINGS_MOVERS or (head == "rsync" and any(  # and its older name, --remove-sent-files
+                a.startswith(("--remove-source-files", "--remove-sent-files")) for a in args))
             if moves and any(settings_dir(s, moved) or claude_settings(s) for s in operands if s not in dests[:1]):
                 return True
             relative = head == "rsync" and any(a == "--relative" or re.fullmatch(r"-[a-zA-Z]*R[a-zA-Z]*", a)
