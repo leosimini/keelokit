@@ -5347,3 +5347,30 @@ class Harn027Round9Test(BreakerCase):
         r = self.gate(repo, "v1.0.0", "--tip")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+
+class Harn027Round11Test(BreakerCase):
+    """HARN-027 breaker round 11 (past the cap): in a partial clone, a revert message naming no commit made the batch
+    check fail and every revert message count on its word, so a message-only "revert" of an open story's risky commit
+    hid it from RISKY_OPEN and the gate (ESC-453). RISKY_OPEN and the gate count no revert they could not check."""
+
+    gate = Harn027Round1Test.gate
+
+    def test_HARN_027_S1_breaker11_a_partial_clone_counts_no_revert_on_its_word(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("docs/x.md",))})
+        w = repo.commit("feat: auth\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo pwned\n"})
+        repo.commit(f"docs: tidy\n\nThis reverts commit {w}.\n\nNo-story: docs", {"docs/a.md": "a\n"})
+        repo.commit(f"docs: more\n\nThis reverts commit {'d' * 40}.\n\nNo-story: docs", {"docs/b.md": "b\n"})
+        repo.publish()
+        repo.run(["git", "config", "uploadpack.allowFilter", "true"], repo.bare)
+        dest = self.tmp / "partial11"
+        repo.run(["git", "clone", "-q", "--filter=blob:none", f"file://{repo.bare}", str(dest)], self.tmp)
+        clone = GitRepo(self.tmp, existing=dest)
+        clone.git("config", "remote.origin.url", test_ledger.OFFLINE)
+        for where in (repo, clone):
+            with self.subTest(clone=where is clone):
+                r = where.ledger("check", "--json")
+                self.assertIn("RISKY_OPEN", [d["code"] for d in json.loads(r.stdout)["diffs"]], r.stdout + r.stderr)
+                r = self.gate(where, "v1.0.0", "--tip")
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)

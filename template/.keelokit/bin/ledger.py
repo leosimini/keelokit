@@ -1138,6 +1138,8 @@ def real_reverts(pairs: set[tuple[str, str]]) -> set[tuple[str, str]]:
             REVERT_CACHE[key] = {(r, x) for r, x in pairs if forward.get(x) and forward.get(x) == back.get(r)}
         except LedgerError:
             REVERT_CACHE[key] = set() if complete else set(pairs)
+            if not complete:
+                HISTORY["on_word"] = True  # RISKY_OPEN and the gate count none of these (ancestral_reverts, ESC-453)
     return REVERT_CACHE[key]
 
 
@@ -4994,6 +4996,10 @@ def ancestral_reverts(log: list[dict], graph: dict) -> list[dict]:
     below it in a topological order, so the cost is the stretch between a revert and its target (ESC-450)."""
     if not any(c["reverts"] for c in log):
         return log
+    if HISTORY.get("on_word"):
+        # a revert this clone could not check (a partial or shallow clone, a target that is no commit) counts on no
+        # message's word here: every revert counts as none, which fails closed (ESC-453)
+        return [{**c, "reverts": []} if c["reverts"] else c for c in log]
     idx = topo_index(graph)
 
     def reaches(r: str, t: str) -> bool:

@@ -365,7 +365,8 @@ and into a release, with no round. So:
     never exempt the change that set it; the work tree's `since` counts only with the trunk's committed one beside it,
     RISKY_OPEN's too); a commit that a commit it also ships really reverts, with the target among
     the reverter's ancestors, is none (a later revert on the trunk changes nothing it ships; a "revert" made where
-    its target never was reverts nothing); a `No-story: release` commit of the release files only is none;
+    its target never was reverts nothing; when this clone had to take any revert message at its word, a partial or
+    shallow one, none counts); a `No-story: release` commit of the release files only is none;
   - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
     round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
     story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
