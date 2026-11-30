@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
+  rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
+  the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file
+  and still blocks it everywhere else. The file stays the person's (agents can't write it; a commit that changes it
+  needs `keelokit.allowTamper`); a QA-4 entry lets no secret or .env file through, and the doctor checks it, lists it
+  and still requires QA-4's enforcers. Both callers now read the registry only through git objects that hash to
+  their names (no replace ref, no loose object rewritten in place), within bounds; the pre-commit reads the staged
+  diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
+  its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
+  diff header no longer moves the lines after it to another file.
+
 ## 0.17.0 — 2026-11-29
 
 - **No submodule setting hides a change from the ledger or the doctor (HARN-028).** git applies

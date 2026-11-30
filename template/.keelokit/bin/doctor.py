@@ -627,7 +627,7 @@ def check_exceptions(rule_ids: set[str]) -> set[str]:
 # --- The bounds of .keelokit/guard-allow.toml entries (HARN-020) ---------------------------------
 # bin/guard.py keeps its own copy of everything between here and "end of the bounds" (allow_problem and
 # allow_matches there): change both together (a test compares them).
-ALLOW_RULES = ("SEC-1", "SEC-2")
+ALLOW_RULES = ("SEC-1", "SEC-2", "QA-4")  # QA-4: exact paths only (HARN-003)
 ALLOW_WILDCARDS = "*?["
 
 
@@ -643,12 +643,14 @@ def allow_parts(value: str) -> list[str] | None:
 def allow_problem(entry: dict, today: dt.date) -> str | None:
     """Why an [[allow]] entry is not active (invalid, unbounded or expired), or None when it is."""
     if entry.get("rule") not in ALLOW_RULES:
-        return "rule is SEC-1 or SEC-2"
+        return "rule is SEC-1, SEC-2 or QA-4"
     if not allow_text(entry.get("reason")) or not allow_text(entry.get("approver")):
         return "needs a reason and an approver"
     path, glob = entry.get("path"), entry.get("glob")
     if (path is None) == (glob is None):
         return "needs exactly one of path or glob"
+    if entry["rule"] == "QA-4" and glob is not None:
+        return "a QA-4 entry names one file with path (no glob)"
     if path is not None:
         parts = allow_parts(path) if allow_text(path) else None
         if parts is None or any(c in path for c in ALLOW_WILDCARDS):
@@ -686,6 +688,15 @@ def check_guard_allow() -> None:
             errors.append(f"{what}: {why}")
             continue
         target = e.get("path") or e["glob"]
+        if e["rule"] == "QA-4" and any((ROOT / "/".join(target.split("/")[:i])).is_symlink()
+                                       for i in range(1, target.count("/") + 2)):  # lstat only: a loop never raises
+            errors.append(f"{what}: {target} is a link, or under one: a QA-4 entry names the file itself "
+                          "(the guard refuses it)")
+            continue
+        if e["rule"] == "QA-4" and (ROOT / target).is_file() and (ROOT / target).stat().st_nlink > 1:
+            errors.append(f"{what}: {target} has another hard link: a QA-4 entry names the file itself "
+                          "(the guard refuses it)")
+            continue
         if "path" in e:
             found = (ROOT / target).is_file()
         else:

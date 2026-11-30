@@ -294,6 +294,76 @@ class DoctorTest(unittest.TestCase):
         self.assertIn("warn  rule R-HOOK", out)
         self.assertIn("harness healthy", out)
 
+    # HARN-003: a QA-4 entry of .keelokit/guard-allow.toml, one exact file
+
+    def qa4_allow(self, **fields) -> None:
+        """The QA-4 rule with its two enforcers (neither present here), a listed file, and one QA-4 [[allow]]."""
+        self.rules(self.rule("QA-4", "claude-hook:guard.py") + "\n" + self.rule("SEC-1", "git-hook:pre-commit"))
+        self.write("tests/rule.test.ts", "\n")
+        entry = {"rule": '"QA-4"', "path": '"tests/rule.test.ts"', "reason": '"the rule\'s own tests"',
+                 "approver": '"Leo"', "expires": '"2999-01-01"', **fields}
+        self.write(".keelokit/guard-allow.toml",
+                   "[[allow]]\n" + "".join(f"{k} = {v}\n" for k, v in entry.items() if v is not None))
+
+    def test_HARN_003_S2_a_qa_4_entry_is_one_exact_file(self):
+        self.qa4_allow(path=None, glob='"tests/*.test.ts"')
+        out = self.doctor()
+        self.assertIn("a QA-4 entry names one file with path (no glob)", out)
+        self.assertNotIn("guard allows QA-4", out)
+
+    def test_HARN_003_S3_an_expired_or_incomplete_entry_is_an_error(self):
+        for fields, why in [({"expires": '"2000-01-01"'}, "expired on 2000-01-01"),
+                            ({"reason": None}, "needs a reason and an approver"),
+                            ({"approver": '""'}, "needs a reason and an approver"),
+                            ({"path": '"../x.ts"'}, "path is a file relative to the repo root")]:
+            with self.subTest(fields=fields):
+                self.qa4_allow(**fields)
+                out = self.doctor()
+                self.assertRegex(out, rf"ERROR .*guard-allow\.toml: \[\[allow\]\] #1: {re.escape(why)}")
+                self.assertNotIn("guard allows QA-4", out)
+
+    def test_HARN_003_S2_ESC_breaker11_a_qa_4_entry_names_the_file_itself(self):
+        """Round 11: a QA-4 entry whose path was a committed symlink (or ran through a linked directory) read as active
+        to the doctor, while the guard refuses it. The doctor reports it as an error."""
+        self.write("src/app.ts", "\n")
+        self.qa4_allow()
+        (self.root / "tests/rule.test.ts").unlink()
+        (self.root / "tests/rule.test.ts").symlink_to(self.root / "src/app.ts")
+        out = self.doctor()
+        self.assertIn("tests/rule.test.ts is a link, or under one: a QA-4 entry names the file itself", out)
+        self.assertNotIn("guard allows QA-4", out)
+        (self.root / "tests/rule.test.ts").unlink()
+        shutil.rmtree(self.root / "tests")
+        (self.root / "tests").symlink_to(self.root / "src")
+        (self.root / "src/rule.test.ts").write_text("\n")
+        self.assertIn("a QA-4 entry names the file itself", self.doctor())
+
+    def test_HARN_003_S2_ESC_breaker12_a_hard_linked_qa_4_file_is_an_error(self):
+        """Round 12: a QA-4 file with a second hard link read as active to the doctor while the Claude hook refuses it
+        (writing it would write the other file too)."""
+        self.qa4_allow()
+        os.link(self.root / "tests/rule.test.ts", self.root / "other.ts")
+        out = self.doctor()
+        self.assertIn("tests/rule.test.ts has another hard link: a QA-4 entry names the file itself", out)
+        self.assertNotIn("guard allows QA-4", out)
+
+    def test_HARN_003_S2_ESC_breaker13_a_looping_link_is_reported_not_a_traceback(self):
+        """Round 13: a QA-4 path that is a symlink to itself made the doctor's link check raise (Python 3.11:
+        RuntimeError, symlink loop) and end in a traceback. A link anywhere on the path is reported, without resolving."""
+        self.qa4_allow()
+        (self.root / "tests/rule.test.ts").unlink()
+        (self.root / "tests/rule.test.ts").symlink_to("rule.test.ts")
+        run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True, text=True)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.assertIn("tests/rule.test.ts is a link, or under one: a QA-4 entry names the file itself", run.stdout)
+
+    def test_HARN_003_S4_a_qa_4_entry_does_not_except_the_rule(self):
+        self.qa4_allow()
+        out = self.doctor()
+        self.assertRegex(out, r"(?m)^  ERROR rule QA-4: ")
+        self.assertNotIn("(excepted)", out)
+        self.assertIn("warn  guard allows QA-4 at tests/rule.test.ts until 2999-01-01: the rule's own tests", out)
+
     # HARN-020: .keelokit/guard-allow.toml, the paths SEC-1 and SEC-2 let through
 
     @staticmethod
@@ -314,7 +384,7 @@ class DoctorTest(unittest.TestCase):
         self.registry_fixture()
         allow = self.allow
         cases = {
-            "another rule": allow(rule='"QA-4"'), "no rule": allow(rule=None),
+            "another rule": allow(rule='"QA-2"'), "a QA-4 glob": allow(rule='"QA-4"', path=None, glob='"apps/mobile/*.json"'), "no rule": allow(rule=None),
             "no reason": allow(reason=None), "empty reason": allow(reason='""'),
             "no approver": allow(approver=None), "empty approver": allow(approver='""'),
             "path and glob": allow(glob='"apps/mobile/*.json"'), "neither path nor glob": allow(path=None),
