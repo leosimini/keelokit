@@ -171,8 +171,10 @@ class MutationScriptTest(unittest.TestCase):
                         "--paths-to-mutate", "template/.keelokit/bin/clamp.py", "--runner", "python3 kill_all.py",
                         "--tests-dir", "tests/", "--no-progress", "--simple-output"], cwd=poison, capture_output=True)
         with sqlite3.connect(poison / ".mutmut-cache") as db:
-            self.assertEqual(dict(db.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()).keys(),
-                             {"ok_killed"}, "the poisoned cache says every mutant died")
+            # ok_suspicious is a kill that ran slowly (a loaded machine): mutmut trusts both from its cache.
+            statuses = set(dict(db.execute("SELECT status, COUNT(*) FROM Mutant GROUP BY status").fetchall()))
+            self.assertTrue(statuses and statuses <= {"ok_killed", "ok_suspicious"}, f"the poisoned cache says every "
+                            f"mutant died: {statuses}")
         shutil.copy(poison / ".mutmut-cache", root / ".mutmut-cache")
         git(root, "add", "-f", ".mutmut-cache")
         run = self.run_script(root)
@@ -632,9 +634,36 @@ class MutationWorkflowTest(unittest.TestCase):
                     found.append(f"cron: {entry}")
         if data.get("permissions") != {"contents": "read"}:
             found.append(f"permissions: {data.get('permissions')}")
-        for name, job in (data.get("jobs") or {}).items():
+        # Nothing around the steps that changes what they run or where (ESC-471): no `defaults` shell, `env`,
+        # `container`, `services` or job `if`, one job on GitHub's runner, a matrix of exactly the critical areas,
+        # and each action's `with:` as written here.
+        if extra := set(data) - {"name", "on", "\0True", "concurrency", "permissions", "jobs"}:
+            found.append(f"workflow keys: {sorted(extra)}")
+        jobs = data.get("jobs") or {}
+        if set(jobs) != {"mutation"}:
+            found.append(f"jobs: {sorted(jobs)}")
+        areas = [a["name"] for a in tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())["area"]]
+        withs = {"actions/checkout": {"fetch-depth": 0, "persist-credentials": False},
+                 "actions/setup-python": {"python-version": "3.12"}, "astral-sh/setup-uv": None}
+        for name, job in jobs.items():
+            if not isinstance(job, dict):
+                found.append(f"job {name}: {job!r}")
+                continue
             if "permissions" in job:
                 found.append(f"job {name} permissions: {job['permissions']}")
+            if extra := set(job) - {"name", "runs-on", "timeout-minutes", "strategy", "steps", "permissions"}:
+                found.append(f"job {name} keys: {sorted(extra)}")
+            if job.get("runs-on") != "ubuntu-latest":
+                found.append(f"job {name} runs-on: {job.get('runs-on')}")
+            if job.get("strategy") != {"fail-fast": False, "matrix": {"area": areas}}:
+                found.append(f"job {name} strategy: {job.get('strategy')}")
+            for step in job.get("steps") or []:
+                if "uses" in step:
+                    action = str(step["uses"]).split("@")[0]
+                    if set(step) - {"uses", "with", "name"} or action not in withs or step.get("with") != withs[action]:
+                        found.append(f"step {step}")
+                elif set(step) - {"name", "run", "env", "if"}:
+                    found.append(f"step {step}")
         return found
 
     def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_468(self):

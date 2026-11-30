@@ -107,7 +107,7 @@ _seen = {}
 
 def occurrence(context, line):
     """How many lines before this one have the same code: the copies of a repeated line (guard.py's `return None`
-    ×31) are then sampled one by one, never all in or all out together, as the interval assumes (ESC-456)."""
+    ×31) are then sampled one by one, never all in or all out together, as the interval assumes (ESC-469)."""
     source = context.source
     if source not in _seen:
         _seen.clear()
@@ -155,9 +155,15 @@ def load_areas(root: Path) -> tuple[list[dict], int]:
     threshold = data.get("mutation_break", DEFAULT_BREAK)
     if not isinstance(threshold, int) or isinstance(threshold, bool) or not 0 <= threshold <= 100:
         die(".keelokit/critical.toml: mutation_break must be a whole percentage (0-100)")
-    areas = []
+    areas, names = [], set()
     for a in data.get("area", []):
-        name = a.get("name", "?")
+        name = a.get("name")
+        # --build-map finds its area by name: a second area of a name was scored from the first one's map (ESC-474).
+        if not isinstance(name, str) or not name:
+            die(".keelokit/critical.toml: every area has a `name`")
+        if name in names:
+            die(f"area '{name}' is named twice in .keelokit/critical.toml")
+        names.add(name)
         mutate, tests = a.get("mutate"), a.get("tests")
         if not isinstance(mutate, str) or not mutate.endswith(".py"):
             die(f"area '{name}': `mutate` names the Python file its unit tests run")
@@ -292,16 +298,16 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
     chunks = [ids[i::jobs] for i in range(min(jobs, len(ids)))]
     # Each worker's own TMPDIR, removed with it: a killed test never reaches its cleanup (ESC-438).
     tmp = Path(tempfile.mkdtemp(prefix="mutant-"))
-    procs = []
-    for n, chunk in enumerate(chunks):
-        (tmp / str(n)).mkdir()
-        procs.append(subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
-                                      start_new_session=True, env={**os.environ, "TMPDIR": str(tmp / str(n))},
-                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
-    groups = [p.pid for p in procs]
+    procs, groups = [], []
     end = time.monotonic() + deadline
     failed = False
     try:
+        for n, chunk in enumerate(chunks):
+            (tmp / str(n)).mkdir()
+            procs.append(subprocess.Popen([sys.executable, "-m", "unittest", "-f", "-q", *chunk], cwd=tests_dir,
+                                          start_new_session=True, env={**os.environ, "TMPDIR": str(tmp / str(n))},
+                                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+            groups.append(procs[-1].pid)
         while procs and not failed:
             if time.monotonic() > end:
                 failed = True
@@ -409,7 +415,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
 
 def interval(killed: int, tested: int, z: float = 1.96) -> tuple[float, float]:
     """Where the whole file's score may sit, at 95%, from a sample's: the Wilson interval of a proportion, which
-    is never zero wide (41 of 41 killed is not certainty) and stays inside 0–100, unlike the normal one (ESC-456)."""
+    is never zero wide (41 of 41 killed is not certainty) and stays inside 0–100, unlike the normal one (ESC-469)."""
     p = killed / tested
     centre = (p + z * z / (2 * tested)) / (1 + z * z / tested)
     half = z * math.sqrt(p * (1 - p) / tested + z * z / (4 * tested * tested)) / (1 + z * z / tested)
@@ -420,9 +426,17 @@ GIT_ENV = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_
            "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_PREFIX", "GIT_NAMESPACE")
 
 
+# The sample key is each line's code as this Python's tokenizer reads it, and tokenizing changed between versions
+# (f-strings, 3.12): the same code gives the same sample, and score, on one Python only (ESC-475). The weekly job's.
+PYTHON = (3, 12)
+
+
 def main() -> int:
-    for name in GIT_ENV:  # as scripts/mutation.sh, when this file is run by hand (ESC-457)
+    for name in GIT_ENV:  # as scripts/mutation.sh, when this file is run by hand (ESC-470)
         os.environ.pop(name, None)
+    if sys.version_info[:2] != PYTHON:
+        die(f"the sample is drawn from Python's tokenizer, so this runs on Python {'.'.join(map(str, PYTHON))} "
+            f"(the weekly job's, which scripts/mutation.sh picks), not {sys.version.split()[0]}")
     ap = argparse.ArgumentParser(prog="scripts/mutation.sh", description=__doc__.split("\n\n")[0])
     ap.add_argument("--area", action="append", help="only this area (repeatable)")
     ap.add_argument("--sample", type=int, help="test one mutant in N in every area (default: each area's `sample`, else 1)")
@@ -438,6 +452,10 @@ def main() -> int:
     # mutmut starts the tests with SIGINT ignored, which every child would inherit: a test that interrupts a hook
     # would then see it carry on. Python's own handler instead, reset to the default in each child.
     signal.signal(signal.SIGINT, signal.default_int_handler)
+    # SIGTERM (a cancelled job, `timeout`, `kill`) ends this process through its cleanups, as SIGINT does: the
+    # workers lead their own sessions, so only run_tests' `finally` stops them, and only run_area's removes the copy
+    # (ESC-476).
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     if args.run_tests:
         return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
     if (args.sample is not None and args.sample < 1) or args.jobs < 1 or args.min_tested < 1:

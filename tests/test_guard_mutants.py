@@ -7,6 +7,7 @@ import datetime as dt
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -28,7 +29,11 @@ class GuardTables(unittest.TestCase):
     def setUpClass(cls):
         # A git hook (or a person debugging one) exports GIT_DIR and friends: every fixture git call, and the guard's
         # own in this process, would act on that repository instead of the temporary one (ESC-470, as ESC-090).
-        cls._env = unittest.mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+        # A home of its own too: the guard and git read the global config, where a person's core.hooksPath turned the
+        # hooks-off cases on and a commit.gpgsign failed the fixture commits (ESC-473).
+        cls.home = Path(tempfile.mkdtemp())
+        clean = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "XDG_CONFIG"))}
+        cls._env = unittest.mock.patch.dict(os.environ, {**clean, "HOME": str(cls.home), "GIT_CONFIG_NOSYSTEM": "1"},
                                             clear=True)
         cls._env.start()
         cls.repo = Path(tempfile.mkdtemp())
@@ -43,6 +48,7 @@ class GuardTables(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.repo)
         cls._env.stop()
+        shutil.rmtree(cls.home)
 
     @classmethod
     def git(cls, *args: str) -> None:
@@ -653,7 +659,7 @@ class GuardTables(unittest.TestCase):
         outside = Path(tempfile.mkdtemp()) / "x"
         outside.write_bytes(b"a" * (self.g.MAX_DATA + 1))
         try:
-            with self.assertRaisesRegex(self.g.GuardLimit, rf"^{outside} is over 1 MB$"):
+            with self.assertRaisesRegex(self.g.GuardLimit, rf"^{re.escape(str(outside))} is over 1 MB$"):
                 self.g.read_data(outside)
         finally:
             shutil.rmtree(outside.parent)

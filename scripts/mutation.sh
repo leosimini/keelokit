@@ -10,8 +10,9 @@
 # The generated projects' scripts/mutation.sh (Stryker, TypeScript) is template/scripts/mutation.sh.
 set -euo pipefail
 # An exported GIT_DIR (a git hook, a person debugging one) would reach the tests the copy runs, which run git
-# in throwaway repos, and make them act on that repository (ESC-457, as verify.sh's ESC-090).
+# in throwaway repos, and make them act on that repository (ESC-470, as verify.sh's ESC-090).
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 cd "$(git rev-parse --show-toplevel)"
 command -v uv >/dev/null || { echo "scripts/mutation.sh needs uv (https://docs.astral.sh/uv/)" >&2; exit 2; }
-exec uv run --quiet --no-project --with mutmut==2.5.1 --with coverage==7.17.5 python3 scripts/mutation.py "$@"
+# --python: the sample depends on the tokenizer, so one Python, the weekly job's (scripts/mutation.py, ESC-475).
+exec uv run --quiet --no-project --python 3.12 --with mutmut==2.5.1 --with coverage==7.17.5 python3 scripts/mutation.py "$@"
