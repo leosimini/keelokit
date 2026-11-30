@@ -4275,7 +4275,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
         for x in shas:
             below_all[x] = all(x in d for d in down)
     # A broken add counts in the floor as the first readable version after it on the trunk's first-parent chain (its
-    # fixing edit), by its paths and dimensions; with none, the broken version, which judges every story (ESC-500)
+    # fixing edit), by its own and that version's paths and dimensions; with none, the broken version, which judges
+    # every story (ESC-500, ESC-501)
     chain: list = []
     y = base
     while y in graph:
@@ -4289,7 +4290,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             fix = next((version[blobs[c]] for c in chain if c in down[i] and version.get(blobs.get(c)) is not None
                         and not version[blobs[c]]["problem"]), None)
             if fix is not None:
-                v = {**risky_config(b"", True), "paths": fix["paths"], "dimensions": fix["dimensions"]}
+                v = {**risky_config(b"", True), "paths": sorted(set(v["paths"]) | set(fix["paths"])),
+                     "dimensions": sorted(set(v["dimensions"]) | set(fix["dimensions"]))}  # its own count too (ESC-501)
         floor_rules = merge_rules(floor_rules, v)
     if floor_rules is None:
         floor_rules = now

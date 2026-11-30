@@ -6842,24 +6842,27 @@ class Harn025Round17Test(BreakerCase):
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
 
     def broken_adoption(self, name: str, fix: str | None, branch_work: dict | None = None,
-                        branch_close: bool = False) -> tuple[GitRepo, str | None]:
+                        branch_close: bool = False, broken: str = RISKY_TOML + "extra = 1\n",
+                        close_id: str = "OLD-001") -> tuple[GitRepo, str | None]:
         """A first adoption committing a broken risky.toml, fixed by the next edit to `fix` (None: never fixed), with a
         branch forked before it holding `branch_work` (a No-story commit) or OLD-001's close; returns the branch's work."""
         repo = GitRepo(self.tmp, name=name)
         repo.commit("docs: plan\n\nNo-story: docs", {path_of("OLD-001"): story("OLD-001", touches=("docs/a.md",)),
+                                                    path_of("SEC-001"): story("SEC-001", touches=("docs/a.md",),
+                                                                              dimensions=("security",)),
                                                     path_of("FIX-001"): story("FIX-001", touches=(RISKY,)),
                                                     path_of("WID-001"): story("WID-001", touches=(RISKY,))})
         since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
         repo.git("checkout", "-q", "-b", "old")
         w = None
         if branch_close:
-            repo.commit("feat: OLD-001\n\nWhy.\n\nStory: OLD-001", {"docs/a.md": "a\n"})
+            repo.commit(f"feat: {close_id}\n\nWhy.\n\nStory: {close_id}", {"docs/a.md": "a\n"})
         elif branch_work:
             w = repo.commit("chore: tweak\n\nNo-story: harness", branch_work)
         else:
             repo.commit("docs: unrelated\n\nNo-story: docs", {"docs/o.md": "o\n"})
         repo.git("checkout", "-q", "main")
-        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML + "extra = 1\n"})
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: broken})
         if fix is not None:
             harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: fix})
             repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
@@ -6902,3 +6905,18 @@ class Harn025Round17Test(BreakerCase):
         repo.merge("old", "Merge old\n\nNo-story: docs")
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S41_a_broken_adds_narrower_fix_frees_nothing_in_the_floor(self):  # ESC-501
+        for broken in (RISKY_TOML + "extra = 1\n", RISKY_TOML + "deciders = 5\n"):
+            with self.subTest(broken=broken.splitlines()[-1]):
+                repo, w = self.broken_adoption("work-s41-" + broken[-4:-1].strip(), self.NARROW,
+                                               {"scripts/verify.sh": "echo evil\n"}, broken=broken)
+                repo.merge("old", "Merge old\n\nNo-story: docs")
+                repo.publish()
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        with self.subTest(case="a dimension the fix drops"):
+            repo, _ = self.broken_adoption("work-s41-dim", RISKY_TOML.replace('["security"]', '["logic"]'),
+                                           branch_close=True, close_id="SEC-001")
+            repo.merge("old", "Merge old\n\nNo-story: docs")
+            repo.publish()
+            self.assertIn(("BREAKER_MISSING", "SEC-001"), self.errors(self.check(repo)[1]))
