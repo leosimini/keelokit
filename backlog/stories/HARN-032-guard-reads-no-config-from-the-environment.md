@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard reads no config the environment names, and its hooks run what the project ships"
 wave = 36
 depends_on = ["HARN-003"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.githooks/pre-commit", ".githooks/pre-commit", "tests/test_guard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -18,7 +18,9 @@ hook's Bash check and the git pre-commit) trusted inputs that the session's envi
    agent could therefore allow its own skipped tests, or since HARN-003 its own QA-4 entry in the registry, without
    any of the command-line spellings the Claude hook already refuses.
 2. The git hooks run `python3` (and `sh`) as the command's environment finds them: a command that changes the program
-   search path or Python's module search path for a git command ran another program as the guard.
+   search path or Python's module search path for a git command ran another program as the guard. Found in round 2,
+   of the same class: Python put the guard's own directory first on its module path, so a module an agent wrote next
+   to the guard ran in its place. The pre-commit now runs the guard isolated (`python3 -I`).
 3. git's binary detection, which settings can steer (a size threshold, an attributes file, a `-diff` attribute), decided
    whether the pre-commit saw a file's added lines at all: with every file read as binary, QA-4's added-line check saw
    nothing.
@@ -33,7 +35,8 @@ Residuals (accepted; the guard is a speed bump, not a sandbox):
   then resolves under it) and an alias or hooks path in a config file an environment variable names: they are
   spellings of a commit made without the project's hooks.
 - The Claude hook reads the environment a command line sets as written: a variable set by a script the agent wrote,
-  or by indirection the shell resolves later (`declare -n`, `read`, `printf -v`), is not seen. The pre-commit's own
+  or by indirection the shell resolves later (`declare -n`, `read`, `printf -v`), and a git command whose name or
+  subcommand is built by an expansion other than a default (`gi${E}t`), are not seen. The pre-commit's own
   reads are the fix for item 1 and 3; item 2's check is a speed bump on the command line.
 
 ## User story
@@ -79,7 +82,7 @@ The guard still only blocks or lets a call through (INV-002).
 |---|---|---|
 | allowTamper read by scope, from the repository found from the root | unit + real git | tests/test_guard.py (EnvironmentConfigTest) |
 | the Claude hook's environment and config-key checks, linear | unit | tests/test_guard.py (EnvironmentConfigTest) |
-| the pre-commit's diff read as text | real git | tests/test_guard.py (EnvironmentConfigTest) |
+| the pre-commit's diff read as text; the hook's isolated Python | real git | tests/test_guard.py (EnvironmentConfigTest) |
 | qa4_allowed's lexical path | unit | tests/test_guard.py (EnvironmentConfigTest) |
 
 ## Definition of done
@@ -107,3 +110,19 @@ The guard still only blocks or lets a call through (INV-002).
   - Not findings: hookless commits (HARN-003's residual), aliases or a hooks path in a config file the environment
     names, indirection the shell resolves later. Held: every binary-detection route against the text read, the QA-4
     path spellings, INV-002 (no exit but 0 or 2).
+- Round 2 · head a92dc8e569c844f4baeab97efa5b6a58d5edada9 · 5 findings (4 HIGH, 1 MEDIUM): ESC-438 to ESC-442 · fixed in the commit that records this round
+  - HIGH, in scope (older): allowTamper set in git's config environment, in a word holding a blank, got past the
+    literal check of the key (it reads words with blanks emptied). Any such variable naming the key is refused.
+    Probe: /tmp/breaker2-HARN-032/probes/p1_params_blank.sh. ESC-438.
+  - HIGH, in scope: lasting settings behind reserved words, a brace group, eval or builtin, a select loop, a function
+    defined on the line, and a git command named through a default expansion got past the segment check. Probe:
+    p2_path_spellings.sh. ESC-439.
+  - HIGH, in scope: clearing the program search path, then "appending" to it, made the current directory its first
+    entry. Clearing it counts as changing it, and an appended entry must be absolute. Probe: p7_unset_path.sh. ESC-440.
+  - HIGH, in scope (older, item 2's class; the breaker stopped short of a report, reproduced here): a module written next to the guard shadowed the
+    standard library in the pre-commit's Python. The pre-commit runs the guard with `python3 -I`. Probe:
+    p8_planted_module.sh. ESC-441.
+  - MEDIUM, in scope: a git subcommand mentioned in another command's quoted argument, or in a heredoc's body, read as
+    a git run, and harmless Python flags were refused. Probes: p3_overblock.sh, p3b_heredoc.sh. ESC-442.
+  - Held: INV-002 and linear time on padded lines up to about 190 KB, writes of the local config by any spelling the
+    breaker tried, item 4, round 1's fixes.

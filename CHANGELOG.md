@@ -9,7 +9,8 @@
   hook refuses a git command that runs the project's hooks (commit, merge, push …) with such a file set (a
   `/dev/null` one is fine) or with another place to find the hooks' programs (`PATH` other than appended to,
   `PYTHON*`, `LD_*`); `PATH=$PATH:dir` and settings for other commands of the line stay fine. It also refuses a git
-  config key spelled through the shell (`${K}…`, `$(…)`), which it can't check. The pre-commit reads every staged file's diff as text, so no setting or attribute that makes git call a file
+  config key spelled through the shell (`${K}…`, `$(…)`), which it can't check. The pre-commit hook runs the guard with
+  `python3 -I`, so no module written next to it, and no `PYTHON*` variable, changes what it runs. The pre-commit reads every staged file's diff as text, so no setting or attribute that makes git call a file
   binary hides its added lines from QA-4's check. A symlink inside the repository leading into a QA-4-listed file
   no longer passes when the path is given absolute.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the

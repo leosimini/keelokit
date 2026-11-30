@@ -1215,6 +1215,9 @@ def config_problem(cmd: str) -> str | None:
                 return "QA-2: don't override the hooks path (through git's config environment either)"
             if re.match(r"(?i)GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=.*[$`]", w):
                 return SHELL_KEY_WHY
+            if re.match(r"(?i)GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=", w) and \
+                    re.search(r"(?i)keelokit\.allowtamper", re.sub(r"[\\'\"\s]", "", w)):
+                return "QA-4: only a human may allow a skipped test or silenced check (through git's config environment either)"
             if w in ("-c", "--config-env") and i + 1 < len(words):
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
@@ -1261,31 +1264,47 @@ SEARCH_PATH_WHY = ("QA-2: a git command here that runs the project's hooks gets 
                    "run something other than the project's guard; append to PATH (PATH=$PATH:dir) or ask the person")
 
 
-def runs_hooked_git(segment: str) -> bool:
+def runs_hooked_git(segment: str, depth: int = 0) -> bool:
     """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a `git`
-    word (quotes and backslashes inside it dropped: `g''it`) followed later by one of HOOKED_GIT, or git-<one of them>."""
-    tokens = [Path(t).name for t in re.split(r"[\s;&|()<>`$=]+", re.sub(r"[\\'\"]", "", segment)) if t]
+    word (quotes and backslashes inside it dropped: `g''it`; a default `${G:-git}` read as its word) followed later by
+    one of HOOKED_GIT, or git-<one of them>. Text inside quotes is another command's argument (`pytest -k "git and
+    merge"`), unless a shell runs it as a script."""
+    tokens = [t.lstrip("-") for t in re.split(r"[^\w./-]+", re.sub(r"[\\'\"]", "", unquoted(segment)))]
     seen_git = False
-    for t in tokens:
+    for t in (Path(t).name for t in tokens if t):
         if t.startswith("git-") and t[4:] in HOOKED_GIT or (seen_git and t in HOOKED_GIT):
             return True
         seen_git = seen_git or t == "git"
+    if depth < 3:
+        try:
+            scripts = shell_scripts(shlex.split(segment, posix=True))
+        except ValueError:
+            scripts = []
+        return any(runs_hooked_git(seg, depth + 1) for script in scripts for seg in segments(script))
     return False
 
 
 def appends_path(op: str, value: str) -> bool:
-    """PATH set to the session's with directories after it: nothing it held is shadowed."""
+    """PATH set to the session's with directories after it, each absolute (or under the home): nothing it held is
+    shadowed, and no empty or relative entry makes the current directory one."""
     if op == "+":
-        return value.startswith(":")
-    return value in ("$PATH", "${PATH}") or value.startswith(("$PATH:", "${PATH}:"))
+        added = value[1:] if value.startswith(":") else None
+    else:
+        added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
+        if value in ("$PATH", "${PATH}"):
+            return True
+    return added is not None and all(e.startswith(("/", "~/", "$HOME/", "${HOME}/")) for e in added.split(":"))
+
+
+HARMLESS_PYTHON = {"PYTHONUNBUFFERED", "PYTHONDONTWRITEBYTECODE", "PYTHONIOENCODING", "PYTHONUTF8", "PYTHONHASHSEED"}
 
 
 def risky_assignment(name: str, op: str, value: str | None) -> str | None:
-    """Why setting this variable for a hook-running git is refused (value None: set by a for loop), or None."""
+    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None."""
     if name in CONFIG_FILE_VARS and not (name in NO_CONFIG_OK and value == os.devnull):
         return CONFIG_FILE_WHY
-    if (name == "PATH" and (value is None or not appends_path(op, value))) or \
-            name.startswith(("PYTHON", "LD_", "DYLD_")) or name in RUN_VARS:
+    if (name == "PATH" and (value is None or not appends_path(op, value))) or name in RUN_VARS or \
+            (name.startswith(("PYTHON", "LD_", "DYLD_")) and name not in HARMLESS_PYTHON):
         return SEARCH_PATH_WHY
     return None
 
@@ -1304,15 +1323,46 @@ def assignment_words(segment: str) -> list[str]:
             for w, b in zip(words, bare)]
 
 
+HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
+# Words before a command that leave its assignments lasting as they are: reserved words, a brace group, and the
+# builtins that run the rest as a command of this shell.
+LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin", "command",
+           "eval"}
+FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\))")
+
+
+def without_heredoc_bodies(cmd: str) -> str:
+    """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
+    it as a script: then the body joins the line that feeds it."""
+    out, lines, i = [], cmd.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        for m in HEREDOC_START.finditer(line):
+            first = line[:m.start()].split()
+            to_shell = any(Path(w).name in SHELLS | {"eval", "source", "."} for w in first)
+            end = m.group(3)
+            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
+                if to_shell:  # the script is that command's: one segment with it (stricter, never looser)
+                    out[-1] += " " + lines[i]
+                i += 1
+            i += 1
+    return "\n".join(out)
+
+
 def env_problem(cmd: str) -> str | None:
     """HARN-032: a git command that runs the project's hooks, run with a config file git reads set through the
     environment (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, a HOME or XDG_CONFIG_HOME) or with another place
-    to find its hooks' programs (PATH other than appended to, Python's, the dynamic loader's or bash's settings,
-    GIT_EXEC_PATH). A NAME=value word anywhere in a segment counts for that segment (a prefix, after env, nice or
-    sudo, in a case branch, a process substitution); one that outlives its segment (alone in it, after export or
-    declare, a for loop's variable, anything once `set -a` ran) counts for every later segment too. A word whose NAME=
-    is quoted (a message) is no assignment; a script a shell runs is checked as its own command. Each segment is read
-    once: linear in the command."""
+    to find its hooks' programs (PATH other than appended to with absolute entries, `unset PATH`, Python's, the dynamic
+    loader's or bash's settings, GIT_EXEC_PATH). A NAME=value word anywhere in a segment counts for that segment (a
+    prefix, after env, nice or sudo, in a case branch, a process substitution); one that outlives its segment (alone in
+    it after reserved words, a brace group, eval, builtin or command; after export or declare; a for or select loop's
+    variable; anything once `set -a` ran) counts for every later segment too, and on a line that defines a function
+    any setting counts. A
+    word whose NAME= is quoted (a message) is no assignment; a heredoc's body is text unless a shell reads it; a script
+    a shell runs is checked as its own command. Each segment is read once: linear in the command."""
+    cmd = without_heredoc_bodies(cmd)
     parts = segments(cmd)
     hooked = [runs_hooked_git(seg) for seg in parts]
     later = [False] * (len(parts) + 1)
@@ -1320,18 +1370,24 @@ def env_problem(cmd: str) -> str | None:
         later[i] = later[i + 1] or hooked[i]
     if not later[0]:
         return None
+    defines = bool(FUNCTION_DEF.search(unquoted(cmd)))  # a function's body runs wherever the line calls it
     allexport = False
     for i, segment in enumerate(parts):
         words = assignment_words(segment)
-        if words[:2] in (["set", "-a"], ["set", "-o"]) and (words[1] == "-a" or words[2:3] == ["allexport"]):
+        while words and words[0] in LEADING:
+            words = words[1:]
+        if words[:2] == ["set", "-a"] or words[:3] == ["set", "-o", "allexport"]:
             allexport = True
         found = [m.groups() for w in words if (m := ASSIGNMENT.fullmatch(w))]
         lasting = allexport or (bool(words) and (words[0] in DECLARERS or len(found) == len(words)))
-        if words[:1] == ["for"] and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
+        if words[:1] in (["for"], ["select"]) and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
             found.append((words[1], "", None))
             lasting = True
+        if words[:1] == ["unset"] and "PATH" in words[1:]:
+            found.append(("PATH", "", None))
+            lasting = True
         for name, op, value in found:
-            if (why := risky_assignment(name, op, value)) and (hooked[i] or (lasting and later[i + 1])):
+            if (why := risky_assignment(name, op, value)) and (hooked[i] or defines or (lasting and later[i + 1])):
                 return why
     return None
 
