@@ -28,6 +28,7 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
+import glob  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -1309,18 +1310,21 @@ def appends_path(op: str, value: str) -> bool:
     entry makes the current directory one."""
     if op == "+":
         added = value[1:] if value.startswith(":") else None
-    else:
-        added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
-        if value in ("$PATH", "${PATH}"):
+    else:  # the variable's own value, in any case (Windows reads `Path` as PATH, HARN-034)
+        m = re.match(r"(?i)\$(?:path|\{path\})(?::|$)", value)
+        added = value[m.end():] if m and value[m.end() - 1:m.end()] == ":" else None
+        if m and m.end() == len(value) and not value.endswith(":"):
             return True
     # An entry is absolute, under the home, or an expansion (`$(go env GOPATH)/bin`, `$GOBIN`); never empty or bare
     # relative, which name the current directory.
-    return added is not None and all(e.startswith(("/", "~/", "$")) and e not in ("$PATH", "${PATH}")
-                                     for e in added.split(":"))
+    return added is not None and all(e.startswith(("/", "~/", "$")) and
+                                     not re.fullmatch(r"(?i)\$(?:path|\{path\})", e) for e in added.split(":"))
 
 
 def risky_assignment(name: str, op: str, value: str | None) -> str | None:
-    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None."""
+    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None. The
+    name in any case: Windows reads environment names so (`Path`), and zsh ties `path` to PATH (HARN-034)."""
+    name = name.upper()
     if name in CONFIG_FILE_VARS and not (name in NO_CONFIG_OK and value == os.devnull):
         return CONFIG_FILE_WHY
     if (name == "PATH" and (value is None or not appends_path(op, value))) or name in RUN_VARS or \
@@ -1479,7 +1483,7 @@ def env_problem(cmd: str) -> str | None:
         if words[:1] in (["for"], ["select"]) and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
             found.append((words[1], "", None))
             lasting = True
-        if words[:1] == ["unset"] and "PATH" in words[1:]:
+        if words[:1] == ["unset"] and any(w.upper() == "PATH" for w in words[1:]):
             found.append(("PATH", "", None))
             lasting = True
         for name, op, value in found:
@@ -1510,28 +1514,251 @@ def hooked(target: str) -> bool:
     return (rel == ".githooks" or rel.startswith(".githooks/") or rel in HOOKED_FILES) and hooks_on()
 
 
-SETTINGS_FILE = re.compile(r"(?:^|/)\.claude/settings(?:\.local)?\.json$")
+# Claude Code's settings files (HARN-034): the project's and the user's, in any case (a case-insensitive disk reads
+# `.Claude/Settings.json` as the same file), and the managed file with its drop-ins, wherever they are.
+SETTINGS_FILE = re.compile(r"(?i)(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json"
+                           r"|managed-settings\.d/[^/]+\.json)$")
+SETTINGS_NAMES = {"settings.json", "settings.local.json"}
 SETTINGS_WHY = ("QA-2: Claude Code's settings decide whether Keelokit's hooks and plugin run; turning them off is the "
                 "person's call")
 
 
+def known_settings() -> list[Path]:
+    """The settings files Claude Code reads by a path of their own: the project's, the user's, and the ones in the
+    directory CLAUDE_CONFIG_DIR names (HARN-034)."""
+    home = Path(os.path.expanduser("~"))
+    dirs = [ROOT / ".claude", home / ".claude"] + ([Path(os.environ["CLAUDE_CONFIG_DIR"])]
+                                                  if os.environ.get("CLAUDE_CONFIG_DIR") else [])
+    return [d / name for d in dirs for name in sorted(SETTINGS_NAMES)]
+
+
 def claude_settings(target: str) -> bool:
-    """Claude Code's settings by the name given, or by what it reaches through a link (round 9 of HARN-032: a directory
-    link to .claude, or a link to the file, gave the settings another name)."""
-    word = expand_word(target.lstrip(">"))
-    if SETTINGS_FILE.search(posixpath.normpath(word)):
+    """Claude Code's settings by the name given, in any case, or by what it reaches through a link (round 9 of
+    HARN-032: a directory link to .claude, or a link to the file, gave the settings another name; HARN-034: a case
+    variant, the managed files, CLAUDE_CONFIG_DIR's)."""
+    word = expand_word(target.lstrip(">")).replace("\\", "/")  # a backslash is a separator on Windows
+    if not word:
+        return False
+    norm = posixpath.normpath(word)
+    if SETTINGS_FILE.search(norm):
         return True
     try:
-        real = ((ROOT / word) if not os.path.isabs(word) else Path(word)).resolve()
-        if SETTINGS_FILE.search(real.as_posix()):
+        full = posixpath.normpath(word if posixpath.isabs(word) else (ROOT / word).as_posix())
+        known = known_settings()
+        if full.lower() in {posixpath.normpath(k.as_posix()).lower() for k in known}:
+            return True
+        real = Path(full).resolve()
+        if SETTINGS_FILE.search(real.as_posix()) or \
+                real.as_posix().lower() in {k.resolve().as_posix().lower() for k in known}:
             return True
         if real.is_file():
-            for known in (ROOT / ".claude/settings.json", ROOT / ".claude/settings.local.json",
-                          Path(os.path.expanduser("~")) / ".claude/settings.json"):
-                if known.is_file() and os.path.samefile(real, known):
+            for k in known:
+                if k.is_file() and os.path.samefile(real, k):
                     return True
     except (OSError, RuntimeError, ValueError):
         return False
+    return False
+
+
+def claude_dir(word: str) -> bool:
+    """The word names a `.claude` directory as a whole, in any case (the project's, or another one once the shell may
+    be elsewhere), a glob the shell expands to it, or a path that reaches the project's through a link (HARN-034)."""
+    w = expand_word(word.lstrip(">")).replace("\\", "/")
+    if not w:
+        return False
+    base = posixpath.basename(posixpath.normpath(w)).lower()
+    if base == ".claude":
+        return True
+    if any(c in base for c in WILDCARDS) and base[:1] in (".", "[") and fnmatch.fnmatchcase(".claude", base):
+        return True
+    try:
+        target = (ROOT / ".claude").resolve()
+        real = Path(w if posixpath.isabs(w) else (ROOT / w).as_posix()).resolve()
+        return real == target or (real.exists() and target.exists() and os.path.samefile(real, target))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def abs_word(word: str) -> str:
+    w = expand_word(word)
+    return w if posixpath.isabs(w) else (ROOT / w).as_posix()
+
+
+def holds_claude(word: str, contents: bool) -> bool:
+    """A source (its glob expanded) that is a `.claude` directory, or, when its contents are copied (`dir/.`, rsync's
+    `dir/`, `cp -T`), a directory holding one."""
+    for e in (glob.glob(abs_word(word)) if any(c in word for c in WILDCARDS) else [abs_word(word)]):
+        if claude_dir(e):
+            return True
+        if contents and os.path.isdir(e):
+            try:
+                if any(n.lower() == ".claude" for n in os.listdir(e)):
+                    return True
+            except OSError:
+                return True
+    return False
+
+
+SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash"}
+SETTINGS_COPIERS = {"cp", "install", "ln", "link", "rsync", "scp", "mv"}
+RECURSIVE = re.compile(r"-[a-zA-Z]*[rRa][a-zA-Z]*|--recursive|--archive")
+
+
+def copy_ends(head: str, args: list[str]) -> tuple[list[str], str | None, bool]:
+    """(sources, destination, contents) of cp, mv, ln, install, rsync or scp: -t/--target-directory, else the last
+    word; ln with one word links it into the current directory. contents: the sources' contents land in the
+    destination itself (cp/mv -T, a source ending in `/.`, rsync's trailing `/`)."""
+    plain, target, contents, i = [], None, False, 0
+    while i < len(args):
+        w = args[i]
+        if w in ("-t", "--target-directory") or (re.fullmatch(r"-[a-zA-Z]*t", w) and head != "rsync"):
+            target, i = (args[i + 1] if i + 1 < len(args) else ""), i + 2
+            continue
+        if w.startswith("--target-directory="):
+            target = w.split("=", 1)[1]
+        elif w in ("-T", "--no-target-directory") or (re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", w) and head != "rsync"):
+            contents = True
+        elif not w.startswith("-") or w == "-":
+            plain.append(w)
+        i += 1
+    if target is not None:
+        sources, dest = plain, target
+    elif len(plain) >= 2:
+        sources, dest = plain[:-1], plain[-1]
+    elif head in ("ln", "link") and plain:
+        sources, dest = plain, posixpath.basename(posixpath.normpath(plain[0]))
+    else:
+        sources, dest = plain, None
+    contents = contents or any(s.endswith(("/.", "/./")) or (head == "rsync" and s.endswith("/")) for s in sources)
+    return sources, dest, contents
+
+
+def plain_files(sources: list[str], args: list[str]) -> bool:
+    """Every source is an existing regular file not named like a settings file, copied without recursion: it lands in
+    `.claude/` under its own harmless name (`cp agent.md .claude/`)."""
+    return bool(sources) and not any(RECURSIVE.fullmatch(a) for a in args) and all(
+        not any(c in s for c in WILDCARDS) and os.path.isfile(abs_word(s)) and not os.path.islink(abs_word(s))
+        and posixpath.basename(s).lower() not in SETTINGS_NAMES for s in sources)
+
+
+def covers_settings(spec: str, base: str, moved: bool) -> bool:
+    """A git pathspec, read from `base`, that takes in `.claude` or its settings: the root or `.claude` itself, a glob
+    matching them, a magic or expanded one the guard can't read (an exclusion aside); once the shell may be elsewhere,
+    any `.` or `..`."""
+    if spec.startswith((":!", ":^")) or re.match(r":\([^)]*\bexclude\b", spec):
+        return False
+    if spec.startswith(":"):
+        m = re.match(r":\(([^)]*)\)(.*)", spec, re.S)
+        if m and not re.fullmatch(r"[\w,\s]*", m.group(1)):
+            return True
+        if m:
+            spec, base = m.group(2), (ROOT.as_posix() if "top" in m.group(1) else base)
+        elif spec.startswith(":/"):
+            spec, base = spec[2:] or ".", ROOT.as_posix()
+        else:
+            return True
+    if any(c in spec for c in "$`") or spec.startswith("~"):
+        return True
+    if moved and posixpath.basename(posixpath.normpath(spec or ".")) in (".", ".."):
+        return True
+    full = posixpath.normpath(spec if posixpath.isabs(spec) else posixpath.join(base, spec or "."))
+    rel = posixpath.relpath(full, posixpath.normpath(ROOT.as_posix()))
+    if rel == "." or rel.startswith("../") or rel == ".." or claude_dir(spec) or claude_settings(rel):
+        return True
+    rel = rel.lower()
+    return any(c in rel for c in WILDCARDS) and any(
+        fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
+
+
+def git_restores_settings(args: list[str], moved: bool) -> bool:
+    """A git command that writes `.claude` or its settings: a work-tree writer naming them, or a checkout or restore
+    from another commit whose pathspecs cover them."""
+    rest, base = list(args), ROOT.as_posix()
+    while rest and rest[0].startswith("-"):
+        if rest[0] == "-C" and len(rest) > 1:
+            base = posixpath.normpath(posixpath.join(base, expand_word(rest[1])))
+        rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
+    if not rest:
+        return False
+    sub, tail = rest[0], rest[1:]
+    if sub not in GIT_WRITES | {"checkout-index"}:
+        return False
+    if any(claude_dir(w) or claude_settings(w) for w in tail if not w.startswith("-")):
+        return True
+    if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
+        if "--" in tail:
+            k = tail.index("--")
+            source = any(not w.startswith("-") for w in tail[:k])
+            specs = tail[k + 1:]
+        else:
+            plain = [w for w in tail if not w.startswith("-")]
+            source, specs = len(plain) >= 2, plain[1:]
+    elif sub == "restore":
+        source, specs, i = False, [], 0
+        while i < len(tail):
+            w = tail[i]
+            if w in ("-s", "--source"):
+                source, i = True, i + 2
+                continue
+            if w.startswith("--source=") or (not w.startswith("--") and re.fullmatch(r"-[a-zA-Z]*s\S*", w)):
+                source = True
+            elif not w.startswith("-") or w == "--":
+                specs += [] if w == "--" else [w]
+            i += 1
+    else:
+        return False
+    if not source:
+        return False
+    if any(w.startswith("--pathspec-from-file") for w in tail):
+        return True
+    return any(covers_settings(spec, base, moved) for spec in specs)
+
+
+def settings_replaced(cmd: str) -> bool:
+    """HARN-034: a shell command that puts other settings in place or takes them away without naming a write the
+    other checks read: removing, moving, linking or copying over a `.claude` directory as a whole (copying it
+    elsewhere is a read), copying a `.claude` into the project's root, a git checkout or restore that brings
+    `.claude` or its settings from another commit, and, once the shell may be elsewhere on a line that names
+    `.claude`, a write naming a settings file by its bare name. Best effort like every shell rule (Residuals)."""
+    moved = bool(CHDIR.search(unquoted(cmd)))
+    near = moved and ".claude" in cmd.lower()
+    for segment in segments(cmd):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = segment.split()
+        while words and (words[0] in PREFIXES or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):
+            words = words[1:]
+        if not words:
+            continue
+        head, args = Path(OPENERS.sub("", words[0])).name, words[1:]
+        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w.lstrip(">")) for w in words):
+            return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
+        if near and WRITE_CMD.search(unquoted(segment)) and \
+                any(posixpath.basename(t).lower() in SETTINGS_NAMES for t in write_targets(segment)):
+            return True
+        if head == "git":
+            if git_restores_settings(args, moved):
+                return True
+        elif head in SETTINGS_REMOVERS:
+            if any(claude_dir(a) or claude_settings(a) for a in args if not a.startswith("-")):
+                return True
+        elif head in SETTINGS_COPIERS:
+            sources, dest, contents = copy_ends(head, args)
+            if head == "mv" and any(holds_claude(s, False) or claude_settings(s) for s in sources):
+                return True
+            if dest is None:
+                continue
+            if claude_settings(dest):
+                return True
+            if claude_dir(dest) and not plain_files(sources, args):
+                return True
+            try:
+                into_root = os.path.realpath(abs_word(dest)) == os.path.realpath(ROOT)
+            except (OSError, ValueError):
+                into_root = False
+            if into_root and any(holds_claude(s, contents) for s in sources):
+                return True
     return False
 
 
@@ -1712,6 +1939,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                     return why
     if harness_removal(cmd) or interpreter_removal(cmd):
         return HARNESS_WHY
+    if settings_replaced(cmd):
+        return SETTINGS_WHY
     if names_marker(cmd):
         return MARKER_WHY
     if plugin_command(cmd):
@@ -1787,21 +2016,45 @@ def real_rel(path: str) -> str | None:
     return norm
 
 
+def strict_settings(text: str) -> dict | None:
+    """The settings as Claude Code reads them (HARN-034): strict JSON, an object, or nothing (it drops the whole file).
+    Python's reader also takes NaN and Infinity, which JSON.parse rejects; a byte-order mark is no JSON either."""
+    def constant(name: str):
+        raise ValueError(name)
+    try:
+        data = json.loads(text, parse_constant=constant)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def keelokit_entries(text: str, lenient: bool = False) -> set[tuple[str, str]]:
+    """The keelokit plugin entries the settings enable, and the keelokit marketplaces they know (HARN-034); lenient:
+    as the file is now, a byte-order mark stripped, so that a mark the person's file has doesn't hide what it holds."""
+    data = strict_settings(text.lstrip("\ufeff") if lenient else text) or {}
+    plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+    markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
+    return {("plugin", str(k)) for k, v in plugins.items() if v is True and "keelokit" in str(k).lower()} | \
+        {("marketplace", str(k)) for k in markets if "keelokit" in str(k).lower()}
+
+
 def settings_risks(text: str) -> set[tuple]:
     """What in Claude Code's settings turns hooks or the plugin off or changes what the hooks run or git reads: each
-    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled. Text that is no strict JSON is
-    read for the keys it names (a lenient reader may still take it)."""
-    try:
-        data = json.loads(text.lstrip("\ufeff"))
-    except ValueError:
-        data = None
-    if isinstance(data, dict):
+    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled, the keelokit marketplace's
+    entry (where the plugin comes from, HARN-034). Text that is no strict JSON counts as unreadable (Claude Code
+    drops it whole) and is read for the keys it names (a lenient reader may still take it)."""
+    data = strict_settings(text)
+    if data is not None:
         env = data.get("env") if isinstance(data.get("env"), dict) else {}
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+        markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
         return ({("env", str(k), json.dumps(v)) for k, v in env.items() if settings_env_risky(str(k))}
                 | ({("disableAllHooks",)} if data.get("disableAllHooks") else set())
-                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True})
+                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True}
+                | {("marketplace", str(k), json.dumps(v, sort_keys=True)) for k, v in markets.items()
+                   if "keelokit" in str(k).lower()})
     found = {("env", k) for k in (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text)) if settings_env_risky(k)}
+    found.add(("unreadable",))
     if "disableAllHooks" in text:
         found.add(("disableAllHooks",))
     if "enabledPlugins" in text and "keelokit" in text.lower():
@@ -1812,8 +2065,8 @@ def settings_risks(text: str) -> set[tuple]:
 def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) -> bool:
     """A call that adds or changes what counts in Claude Code's settings (settings_risks), judged as the whole file it
     leaves against the file as it is (rounds 6 and 9: each new piece alone is no JSON, and a counted key the person
-    already has must not refuse every other edit). A call whose result can't be read counts as a change; one that only
-    removes what counts is fine."""
+    already has must not refuse every other edit). A call whose result can't be read counts as a change, and so does
+    one that drops a keelokit plugin entry the file enables or a keelokit marketplace it knows (HARN-034); one that only removes what counts is fine."""
     if tool not in ("Write", "Edit", "MultiEdit"):
         return any(turns_hooks_off(x) for x in parts)
     try:
@@ -1822,7 +2075,8 @@ def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) 
     except OSError:
         current = ""
     after = state_after(tool, args, expand_word(path))
-    return after is None or not settings_risks(after) <= settings_risks(current)
+    return after is None or not settings_risks(after) <= settings_risks(current) or \
+        bool(keelokit_entries(current, lenient=True) - keelokit_entries(after))
 
 
 def tool_problem(tool: str, args: dict) -> str | None:

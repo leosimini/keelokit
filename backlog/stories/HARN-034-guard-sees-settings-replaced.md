@@ -21,7 +21,9 @@ settings decide whether Keelokit's plugin, and so the guard, runs at all; what s
 3. A Write or Edit of the settings that drops or renames the plugin's enabled entry, which turns the guard off.
 4. Settings text that Python's reader takes but Claude Code's strict JSON reader rejects (Claude Code then drops the
    whole file, the plugin's entry with it) was judged as valid.
-5. The Bash check of the program search path read the variable's name in one case only (Windows reads it in any case).
+5. The Bash check of the program search path read the variable's name in one case only (Windows reads it in any case,
+   and zsh ties `path` to PATH). Names are now read in any case, so a `for path in …` loop on a line that runs git's
+   hooks is refused too.
 
 What Claude Code reads (its settings docs, 2026-11-30), and what this story covers:
 - In scope, in the project: `.claude/settings.json` and `.claude/settings.local.json`, in any letter case, and the

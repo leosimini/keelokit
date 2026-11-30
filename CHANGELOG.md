@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
+  move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
+  (`git checkout <commit> -- …`, `git restore --source …`); copying `.claude` elsewhere, reading it and restoring other
+  files are fine. Settings files count in any letter case, and so do the user's, `$CLAUDE_CONFIG_DIR`'s and the managed
+  ones when a command names them. A Write or Edit may not drop the keelokit plugin's entry or its marketplace, and
+  settings must stay strict JSON (Claude Code drops a file it can't read, the plugin's entry with it). The search-path
+  check reads `Path` (and zsh's `path`) as PATH.
+
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
   (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass
