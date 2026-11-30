@@ -401,3 +401,14 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     Decision (bringing, re-bringing after a deletion, or narrowing risky.toml) stay green. Notes (fail-closed): an
     extra add on a branch forked before the start leaves no single start and the rule's first No-story add turns red
     (ESC-462). The fix adds logic, so by the coordinator's rule it goes back to the coordinator.
+- Round 13 · head 9d47c8b6ddebf0f5e3719e357303aeb90b1cbd58 · 3 findings: ESC-487, ESC-488, ESC-489 · fixed in 0d4d446
+  - Past the cap: round 13 run by the coordinator's call (2026-11-30); scope: fail-open around the "nothing kept"
+    fallback, concurrent adds, adds on branches forked before the start; first adoption re-probed explicitly.
+  - ESC-487 (MEDIUM, fail-open): an unjudged first add of a narrower risky.toml, reverted, was the rule's start and so
+    its own baseline and the floor. ESC-488 (LOW/MEDIUM, fail-open): an extra add on an old branch left no single
+    start, judging that branch's earlier work by the current, narrower rules alone. ESC-489 (LOW/MEDIUM, fail-open):
+    a root commit adding a narrower file was never a change. Fixed monotonically: nothing readable is judged by the
+    stricter of every add's version and the current rules; roots count. Not findings: first adoption (18 variants:
+    direct, PR merge, fast-forward; no since, since before, since at the adoption; the add under No-story or a story)
+    and harness upgrades replacing risky.toml (12 variants), all errorless in check, `check --ci` and the gate.
+  - Rounds 12 and 13 both had findings, so by the coordinator's rule this goes back to the coordinator.
