@@ -702,6 +702,54 @@ class LintEnforcer:
             [line] = self.rule_lines(out)
             self.assertLess(len(line), 1000)
 
+    # --- Breaker round 6 ---------------------------------------------------------------------------------------
+
+    def test_HARN_002_B6_1_an_eslintrc_override_matches_base_names_as_eslint_does(self):
+        for which in self.each():
+            root = self.project(which, None, {
+                ".eslintrc.json": '{"root": true, "overrides": [{"files": ["*.test.js"], "rules": {"no-console": "error"}}]}\n',
+                "src/.eslintrc.json": '{"root": true}\n', "src/a.test.js": "console.log(1);\n"}, eslint="8.57.1")
+            code, out = self.ci(root)
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1", out)
+
+    def test_HARN_002_B6_2_a_base_path_or_a_dot_slash_pattern_matches_as_eslint_does(self):
+        rule = "rules: { 'no-console': 'error' }"
+        cases = {"basePath with a slash": f"export default [{{ basePath: 'src/', files: ['**/*.js'], ignores: ['legacy/**'], {rule} }}];\n",
+                 "a ./ pattern": f"export default [{{ files: ['./src/**/*.js'], ignores: ['src/legacy/**'], {rule} }}];\n"}
+        for which in self.each():
+            for name, config in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"src/legacy/a.js": "console.log(1);\n"}))
+                    self.assertEqual(code, 1, out)
+                    self.assertIn("ERROR rule R-1", out)
+
+    def test_HARN_002_B6_3_a_pathological_pattern_costs_the_doctor_nothing_more(self):
+        config = "export default [{ files: ['apps/' + '['.repeat(60000) + '.ts'], rules: { 'no-console': 'error' } }, { rules: { 'no-debugger': 'error' } }];\n"
+        for which in self.each():
+            text = DOCTORS[which].read_text().replace("LINT_TIMEOUT = 60\n", "LINT_TIMEOUT = 40\n")
+            out = self.doctor(self.project(which, config, rules=("no-console", "no-debugger"), doctor_text=text))
+            self.assertNotIn("did not finish", out)
+            self.assertNotIn("rule R-2:", out)
+
+    def test_HARN_002_B6_4_braces_ranges_and_classes_are_sampled(self):
+        for which in self.each():
+            for pattern in ("apps/**/*.{js,{ts,tsx}}", "apps/**/page{1..3}.ts", "apps/**/[[:alpha:]]*.ts"):
+                with self.subTest(pattern):
+                    code, out = self.ci(self.project(which, f"export default [{{ files: ['{pattern}'], rules: {{ 'no-console': 'error' }} }}];\n"))
+                    self.assertEqual(code, 0, out)
+                    self.assertIn("enabled only for files that don't exist yet", out)
+
+    def test_HARN_002_B6_5_an_eslintrc_eslint_never_loads_is_not_read(self):
+        for which in self.each():
+            root = self.project(which, None, {
+                ".eslintrc.json": ('{"root": true, "ignorePatterns": ["test/fixtures/**"],'
+                                   ' "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n'),
+                "test/fixtures/bad/.eslintrc.json": "{ broken\n", "src/a.js": "export {};\n"}, eslint="8.57.1")
+            code, out = self.ci(root)
+            self.assertEqual(code, 0, out)
+            self.assertIn("enabled only for files that don't exist yet (apps/**/*.ts)", out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
