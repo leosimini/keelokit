@@ -3208,5 +3208,102 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
 
+    # Breaker round 1
+
+    def bash_env(self, command: str, **extra) -> int:
+        run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
+                             capture_output=True, text=True, env={**self.env(), **extra})
+        self.assertNotIn("Traceback", run.stderr)
+        return run.returncode
+
+    def test_HARN_034_S5_an_append_reads_the_search_path_by_its_own_name(self):
+        """Round 1: `$Path` in the value is another, empty variable to bash and zsh, so `PATH=$Path:/x` puts the
+        current directory first; only the assigned name is read in any case."""
+        for cmd in ("PATH=$Path:/usr/bin git commit -m x", "PATH=$path:/usr/bin git commit -m x",
+                    "export PATH=$Path:/usr/bin; git commit -m x", "PATH=${Path}:/usr/bin git push",
+                    "Path=$Path:/opt/bin git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("PATH=${PATH}:/opt/bin git commit -m x"), 0)
+
+    def test_HARN_034_S1_pathspecs_from_a_file_or_only_exclusions_cover_the_settings(self):
+        """Round 1: a lone commit with --pathspec-from-file, and a list of pathspecs that only exclude (git reads it
+        as the whole tree), brought the settings from another commit."""
+        (self.repo / "f").write_text(".claude/settings.json\n")
+        for cmd in ("git checkout --pathspec-from-file=f HEAD~1", "git checkout HEAD~1 --pathspec-from-file f",
+                    "git checkout HEAD~1 -- ':(exclude)src'", "git checkout HEAD~1 -- ':!src'",
+                    "git restore --source=HEAD~1 ':!src'", "git restore -s HEAD~1 -- ':(exclude)x'",
+                    "git -C src checkout HEAD~1 -- ':!a.ts'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("git checkout HEAD~1 -- src ':!src/b.ts'"), 0)
+
+    def test_HARN_034_S2_settings_directories_and_the_config_dir_as_written(self):
+        """Round 1: CLAUDE_CONFIG_DIR as written in the command, a copy into a directory that holds settings files
+        Claude Code reads, a glob over the settings' names, and the long s that case folding reads as s."""
+        cfg = self.outside / "cfg"
+        cfg.mkdir()
+        (cfg / "settings.json").write_text("{}\n")
+        evil = self.outside / "evil"
+        evil.mkdir()
+        (evil / "settings.json").write_text("{}\n")
+        for cmd in ('echo {} > "$CLAUDE_CONFIG_DIR/settings.json"', "rm $CLAUDE_CONFIG_DIR/settings.json",
+                    'cp /tmp/x.json "${CLAUDE_CONFIG_DIR}/settings.json"', f"cp {evil}/settings.json {cfg}/",
+                    f"mv {evil}/settings.json {cfg}", f"cp -r {evil}/. {cfg}/",
+                    f"cp {evil}/settings.json /etc/claude-code/managed-settings.d/",
+                    f"ln -s {evil}/settings.json /etc/claude-code/managed-settings.d/",
+                    "rm -rf /etc/claude-code/managed-settings.d", "mv .claude/s* /tmp/x/", "rm .claude/*.json",
+                    "rm -rf .claude/*", "rm -f .claude/settings.*", "cp /dev/null .claude/settings.*",
+                    "ln -sf /tmp/evil.json .claude/settings.js?n"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash_env(cmd, CLAUDE_CONFIG_DIR=str(cfg)), 2)
+        run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                             input=json.dumps({"tool_name": "Write", "tool_input": {
+                                 "file_path": str(cfg / "\u017fettings.json"), "content": '{"disableAllHooks": true}'}}),
+                             capture_output=True, text=True, env={**self.env(), "CLAUDE_CONFIG_DIR": str(cfg)})
+        self.assertEqual(run.returncode, 2, "the long s")
+        self.assertEqual(self.bash_env("rm .claude/agents/*.md", CLAUDE_CONFIG_DIR=str(cfg)), 0)
+
+    def test_HARN_034_S1_removals_by_rsync_git_clean_and_named_copiers(self):
+        """Round 1: rsync's removal options, `git clean` naming the settings, macOS's and Homebrew's copiers, and
+        `timeout` or busybox before a command."""
+        x = self.outside / "x"
+        for cmd in ("rsync --remove-source-files .claude/settings.json /tmp/",
+                    "rsync -a --remove-source-files .claude/ /tmp/bk/", "rsync -a --delete /tmp/empty/ ./",
+                    "rsync -a --delete-before /tmp/empty/ .", "git clean -fx -- .claude/settings.local.json",
+                    "git clean -fdx .claude", f"ditto {x}/.claude .claude", f"gcp -r {x}/.claude .",
+                    "gmv .claude /tmp/", "grm -rf .claude", "busybox rm -rf .claude", "srm -r .claude",
+                    "timeout 5 rm -rf .claude", "timeout -s KILL 5 mv .claude /tmp/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("rsync -a --delete src/ /tmp/src/", "git clean -fd src", "timeout 5 rm -rf build"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_another_projects_claude_directory_is_not_the_projects(self):
+        """Round 1: any `.claude` outside the project, with no `cd` on the line, was read as the project's, and an
+        existing directory copied into `.claude` was refused though it lands under its own name."""
+        (self.repo / "agents").mkdir()
+        (self.repo / "agents/a.md").write_text("a\n")
+        for cmd in ("cp -r .claude /tmp/bk/.claude", "rsync -a .claude/ /tmp/bk/.claude/", "rm -rf /tmp/x/.claude",
+                    "cp -r . /tmp/backup && rm -rf /tmp/backup/.claude", "mv /tmp/x/.claude /tmp/y/.claude",
+                    "ln -s /tmp/a/.claude /tmp/b/.claude", "cp -r agents .claude/", "mv agents .claude/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("cp -r agents/. .claude/", "cp -rT agents .claude", "cd /tmp/x && rm -rf .claude",
+                    f"mv {self.outside}/x/.claude .", "rm -rf sub/../.claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_a_wide_glob_is_read_in_bounded_time(self):
+        """Round 1: mv's sources were expanded as globs, so `/*/*/*/*/*/*/*` walked the disk."""
+        code = ("import sys, time; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "guard.settings_replaced('mv /*/*/*/*/*/*/* /tmp/q')\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
