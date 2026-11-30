@@ -1208,6 +1208,79 @@ class LintEnforcer:
                 for i in range(1, len(self.ANTFU_RULES) + 1):  # real holes, warnings; never an error
                     self.assertFalse(any("ERROR" in line for line in self.rule_lines(out, f"R-{i}")), (eslint, out))
 
+    OWN_PARSERS = ("9.39.1", "@graphql-eslint/eslint-plugin@4.4.0", "graphql@16.11.0", "eslint-plugin-markdownlint@0.9.0",
+                   "@html-eslint/eslint-plugin@0.35.0", "@html-eslint/parser@0.35.0", "eslint-plugin-package-json@0.56.0",
+                   "jsonc-eslint-parser@2.4.0", "eslint-plugin-json@4.0.1", "eslint-plugin-mdx@3.6.2")
+    OWN_CASES = (  # a plugin that provides no languages linting its own files through its own parser or processor
+        ("import graphql from '@graphql-eslint/eslint-plugin';\n"
+         "export default [{ files: ['**/*.graphql'], languageOptions: { parser: graphql.parser }, plugins: { '@graphql-eslint': graphql },\n"
+         "  rules: { '@graphql-eslint/no-anonymous-operations': 'error' } }];\n", "q/query.graphql", "query Q { a }\n",
+         "@graphql-eslint/no-anonymous-operations"),
+        ("import md from 'eslint-plugin-markdownlint';\nimport parser from 'eslint-plugin-markdownlint/parser.js';\n"
+         "export default [{ files: ['**/*.md'], plugins: { markdownlint: md }, languageOptions: { parser },\n"
+         "  rules: { 'markdownlint/md001': 'error' } }];\n", "README.md", "# Doc\n", "markdownlint/md001"),
+        ("import html from '@html-eslint/eslint-plugin';\nimport parser from '@html-eslint/parser';\n"
+         "export default [{ files: ['**/*.html'], plugins: { '@html-eslint': html }, languageOptions: { parser },\n"
+         "  rules: { '@html-eslint/require-doctype': 'error' } }];\n", "index.html", "<!DOCTYPE html>\n<html></html>\n",
+         "@html-eslint/require-doctype"),
+        ("import pj from 'eslint-plugin-package-json';\nimport parser from 'jsonc-eslint-parser';\n"
+         "export default [{ files: ['**/package.json'], plugins: { 'package-json': pj }, languageOptions: { parser },\n"
+         "  rules: { 'package-json/valid-name': 'error' } }];\n", "package.json", '{"name": "x"}\n', "package-json/valid-name"),
+        ("import json from 'eslint-plugin-json';\n"
+         "export default [{ files: ['**/*.json'], ...json.configs.recommended }];\n", "data.json", '{"a": 1}\n', "json/duplicate-key"),
+        ("import * as mdx from 'eslint-plugin-mdx';\nexport default [{ ...mdx.flat }];\n", "docs/page.mdx", "# Page\n", "mdx/remark"),
+    )
+
+    def test_HARN_033_H33_13_1_a_plugin_linting_its_own_files_through_its_own_parser_reads_healthy(self):
+        """Breaker round 12: graphql-eslint, markdownlint, @html-eslint 0.35, package-json, eslint-plugin-json and mdx lint
+        their own files through their own parser or processor: their rules are on there."""
+        for config, name, text, rule in self.OWN_CASES:
+            for which in self.each():
+                code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", name: text},
+                                                 eslint=self.OWN_PARSERS, rules=(rule,)))
+                self.assertEqual(code, 0, (rule, out))
+                self.assertEqual(self.rule_lines(out), [], (rule, out))
+
+    def test_HARN_033_H33_13_2_a_parser_without_a_name_on_a_data_file_is_javascript_ish(self):
+        """Tightening A: a meta-less parser (here jsonc's without its meta) on .json is read as JavaScript-ish."""
+        config = ("import tseslint from 'typescript-eslint';\nimport { parseForESLint } from 'jsonc-eslint-parser';\n"
+                  "const parser = { parseForESLint };\n"
+                  "export default [{ files: ['**/*.json'], languageOptions: { parser } },\n"
+                  "  { plugins: { '@typescript-eslint': tseslint.plugin }, rules: { '@typescript-eslint/no-explicit-any': 'error' } },\n"
+                  "  { files: ['**/*.{js,mjs,cjs,ts}'], rules: { '@typescript-eslint/no-explicit-any': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.ts": "export const a: number = 1;\n", "data.json": '{"a": 1}\n'},
+                                             eslint=self.TS_PARSERS, rules=("@typescript-eslint/no-explicit-any",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    def test_HARN_033_H33_13_3_package_json_s_rule_counts_on_package_json_only(self):
+        """Tightening B: eslint-plugin-package-json's rule on for every JSON file but off for package.json runs nowhere."""
+        config = ("import pj from 'eslint-plugin-package-json';\nimport parser from 'jsonc-eslint-parser';\n"
+                  "export default [{ files: ['**/*.json'], plugins: { 'package-json': pj }, languageOptions: { parser },\n"
+                  "  rules: { 'package-json/valid-name': 'error' } },\n"
+                  "  { files: ['**/package.json'], rules: { 'package-json/valid-name': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export const a = 1;\n", "package.json": '{"name": "x"}\n',
+                                                             "data.json": '{"a": 1}\n'}, eslint=self.OWN_PARSERS,
+                                             rules=("package-json/valid-name",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    ANTFU10F = ("10.1.0", "@antfu/eslint-config@10.0.0", "eslint-plugin-format@2.0.1")
+
+    def test_HARN_033_H33_13_4_antfu_with_pnpm_and_formatters_reads_without_errors(self):
+        """Breaker round 12: antfu 10 turns its pnpm rules on for pnpm-workspace.yaml (yaml-eslint-parser) and its
+        formatters on for CSS and HTML (eslint-plugin-format's plain parser)."""
+        files = dict(self.ANTFU_FILES, **{"pnpm-workspace.yaml": "packages:\n  - 'packages/*'\ncatalog:\n  left-pad: ^1.0.0\n",
+                                          "s.css": "a { color: red; }\n", "index.html": "<!DOCTYPE html>\n<html></html>\n"})
+        rules = ("pnpm/yaml-no-unused-catalog-item", "pnpm/yaml-no-duplicate-catalog-item", "format/prettier")
+        config = "import antfu from '@antfu/eslint-config';\nexport default antfu({ formatters: { css: true, html: true } });\n"
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, files, eslint=self.ANTFU10F, rules=rules))
+            for i in range(1, len(rules) + 1):
+                self.assertFalse(any("ERROR" in line for line in self.rule_lines(out, f"R-{i}")), out)
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
