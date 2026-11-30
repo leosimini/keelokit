@@ -409,12 +409,21 @@ def importable(work: Path) -> list[str]:
 
 
 def compiled_python(work: Path) -> list[str]:
-    """Compiled Python anywhere in the copy (a .pyc, a .pyo, a __pycache__): Python may load one without checking it
-    against its source, and a committed __pycache__/mutmut_config.*.pyc replaced the hook (ESC-494). Ignored ones never
+    """Compiled code anywhere in the copy (a .pyc, a .pyo, a __pycache__, an extension module .so or .pyd): Python may
+    load one without checking it against its source, and prefers an extension to a .py of the same name; a committed
+    __pycache__/mutmut_config.*.pyc replaced the hook (ESC-494), and an extension named after a module got past the
+    checks that read names (ESC-498). Ignored ones never
     come along; this is what a checkout tracks, or leaves untracked and unignored."""
     return sorted(str(p.relative_to(work)) for p in work.rglob("*")
                   if ".git" not in p.relative_to(work).parts
-                  and (p.suffix in (".pyc", ".pyo") or p.name == "__pycache__"))
+                  and (p.suffix in (".pyc", ".pyo", ".so", ".pyd") or p.name == "__pycache__"))
+
+
+def test_packages(tests: Path) -> list[str]:
+    """Packages directly in tests/: Python imports a package before a module of the same name, so a
+    tests/test_guard/__init__.py would replace the trusted tests/test_guard.py (ESC-498). Tests are modules here."""
+    return sorted(f"{d.name}/" for d in tests.iterdir() if d.is_dir() and any(d.glob("__init__.*"))) \
+        if tests.is_dir() else []
 
 
 def library_names(tests: Path) -> list[str]:
@@ -500,6 +509,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if compiled := compiled_python(work):
             return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
                           "checking them against their source; remove them")
+        if packages := test_packages(work / "tests"):
+            return None, (f"{', '.join(packages)} in tests/ would be imported in place of a test module of that name; "
+                          "tests are modules here")
         if library := library_names(work / "tests"):
             return None, (f"{', '.join(library)} in tests/ would be imported by every test process, which starts there, "
                           "in place of the library of that name; rename them")
