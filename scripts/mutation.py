@@ -44,6 +44,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+import traceback
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -353,7 +354,7 @@ def run_tests(tests_dir: str, jobs: int, deadline: float, ids: list[str]) -> int
                     failed = True  # a test failed alone; a later worker that passed must not undo it (ESC-433)
                     break
                 if rc != 0:
-                    first = next((m for m in re.findall(r"(?m)^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", w["err"].read_text())
+                    first = next((m for m in re.findall(r"(?m)^(?:FAIL|ERROR): \S+ \(([\w.]+)\)", w["err"].read_text(errors="replace"))
                                   if m in w["chunk"]), None)
                     w["alone"] = ([first] if first else []) + [i for i in w["chunk"] if i != first]
                 if w["alone"]:
@@ -479,7 +480,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         notes = work / ".mutation"
         if (notes / "errors").exists():
             print((notes / "errors").read_text()[-3000:], file=sys.stderr)
-            return None, "the mutant hook failed (above)"
+            return None, "the mutant hook or the test runner failed (above)"
         result = verdict(run.returncode, c)
         if result is None:
             print((run.stdout or "")[-3000:] + (run.stderr or "")[-3000:], file=sys.stderr)
@@ -567,7 +568,16 @@ def main() -> int:
     signal.signal(signal.SIGTERM, terminate)
     signal.signal(signal.SIGHUP, terminate)  # a closed terminal: the same way out
     if args.run_tests:
-        return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
+        # mutmut reads exit status 1 as killed, and an uncaught exception exits 1: an error here instead goes to the
+        # hook's error file, which fails the area, and exits 3, which no mutant's verdict counts (ESC-485).
+        try:
+            return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
+        except Exception:
+            notes = Path(args.run_tests[0]).parent / ".mutation"
+            notes.mkdir(parents=True, exist_ok=True)
+            with open(notes / "errors", "a") as out:
+                out.write(f"the test runner for {args.run_tests[0]} failed:\n{traceback.format_exc()}\n")
+            return 3
     if (args.sample is not None and args.sample < 1) or args.jobs < 1 or args.min_tested < 1:
         die("--sample, --jobs and --min-tested are whole numbers from 1")
     root = Path(args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
