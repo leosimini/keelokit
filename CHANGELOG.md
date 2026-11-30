@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
+  pre-commit honours `keelokit.allowTamper` only from the repository's own config or the commit's command line
+  (`git -c keelokit.allowTamper=true commit`), never from a global, system or other file an environment variable
+  names. Claude's hook refuses a git command line that names such a file (a `/dev/null` one is fine) or that changes
+  where the hooks find their programs (`PATH` other than appended to, `PYTHON*`, `LD_*`); `PATH=$PATH:dir` stays
+  fine. The pre-commit reads every staged file's diff as text, so no setting or attribute that makes git call a file
+  binary hides its added lines from QA-4's check. A symlink inside the repository leading into a QA-4-listed file
+  no longer passes when the path is given absolute.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file
