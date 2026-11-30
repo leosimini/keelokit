@@ -614,11 +614,23 @@ try {
                                         enabling: new Set() }));
   const per = Math.max(1, Math.min(shown, Math.floor(100 / Math.max(1, rules.length))));  // names per list, all rules in 1 MiB
   const note = (list, file) => { if (list.length < per) list.push(file.length > 200 ? file.slice(0, 200) + '…' : file); };
+  // A rule runs on the languages of its plugin (HARN-033): a core rule on the core plugin's (JavaScript), a rule of a
+  // plugin that provides languages on those, any other plugin's on JavaScript. ESLint declares no languages per rule;
+  // a resolved config without a language (ESLint 8, early 9) runs every rule.
+  const runsOn = (config, rule) => {
+    if (!config.language || typeof config.language !== 'object') return true;
+    const plugins = config.plugins || {};
+    const js = plugins['@'] && plugins['@'].languages && plugins['@'].languages.js;
+    const own = plugins[rule.includes('/') ? rule.slice(0, rule.lastIndexOf('/')) : '@'];
+    const langs = own && own.languages && Object.keys(own.languages).length ? Object.values(own.languages) : js ? [js] : [];
+    return !langs.length || langs.includes(config.language);
+  };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
     linted += 1;
     configsSeen.add(where);
     for (const r of answer) {
+      if (!runsOn(config, r.rule)) continue;  // a file of a language the rule never runs on: neither on nor a hole
       if (!has(set, r.rule)) {
         const u = r.unset.get(where) || { count: 0, files: [] };
         u.count += 1; note(u.files, file); r.unset.set(where, u);
@@ -696,11 +708,11 @@ try {
         const config = same ? p.config : await eslint.calculateConfigForFile(block);
         if (!config) continue;
         classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
-        for (const r of answer) if (has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
+        for (const r of answer) if (runsOn(config, r.rule) && has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
       }
       if (!own && p.config.processor && blocks.length) for (const r of answer) {  // on for the file, its blocks without it
         const set = p.config.rules || {};
-        if (has(set, r.rule) && level(set[r.rule]) && !blockOn.has(r.rule)) { r.replaced += 1; note(r.replacedFiles, p.file); }
+        if (runsOn(p.config, r.rule) && has(set, r.rule) && level(set[r.rule]) && !blockOn.has(r.rule)) { r.replaced += 1; note(r.replacedFiles, p.file); }
       }
     }
   }
