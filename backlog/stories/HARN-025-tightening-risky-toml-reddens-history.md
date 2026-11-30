@@ -147,3 +147,14 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     request). Pre-existing: `check`'s closed-story codes let a later `[ledger] since` past the rule's start exempt
     unjudged work committed after the start (a story commits state.toml with since = that work), while RISKY_OPEN and
     the gate do not (HARN-027's strict reading); the same with origin/main's ledger.
+- Round 3 · head f6ca854734c4749d29504300c7e4929d40d0fbd0 · 2 findings: ESC-465, ESC-466 · fixed in 463762f
+  - ESC-465 (HIGH): `check`'s closed-story codes read `[ledger] since` as a point of the trunk's first-parent chain
+    and exempted all it reached, so a side-branch since (or one a pull of origin/main pushed as it is moved off the
+    chain) exempted trunk work the since never reached, landing-dependent; a since now exempts only what both its
+    commit and its point reach. ESC-466 (MEDIUM): a pull request's commit from a branch forked before the rule took
+    the base's narrower rules where the trunk takes the start's version, so the pull request passed and its merge
+    turned the trunk red; it takes the start's version too. Not findings: a pre-rule branch merged after a widening
+    (red only in its pull request, by design), rebase against merge landings, tree_versions rows, kept paths of a
+    deleted file, off-trunk tags, the bounded git calls, `--release`'s revert filtering, no crash.
+  - The cap (3) is reached with this round's findings fixed but no clean round after them: another round, or landing
+    as it is, is the coordinator's call (2026-11-30).
