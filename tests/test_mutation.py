@@ -114,7 +114,7 @@ class MutationScriptTest(unittest.TestCase):
         root = self.repo(STRONG)
         run = self.run_script(root)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% ±[\d.]+ at 95% — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
         self.assertIsNotNone(line, run.stdout)
         score, killed, survived, tested, total = float(line[1]), *map(int, line.groups()[1:])
         self.assertGreaterEqual(score, 70)

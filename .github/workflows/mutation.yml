@@ -9,9 +9,8 @@ on:
   workflow_dispatch:
     inputs:
       sample:
-        description: 'Test one mutant in N (1 = every mutant: many hours)'
+        description: 'Test one mutant in N in every area (empty: the sample of each area in critical.toml; 1: every mutant, many hours)'
         required: false
-        default: '20'
 
 concurrency:
   group: mutation
@@ -41,9 +40,9 @@ jobs:
       # The survivors (each mutant's diff) land in the log: read them, then kill them with a test.
       - name: Mutation score
         env:
-          SAMPLE: ${{ inputs.sample || '20' }}
+          SAMPLE: ${{ inputs.sample }}
           AREA: ${{ matrix.area }}
-        run: scripts/mutation.sh --area "$AREA" --sample "$SAMPLE" --report reports/mutation
+        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation
       - name: Survivors
         if: always()
         run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"

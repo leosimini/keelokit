@@ -25,6 +25,7 @@ why = "Decides which tool calls and commits an agent may make: a missed conditio
 paths = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py"]
 mutate = "template/.keelokit/bin/guard.py"
 tests = ["tests/test_guard.py", "tests/test_guard_corrections.py"]
+sample = 4 # 1 mutant in 4: see the 95% interval below
 
 [[area]]
 name = "doctor"
@@ -32,3 +33,4 @@ why = "Decides whether every house rule still has a live check and whether a sto
 paths = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py"]
 mutate = "template/.keelokit/bin/doctor.py"
 tests = ["tests/test_doctor.py"]
+sample = 20

@@ -14,9 +14,9 @@ Run it through scripts/mutation.sh, which provides mutmut and coverage (uv). For
    non-zero when one is below `mutation_break` or an area can't be measured.
 
 A full run of the guard or the doctor is thousands of mutants of a suite that takes minutes, so
-`--sample N` tests one mutant in N, chosen by a hash of the mutant itself (its line's code, comments
+an area's `sample = N` (or `--sample N`, for every area) tests one mutant in N, chosen by a hash of the mutant itself (its line's code, comments
 left out, and its index on the line): the same mutants each run while the code is the same, and a score
-that is an estimate of the whole one. `--sample 1` tests them all; an area with fewer than `--min-tested`
+that is an estimate of the whole one, printed with its 95% interval. `--sample 1` tests them all; an area with fewer than `--min-tested`
 mutants tested (default 30) has no score. Nothing of an earlier run (a `.mutmut-cache`) is reused.
 
     scripts/mutation.sh [--area NAME]... [--sample N] [--min-tested N] [--jobs N] [--report DIR]
@@ -25,6 +25,7 @@ An area in critical.toml names, besides `name`, `why` and `paths` (what the doct
   mutate = the copy the unit tests run (one file); the area's other paths are reported as the same
            bytes (covered by this score) or as not mutated
   tests  = the unit test files (tests/test_*.py) that run it
+  sample = test one mutant in N (default 1): dense enough that the interval's low end clears mutation_break
 """
 from __future__ import annotations
 
@@ -32,6 +33,7 @@ import argparse
 import ast
 import hashlib
 import json
+import math
 import os
 import shlex
 import shutil
@@ -152,6 +154,9 @@ def load_areas(root: Path) -> tuple[list[dict], int]:
         for p in [mutate, *tests]:
             if not (root / p).is_file():
                 die(f"area '{name}': {p} does not exist")
+        sample = a.get("sample", 1)
+        if not isinstance(sample, int) or isinstance(sample, bool) or sample < 1:
+            die(f"area '{name}': `sample` tests one mutant in N, a whole number from 1")
         areas.append(a)
     return areas, threshold
 
@@ -327,6 +332,7 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
 
 def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | None, str]:
     """The area's score, or None and why not."""
+    sample = args.sample or area.get("sample", 1)
     report = Path(args.report) / f"{area['name']}.txt" if args.report else None
     if report:
         report.unlink(missing_ok=True)  # no earlier run's survivors beside this run's verdict (ESC-440)
@@ -344,7 +350,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         me = Path(__file__).resolve()
         # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
         baseline = shlex.join([sys.executable, str(me), "--root", str(work), "--build-map", area["name"],
-                               "--sample", str(args.sample), "--jobs", str(args.jobs)])
+                               "--sample", str(sample), "--jobs", str(args.jobs)])
         run = subprocess.run([sys.executable, "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
                               "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
                              cwd=work, env=env, capture_output=not args.verbose, text=True)
@@ -368,9 +374,11 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
                 ids = [i for (i,) in db.execute("SELECT id FROM Mutant WHERE status = 'bad_survived' ORDER BY id")]
             shows = [subprocess.run([sys.executable, "-m", "mutmut", "show", str(i)], cwd=work, env=env,
                                     capture_output=True, text=True).stdout for i in ids]
-            out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {args.sample})\n\n" + "\n".join(shows))
-        print(f"{area['name']}: {score:.1f}% — {killed} killed, {survived} survived, "
-              f"{killed + survived} of {total} mutants of {area['mutate']} tested (sample 1 in {args.sample}"
+            out.write_text(f"{area['name']}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
+        # How far a sample's score may sit from the whole file's: the normal interval of a proportion, at 95%.
+        margin = 196 * math.sqrt(score / 100 * (1 - score / 100) / (killed + survived))
+        print(f"{area['name']}: {score:.1f}% ±{margin:.1f} at 95% — {killed} killed, {survived} survived, "
+              f"{killed + survived} of {total} mutants of {area['mutate']} tested (sample 1 in {sample}"
               + (f"; {invalid} sampled did not compile, not counted" if invalid else "") + ")")
         for p in area["paths"]:
             if p == area["mutate"]:
@@ -389,7 +397,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
 def main() -> int:
     ap = argparse.ArgumentParser(prog="scripts/mutation.sh", description=__doc__.split("\n\n")[0])
     ap.add_argument("--area", action="append", help="only this area (repeatable)")
-    ap.add_argument("--sample", type=int, default=1, help="test one mutant in N (default 1: all)")
+    ap.add_argument("--sample", type=int, help="test one mutant in N in every area (default: each area's `sample`, else 1)")
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 2, help="parallel tests while mapping coverage")
     ap.add_argument("--min-tested", type=int, default=30, help="fail an area with fewer mutants tested (default 30)")
     ap.add_argument("--report", help="write each area's survivors to DIR/<area>.txt")
@@ -404,13 +412,13 @@ def main() -> int:
     signal.signal(signal.SIGINT, signal.default_int_handler)
     if args.run_tests:
         return run_tests(args.run_tests[0], args.jobs, args.deadline, args.run_tests[1:])
-    if args.sample < 1 or args.jobs < 1 or args.min_tested < 1:
+    if (args.sample is not None and args.sample < 1) or args.jobs < 1 or args.min_tested < 1:
         die("--sample, --jobs and --min-tested are whole numbers from 1")
     root = Path(args.root or subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
                                             text=True, check=True).stdout.strip())
     areas, threshold = load_areas(root)
     if args.build_map:
-        build_map(root, next(a for a in areas if a["name"] == args.build_map), args.sample, args.jobs)
+        build_map(root, next(a for a in areas if a["name"] == args.build_map), args.sample or 1, args.jobs)
         return 0
     if args.area:
         if unknown := set(args.area) - {a["name"] for a in areas}:
