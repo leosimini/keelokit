@@ -2955,7 +2955,7 @@ class EnvironmentConfigTest(unittest.TestCase):
     # Breaker round 8 (past the cap, the coordinator's call)
 
     def test_HARN_032_S1_an_alias_is_read_as_git_splits_it(self):
-        """Round 8: git drops a backslash before any character inside double quotes, and joins quoted pieces, so
+        r"""Round 8: git drops a backslash before any character inside double quotes, and joins quoted pieces, so
         `"\-c" keelokit.allow""Tamper=true commit` runs `git -c keelokit.allowTamper=true commit`; the check's own split
         kept the backslash and saw no option. A real commit through the alias, as git expands it."""
         self.install_hook()
@@ -3028,6 +3028,47 @@ class EnvironmentConfigTest(unittest.TestCase):
                 self.assertEqual(self.claude("Edit", file_path=str(self.repo / name), old_string="{}",
                                              new_string=risky), 2)
         self.assertEqual(self.claude("Write", file_path=str(self.repo / "c/other.json"), content=risky), 0)
+
+
+    # The coordinator's final review (round 12)
+
+    def test_HARN_032_S1_settings_env_names_are_judged_in_any_case(self):
+        """Windows reads environment names in any case, and Git for Windows with it: `git_config_parameters` in the
+        settings' env is GIT_CONFIG_PARAMETERS there."""
+        settings = self.repo / ".claude/settings.json"
+        settings.parent.mkdir(exist_ok=True)
+        for key in ("git_config_parameters", "Git_Dir", "git_index_file", "Path", "ld_preload", "Bash_Env",
+                    "dyld_insert_libraries", "pythonpath", "claude_code_x", "Git_Config_Global"):
+            with self.subTest(key=key):
+                self.assertEqual(self.claude("Write", file_path=str(settings), content=json.dumps({"env": {key: "x"}})), 2)
+        self.assertEqual(self.claude("Write", file_path=str(settings), content=json.dumps({"env": {"git_pager": "cat"}})), 0)
+
+    def test_HARN_032_S1_an_alias_with_options_that_set_no_config_leaves_the_yes_alone(self):
+        """Options ahead of the subcommand that can set no config nor move git elsewhere (`--no-pager`, `-p`, `-P`,
+        `--no-replace-objects`, the pathspec ones) don't void the yes; -c, --config-env, -C, --git-dir and the like do."""
+        guard = self.module()
+        for value in ("--no-pager log", "-p log", "--paginate log", "-P diff", "--no-replace-objects log",
+                      "--literal-pathspecs log", "--no-optional-locks status"):
+            with self.subTest(alias=value, voids=False):
+                self.assertFalse(guard.alias_sets_config(value))
+        for value in ("-c a.b=c commit", "--config-env=a.b=V commit", "--config-env a.b=V commit", "-C . commit",
+                      "--git-dir=.git commit", "--work-tree . commit", "--exec-path=/x commit", "--bare commit",
+                      "--no-pager -c a.b=c commit", "--namespace=x commit", "--unknown-option commit"):
+            with self.subTest(alias=value, voids=True):
+                self.assertTrue(guard.alias_sets_config(value))
+        sh(self.repo, "git", "config", "alias.lg", "--no-pager log --oneline")
+        self.assertEqual(self.verdict("src/app.ts", env=PERSON_YES), 0)
+
+    def test_HARN_032_S2_many_leading_words_are_skipped_in_linear_time(self):
+        """Leading reserved words were skipped by re-slicing the word list, once per word (quadratic)."""
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "for lead in ('command ', 'then ', '{ ', 'time '):\n"
+                "    s = lead * 60_000 + 'PATH=/evil git commit -m x'\n"
+                "    assert guard.env_problem(s), lead\n"
+                "    guard.built_setting(lead * 60_000 + 'export \"$V\"')\n")
+        r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=20, env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
 
 
 if __name__ == "__main__":
