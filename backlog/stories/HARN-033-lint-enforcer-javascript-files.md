@@ -35,6 +35,14 @@ code); a processor's code block by its virtual name (`x.md/0.js`). JSON, YAML, T
 JavaScript (eslint-plugin-jsonc's and -yml's presets, a parser recipe) never count as on for it, whatever language they
 resolve to, and off or unset there they are still holes (the coordinator's final breaker at 55fc61d: a false pass).
 
+Design notes (beyond the coordinator's option (P), accepted by the coordinator): the plain-text parsers
+(`eslint-parser-plain`, antfu's `parser-plain`) are in the JavaScript-ish set, since antfu 4.19's README is linted by one
+through a processor; a plugin owns a parser by identity or by meta.name, the plain-text parsers counting as one family,
+since antfu ships its own plain parser for the CSS and HTML eslint-plugin-format formats; a processor alone no longer
+makes a file count, only a processor the rule's own plugin exports (eslint-plugin-json's). On any file whose parser is
+plain text, scripts too (antfu's astro formatter on .astro), a rule whose plugin doesn't own that parser, a core rule
+too, counts only as a hole (breaker round 13); a processor of its plugin doesn't make it count there.
+
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
 a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
 (typescript-eslint, eslint-plugin-n, @stylistic, react, unicorn up to 60) on a file that is no script but parsed as
@@ -283,3 +291,21 @@ completing commit, a cold breaker round recorded.
   - Notes: antfu 10's `pnpm/json-*` rules under `language: jsonc/x` read as running nowhere (as at 787558e: an
     undeclared rule on a non-JavaScript language); graphql 4.4, eslint-plugin-json 4 and markdownlint 0.9 crash under
     ESLint 10 itself.
+  - Past the cap: round 13 run by the coordinator's call (2026-11-30), narrow: the ownership check, the
+    JavaScript-ish parser list and its two tightenings, no false error on real presets
+- Round 13 · head 4fdf31421396c8a9ef742ac068a89bb9926b0434 · 1 finding (MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, a false pass on a real preset (not a regression: 787558e had it): @antfu/eslint-config 4.19 and 10.0 with
+    `astro: true` and its astro formatter lint .astro with `parser-plain`, where no astro, TypeScript or core rule
+    fires, yet .astro counted as a script. A file parsed as plain text now counts only as a hole for a rule whose
+    plugin doesn't own the parser (a processor of the plugin doesn't count). Probe: breaker33m/probes/f1_antfu_astro_formatter_plain.py.
+  - The doctor's "no package manager in a message" test scans LINT_SCRIPT again (the coordinator's correction),
+    exempting only the identifiers the lint program matches on: 'eslint-plugin-pnpm', 'pnpm-workspace.yaml'.
+  - Notes, documented residuals: any-eslint-parser 1.0.1 has no meta (a JS-plugin rule on CSS or Markdown under it reads
+    as on; n2_any_eslint_parser.py); a `pnpm/yaml-*` rule on package.json counts; without a language (ESLint 8.57 flat,
+    9.0–9.6) the default espree is not found by identity, so a JS-plugin rule counts on a file that is neither a script
+    nor data; antfu 10's `pnpm/json-*` under `jsonc/x` reads as running nowhere (as at 787558e).
+  - Held: round 12's eight cases agree with ESLint; of about 60 plugins only graphql-eslint and eslint-plugin-format
+    export a parser, and the processors matched by identity belong to plugins whose rules fire there; antfu 4.19 and 10
+    with vue, react, svelte, astro, ts, markdown, pnpm and formatters match 787558e; the coordinator's 787558e false
+    pass stays closed (five variants); an ordinary mix (ts, vue, svelte, astro, eslint-plugin-html, vue-i18n, @stylistic,
+    n, unicorn 56) and the template's config are healthy; no project code outside the own copy; no crash.

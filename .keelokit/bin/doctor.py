@@ -688,7 +688,7 @@ try {
                               'eslint-parser-plain', 'parser-plain']);
   const DATA_EXTENSIONS = new Set(['.json', '.jsonc', '.json5', '.yml', '.yaml', '.toml']);
   const PLAIN_PARSERS = new Set(['eslint-parser-plain', 'parser-plain']);
-  const ownsParsing = (config, plugin) => {  // the file's parser or processor is one the plugin itself exports
+  const ownsParsing = (config, plugin, parserOnly = false) => {  // the file's parser or processor is the plugin's own
     if (!plugin || typeof plugin !== 'object') return false;
     try {
       const parser = config.languageOptions && config.languageOptions.parser;
@@ -697,7 +697,7 @@ try {
       if (parser && Object.values(plugin).includes(parser)) return true;
       if (parser && named(parser) !== null && Object.values(plugin).some((x) => named(x) !== null && family(named(x)) === family(named(parser)))) return true;
       const processors = plugin.processors && typeof plugin.processors === 'object' ? Object.values(plugin.processors) : [];
-      return Boolean(config.processor) && processors.includes(config.processor);
+      return !parserOnly && Boolean(config.processor) && processors.includes(config.processor);
     } catch { return false; }
   };
   const parsedAsJs = (config, file) => {
@@ -720,7 +720,22 @@ try {
   // -svelte and -astro run JavaScript rules on their code.
   const SCRIPTS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.mts', '.cts', '.tsx', '.vue', '.svelte', '.astro']);
   const isScript = (file) => SCRIPTS.has(path.extname(String(file)));
+  const pluginOf = (config, rule) => {  // the plugin object a rule id names, as runsOn names it
+    const plugins = config.plugins || {};
+    const name = !rule.includes('/') ? '@' : rule.startsWith('@') ? rule.slice(0, rule.lastIndexOf('/')) : rule.slice(0, rule.indexOf('/'));
+    return hasKey(plugins, name) ? plugins[name] : null;
+  };
+  const plainParsed = (config) => {  // a plain-text parser: no rule but its own plugin's sees anything there
+    try {
+      const parser = config.languageOptions && config.languageOptions.parser;
+      return Boolean(parser && parser.meta && PLAIN_PARSERS.has(parser.meta.name));
+    } catch { return false; }
+  };
   const counts = (config, rule, file) => {  // 0: never runs there; 1: counts; 2: counts only as a hole (on is not on)
+    const base = countsBy(config, rule, file);  // a file parsed as plain text (a script too: antfu's astro formatter)
+    return base === 1 && plainParsed(config) && !ownsParsing(config, pluginOf(config, rule), true) ? 2 : base;
+  };
+  const countsBy = (config, rule, file) => {
     const runs = runsOn(config, rule);
     if (Array.isArray(runs)) {  // a JSON, YAML or TOML plugin's rule: its own files, .vue only as a hole
       const ext = path.extname(String(file));
