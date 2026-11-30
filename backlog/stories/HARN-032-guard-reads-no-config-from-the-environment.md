@@ -274,3 +274,12 @@ stopping rule, after its two fix-class findings were fixed. The coordinator's fi
   - Held: the person's flow (plain clone, linked worktree, a subdirectory, `git -C`, worktree config), aliases in
     git's config environment and chains, the account-home read, the command-line-only read, `--text`, `-I`, INV-002,
     34 ordinary git lines against main.
+- Round 10 · head 86991c8b3fd32967ec4f3c7d981a06f2bc313350 · 1 finding (1 LOW): ESC-463 · fixed in the commit that records this round
+  - Required by the ledger (RISKY_AFTER_CLOSE): the unit suite's split into four CI shards (a shard of three hit the job's
+    10-minute timeout once HARN-027 and this story's tests grew; re-measured, never a raised timeout) touched the CI
+    workflow after the first close. Scoped to that change and the merge of HARN-027.
+  - LOW: the balance test checked only a three-shard split, not the four CI runs. It reads the count from the workflow.
+    Probe: /tmp/breaker10-HARN-032/probes/p2_four_shard_balance_unguarded.py. ESC-463.
+  - Held: every test file in exactly one of four shards, none empty; the workflow runs every shard it asks for; nothing
+    else drives behaviour from three shards; the merge was git's own (same tree as `git merge-tree`) and touched none of
+    this story's files; HARN-027's ledger.py runs under the hooks' `python3 -I` (probe p1_hooks_isolated.sh).
