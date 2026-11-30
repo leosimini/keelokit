@@ -23,7 +23,8 @@ jobs:
   mutation:
     name: Mutation score (${{ matrix.area }})
     runs-on: ubuntu-latest
-    timeout-minutes: 300 # guard 165 min at 1 in 4, doctor ~60 min at 1 in 20, measured on 4 CPUs (HARN-001)
+    # Each area's time on 4 CPUs is in .keelokit/critical.toml: this is the longer one plus a margin (HARN-001).
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
