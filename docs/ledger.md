@@ -245,12 +245,13 @@ that is really reverted and that no round judged (no round of a story it names, 
 Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
 judged by what it removed too, the paths and dimensions the version before it had and its own lacks, however it landed
 and in however many steps (ESC-470, ESC-471, ESC-476), until a later reviewed change removes the same thing again
-(ESC-479). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge that takes a
-parent's version of `risky.toml` brings that parent's changes, each judged on its own, so reverting it re-judges a
-reviewed one nothing and puts back only what an unjudged one removed (ESC-474, ESC-478); a merge whose `risky.toml`
-differs from its first parent's is a change of its own on the trunk (its own resolution, or a stale branch's file),
-judged by a round that reaches the merge itself, and puts back what its first parent had and it lacks, less what the
-changes it brings took out that are judged or themselves undone (ESC-477, ESC-480, ESC-481, ESC-482). A reviewed change keeps judging the work landed under it, reverted
+(ESC-479). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
+whose `risky.toml` differs from its first parent's is a change of its own on the trunk: all it took out against its
+first parent, judged only by a round that reaches the merge itself, whatever it brings (the coordinator's
+simplification, after rounds 6 to 9 each broke a finer reading: ESC-474, ESC-477, ESC-478, ESC-480 to ESC-482).
+Reverting it puts back that whole cut for the work landed under it, unless the merge was judged so; reverting the merge
+of a reviewed narrowing therefore re-judges the work under it (fail-closed, a known limitation): land a narrowing as its
+own reviewed commit, or judge the merge. A reviewed change keeps judging the work landed under it, reverted
 or not, so undoing a reviewed narrowing re-judges nothing (ESC-473). The release gate counts a closed story's commits that do not come
 after its first close by the rules it closed under, as check does (ESC-467, ESC-469). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
 lands matters more than reading "the version at arrival", which no landing records; and a narrowing is itself a risky

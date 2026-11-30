@@ -80,6 +80,11 @@ before re-closing. Known limitation, accepted: a story that reverts its own unju
 clean round whose head reaches the narrowing counts as having judged it, so the No-story work made under the
 narrowing in between is judged by the narrower file (as for any reviewed narrowing, consequence (b)).
 
+Coordinator's note, 2026-11-30 (a plain note, not a Decision): rounds 6 to 9 each found a fail-open issue in the
+arithmetic that took brought changes' cuts off a merge's; it is replaced by the conservative rule (a merge's cut against
+its first parent, judged only by a round reaching the merge itself), with its fail-closed cost in the known limitations.
+Round 10 runs past the cap by the coordinator's call, narrow: fail-open through merges and reverts against this rule.
+
 ## Known limitations (the story's contract)
 These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 - A branch forked before a widening is judged by the wider file only in its pull request (the base's rules); once
@@ -90,6 +95,9 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
   having judged it; the No-story work made under it in between is judged by the narrower file.
 - A revert counts only as the exact inverse of its target (ESC-335): a "revert" of a narrowing made after a later change
   to risky.toml is no revert, so an unjudged narrowing undone that way keeps narrowing until a round judges it.
+- A merge whose `risky.toml` differs from its first parent's is judged only by a round that reaches the merge itself
+  (the coordinator's simplification, 2026-11-30): reverting the merge of a reviewed narrowing re-judges the work landed
+  under it (ESC-478's case, fail-closed). Remedy: land a narrowing as its own reviewed commit, or judge the merge.
 - Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
   trunk commits' own trees.
 - Pre-existing, outside the story: `check`'s closed-story codes honour a later `[ledger] since` past the rule's start
@@ -168,9 +176,9 @@ Scenario: [S15] A reviewed narrowing, reverted, re-judges nothing landed under i
   Given a narrowing with a clean round, work landed under it, and its revert with rounds
   Then the work landed under it keeps its verdict (no error)
 
-Scenario: [S16] Reverting the merge of a reviewed narrowing re-judges nothing
-  Given a narrowing with a clean round, merged, work landed under it, and the merge reverted with rounds
-  Then the work keeps its verdict
+Scenario: [S16] Reverting a merge re-judges the work under it unless the merge was judged
+  Given a narrowing merged, work landed under it, and the merge reverted with rounds
+  Then the work is judged by what the merge took out, unless a round reached the merge itself
 
 Scenario: [S17] A reviewed narrowing stays judged after a later round with findings
   Given a reviewed narrowing reverted, then its story records a later round with findings
@@ -184,9 +192,9 @@ Scenario: [S19] A merge's own unreviewed narrowing, reverted, narrows nothing
   Given a merge that resolves risky.toml narrower than both parents, work under it, and the merge reverted with rounds
   Then the work is judged by what the merge's own resolution removed
 
-Scenario: [S20] A reverted merge puts back only what its unjudged changes removed
+Scenario: [S20] A reverted unjudged merge puts back all it took out
   Given a merge bringing a reviewed and an unjudged narrowing, work under the reviewed one, and the merge reverted
-  Then the work under the reviewed one keeps its verdict
+  Then the work is judged by the merge's whole cut (fail-closed, a known limitation)
 
 Scenario: [S21] An unjudged removal stops at a later reviewed removal of the same path
   Given an unjudged removal, a reviewed change putting it back, a reviewed one removing it again, and work under it
@@ -204,6 +212,10 @@ Scenario: [S24] A reverted merge puts back what a brought change it did not undo
   Given an unjudged narrowing merged after the trunk's file changed (or touched again on its branch), work under it,
   and the merge reverted with rounds
   Then the work is judged by the file before the narrowing
+
+Scenario: [S25] A merge brought by a merge, then reverted, narrows nothing
+  Given an unjudged narrowing merged into a branch, that branch merged into the trunk, work under it, the merge reverted
+  Then the work is judged by what the trunk's merge took out
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

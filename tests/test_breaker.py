@@ -6098,21 +6098,29 @@ class Harn025Round6Test(BreakerCase):
         self.assertEqual(self.errors(self.check(repo)[1]), [])
         self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
 
-    def test_HARN_025_S16_reverting_the_merge_of_a_reviewed_narrowing_re_judges_nothing(self):
-        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
-                             "UND-001": story("UND-001", touches=(RISKY,))})
-        repo.git("checkout", "-q", "-b", "nar")
-        n = harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
-        repo.git("checkout", "-q", "main")
-        m = repo.merge("nar", "Merge pull request #7 from me/nar")
-        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, n)
-        repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
-        repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
-        repo.git("revert", "--no-edit", "-m", "1", m)
-        repo.git("commit", "-q", "--amend", "-m", f'Revert "Merge pull request #7"\n\nThis reverts commit {m}.\n\n'
-                 "Part-of: UND-001")
-        self.close(repo, "UND-001", rounds=round_line(1, HEAD))
-        self.green(repo)
+    def test_HARN_025_S16_reverting_a_merge_re_judges_the_work_under_it_unless_the_merge_was_judged(self):
+        """Since the coordinator's simplification (2026-11-30): a merge's cut is judged only by a round that reaches the
+        merge itself. Reverting the merge of a reviewed narrowing re-judges the work landed under it (fail-closed, a
+        known limitation); a round on the merge itself keeps it judged."""
+        for judged_merge in (False, True):
+            with self.subTest(judged_merge=judged_merge):
+                repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                                     "UND-001": story("UND-001", touches=(RISKY,))})
+                repo.git("checkout", "-q", "-b", "nar")
+                n = harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+                repo.git("checkout", "-q", "main")
+                m = repo.merge("nar", "Merge pull request #7 from me/nar\n\nPart-of: NAR-001")
+                head = m if judged_merge else n
+                text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, head)
+                repo.commit("feat: NAR-001\n\nDone.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+                w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+                repo.git("revert", "--no-edit", "-m", "1", m)
+                repo.git("commit", "-q", "--amend", "-m", f'Revert "Merge pull request #7"\n\nThis reverts commit {m}.\n\n'
+                         "Part-of: UND-001")
+                self.close(repo, "UND-001", rounds=round_line(1, HEAD))
+                found = ("RISKY_NO_STORY", w[:12]) in self.errors(self.check(repo)[1])
+                gate = ("error RISKY_NO_STORY " + w[:12]) in self.gate(repo, "v1.0.0", "--tip").stdout
+                self.assertEqual((found, gate), (not judged_merge, not judged_merge))
 
     def test_HARN_025_S17_a_reviewed_narrowing_stays_judged_after_a_later_round_with_findings(self):
         repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
@@ -6189,7 +6197,9 @@ class Harn025Round7Test(BreakerCase):
         self.assertIn(("RISKY_NO_STORY", w[:12]), check)
         self.assertIn("error RISKY_NO_STORY " + w[:12], gate)
 
-    def test_HARN_025_S20_a_reverted_merge_puts_back_only_what_its_unjudged_changes_removed(self):
+    def test_HARN_025_S20_a_reverted_unjudged_merge_puts_back_all_it_took_out(self):
+        """Since the coordinator's simplification: the merge's whole cut against its first parent, a reviewed brought
+        narrowing's part included (fail-closed, a known limitation)."""
         repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
                              "Z-001": story("Z-001", touches=("docs/z.md",)),
                              "UND-001": story("UND-001", touches=(RISKY,))})
@@ -6204,8 +6214,8 @@ class Harn025Round7Test(BreakerCase):
         self.revert(repo, m, "UND-001", m1=True)
         self.close(repo, "UND-001", rounds=round_line(1, HEAD))
         check, gate = self.verdicts(repo)
-        self.assertNotIn(("RISKY_NO_STORY", w[:12]), check)
-        self.assertNotIn(w[:12], gate)
+        self.assertIn(("RISKY_NO_STORY", w[:12]), check)
+        self.assertIn("error RISKY_NO_STORY " + w[:12], gate)
 
     def test_HARN_025_S21_an_unjudged_removal_stops_at_a_later_reviewed_removal_of_the_same_path(self):
         repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
@@ -6325,3 +6335,33 @@ class Harn025Round9Test(BreakerCase):
                 repo, w = self.reverted_merge(variant)
                 self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
                 self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025SimplifiedMergeTest(BreakerCase):
+    """HARN-025, the coordinator's simplification of merges (2026-11-30): a merge's change to risky.toml is its own cut
+    against its first parent, judged only by a round that reaches the merge itself; reverted, it puts back that whole
+    cut. Merges brought by merges count the same way."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S25_a_merge_brought_by_a_merge_then_reverted_narrows_nothing(self):
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "feature")
+        repo.git("checkout", "-q", "-b", "sub")
+        harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        repo.git("checkout", "-q", "feature")
+        repo.commit("docs: f\n\nPart-of: Z-001", {"docs/f.md": "f\n"})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge sub\n\nPart-of: Z-001", "sub", when=repo.next_date())
+        repo.git("checkout", "-q", "main")
+        m = repo.merge("feature", "Merge pull request #9 from me/feature\n\nPart-of: Z-001")
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("revert", "--no-edit", "-m", "1", m, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f"Revert {m[:7]}\n\nThis reverts commit {m}.\n\nPart-of: Y-001")
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+

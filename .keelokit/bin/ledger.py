@@ -4159,9 +4159,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
     # nothing: every commit it is an ancestor of is judged by what it removed too, through merges and steps alike
     # (ESC-470, S11 to S13), until a later reviewed change removes the same thing again (ESC-479). A reviewed one keeps
-    # judging the work landed under it, reverted or not (S15). A merge is a change of its own only when its risky.toml
-    # equals neither parent's (its own resolution): then a round must reach the merge itself (ESC-477); a merge that
-    # takes a parent's version brings its changes, each judged on its own (ESC-474, ESC-478).
+    # judging the work landed under it, reverted or not (S15). A merge whose risky.toml differs from its first parent's
+    # is a change of its own on the trunk, judged only by a round that reaches the merge itself (below).
     records = ctx["log"] if log is None else log
     undone = revert_status(ancestral_reverts(records, graph), graph)
     by_sha = {c["sha"]: c for c in records}
@@ -4209,16 +4208,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     candidates = sorted((n for n in changes if graph.get(n) and (
         len(graph[n]) < 2 or blobs.get(n) != blobs.get(graph[n][0]))), key=lambda n: order.get(n, 0))
     is_judged = {n: judged(n) for n in candidates}
-    cut: dict[str, set] = {}
-    for n in candidates:
-        cut[n] = removed(n)
-        if len(graph[n]) > 1 and cut[n]:
-            # a merge's own part: less what the changes it brings took out, each judged on its own (ESC-474, ESC-478),
-            # but only a change that is judged or itself undone: one a revert of the merge did not undo exactly leaves
-            # its removal with the merge (ESC-482)
-            for b in brought_by(graph, n):
-                if b != n and b in cut and (is_judged[b] or undone.get(b, False)):
-                    cut[n] -= cut[b]
+    # A merge's cut is all it took out against its first parent, judged only by a round that reaches the merge itself:
+    # what it brings counts for nothing (the coordinator, 2026-11-30, after rounds 6 to 9 each broke a finer reading,
+    # ESC-474, ESC-478, ESC-480 to ESC-482). Reverting a merge that brought a reviewed narrowing re-judges the work
+    # under it (fail-closed, a known limitation): land a narrowing as its own reviewed commit, or judge the merge.
+    cut = {n: removed(n) for n in candidates}
     bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]
     children: dict[str, list[str]] = {}
     if bad:
