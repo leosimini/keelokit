@@ -240,8 +240,10 @@ WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bper
 
 def unquoted(cmd: str) -> str:
     """The command with quoted strings emptied, so a commit message or a grep pattern that
-    merely mentions `--no-verify` or `fly deploy` doesn't trip the guard."""
-    return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", cmd)
+    merely mentions `--no-verify` or `fly deploy` doesn't trip the guard. A backslash outside quotes escapes the next
+    character (`\\'` starts no quoted string, HARN-032)."""
+    return re.sub(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", lambda m: m[0] if m[0][0] == "\\" else "''", cmd,
+                  flags=re.S)
 
 
 def is_env_file(path: str) -> bool:
@@ -1251,6 +1253,8 @@ def config_problem(cmd: str) -> str | None:
 ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)", re.S)
 OPENERS = re.compile(r"^(?:\$\(|[<>]\(|[({`!])+")  # what may come before a command inside a word: `(`, `$(`, `<(`
 DECLARERS = {"export", "declare", "typeset", "local", "readonly"}
+ENV_RUNNERS = {"env", "sudo", "doas"}  # read NAME=value arguments themselves, before the command they run
+ENV_TAKES = {"-u", "--unset", "-C", "--chdir", "-g", "-h", "-p", "-U"}  # their options that take the next word
 # The git commands that run the project's hooks (pre-commit, commit-msg, pre-push …), by name or as git-core's git-<name>.
 HOOKED_GIT = {"commit", "merge", "am", "rebase", "cherry-pick", "revert", "pull", "push"}
 CONFIG_FILE_VARS = {"GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "HOME", "XDG_CONFIG_HOME"}
@@ -1268,8 +1272,12 @@ def runs_hooked_git(segment: str, depth: int = 0) -> bool:
     """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a `git`
     word (quotes and backslashes inside it dropped: `g''it`; a default `${G:-git}` read as its word) followed later by
     one of HOOKED_GIT, or git-<one of them>. Text inside quotes is another command's argument (`pytest -k "git and
-    merge"`), unless a shell runs it as a script."""
-    tokens = [t.lstrip("-") for t in re.split(r"[^\w./-]+", re.sub(r"[\\'\"]", "", unquoted(segment)))]
+    merge"`), unless a shell runs it as a script; quotes inside a word join it (`"git" commit`, `git co"mmit"`)."""
+    try:  # the words as the shell joins them: `"git" "commit"` is git commit; a word with a blank is an argument
+        words = [w for w in shlex.split(segment, posix=True) if not any(c.isspace() for c in w)]
+    except ValueError:
+        words = re.sub(r"[\\'\"]", "", unquoted(segment)).split()
+    tokens = [t.lstrip("-") for w in words for t in re.split(r"[^\w./-]+", w)]
     seen_git = False
     for t in (Path(t).name for t in tokens if t):
         if t.startswith("git-") and t[4:] in HOOKED_GIT or (seen_git and t in HOOKED_GIT):
@@ -1334,10 +1342,11 @@ FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\
 def without_heredoc_bodies(cmd: str) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it."""
-    out, lines, i = [], cmd.split("\n"), 0
+    out: list[list[str]] = []
+    lines, i = cmd.split("\n"), 0
     while i < len(lines):
         line = lines[i]
-        out.append(line)
+        out.append([line])
         i += 1
         for m in HEREDOC_START.finditer(line):
             first = line[:m.start()].split()
@@ -1345,10 +1354,72 @@ def without_heredoc_bodies(cmd: str) -> str:
             end = m.group(3)
             while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
                 if to_shell:  # the script is that command's: one segment with it (stricter, never looser)
-                    out[-1] += " " + lines[i]
+                    out[-1].append(lines[i])
                 i += 1
             i += 1
-    return "\n".join(out)
+    return "\n".join(" ".join(parts) for parts in out)
+
+
+REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
+BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
+             "(HARN-032); spell it out")
+
+
+def no_command(words: list[str]) -> bool:
+    """The segment's words, its assignments aside, run no command: only redirections and words that may expand to
+    nothing (`PATH=x >/dev/null`, `PATH=x $EMPTY`), so the assignments last."""
+    rest, skip = [], False
+    for w in words:
+        if skip:
+            skip = False
+        elif ASSIGNMENT.fullmatch(w):
+            continue
+        elif m := REDIRECTION.match(w):
+            skip = m.end() == len(w)  # the operator alone: its target is the next word
+        else:
+            rest.append(w)
+    return all("$" in w or "`" in w for w in rest)
+
+
+def env_arguments(segment: str) -> list[tuple[str, str, str]]:
+    """The NAME=value arguments env, sudo or doas reads itself, quoted or not (`env "PATH=x" git commit`)."""
+    try:
+        raw = shlex.split(segment, posix=True)
+    except ValueError:
+        return []
+    found, j = [], next((k for k, w in enumerate(raw) if Path(OPENERS.sub("", w)).name in ENV_RUNNERS), len(raw))
+    while (j := j + 1) < len(raw) and (raw[j].startswith("-") or "=" in raw[j]):
+        if m := ASSIGNMENT.fullmatch(raw[j]):
+            found.append(m.groups())
+        elif raw[j] in ENV_TAKES:
+            j += 1
+    return found
+
+
+def built_setting(segment: str) -> str | None:
+    """A setting the shell builds whole on a line that runs git's hooks: a non-literal argument where env, sudo or doas
+    reads NAME=value, of export/declare/typeset/readonly/local, or of eval (a command substitution aside: `eval
+    "$(ssh-agent -s)"` runs a program's output, as a script does)."""
+    try:
+        raw = [OPENERS.sub("", w) if not w.startswith("$(") else w for w in shlex.split(segment, posix=True)]
+    except ValueError:
+        return None
+    built = re.compile(r"[$`]")
+    while raw and raw[0] in LEADING - {"eval"}:
+        raw = raw[1:]
+    if raw[:1] == ["eval"]:
+        return BUILT_WHY if any(built.search(w) and not re.fullmatch(r"\$\(.*\)", w, re.S) for w in raw[1:]) else None
+    if raw[:1] and raw[0] in DECLARERS:
+        return BUILT_WHY if any(built.search(w) and not ASSIGNMENT.fullmatch(w) for w in raw[1:]) else None
+    k = next((k for k, w in enumerate(raw) if Path(w).name in ENV_RUNNERS), None)
+    if k is not None:
+        j = k
+        while (j := j + 1) < len(raw) and (raw[j].startswith("-") or "=" in raw[j] or built.search(raw[j])):
+            if built.search(raw[j]) and not ASSIGNMENT.fullmatch(raw[j]):
+                return BUILT_WHY
+            if raw[j] in ENV_TAKES:
+                j += 1
+    return None
 
 
 def env_problem(cmd: str) -> str | None:
@@ -1373,13 +1444,19 @@ def env_problem(cmd: str) -> str | None:
     defines = bool(FUNCTION_DEF.search(unquoted(cmd)))  # a function's body runs wherever the line calls it
     allexport = False
     for i, segment in enumerate(parts):
+        if why := built_setting(segment) if later[i] else None:
+            return why
         words = assignment_words(segment)
         while words and words[0] in LEADING:
             words = words[1:]
         if words[:2] == ["set", "-a"] or words[:3] == ["set", "-o", "allexport"]:
             allexport = True
         found = [m.groups() for w in words if (m := ASSIGNMENT.fullmatch(w))]
-        lasting = allexport or (bool(words) and (words[0] in DECLARERS or len(found) == len(words)))
+        found += env_arguments(segment)
+        lasting = allexport or (bool(words) and (words[0] in DECLARERS or no_command(words)))
+        if words[:1] == ["let"] or re.match(r"\s*(?:(?:then|do|else|!|\{)\s+)*\(\(", segment):
+            found += [(n, "", None) for n in re.findall(r"[A-Za-z_]\w*", segment)]  # arithmetic: any value
+            lasting = True
         if words[:1] in (["for"], ["select"]) and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
             found.append((words[1], "", None))
             lasting = True

@@ -17,13 +17,13 @@
 command -v python3 >/dev/null 2>&1 || { echo 'Keelokit: python3 not found, so the pre-push hook cannot check this push. Install Python 3.11+.' >&2; exit 1; }
 refs=
 [ -t 0 ] || refs=$(cat)
-if [ -n "$refs" ] && printf '%s\n' "$refs" | python3 .keelokit/bin/verify_tools.py seal-branch-only "$1" "$2" 2>/dev/null; then
+if [ -n "$refs" ] && printf '%s\n' "$refs" | python3 -I .keelokit/bin/verify_tools.py seal-branch-only "$1" "$2" 2>/dev/null; then
   echo 'pre-push: only the shared-seals branch, which holds no code: nothing to verify.'
   exit 0
 fi
 head=$(git rev-parse --verify --quiet HEAD) || head=
 # The unverified prefixes, space-separated: wip_branches (when set) and archive/.
-prefixes=$(python3 .keelokit/bin/verify_tools.py unverified-prefixes "$1" "$2" </dev/null) || prefixes=archive/
+prefixes=$(python3 -I .keelokit/bin/verify_tools.py unverified-prefixes "$1" "$2" </dev/null) || prefixes=archive/
 # unverified REF: print the prefix (without its slash) when REF is a branch under one of them.
 unverified() {
   for prefix in $prefixes; do
@@ -37,7 +37,7 @@ pushed=0 refused=0 lines=0 heads=0
 while read -r local_ref local_sha remote_ref remote_sha; do
   kind=$(unverified "$remote_ref") || continue
   case $local_sha in *[!0]*) ;; *) continue ;; esac
-  python3 .keelokit/bin/verify_tools.py wip-record "$(git rev-parse --verify --quiet "$local_sha^{commit}" || echo "$local_sha")" "$kind" </dev/null || true
+  python3 -I .keelokit/bin/verify_tools.py wip-record "$(git rev-parse --verify --quiet "$local_sha^{commit}" || echo "$local_sha")" "$kind" </dev/null || true
 done <<EOF_WIP
 $refs
 EOF_WIP
@@ -52,7 +52,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
     echo "pre-push: $remote_ref is $kind work: not verified, and it can't land until a commit that holds it passes a verify."
     continue
   fi
-  if found=$(python3 .keelokit/bin/verify_tools.py wip-inside "$1" "$commit" "$2" </dev/null); then
+  if found=$(python3 -I .keelokit/bin/verify_tools.py wip-inside "$1" "$commit" "$2" </dev/null); then
     refused=$((refused + 1))
     kind=${found##* } tip=${found% *}
     echo "pre-push: $remote_ref would get unverified $kind work ($(printf %.7s "$tip"), not on origin/main): run pnpm verify on this commit (green and clean, it covers the $kind work in it), then push again." >&2
@@ -62,7 +62,7 @@ while read -r local_ref local_sha remote_ref remote_sha; do
   case $remote_ref in
     refs/heads/main | refs/heads/master | refs/heads/release) ;;
     *)
-      if python3 .keelokit/bin/verify_tools.py proven "$1" "$commit" "$2" </dev/null; then
+      if python3 -I .keelokit/bin/verify_tools.py proven "$1" "$commit" "$2" </dev/null; then
         echo "pre-push: $remote_ref gets $(printf %.7s "$commit"), which already passed a clean, full verify here against origin/main: not run again."
         continue
       fi
@@ -81,7 +81,7 @@ fi
 # checks only a push to the trunk (nothing unattributed, a merge attributes what it brings, a squash keeps its
 # branch's trailers) and refuses under [ledger] enforce = "block"; when it cannot run, the CI checks the same.
 if [ -n "$refs" ] && [ -f .keelokit/bin/ledger.py ]; then
-  printf '%s\n' "$refs" | python3 .keelokit/bin/ledger.py prepush "$1" "$2"
+  printf '%s\n' "$refs" | python3 -I .keelokit/bin/ledger.py prepush "$1" "$2"
   case $? in
     0) ;;
     1) exit 1 ;;
