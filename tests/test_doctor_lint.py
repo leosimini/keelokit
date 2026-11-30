@@ -1036,6 +1036,32 @@ class LintEnforcer:
             self.assertEqual(code, 0, out)
             self.assertEqual(self.rule_lines(out), [], out)
 
+    def test_HARN_033_H33_7_1_javascript_under_another_key_matches_when_the_config_cannot_serialize(self):
+        """JavaScript registered as `myjs` with a processor without meta: toJSON throws, and JavaScript too is named by
+        every key that holds it, not only js/js."""
+        config = ("import js from './node_modules/eslint/lib/languages/js/index.js';\n"
+                  "const local = { rules: { r: { meta: { schema: [], languages: ['myjs/js'] }, create: () => ({}) } } };\n"
+                  "const processor = { preprocess: (text) => [text], postprocess: (messages) => messages.flat() };\n"
+                  "export default [{ files: ['**/*.js'], plugins: { myjs: { languages: { js } }, local }, language: 'myjs/js',\n"
+                  "  processor, rules: { 'local/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n"}, rules=("local/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_033_H33_7_2_a_plugin_whose_languages_getter_throws_is_skipped_by_the_name_lookup(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const u = { rules: { r: { meta: { schema: [], languages: ['mk/commonmark'] }, create: () => ({}) } } };\n"
+                  "const bad = { get languages() { throw new Error('boom'); } };\n"
+                  "const processor = { preprocess: (text) => [text], postprocess: (messages) => messages.flat() };\n"
+                  "export default [{ files: ['**/*.md'], plugins: { '@first/x': markdown, mk: markdown, u, bad }, language: 'mk/commonmark',\n"
+                  "  processor, rules: { 'u/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("u/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     def test_HARN_033_H33_5_2_a_scoped_language_plugin_s_name_is_split_at_its_last_slash(self):
         config = ("import markdown from '@eslint/markdown';\n"
                   "const u = { rules: { r: { meta: { schema: [], languages: ['@acme/lang/*'] }, create: () => ({}) } } };\n"
