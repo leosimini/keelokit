@@ -6981,3 +6981,53 @@ class Harn025Round19Test(BreakerCase):
                     repo.publish()
                     self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
                     self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round20Test(BreakerCase):
+    """HARN-025 cold breaker, round 20 (past the cap, the coordinator's call): a decided fix of a broken add that also
+    dropped a dimension was a decided narrowing, and the floor's lookup left out the narrowing itself, so its paths left
+    the floor (ESC-504, fail-open); a decided narrowing's put-backs read a broken version without the fix that restores
+    a path, so work under the broken file stayed freed (ESC-505, fail-open). The lookup leaves out only what descends
+    from a decided narrowing, never the narrowing's own version; a broken version puts back with its fixes."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    adoption = Harn025Round19Test.adoption
+    NARROW = Harn025RulesInForceTest.NARROW
+    DECIDED = "- Decision · Leo · 2026-11-30 · accept the change to the risky paths\n"
+
+    def test_HARN_025_S44_a_decided_fix_dropping_a_dimension_keeps_its_paths_in_the_floor(self):
+        broken = 'rounds = 3\ndimensions = ["security"]\npaths = "scripts/verify.sh"\n'
+        fix = 'rounds = 3\ndimensions = []\npaths = [".keelokit/bin/**", "scripts/verify.sh", "**/migrations/**"]\n'
+        for landing in ("merge", "sync and fast-forward"):
+            with self.subTest(landing=landing):
+                repo, _ = self.adoption("work-s44-" + landing[0])
+                repo.git("checkout", "-q", "-b", "old")
+                w = repo.commit("chore: pre\n\nNo-story: harness", {"scripts/verify.sh": "pre\n"})
+                repo.git("checkout", "-q", "main")
+                harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: broken})
+                harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: fix})
+                self.close(repo, "FIX-001", rounds=round_line(1, HEAD) + self.DECIDED, publish=False)
+                harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: fix.replace('"scripts/verify.sh", ', "")})
+                self.close(repo, "NAR-001", rounds=round_line(1, HEAD) + self.DECIDED, publish=False)
+                if landing == "merge":
+                    repo.merge("old", "Merge old\n\nNo-story: docs")
+                else:
+                    repo.git("checkout", "-q", "old")
+                    repo.git("merge", "-q", "--no-ff", "-m", "Merge main into old\n\nNo-story: docs", "main",
+                             when=repo.next_date())
+                    repo.git("checkout", "-q", "main")
+                    repo.git("merge", "-q", "--ff-only", "old")
+                repo.publish()
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S45_work_under_a_broken_file_after_a_decided_narrowing_is_judged_by_its_fix(self):
+        repo = self.project({s: story(s, touches=(RISKY,)) for s in ("NAR-001", "BRK-001", "FIX-001")})
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        self.rules_change(repo, "BRK-001", "paths = [scripts/verify.sh\n")
+        w = repo.commit("chore: mid\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        self.rules_change(repo, "FIX-001", RISKY_TOML)
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)

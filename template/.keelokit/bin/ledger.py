@@ -4262,8 +4262,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 continue
             ps_y = [q for q in graph.get(y, ()) if q in desc]
             v = blobs.get(y)
-            back_p[y] = frozenset().union(*(back_p.get(q, frozenset()) for q in ps_y)) | (paths_of(v) & cut_p)
-            back_d[y] = frozenset().union(*(back_d.get(q, frozenset()) for q in ps_y)) | (dims_of(v) & cut_d)
+            # a broken version puts back with the versions that fix it (ESC-505)
+            back_p[y] = frozenset().union(*(back_p.get(q, frozenset()) for q in ps_y)) | \
+                ((paths_of(v) | fix_p.get(v, frozenset())) & cut_p)
+            back_d[y] = frozenset().union(*(back_d.get(q, frozenset()) for q in ps_y)) | \
+                ((dims_of(v) | fix_d.get(v, frozenset())) & cut_d)
         for y in desc:
             fp, fd = cut_p - back_p.get(y, frozenset()), cut_d - back_d.get(y, frozenset())
             if fp or fd:
@@ -4297,8 +4300,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # up to a narrowing a decider accepted, wherever it sits, so how a branch lands decides nothing; with none, the
     # broken version, which judges every story (ESC-500, ESC-501, ESC-503)
     beyond: set = set()
-    if decided_ns:
-        stack = list(decided_ns)
+    if decided_ns:  # what descends from one, never the narrowing's own version (ESC-504)
+        stack = [c for n in decided_ns for c in children.get(n, ())]
         while stack:
             y = stack.pop()
             if y not in beyond:

@@ -296,6 +296,15 @@ Scenario: [S43] A broken add's floor is one however a pre-rule branch lands
   Given an unreadable first add, its fix, an undecided narrowing, and a pre-rule branch's work on a fixed path
   Then the work is judged, landed by merge or by a sync of main and a fast-forward
 
+Scenario: [S44] A decided fix dropping a dimension keeps its paths in the floor
+  Given an unreadable first add naming a dimension, a decided fix that drops the dimension, a decided narrowing, and a
+    pre-rule branch's work on the fix's path
+  Then the work is judged, landed by merge or by a sync and a fast-forward
+
+Scenario: [S45] Work under a broken file after a decided narrowing is judged by its fix
+  Given a decided narrowing, a broken risky.toml, No-story work on a freed path, then a fix that puts the path back
+  Then the work is judged, in check and the gate
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included
