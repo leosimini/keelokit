@@ -987,6 +987,24 @@ class MutationWorkflowTest(unittest.TestCase):
             with self.subTest(timeout=minutes):
                 self.assertEqual(self.problems(self.TEXT.replace("timeout-minutes: 300", f"timeout-minutes: {minutes}")), [])
 
+    def test_HARN_001_S3_breaker11_a_value_carries_no_explicit_tag_ESC_489(self):
+        """An explicit tag made a quoted scalar a number or a boolean to PyYAML (`fetch-depth: !!int "0"` read as 0,
+        the reviewed value), where GitHub's parser refuses any tag but !!str on a quoted scalar, and any tag it does
+        not know: the weekly job would never run while the tests passed."""
+        edits = {
+            "int on quoted": ("fetch-depth: 0 #", 'fetch-depth: !!int "0" #'),
+            "int on single-quoted": ("fetch-depth: 0 #", "fetch-depth: !!int '0' #"),
+            "bool on quoted": ("cancel-in-progress: false", 'cancel-in-progress: !!bool "false"'),
+            "int timeout": ("timeout-minutes: 300", 'timeout-minutes: !!int "300"'),
+            "non-specific key": ("          fetch-depth: 0 #", "          ! fetch-depth: 0 #"),
+            "str on plain": ("runs-on: ubuntu-latest", "runs-on: !!str ubuntu-latest"),
+            "custom tag": ("runs-on: ubuntu-latest", "runs-on: !local ubuntu-latest"),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
         dispatch = self.head().split("workflow_dispatch:", 1)[1]
