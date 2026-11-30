@@ -1420,7 +1420,8 @@ def built_setting(segment: str) -> str | None:
         return None
     built = re.compile(r"[$`]")
     lead = 0
-    while lead < len(raw) and raw[lead] in LEADING - {"eval"}:  # by index: re-slicing per word is quadratic
+    # By index (re-slicing per word is quadratic); a word the opener strip emptied (a standalone `!`, `{`, `(`) leads too.
+    while lead < len(raw) and (raw[lead] == "" or raw[lead] in LEADING - {"eval"}):
         lead += 1
     raw = raw[lead:]
     if raw[:1] == ["eval"]:

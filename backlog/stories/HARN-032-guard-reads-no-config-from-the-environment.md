@@ -291,3 +291,12 @@ its one LOW is fixed; round 11, on the fix, is clean. The coordinator's final co
     split (probe /tmp/breaker11-HARN-032/probes/perturb.sh); every test file runs in exactly one of four shards; the
     workflow runs every shard it asks for; the 10-minute timeout is unchanged. Not a finding: the coverage test loops
     over fixed shard counts, harmless since every count puts each file in exactly one shard.
+- Round 12 · head 1c24f90d4cd21312367aee97bbae805c5287638e · 1 finding (1 MEDIUM): ESC-467 · fixed in the commit that records this round
+  - Narrow, after the coordinator's final cold breaker (its MEDIUM, Windows env names in any case, and two LOWs,
+    ESC-464 to ESC-466, fixed at this head): those changes and regressions.
+  - MEDIUM (older than these changes): a standalone `!`, `{` or `(` before export, eval or declare hid a setting the
+    shell builds from the Bash check (the opener strip emptied the word and stopped the leading-word skip). An emptied
+    word leads too. Probe: /tmp/breaker12-HARN-032/probes/hook_bang.sh. ESC-467.
+  - Held: settings env names in any case (Unicode folding refuses more, never less), the options that set no config
+    (checked against git 2.43's alias expansion; git takes no abbreviation of them), the index skip (identical results
+    on 20,000 random token runs, linear time).
