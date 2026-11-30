@@ -138,9 +138,28 @@ class LintEnforcer:
                   "  { files: ['src/legacy/**'], rules: { 'no-console': 'off' } }];\n")
         files = {"src/a.js": "export {};\n", "src/legacy/b.js": "export {};\n", "src/legacy/c.mjs": "export {};\n"}
         for which in self.each():
-            out = self.doctor(self.project(which, config, files))
-            self.assertIn("rule R-1: lint rule 'no-console' is turned off for 2 of 4 files ESLint lints: "
+            root = self.project(which, config, files)
+            out = self.doctor(root)
+            # A warning: carve-outs (tests, legacy code) are ordinary configuration, not a dead enforcer (coordinator).
+            self.assertIn("warn  rule R-1: lint rule 'no-console' is turned off for 2 of 4 files ESLint lints: "
                           "src/legacy/b.js, src/legacy/c.mjs", out)
+            self.assertEqual(subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
+                                            capture_output=True, text=True, timeout=300).returncode, 0, out)
+
+    def test_HARN_002_S2_every_kind_of_partial_hole_is_a_warning(self):
+        """A comment, a nested config that never sets the rule, a processor's code block: warnings too, while the rule
+        is on for some file. Off everywhere stays an error."""
+        config = ("export default [{ rules: { 'no-console': 'error' } }];\n")
+        files = {"src/a.js": "export {};\n", "src/b.js": "/* eslint no-console: 'off' */\n",
+                 "apps/web/eslint.config.mjs": "export default [];\n", "apps/web/c.js": "export {};\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            [line] = self.rule_lines(out)
+            self.assertTrue(line.startswith("  warn  rule R-1: "), line)
+            self.assertIn("(by a comment in the file)", line)
+            self.assertIn("under another config (apps/web/eslint.config.mjs)", line)
+            off = self.doctor(self.project(which, "export default [{ rules: { 'no-console': 'off' } }];\n"))
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", off)
 
     def test_HARN_002_S2_a_long_list_of_uncovered_files_is_cut_with_a_count(self):
         config = ("export default [{ rules: { 'no-console': 'error' } },\n"
