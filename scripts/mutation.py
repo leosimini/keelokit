@@ -408,6 +408,14 @@ def importable(work: Path) -> list[str]:
     return found
 
 
+def environments(work: Path) -> list[str]:
+    """A Python environment anywhere in the copy (a .venv, venv or __pypackages__ directory, a pyvenv.cfg): uv took a
+    .venv for the interpreter, with its .pth files (ESC-499); none is left there to be found (ESC-502)."""
+    return sorted(str(p.relative_to(work)) for p in work.rglob("*")
+                  if ".git" not in p.relative_to(work).parts
+                  and ((p.is_dir() and p.name in (".venv", "venv", "__pypackages__")) or p.name == "pyvenv.cfg"))
+
+
 def compiled_python(work: Path) -> list[str]:
     """Compiled code anywhere in the copy (a .pyc, a .pyo, a __pycache__, an extension module .so or .pyd): Python may
     load one without checking it against its source, and prefers an extension to a .py of the same name; a committed
@@ -506,6 +514,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if shadows := importable(work):
             return None, (f"{', '.join(shadows)} at the repository's root would be imported by mutmut, which runs there "
                           "with the root first on its path, in place of its own modules; move them")
+        if envs := environments(work):
+            return None, (f"{', '.join(envs[:5])} came with the checkout: a Python environment there could supply the "
+                          "interpreter or its packages; remove it")
         if compiled := compiled_python(work):
             return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
                           "checking them against their source; remove them")
