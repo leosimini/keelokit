@@ -3133,11 +3133,14 @@ class SettingsReplacedTest(unittest.TestCase):
                     f"mv {x}/.claude {self.repo}/.claude"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("cat .claude/settings.json", "jq . .claude/settings.json", "cp -r .claude /tmp/backup",
+        for cmd in ("cp -r .claude /tmp/backup", "cp agent.md .claude/"):  # intended over-blocks (round 5's token rule)
+            with self.subTest(cmd=cmd, over_block=True):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cat .claude/settings.json", "jq . .claude/settings.json",
                     "git checkout -- src/a.ts", "git checkout HEAD~1 -- src/", "git restore src/a.ts",
                     "git restore --source=HEAD~1 src/a.ts", "git checkout -- .", "git checkout main",
                     "git checkout -b feature", "mv src/a.ts src/b.ts", "ln -s src/a.ts link.ts", f"cp -r {x} /tmp/y",
-                    "rsync -a src/ /tmp/src/", "cp agent.md .claude/", "mkdir -p .claude/agents",
+                    "rsync -a src/ /tmp/src/", "mkdir -p .claude/agents",
                     "touch .claude/agents/x.md", "rm -rf .claude/worktrees", "git diff HEAD~1 -- .claude/settings.json",
                     "git log -- .claude", "ls -la .claude"):
             with self.subTest(cmd=cmd):
@@ -3285,11 +3288,14 @@ class SettingsReplacedTest(unittest.TestCase):
         existing directory copied into `.claude` was refused though it lands under its own name."""
         (self.repo / "agents").mkdir()
         (self.repo / "agents/a.md").write_text("a\n")
-        for cmd in ("cp -r .claude /tmp/bk/.claude", "rsync -a .claude/ /tmp/bk/.claude/", "rm -rf /tmp/x/.claude",
-                    "cp -r . /tmp/backup && rm -rf /tmp/backup/.claude", "mv /tmp/x/.claude /tmp/y/.claude",
-                    "ln -s /tmp/a/.claude /tmp/b/.claude", "cp -r agents .claude/", "mv agents .claude/"):
+        for cmd in ("rm -rf /tmp/x/.claude", "cp -r . /tmp/backup && rm -rf /tmp/backup/.claude"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
+        # Since round 5 a copy, move or link that mentions a `.claude` anywhere is refused (intended over-blocks).
+        for cmd in ("cp -r .claude /tmp/bk/.claude", "rsync -a .claude/ /tmp/bk/.claude/", "mv /tmp/x/.claude /tmp/y/.claude",
+                    "ln -s /tmp/a/.claude /tmp/b/.claude", "cp -r agents .claude/", "mv agents .claude/"):
+            with self.subTest(cmd=cmd, over_block=True):
+                self.assertEqual(self.bash(cmd), 2)
         for cmd in ("cp -r agents/. .claude/", "cp -rT agents .claude", "cd /tmp/x && rm -rf .claude",
                     f"mv {self.outside}/x/.claude .", "rm -rf sub/../.claude"):
             with self.subTest(cmd=cmd):
@@ -3318,7 +3324,8 @@ class SettingsReplacedTest(unittest.TestCase):
                     f"rsync -a {e} . --exclude foo", "rsync -a --delete /tmp/empty/ . --exclude foo"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("cp -r .claude /tmp/bk", "cp -t /tmp/bk src/a.ts", "cp src/a.ts /tmp/bk -v",
+        self.assertEqual(self.bash("cp -r .claude /tmp/bk"), 2, "an intended over-block since round 5")
+        for cmd in ("cp -t /tmp/bk src/a.ts", "cp src/a.ts /tmp/bk -v",
                     "rsync -a src/ /tmp/src/ --exclude foo"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
@@ -3333,8 +3340,8 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git clean -fdx ':(top).claude'", "git clean -fdx -- '*.json'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git restore --staged src/a.ts", "git checkout HEAD~1 -- ':/src'", "git clean -fd src",
-                    "git clean -fdx"):
+        self.assertEqual(self.bash("git clean -fdx"), 2, "since round 5 any clean of ignored files is refused")
+        for cmd in ("git restore --staged src/a.ts", "git checkout HEAD~1 -- ':/src'", "git clean -fd src"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
@@ -3394,8 +3401,10 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git stash push -- '*.json'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git clean -fdn .claude", "git clean --dry-run -d .claude", "git rm -q src/a.ts",
-                    "git -C src rm -q a.ts", "git stash push -- src"):
+        for cmd in ("git clean -fdn .claude", "git clean --dry-run -d .claude"):  # round 5: no dry run is read
+            with self.subTest(cmd=cmd, over_block=True):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git rm -q src/a.ts", "git -C src rm -q a.ts", "git stash push -- src"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
@@ -3412,7 +3421,8 @@ class SettingsReplacedTest(unittest.TestCase):
         for cmd in cmds:
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash_env(cmd, HOME=str(home)), 2)
-        for cmd in (f"cp -r {x}/.claude/agents ~/", "rsync -aR src/./a.ts /tmp/bk/", "gio open README.md"):
+        self.assertEqual(self.bash_env(f"cp -r {x}/.claude/agents ~/", HOME=str(home)), 2, "an over-block since round 5")
+        for cmd in ("rsync -aR src/./a.ts /tmp/bk/", "gio open README.md"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash_env(cmd, HOME=str(home)), 0)
 
@@ -3453,7 +3463,10 @@ class SettingsReplacedTest(unittest.TestCase):
                     "rsync -a --remove-sent-files .claude/settings.json /tmp/zz/", "rsync -a --remove-sent-files .claude /tmp/zz/"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("cp -- src/a.ts /tmp/bk", "git clean -fdn .claude", "git clean -fx -n -e x .claude"):
+        for cmd in ("git clean -fdn .claude", "git clean -fx -n -e x .claude"):  # round 5: no dry run is read
+            with self.subTest(cmd=cmd, over_block=True):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cp -- src/a.ts /tmp/bk",):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
@@ -3464,7 +3477,8 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git -C .Claude clean -fx", "git -C .claude clean -fdx"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        self.assertEqual(self.bash("git -C src clean -fx"), 0)
+        self.assertEqual(self.bash("git -C src clean -fx"), 2, "since round 5 a clean run elsewhere is refused")
+        self.assertEqual(self.bash("git clean -fd src"), 0)
 
     def test_HARN_034_S1_multi_call_tools_run_what_follows(self):
         """Round 4: coreutils' and toybox's multi-call binaries run the command named after them, as busybox does."""
@@ -3474,6 +3488,57 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
         self.assertEqual(self.bash("coreutils ls .claude"), 0)
+
+
+    # Breaker round 5: conservative token rules (the coordinator's call), not option parsing
+
+    def test_HARN_034_S1_a_copy_that_mentions_settings_anywhere(self):
+        """Round 5: option parsing was the attack surface (a `--` that is an option's value, a wrapper's program
+        option). A copy, move, link or install that mentions `.claude`, a settings file or a settings directory in any
+        word is refused, whichever word is the destination."""
+        e2 = self.outside / "e2"
+        e2.mkdir()
+        (e2 / "settings.json").write_text("{}\n")
+        for cmd in (f"cp -b -S -- -t .claude {e2}/settings.json", "cp -S -- -rt . src/.claude",
+                    "mv -b -S -- -t . src/.claude", f"ln -sf -S -- -t .claude {e2}/settings.json",
+                    "install -S -- -t .claude g", "cp --suffix -- -t .claude f", "cp -bS -- -t .claude f",
+                    "coreutils --coreutils-prog=mv .claude bak", f"coreutils --coreutils-prog=cp -t . {e2}/.claude",
+                    "cp -t.claude f", "cp --target-directory=.CLAUDE f", "rsync -a x/./.claude/settings.json ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cp -b -S -- a b", "cp -- src/a.ts /tmp/bk", "mv -- -x y", "ln -s -- a b", "rsync -av -- src/ /tmp/d/",
+                    "install -m 644 -- a /tmp/b", "coreutils --coreutils-prog=ls -la", "cp .claude-notes.md /tmp/"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_git_clean_of_ignored_files_or_from_elsewhere(self):
+        """Round 5: no dry run is read. A `git clean` that can remove ignored files (-x, -X, in any cluster), names a
+        settings path, or runs from anywhere but the root (-C, --work-tree, --git-dir, env -C, a cd or pushd earlier
+        on the line or in a subshell) is refused."""
+        for cmd in ("git -C .claude clean -f --exc -n", "git clean -f --exc -n .claude/settings.local.json",
+                    "git -C .claude clean -f -n --no-dry-run", "git -C .claude clean -f -n --no-d",
+                    "git clean -f -n --no-dry-run .claude", "git clean -f --end-of-options -n .claude",
+                    "git --work-tree=.claude clean -f", "git --work-tree .claude clean -f", "cd .claude && git clean -f",
+                    "(cd .claude && git clean -f)", "env -C .claude git clean -f", "pushd .claude; git clean -f",
+                    "cd .claude && git clean -f settings.local.json", "git --git-dir=.git clean -f", "git clean -nx",
+                    "git clean -fdX", "git clean -fxd src", "cd src && git clean -fd"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git clean -fd", "git clean -fdn", "git clean -fd src", "git clean -fd -e '*.log' src"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_after_a_cd_a_settings_name_on_its_own(self):
+        """Round 5: once a line moves the shell, a settings file named on its own by a git work-tree command or a
+        writer is refused (it could be inside `.claude`)."""
+        for cmd in ("cd .claude && git checkout HEAD~1 -- settings.json", "cd x && git restore -s HEAD~1 settings.local.json",
+                    "cd web && cp a settings.json", "pushd .claude && mv /tmp/s settings.json",
+                    "cd .claude && git rm settings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("cd web && cp a b.json", "cd src && git checkout -- a.ts", "cat settings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
 
 
 if __name__ == "__main__":
