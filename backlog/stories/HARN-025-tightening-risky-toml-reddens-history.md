@@ -519,3 +519,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     scenario. Note: a broken add whose fix widens floors pre-rule work by the wider version (fail-closed, as the rule
     reads).
   - A monotonic fix, so round 19 follows.
+- Round 19 · head daaf88d93aad071a870ef3a17319ad40e2e1ffaf · 2 findings: ESC-502, ESC-503 · fixed in ea82e2f
+  - Past the cap: round 19 run by the coordinator's call (2026-11-30); scope: ESC-501's change and the floor after
+    rounds 17 and 18. S29 to S41 held.
+  - ESC-502 (MEDIUM, fail-open, a regression against main): work made under an unreadable first add, before its fix,
+    was judged by the always-risky paths alone. ESC-503 (MEDIUM, fail-open): a sync-and-fast-forward landing found an
+    undecided narrowing as an unreadable add's fix. Fixed by the coordinator's call (both tighten only): a broken
+    version counts with the readable versions that fix it, in any ancestry; the floor reads a broken add as every
+    readable version after it, up to a decided narrowing. Work committed under a broken tree already judges every
+    story (S42 asserts it).
+  - Round 19 had findings, so it went to the coordinator; round 20 follows.
