@@ -9,6 +9,7 @@ import runpy
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import textwrap
 import tomllib
@@ -114,7 +115,7 @@ class MutationScriptTest(unittest.TestCase):
         root = self.repo(STRONG)
         run = self.run_script(root)
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        line = re.search(r"(?m)^clamp: ([\d.]+)% ±[\d.]+ at 95% — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% \(95%: [\d.]+–[\d.]+\) — (\d+) killed, (\d+) survived, (\d+) of (\d+) mutants", run.stdout)
         self.assertIsNotNone(line, run.stdout)
         score, killed, survived, tested, total = float(line[1]), *map(int, line.groups()[1:])
         self.assertGreaterEqual(score, 70)
@@ -296,12 +297,90 @@ class MutationScriptTest(unittest.TestCase):
     def test_HARN_001_S2_stability_the_score_carries_its_95_percent_interval(self):
         run = self.run_script(self.repo(WEAK, mutation_break=0))
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        self.assertRegex(run.stdout, r"(?m)^clamp: \d+\.\d% ±\d+\.\d at 95% — ")
+        self.assertRegex(run.stdout, r"(?m)^clamp: \d+\.\d% \(95%: \d+\.\d–\d+\.\d\) — ")
 
     def test_HARN_001_S2_stability_a_bad_area_sample_is_refused(self):
         run = self.run_script(self.repo(STRONG, area="sample = 0\n"))
         self.assertNotEqual(run.returncode, 0)
         self.assertIn("sample", run.stderr)
+
+    # Breaker round 4 (head 7e620b8).
+
+    def test_HARN_001_S2_breaker4_a_sample_with_every_mutant_killed_is_not_certain_ESC_456(self):
+        """The normal interval is zero wide at 0% and 100%: 41 of 41 killed printed `100.0% ±0.0`, as if every
+        untested mutant were known to die. The Wilson interval is never zero wide and stays inside 0–100."""
+        run = self.run_script(self.repo(STRONG))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: 100\.0% \(95%: ([\d.]+)–([\d.]+)\) — ", run.stdout)
+        self.assertIsNotNone(line, run.stdout)
+        self.assertLess(float(line[1]), 100.0)
+        self.assertEqual(float(line[2]), 100.0)
+
+    def test_HARN_001_S2_breaker4_identical_lines_are_sampled_one_by_one_ESC_456(self):
+        """The sample key was the line's code and the mutation index: every copy of a repeated line was in or out
+        together (guard.py's `return None` ×31 was all in at 1 in 4), so the interval counted them as independent
+        picks. Each copy now carries how many identical lines come before it."""
+        body = "".join(f"    if x == {i}:\n        return x + 1\n" for i in range(40))
+        source = "import sys\n\n\ndef bump(x):\n" + body + "    return x\n\n\nif __name__ == '__main__':\n" \
+                 "    print(bump(int(sys.argv[1])))\n"
+        tests = TEST_HEAD.replace("clamp.py", "pick.py") + """\
+    def test_none_reached(self):
+        self.assertEqual(clamp(100), "100")
+"""
+        root = self.repo(tests, mutation_break=0, source=source)
+        for rel in ("template/.keelokit/bin/clamp.py", ".keelokit/bin/clamp.py"):
+            (root / rel).rename((root / rel).with_name("pick.py"))
+        toml = root / ".keelokit/critical.toml"
+        toml.write_text(toml.read_text().replace("bin/clamp.py", "bin/pick.py"))
+        git(root, "add", "-A")
+        run = self.run_script(root, "--sample", "4", "--report", "reports/mutation")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # No test reaches a `return x + 1`: each one sampled survives and is listed. Its 40 copies make 80 mutants
+        # (`+` to `-`, `1` to `2`); all in or all out per mutation index, the count was 0, 40 or 80.
+        listed = (root / "reports/mutation/clamp.txt").read_text().count("-        return x + 1\n")
+        self.assertNotIn(listed, (0, 40, 80), run.stdout)
+
+    def test_HARN_001_S2_breaker4_an_exported_git_dir_reaches_no_other_repository_ESC_457(self):
+        """A git hook, or a person debugging one, exports GIT_DIR: the mutation run (its copy's tests run git in
+        throwaway repos) then committed into, and deleted the branches of, the repository GIT_DIR named."""
+        victim = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, victim, True)
+        git(victim, "init", "-q", "-b", "main")
+        git(victim, "-c", "user.name=V", "-c", "user.email=v@e", "commit", "-q", "--allow-empty", "-m", "victim")
+        before = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
+        writes = TEST_HEAD + """\
+    def test_git_in_a_throwaway_repo(self):
+        tmp = Path(tempfile.mkdtemp())
+        try:
+            for args in (["init", "-q", "-b", "main"], ["-c", "user.name=T", "-c", "user.email=t@e", "commit", "-q",
+                         "--allow-empty", "-m", "fixture"], ["update-ref", "-d", "refs/heads/main"]):
+                subprocess.run(["git", *args], cwd=tmp, check=True, capture_output=True)
+        finally:
+            shutil.rmtree(tmp)
+        self.assertEqual(clamp(5, 5), "pass")
+"""
+        env = {**os.environ, "GIT_DIR": str(victim / ".git")}
+        self.run_script(self.repo(writes, mutation_break=0), env=env)
+        after = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
+        self.assertEqual(after, before, "the repository GIT_DIR named keeps its main")
+        log = subprocess.run(["git", "log", "--format=%s", "main"], cwd=victim, capture_output=True, text=True).stdout
+        self.assertEqual(log.split(), ["victim"])
+
+    def test_HARN_001_S2_breaker4_the_guard_tests_under_an_exported_git_dir_reach_no_other_repository_ESC_457(self):
+        """test_guard_mutants.py's fixture git passed the environment on: run with GIT_DIR exported, its trunk test
+        deleted that repository's main and rewrote its index."""
+        victim = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, victim, True)
+        git(victim, "init", "-q", "-b", "main")
+        git(victim, "-c", "user.name=V", "-c", "user.email=v@e", "commit", "-q", "--allow-empty", "-m", "victim")
+        before = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
+        run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_guard_mutants"], cwd=ROOT, capture_output=True,
+                             text=True, env={**os.environ, "GIT_DIR": str(victim / ".git")})
+        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
+        after = subprocess.run(["git", "rev-parse", "refs/heads/main"], cwd=victim, capture_output=True, text=True).stdout
+        self.assertEqual(after, before)
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=victim, capture_output=True, text=True).stdout
+        self.assertEqual(status, "")
 
 
 class RunTestsTest(unittest.TestCase):
@@ -361,7 +440,7 @@ class MutationWorkflowTest(unittest.TestCase):
 
     def test_HARN_001_S3_the_mutation_workflow_runs_weekly_and_by_hand_only(self):
         head = self.head()
-        self.assertRegex(head, r"(?m)^on:\n  schedule:\n    - cron: '\d+ \d+ \* \* \d'\n  workflow_dispatch:")
+        self.assertRegex(head, r"(?m)^on:\n  schedule:\n    - cron: '\d+ \d+ \* \* [0-6]'\n  workflow_dispatch:")
         for event in ("pull_request", "pull_request_target", "push:", "workflow_run", "issue_comment"):
             self.assertNotIn(event, head, "a pull request or push never runs it")
         self.assertRegex(head, r"(?m)^permissions:\n  contents: read\s*$")
@@ -419,6 +498,48 @@ class MutationWorkflowTest(unittest.TestCase):
                 self.assertRegex(s.splitlines()[0], r"^uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}$", "an action pinned by sha")
                 self.assertNotRegex(s, r"(?m)^\s*(run|env|shell):", s)
 
+
+    @staticmethod
+    def problems(text: str) -> list[str]:
+        """What the workflow, as GitHub reads it (YAML, not its text), does beyond a weekly and by-hand read."""
+        import yaml
+        data = yaml.safe_load(text)
+        found = []
+        on = data.get("on", data.get(True))  # YAML 1.1 reads a bare `on` key as True
+        if not isinstance(on, dict) or set(on) != {"schedule", "workflow_dispatch"}:
+            found.append(f"triggers: {sorted(map(str, on or []))}")
+        else:
+            for entry in on["schedule"] or []:
+                fields = str(entry.get("cron", "")).split()
+                ranges = [(0, 59), (0, 23)]
+                ok = len(fields) == 5 and fields[2:4] == ["*", "*"] and all(
+                    f.isdigit() and lo <= int(f) <= hi for f, (lo, hi) in zip(fields[:2] + fields[4:], ranges + [(0, 6)]))
+                if not ok:
+                    found.append(f"cron: {entry}")
+        if data.get("permissions") != {"contents": "read"}:
+            found.append(f"permissions: {data.get('permissions')}")
+        for name, job in (data.get("jobs") or {}).items():
+            if "permissions" in job:
+                found.append(f"job {name} permissions: {job['permissions']}")
+        return found
+
+    def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_455(self):
+        """The trigger and permission checks matched text: a YAML-escaped `"pull\\x5frequest_target":`, a quoted
+        `"push":`, write scopes listed after `contents: read`, a job-level `permissions: write-all` and a cron
+        day-of-week of 8 all passed, though GitHub reads them as pull-request triggers, write access and no run."""
+        self.assertEqual(self.problems(self.TEXT), [])
+        edits = {
+            "escaped key": ("        required: false\n", '        required: false\n  "pull\\x5frequest_target":\n'),
+            "quoted push": ("        required: false\n", '        required: false\n  "push":\n'),
+            "extra scopes": ("permissions:\n  contents: read\n", "permissions:\n  contents: read\n  id-token: write\n"),
+            "job scopes": ("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions: write-all\n"),
+            "day 8": (re.search(r"cron: '(\d+ \d+ \* \* )\d'", self.TEXT)[0],
+                      re.sub(r"\d'$", "8'", re.search(r"cron: '(\d+ \d+ \* \* )\d'", self.TEXT)[0])),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
 
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
