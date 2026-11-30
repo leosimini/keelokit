@@ -2189,7 +2189,7 @@ class DoctorLedgerRuleTest(LedgerRepo, unittest.TestCase):
         """ESC-226: a call guarded by `$#` (the `#` of a shell variable is no comment) and one through the repo's top
         level both run `ledger.py hook msg`."""
         saved = (self.root / ".githooks/commit-msg").read_text()
-        exec_line = 'exec python3 .keelokit/bin/ledger.py hook msg "$@"'
+        exec_line = 'exec python3 -I .keelokit/bin/ledger.py hook msg "$@"'  # HARN-032: isolated
         self.assertIn(exec_line, saved)
         for why, line in {"$# guard": f"[ $# -ge 1 ] && {exec_line}",
                           "top level": 'exec python3 "$(git rev-parse --show-toplevel)/.keelokit/bin/ledger.py" hook msg "$@"'}.items():

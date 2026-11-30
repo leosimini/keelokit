@@ -240,8 +240,10 @@ WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bper
 
 def unquoted(cmd: str) -> str:
     """The command with quoted strings emptied, so a commit message or a grep pattern that
-    merely mentions `--no-verify` or `fly deploy` doesn't trip the guard."""
-    return re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"", "''", cmd)
+    merely mentions `--no-verify` or `fly deploy` doesn't trip the guard. A backslash outside quotes escapes the next
+    character (`\\'` starts no quoted string, HARN-032)."""
+    return re.sub(r"\\.|'[^']*'|\"(?:\\.|[^\"\\])*\"", lambda m: m[0] if m[0][0] == "\\" else "''", cmd,
+                  flags=re.S)
 
 
 def is_env_file(path: str) -> bool:
@@ -480,13 +482,49 @@ def staged_blob(path: str) -> bytes | None:
     return body
 
 
+def lexical_rel(path: str) -> str | None:
+    """The repo-relative POSIX path as typed, no symlink inside the repository resolved (HARN-032), or None when one of
+    its components there is a symlink or it leaves the repository. An absolute path is read from where it first enters
+    the repository, so a root reached through a link outside it (macOS's /var) still counts; a relative one is read
+    from the root. `..` is applied only after the component before it was found to be no symlink."""
+    p = Path(path)
+    tail: tuple[str, ...] | None = p.parts
+    if p.is_absolute():
+        root, tail = ROOT.resolve(), None
+        try:
+            for i in range(1, len(p.parts) + 1):
+                if Path(*p.parts[:i]).resolve() == root:
+                    tail = p.parts[i:]
+                    break
+        except (OSError, RuntimeError):
+            return None
+        if tail is None:
+            return None
+    cur: list[str] = []
+    for part in tail:
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not cur:
+                return None
+            cur.pop()
+            continue
+        cur.append(part)
+        try:
+            if (ROOT / Path(*cur)).is_symlink():
+                return None
+        except OSError:
+            return None
+    return "/".join(cur) or None
+
+
 def qa4_allowed(entries: list[dict], path: str) -> bool:
     """Whether QA-4's patterns may go into this path (HARN-003): an active QA-4 entry of the registry names it, as
-    typed and as really written alike (no symlink leads in or out), and it is no hard link (writing it would write
-    another file)."""
+    typed and as really written alike (no symlink inside the repository leads in or out, by an absolute path too:
+    HARN-032), and it is no hard link (writing it would write another file)."""
     if not path or not entries:
         return False
-    names = {rel_posix(path), real_rel(path)}
+    names = {lexical_rel(path), real_rel(path)}
     if None in names or len(names) != 1:
         return False
     try:
@@ -1140,16 +1178,28 @@ def alias_bypass(cmd: str) -> bool:
 
 
 def shell_scripts(words: list[str]) -> list[str]:
-    """The scripts a command line hands to a shell (`bash -c "…"`, `script -c "…"`) or to eval."""
+    """The scripts a command line hands to a shell (`bash -c "…"`, `script -c "…"`), to eval, or to env's -S."""
     shell = next((i for i, w in enumerate(words) if Path(w).name in SHELLS | {"script", "su"}), None)
     scripts = [words[i + 1] for i in range(len(words) - 1)
                if shell is not None and i > shell and re.fullmatch(r"-[a-z]*c[a-z]*", words[i])]
+    env = next((i for i, w in enumerate(words) if Path(w).name == "env"), None)
+    for i, w in enumerate(words):
+        if env is None or i <= env:
+            continue
+        if w in ("-S", "--split-string") and i + 1 < len(words):
+            scripts.append(words[i + 1])
+        elif m := re.fullmatch(r"--split-string=(.*)|-[a-zA-Z0-9]*S(.+)", w, re.S):
+            scripts.append(m.group(1) if m.group(1) is not None else m.group(2))
     if words[:1] == ["eval"]:
         scripts.append(" ".join(words[1:]))
     return scripts
 
 
 CONFIG_ENV = re.compile(r"(?i)^GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=.*(?:core\.hookspath|include\.|includeif\.)")
+
+
+SHELL_KEY_WHY = ("QA-4: a git config key spelled through the shell ($…, `…`) can't be checked (HARN-032); spell the "
+                 "key out")
 
 
 def config_problem(cmd: str) -> str | None:
@@ -1165,8 +1215,15 @@ def config_problem(cmd: str) -> str | None:
         for i, w in enumerate(words):
             if CONFIG_ENV.match(w) or (w.lower().startswith("git_config_") and "hookspath" in w.lower()):
                 return "QA-2: don't override the hooks path (through git's config environment either)"
-            if w == "-c" and i + 1 < len(words):
+            if re.match(r"(?i)GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=.*[$`]", w):
+                return SHELL_KEY_WHY
+            if re.match(r"(?i)GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=", w) and \
+                    re.search(r"(?i)keelokit\.allowtamper", re.sub(r"[\\'\"\s]", "", w)):
+                return "QA-4: only a human may allow a skipped test or silenced check (through git's config environment either)"
+            if w in ("-c", "--config-env") and i + 1 < len(words):
                 pairs.append(words[i + 1].partition("=")[::2])
+            elif w.startswith("--config-env="):
+                pairs.append(w[len("--config-env="):].partition("=")[::2])
         if "config" in words and any(Path(w).name == "git" for w in words[:words.index("config")]) and \
                 not any(w in ("--get", "--get-all", "--get-regexp", "--list", "-l") for w in words):
             rest = [w for w in words[words.index("config") + 1:] if not w.startswith("-")]
@@ -1178,6 +1235,8 @@ def config_problem(cmd: str) -> str | None:
                 return "QA-2: the hooks path is the person's to set (removing [core] removes it)"
         for key, value in pairs:
             k = key.lower()
+            if any(c in k for c in "$`"):
+                return SHELL_KEY_WHY
             if k == "core.hookspath":
                 return "QA-2: the hooks path is the person's to set"
             if k.startswith(("include.", "includeif.")):
@@ -1188,6 +1247,244 @@ def config_problem(cmd: str) -> str | None:
                 return "QA-2: no force-push (a `+` refspec is one)"
             if re.fullmatch(r"remote\..+\.mirror", k) and value.strip().lower() in ("true", "yes", "on", "1", ""):
                 return "QA-2: no force-push (a mirror remote force-updates every ref)"
+    return None
+
+
+ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\+?)=(.*)", re.S)
+OPENERS = re.compile(r"^(?:\$\(|[<>]\(|[({`!])+")  # what may come before a command inside a word: `(`, `$(`, `<(`
+DECLARERS = {"export", "declare", "typeset", "local", "readonly"}
+ENV_RUNNERS = {"env", "sudo", "doas"}  # read NAME=value arguments themselves, before the command they run
+ENV_TAKES = {"-u", "--unset", "-C", "--chdir", "-g", "-h", "-p", "-U"}  # their options that take the next word
+# The git commands that run the project's hooks (pre-commit, commit-msg, pre-push …), by name or as git-core's git-<name>.
+HOOKED_GIT = {"commit", "merge", "am", "rebase", "cherry-pick", "revert", "pull", "push"}
+CONFIG_FILE_VARS = {"GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "HOME", "XDG_CONFIG_HOME"}
+NO_CONFIG_OK = {"GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM"}  # these may name /dev/null: no config at all
+RUN_VARS = {"BASH_ENV", "GIT_EXEC_PATH"}
+CONFIG_FILE_WHY = ("QA-4: a git command here that runs the project's hooks reads its config from a file the environment "
+                   "names (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME, XDG_CONFIG_HOME): which config git "
+                   "reads is the person's; run it without that (a /dev/null file is fine)")
+SEARCH_PATH_WHY = ("QA-2: a git command here that runs the project's hooks gets another program or library search path "
+                   "(PATH not only appended to, LD_*, DYLD_*, BASH_ENV, GIT_EXEC_PATH), so its hooks could "
+                   "run something other than the project's guard; append to PATH (PATH=$PATH:dir) or ask the person")
+
+
+GIT_OPTION_TAKES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                    "--exec-path", "--super-prefix", "--list-cmds"}
+
+
+def runs_hooked_git(segment: str, depth: int = 0) -> bool:
+    """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a word
+    that is `git` (as the shell joins it: `"git"`, `g''it`; a default `${G:-git}` read as its word) whose own subcommand,
+    its first word that is no option, is one of HOOKED_GIT; or git-<one of them>. A word holding a blank is another
+    command's argument (`pytest -k "git and merge"`), unless a shell runs it as a script; a later word that is no
+    subcommand (`git log --grep commit`) runs no hook."""
+    try:
+        words = [w for w in shlex.split(segment, posix=True) if not any(c.isspace() for c in w)]
+    except ValueError:
+        words = re.sub(r"[\\'\"]", "", unquoted(segment)).split()
+    def parts(word: str) -> list[str]:
+        return [Path(t.lstrip("-")).name for t in re.split(r"[^\w./-]+", word) if t.strip("-")]
+    i = 0
+    while i < len(words):
+        names = parts(words[i])
+        if any(n.startswith("git-") and n[4:] in HOOKED_GIT for n in names):
+            return True
+        i += 1
+        if "git" in names:
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in GIT_OPTION_TAKES else 1
+            if i < len(words) and any(n in HOOKED_GIT for n in parts(words[i])):
+                return True
+    if depth < 3:
+        try:
+            scripts = shell_scripts(shlex.split(segment, posix=True))
+        except ValueError:
+            scripts = []
+        return any(runs_hooked_git(seg, depth + 1) for script in scripts for seg in segments(script))
+    return False
+
+
+def appends_path(op: str, value: str) -> bool:
+    """PATH set to the session's with directories after it: nothing it held is shadowed, and no empty or relative
+    entry makes the current directory one."""
+    if op == "+":
+        added = value[1:] if value.startswith(":") else None
+    else:
+        added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
+        if value in ("$PATH", "${PATH}"):
+            return True
+    # An entry is absolute, under the home, or an expansion (`$(go env GOPATH)/bin`, `$GOBIN`); never empty or bare
+    # relative, which name the current directory.
+    return added is not None and all(e.startswith(("/", "~/", "$")) and e not in ("$PATH", "${PATH}")
+                                     for e in added.split(":"))
+
+
+def risky_assignment(name: str, op: str, value: str | None) -> str | None:
+    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None."""
+    if name in CONFIG_FILE_VARS and not (name in NO_CONFIG_OK and value == os.devnull):
+        return CONFIG_FILE_WHY
+    if (name == "PATH" and (value is None or not appends_path(op, value))) or name in RUN_VARS or \
+            name.startswith(("LD_", "DYLD_")):  # PYTHON*: every hook runs `python3 -I` (round 4)
+        return SEARCH_PATH_WHY
+    return None
+
+
+def assignment_words(segment: str) -> list[str]:
+    """The segment's words as the shell reads them, openers (`(`, `$(`, `<(`) dropped, each one that is no assignment to
+    the shell (its NAME= quoted, as in a commit message: `-m "PATH=x"`) emptied of its `=`. Names are read from the
+    words with quoted text emptied, values from the words as the shell joins them."""
+    try:
+        words, bare = shlex.split(segment, posix=True), shlex.split(unquoted(segment), posix=True)
+    except ValueError:
+        return [OPENERS.sub("", w) for w in segment.split()]
+    if len(words) != len(bare):  # no pairing: every word is read as unquoted (toward refusing)
+        bare = words
+    return [OPENERS.sub("", w) if ASSIGNMENT.fullmatch(OPENERS.sub("", b)) else w.replace("=", " ")
+            for w, b in zip(words, bare)]
+
+
+HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
+# Words before a command that leave its assignments lasting as they are: reserved words, a brace group, and the
+# builtins that run the rest as a command of this shell.
+LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin", "command",
+           "eval"}
+FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\))")
+
+
+def without_heredoc_bodies(cmd: str) -> str:
+    """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
+    it as a script: then the body joins the line that feeds it."""
+    out: list[list[str]] = []
+    lines, i = cmd.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append([line])
+        i += 1
+        starts = list(HEREDOC_START.finditer(line))
+        # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
+        to_shell = bool(starts) and any(Path(w).name in SHELLS | {"eval", "source", "."}
+                                        for w in line[:starts[0].start()].split())
+        for m in starts:
+            end = m.group(3)
+            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
+                if to_shell:  # the script is that command's: one segment with it (stricter, never looser)
+                    out[-1].append(lines[i])
+                i += 1
+            i += 1
+    return "\n".join(" ".join(parts) for parts in out)
+
+
+REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
+BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
+             "(HARN-032); spell it out")
+
+
+def no_command(words: list[str]) -> bool:
+    """The segment's words, its assignments aside, run no command: only redirections and words that may expand to
+    nothing (`PATH=x >/dev/null`, `PATH=x $EMPTY`), so the assignments last."""
+    rest, skip = [], False
+    for w in words:
+        if skip:
+            skip = False
+        elif ASSIGNMENT.fullmatch(w):
+            continue
+        elif m := REDIRECTION.match(w):
+            skip = m.end() == len(w)  # the operator alone: its target is the next word
+        else:
+            rest.append(w)
+    return all("$" in w or "`" in w for w in rest)
+
+
+def env_arguments(segment: str) -> list[tuple[str, str, str]]:
+    """The NAME=value arguments env, sudo or doas reads itself, quoted or not (`env "PATH=x" git commit`)."""
+    try:
+        raw = shlex.split(segment, posix=True)
+    except ValueError:
+        return []
+    found, j = [], next((k for k, w in enumerate(raw) if Path(OPENERS.sub("", w)).name in ENV_RUNNERS), len(raw))
+    while (j := j + 1) < len(raw) and (raw[j].startswith("-") or "=" in raw[j]):
+        if m := ASSIGNMENT.fullmatch(raw[j]):
+            found.append(m.groups())
+        elif raw[j] in ENV_TAKES:
+            j += 1
+    return found
+
+
+def built_setting(segment: str) -> str | None:
+    """A setting the shell builds whole on a line that runs git's hooks: a non-literal argument where env, sudo or doas
+    reads NAME=value, of export/declare/typeset/readonly/local, or of eval (a command substitution aside: `eval
+    "$(ssh-agent -s)"` runs a program's output, as a script does)."""
+    try:
+        raw = [OPENERS.sub("", w) if not w.startswith("$(") else w for w in shlex.split(segment, posix=True)]
+    except ValueError:
+        return None
+    built = re.compile(r"[$`]")
+    lead = 0
+    # By index (re-slicing per word is quadratic); a word the opener strip emptied (a standalone `!`, `{`, `(`) leads too.
+    while lead < len(raw) and (raw[lead] == "" or raw[lead] in LEADING - {"eval"}):
+        lead += 1
+    raw = raw[lead:]
+    if raw[:1] == ["eval"]:
+        return BUILT_WHY if any(built.search(w) and not re.fullmatch(r"\$\(.*\)", w, re.S) for w in raw[1:]) else None
+    if raw[:1] and raw[0] in DECLARERS:
+        return BUILT_WHY if any(built.search(w) and not ASSIGNMENT.fullmatch(w) for w in raw[1:]) else None
+    k = next((k for k, w in enumerate(raw) if Path(w).name in ENV_RUNNERS), None)
+    if k is not None:
+        j = k
+        while (j := j + 1) < len(raw) and (raw[j].startswith("-") or "=" in raw[j] or built.search(raw[j])):
+            if built.search(raw[j]) and not ASSIGNMENT.fullmatch(raw[j]):
+                return BUILT_WHY
+            if raw[j] in ENV_TAKES:
+                j += 1
+    return None
+
+
+def env_problem(cmd: str) -> str | None:
+    """HARN-032: a git command that runs the project's hooks, run with a config file git reads set through the
+    environment (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, a HOME or XDG_CONFIG_HOME) or with another place
+    to find its hooks' programs (PATH other than appended to with absolute entries, `unset PATH`, Python's, the dynamic
+    loader's or bash's settings, GIT_EXEC_PATH). A NAME=value word anywhere in a segment counts for that segment (a
+    prefix, after env, nice or sudo, in a case branch, a process substitution); one that outlives its segment (alone in
+    it after reserved words, a brace group, eval, builtin or command; after export or declare; a for or select loop's
+    variable; anything once `set -a` ran) counts for every later segment too, and on a line that defines a function
+    any setting counts. A
+    word whose NAME= is quoted (a message) is no assignment; a heredoc's body is text unless a shell reads it; a script
+    a shell runs is checked as its own command. Each segment is read once: linear in the command."""
+    cmd = without_heredoc_bodies(cmd)
+    parts = segments(cmd)
+    hooked = [runs_hooked_git(seg) for seg in parts]
+    later = [False] * (len(parts) + 1)
+    for i in range(len(parts) - 1, -1, -1):
+        later[i] = later[i + 1] or hooked[i]
+    if not later[0]:
+        return None
+    defines = bool(FUNCTION_DEF.search(unquoted(cmd)))  # a function's body runs wherever the line calls it
+    allexport = False
+    for i, segment in enumerate(parts):
+        if why := built_setting(segment) if later[i] else None:
+            return why
+        words = assignment_words(segment)
+        lead = 0
+        while lead < len(words) and words[lead] in LEADING:  # by index: re-slicing per word is quadratic
+            lead += 1
+        words = words[lead:]
+        if words[:2] == ["set", "-a"] or words[:3] == ["set", "-o", "allexport"]:
+            allexport = True
+        found = [m.groups() for w in words if (m := ASSIGNMENT.fullmatch(w))]
+        found += env_arguments(segment)
+        lasting = allexport or (bool(words) and (words[0] in DECLARERS or no_command(words)))
+        if words[:1] == ["let"] or re.match(r"\s*(?:(?:then|do|else|!|\{)\s+)*\(\(", segment):
+            found += [(n, "", None) for n in re.findall(r"[A-Za-z_]\w*", segment)]  # arithmetic: any value
+            lasting = True
+        if words[:1] in (["for"], ["select"]) and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
+            found.append((words[1], "", None))
+            lasting = True
+        if words[:1] == ["unset"] and "PATH" in words[1:]:
+            found.append(("PATH", "", None))
+            lasting = True
+        for name, op, value in found:
+            if (why := risky_assignment(name, op, value)) and (hooked[i] or defines or (lasting and later[i + 1])):
+                return why
     return None
 
 
@@ -1219,14 +1516,46 @@ SETTINGS_WHY = ("QA-2: Claude Code's settings decide whether Keelokit's hooks an
 
 
 def claude_settings(target: str) -> bool:
-    return bool(SETTINGS_FILE.search(posixpath.normpath(expand_word(target.lstrip(">")))))
+    """Claude Code's settings by the name given, or by what it reaches through a link (round 9 of HARN-032: a directory
+    link to .claude, or a link to the file, gave the settings another name)."""
+    word = expand_word(target.lstrip(">"))
+    if SETTINGS_FILE.search(posixpath.normpath(word)):
+        return True
+    try:
+        real = ((ROOT / word) if not os.path.isabs(word) else Path(word)).resolve()
+        if SETTINGS_FILE.search(real.as_posix()):
+            return True
+        if real.is_file():
+            for known in (ROOT / ".claude/settings.json", ROOT / ".claude/settings.local.json",
+                          Path(os.path.expanduser("~")) / ".claude/settings.json"):
+                if known.is_file() and os.path.samefile(real, known):
+                    return True
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return False
+
+
+# What git reads to find its repository, its config or its programs, and what the hooks' loader or bash read (HARN-032).
+SETTINGS_GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_EXEC_PATH", "GIT_CEILING_DIRECTORIES",
+                    "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_EXTERNAL_DIFF", "GIT_ATTR_SOURCE"}
+SETTINGS_ENV_KEY = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:')
+
+
+def settings_env_risky(key: str) -> bool:
+    """An `env` key of Claude Code's settings that would change what the hooks run or what git reads, in any case
+    (Windows reads environment names in any case, Git for Windows with it: `git_dir` is GIT_DIR there)."""
+    key = key.upper()
+    return key in ("PATH", "SHELL", "BASH_ENV") or key in SETTINGS_GIT_ENV or \
+        key.startswith(("PYTHON", "CLAUDE_", "GIT_CONFIG", "LD_", "DYLD_"))
 
 
 def turns_hooks_off(text: str) -> bool:
-    """Settings that turn hooks or the plugin off, or change what the hooks' shell finds (an `env` PATH), read as
+    """Settings that turn hooks or the plugin off, or change what the hooks' shell finds or git reads (an `env` PATH,
+    GIT_*), read as
     JSON when they parse (escaped keys included, ESC-300), else as text."""
     try:
-        data = json.loads(text)
+        data = json.loads(text.lstrip("\ufeff"))
     except ValueError:
         data = None
     if isinstance(data, dict):
@@ -1234,8 +1563,17 @@ def turns_hooks_off(text: str) -> bool:
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
         return bool(data.get("disableAllHooks")) or any("keelokit" in str(k).lower() and v is not True
                                                          for k, v in plugins.items()) or \
-            any(str(k) in ("PATH", "SHELL") or str(k).startswith(("PYTHON", "CLAUDE_")) for k in env)
-    return "disableAllHooks" in text or ("enabledPlugins" in text and "keelokit" in text.lower())
+            any(settings_env_risky(str(k)) for k in env)
+    keys = (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text))  # text a lenient reader may still take
+    return "disableAllHooks" in text or ("enabledPlugins" in text and "keelokit" in text.lower()) or \
+        any(settings_env_risky(k) for k in keys)
+
+
+def json_unescape(key: str) -> str:
+    try:
+        return json.loads(f'"{key}"')
+    except ValueError:
+        return key
 
 
 def plugin_command(cmd: str) -> bool:
@@ -1361,6 +1699,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"
     if why := config_problem(cmd):
         return why
+    if why := env_problem(cmd):
+        return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):
             try:
@@ -1447,6 +1787,44 @@ def real_rel(path: str) -> str | None:
     return norm
 
 
+def settings_risks(text: str) -> set[tuple]:
+    """What in Claude Code's settings turns hooks or the plugin off or changes what the hooks run or git reads: each
+    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled. Text that is no strict JSON is
+    read for the keys it names (a lenient reader may still take it)."""
+    try:
+        data = json.loads(text.lstrip("\ufeff"))
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        env = data.get("env") if isinstance(data.get("env"), dict) else {}
+        plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+        return ({("env", str(k), json.dumps(v)) for k, v in env.items() if settings_env_risky(str(k))}
+                | ({("disableAllHooks",)} if data.get("disableAllHooks") else set())
+                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True})
+    found = {("env", k) for k in (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text)) if settings_env_risky(k)}
+    if "disableAllHooks" in text:
+        found.add(("disableAllHooks",))
+    if "enabledPlugins" in text and "keelokit" in text.lower():
+        found.add(("plugin",))
+    return found
+
+
+def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) -> bool:
+    """A call that adds or changes what counts in Claude Code's settings (settings_risks), judged as the whole file it
+    leaves against the file as it is (rounds 6 and 9: each new piece alone is no JSON, and a counted key the person
+    already has must not refuse every other edit). A call whose result can't be read counts as a change; one that only
+    removes what counts is fine."""
+    if tool not in ("Write", "Edit", "MultiEdit"):
+        return any(turns_hooks_off(x) for x in parts)
+    try:
+        current = read_data((ROOT / expand_word(path)) if not os.path.isabs(path) else Path(expand_word(path))).decode(
+            "utf-8", "replace")
+    except OSError:
+        current = ""
+    after = state_after(tool, args, expand_word(path))
+    return after is None or not settings_risks(after) <= settings_risks(current)
+
+
 def tool_problem(tool: str, args: dict) -> str | None:
     allow = committed_registry()
     if tool in SHELL_TOOLS:  # ESC-285: every tool that runs a shell command, not only Bash
@@ -1458,7 +1836,7 @@ def tool_problem(tool: str, args: dict) -> str | None:
         return GIT_INTERNALS_WHY
     if path and in_plugin(path):
         return PLUGIN_WHY
-    if path and claude_settings(path) and any(turns_hooks_off(x) for x in parts):
+    if path and claude_settings(path) and settings_change_problem(tool, args, path, parts):
         return SETTINGS_WHY
     if path and hooked(path):
         return HOOKS_ON_WHY
@@ -1531,7 +1909,9 @@ def staged_additions() -> dict[str, list[str]]:
     """Each staged file (its index path) → its added lines. One diff per file, so no header is parsed: an added line
     that looks like one (`++ b/<path>` shows as `+++ b/<path>`) can't move the lines after it to another file, and no
     path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a QA-4 path adds its
-    patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
+    patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs. Every file is read
+    as text (HARN-032): no size threshold, attributes file, `-diff` attribute or NUL byte makes git call it binary and
+    show none of its lines."""
     names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
                            capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
     # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (with GIT_LITERAL_PATHSPECS=1, a
@@ -1541,7 +1921,7 @@ def staged_additions() -> dict[str, list[str]]:
     added: dict[str, list[str]] = {}
     for path in filter(None, names):
         diff = subprocess.run(["git", "-c", "diff.noprefix=false", "diff", "--cached", "-U0", "--no-renames",
-                               "--no-ext-diff", "--no-textconv", "--no-color", "--", path],
+                               "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--", path],
                               cwd=ROOT, capture_output=True, env=env).stdout.decode("utf-8", "replace")
         lines = diff.split("\n")
         start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
@@ -1609,6 +1989,127 @@ def redecided(r: dict, review: dict) -> bool:
     return review.get("mode") in ("delegated", "mixed")
 
 
+# An alias that puts a config setting before its subcommand (`-c …`, `--config-env …`) hands the hooks
+# GIT_CONFIG_PARAMETERS like the person's own `-c` (breaker round 6). A shell alias (`!…`) runs anything: it counts when
+# it mentions any of these.
+SHELL_ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|--config-env|(?i:\binclude(?:if)?\.|allowtamper)")
+
+
+# git's own options that can set no config nor make git read another repository's or run other programs: ahead of an
+# alias's subcommand they leave the yes alone (the coordinator's final review). Any other option counts.
+GIT_OPTIONS_NO_CONFIG = {"-p", "--paginate", "-P", "--no-pager", "--no-replace-objects", "--literal-pathspecs",
+                         "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs", "--no-optional-locks",
+                         "--no-advice", "--no-lazy-fetch"}
+
+
+def alias_sets_config(value: str) -> bool:
+    """An alias's expansion can set config before git parses its subcommand: an option ahead of the subcommand word
+    (only git's own come there) other than those that set no config (`--no-pager`, `-p` …): `-c`, `--config-env`,
+    `-C dir`, `--git-dir` …; or a shell alias that mentions -c, --config-env, include or allowtamper. `lg = log -c`
+    passes -c to log, after its subcommand: no."""
+    value = value.strip()
+    if value.startswith("!"):
+        return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:])))  # -C (a directory) is no -c
+    words = git_split(value)
+    if words is None:
+        return True  # unreadable: count it
+    if "allowtamper" in " ".join(words).lower():
+        return True
+    for word in words:  # git's own options, up to the subcommand
+        if not word.startswith("-"):
+            return False
+        if word not in GIT_OPTIONS_NO_CONFIG:  # -c, --config-env, -C, --git-dir, … or one it doesn't know: counts
+            return True
+    return False
+
+
+def git_split(value: str) -> list[str] | None:
+    """An alias's words as git splits them (split_cmdline, round 8): blanks separate words outside quotes, quotes join
+    pieces, a backslash escapes the next character anywhere but inside single quotes (`"\\-c"` is `-c`). None for an
+    unclosed quote, which git refuses too."""
+    words, word, quote, i, started = [], "", "", 0, False
+    while i < len(value):
+        c = value[i]
+        if c == "\\" and quote != "'" and i + 1 < len(value):
+            word, started, i = word + value[i + 1], True, i + 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+            else:
+                word += c
+        elif c in "'\"":
+            quote, started = c, True
+        elif c.isspace():
+            if started:
+                words.append(word)
+            word, started = "", False
+        else:
+            word, started = word + c, True
+        i += 1
+    if quote:
+        return None
+    return words + [word] if started else words
+
+
+def allow_tamper_set() -> bool:
+    """keelokit.allowTamper as the person gave it (HARN-032): on the commit's command line, `git -c
+    keelokit.allowTamper=true commit`, which git hands its hooks as GIT_CONFIG_PARAMETERS. No config file allows, the
+    repository's own included: breaker rounds 1, 4 and 5 put allowTamper into a config git reads by files the agent
+    writes, and none of them shows as such. The read runs outside any repository, with no system or global config, no
+    numbered config environment (GIT_CONFIG_COUNT, which `-c` never sets) and no GIT_CONFIG, so only the command line
+    is read; a value from a file the command line includes (`-c include.path=…`) doesn't count. When any alias git can
+    see sets config before its subcommand, the command line may be that alias's, not the person's (round 6), and
+    nothing allows: fail closed, the person runs `git -c … commit` without such an alias."""
+    env = {k: v for k, v in os.environ.items()
+           if k not in ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE",
+                        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
+           and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
+    nowhere = tempfile.mkdtemp()
+    try:
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(nowhere))
+        out = subprocess.run(["git", "config", "--show-origin", "--type=bool", "--get-all", "keelokit.allowTamper"],
+                             cwd=nowhere, capture_output=True, text=True, env=env)
+    finally:
+        os.rmdir(nowhere)
+    if out.returncode != 0:
+        return False
+    values = [v for origin, _, v in (line.partition("\t") for line in out.stdout.splitlines())
+              if origin == "command line:"]
+    if not values or values[-1] != "true" or out.stdout.count("\n") != len(values):
+        return False
+    voiding = sorted({name for name, value in visible_aliases() if alias_sets_config(value)})
+    YES_VOIDED_BY[:] = voiding
+    return not voiding
+
+
+CONFIG_FILE_ENV = ("GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+YES_VOIDED_BY: list[str] = []  # the aliases that voided the person's yes on this run, to name them
+
+
+def visible_aliases() -> list[tuple[str, str]]:
+    """Every alias value git could have expanded for this commit: read with the hook's environment, again with no
+    environment-named config file (round 7: a shell alias ran git with GIT_CONFIG_GLOBAL=/dev/null, hiding the file
+    that defines it), and again from the account's own home (one an alias moved HOME or XDG_CONFIG_HOME away from).
+    A read that fails gives a value that counts."""
+    try:
+        import pwd
+        home = pwd.getpwuid(os.getuid()).pw_dir
+    except (ImportError, KeyError, OSError):
+        home = os.path.expanduser("~")
+    plain = {k: v for k, v in os.environ.items() if k not in CONFIG_FILE_ENV}
+    standard = {k: v for k, v in plain.items() if k != "XDG_CONFIG_HOME"} | {"HOME": home}
+    values = []
+    for env in (dict(os.environ), plain, standard):
+        out = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
+                             text=True, errors="replace", env=env)
+        if out.returncode not in (0, 1):  # 1: no alias at all
+            return [("(an alias git could not list)", "-c unreadable")]
+        values += [(name, value) for name, _, value in (e.partition("\n") for e in out.stdout.split("\0") if e)]
+    return values
+
+
 def git_pre_commit() -> int:
     staged = subprocess.run(
         ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
@@ -1616,9 +2117,7 @@ def git_pre_commit() -> int:
     problems = []
     staged_allow = staged_blob(REGISTRY)
     allow = active_allowed(staged_allow)
-    allow_tamper = subprocess.run(
-        ["git", "config", "--bool", "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True
-    ).stdout.strip() == "true"
+    allow_tamper = allow_tamper_set()
     for line in staged:
         status, _, path = line.partition("\t")
         # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
@@ -1664,6 +2163,10 @@ def git_pre_commit() -> int:
             problems.append("SEC-1: gitleaks found a secret in the staged changes")
     for p in problems:
         print(f"✖ {p}", file=sys.stderr)
+    if problems and YES_VOIDED_BY:
+        print(f"  keelokit.allowTamper on the command line counts for nothing while {', '.join(YES_VOIDED_BY)} can set "
+              "git config before its subcommand (it could have given that yes): remove it and commit again (HARN-032).",
+              file=sys.stderr)
     return 1 if problems else 0
 
 
