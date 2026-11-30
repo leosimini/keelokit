@@ -113,11 +113,11 @@ class GuardCorrectionsTest(unittest.TestCase):
     def test_LEDGER_004_S3_a_commit_that_changes_the_corrections_file_needs_allow_tamper(self):
         def verdicts() -> tuple[subprocess.CompletedProcess, int]:
             refused = self.run_pre_commit()
-            sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+            self.tamper = test_guard.PERSON_YES
             try:
                 allowed = self.pre_commit()
             finally:
-                sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+                self.tamper = {}
             return refused, allowed
 
         with self.subTest("added with a row"):
@@ -305,11 +305,11 @@ class GuardApprovalModeTest(unittest.TestCase):
         self.assertEqual(refused.returncode, 1, refused.stderr)
         self.assertIn("QA-4", refused.stderr)
         self.assertIn("[ledger.approval]", refused.stderr)
-        sh(self.repo, "git", "config", "keelokit.allowTamper", "true")
+        self.tamper = test_guard.PERSON_YES
         try:
             self.assertEqual(self.pre_commit(), 0)
         finally:
-            sh(self.repo, "git", "config", "--unset", "keelokit.allowTamper")
+            self.tamper = {}
 
     # S1 (D2): the Claude hook on the edit tools
 

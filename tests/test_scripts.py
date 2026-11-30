@@ -368,7 +368,7 @@ class UnitShardTest(unittest.TestCase):
 
     def test_every_test_file_is_in_exactly_one_shard_and_the_split_is_stable(self):
         files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
-        for k in (1, 2, 3):
+        for k in (1, 2, 3, 4):
             with self.subTest(shards=k):
                 got = [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)]
                 flat = [m for s in got for m in s]
@@ -385,18 +385,23 @@ class UnitShardTest(unittest.TestCase):
         self.assertIsNotNone(call)
         self.assertEqual(shards, list(range(1, int(call.group(1)) + 1)))
 
-    def test_LEDGER_010_the_three_shards_balance_by_measured_seconds_not_file_size(self):
+    def test_LEDGER_010_the_shards_ci_runs_balance_by_measured_seconds_not_file_size(self):
         """The size split left one of three shards at twice the others (test_verify_operativo is mid-sized and the
         slowest) and pushed a 10-minute job over its timeout; by SECONDS the heaviest shard is within 10% of the
-        lightest. Reads the table, never a clock."""
+        lightest, for the split CI runs (HARN-032 round 10: the count comes from the workflow, which runs four since a
+        shard of three hit the timeout), and for three. Reads the table, never a clock."""
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
             import unit_shard
         finally:
             sys.path.pop(0)
         weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
-        loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(3)]
-        self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
+        call = re.search(r"unit_shard\.py \$\{\{ matrix\.shard \}\} (\d+)", (ROOT / ".github/workflows/ci.yml").read_text())
+        self.assertIsNotNone(call, "the unit job runs no unit_shard.py")
+        for k in sorted({3, int(call.group(1))}):
+            with self.subTest(shards=k):
+                loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
+                self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
 
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
