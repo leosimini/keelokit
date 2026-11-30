@@ -5,7 +5,8 @@
 - **A `lint:` enforcer is read from ESLint's own resolved config, not the config's text (HARN-002).** The doctor asks
   the project's installed ESLint (one `node` process, at most 60 s) for the config of every file it would lint: a rule
   a spread preset enables now counts, a rule set only for some files (`files: [...]`) is its scope, and a rule turned
-  off for some files is reported with those files. Without node or `node_modules/eslint`, or when the config throws,
+  off for some files (by the config, by a `/* eslint rule: off */` comment, or by a nested config that never sets it)
+  is reported with those files. Without node or `node_modules/eslint`, or when the config throws,
   the doctor says it couldn't resolve the config instead of guessing, so run it after installing the dependencies.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.

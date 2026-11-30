@@ -143,9 +143,11 @@ job, and what `/keelokit:check-bugbash` tightens when a bug gets through. The gu
 bump for agents, not a sandbox; the git hooks and CI are the backstop.
 
 A `lint:<rule>` enforcer is read from ESLint's own view (HARN-002): one `node` process loads the project's installed
-ESLint and asks it for the resolved config of every file `eslint .` could lint (git's files with a script extension,
-less what ESLint ignores). A rule a spread preset enables is on; a rule a `files` block never sets is a scope, not a
-hole; a rule explicitly `off` for some files is reported with those files. Without node, without
+ESLint and asks it for the resolved config of every file git lists (ESLint answers for the ones it lints). A rule a
+spread preset enables is on; a rule a `files` block never sets is that config's scope, not a hole; a rule turned off
+for some files, by the config or by a `/* eslint rule: off */` comment in them, or never set under a nested config
+that doesn't extend the one enabling it, is reported with those files. Disable directives in comments are QA-4's:
+the guard blocks adding one. Without node, without
 `node_modules/eslint`, or when ESLint fails, takes longer than 60 s or answers out of shape, the doctor says it
 couldn't resolve the config: an error, never a guess. Reading the config runs it (it is JavaScript), so only the
 project's own copy of the doctor does it, never for `--brief`: the base's judge in CI (which runs no code of the pull
