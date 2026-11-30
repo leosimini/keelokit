@@ -4170,7 +4170,7 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                 diffs.append({"level": "error", "code": "BREAKER_STALE", "detail": (
                     f"{sid}: risky commit {short(late[0])}{f' (and {len(late) - 1} more)' if len(late) > 1 else ''} "
                     f"is not reached by the first close the Decision in {story['path']} accepted; run a round on the "
-                    "code that lands, and record its head")})
+                    "code that lands, and record its head"), "commits": late})
             continue
         if not rounds:
             upkeep_note = (" (an upkeep story closes with a decider's Decision instead: "
@@ -4218,7 +4218,7 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
                 diffs.append({"level": "error", "code": "BREAKER_STALE", "detail": (
                     f"{sid}: risky commit {short(late[0])}{f' (and {len(late) - 1} more)' if len(late) > 1 else ''} "
                     f"is not reached by {what} (head {short(last[2])}) in {story['path']}; run a round on the code "
-                    "that lands, and record its head")})
+                    "that lands, and record its head"), "commits": late})
         if not last[3] and not any(i > last_at for i in decisions):
             invalid = any(e[1] == last[1] for e, _ in wrong)
             if len(rounds) >= rules["rounds"]:
@@ -4929,7 +4929,8 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
     path-limited `git log`), and its `since` when it names exactly one commit (else a warning). Empty: the trunk's history never added
     it (a merge's own resolution, a rules ref that brings it): no start, so every commit after `[ledger] since`."""
     graph = ctx["graph"]
-    base = ctx.get("base_sha", ctx["trunk_sha"])  # the trunk's own history: a pull request brings no add (ESC-401)
+    # the trunk's own history: a pull request brings no add (ESC-401); a tag's view starts where the trunk did (ESC-434)
+    base = ctx.get("rule_base") or ctx.get("base_sha", ctx["trunk_sha"])
     adds = sorted(sha for sha in rule_adds(base) if sha in graph)
     # The start is the add every other add descends from: a later one (the file deleted and added again, a side branch
     # that brings its own) moves nothing (ESC-311), nor does a later `since` (ESC-340). The graph decides, never the
@@ -4988,7 +4989,7 @@ def risky_open_work(ctx: dict) -> list[dict]:
     risky.toml in the trunk's history; a risky.toml that was there and is gone fails closed."""
     rules = ctx.get("risky")
     if rules is None:
-        if not rule_adds(ctx.get("base_sha", ctx["trunk_sha"])):
+        if not rule_adds(ctx.get("rule_base") or ctx.get("base_sha", ctx["trunk_sha"])):
             return []
         rules = removed_rules()
     in_range = judged_range(ctx, rules)[0]
@@ -5005,7 +5006,7 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     rules = ctx.get("risky")
     if rules is None:
         # the trunk's own history decides: a pull request that brings risky.toml first is not judged by it (ESC-312)
-        if not rule_adds(ctx.get("base_sha", ctx["trunk_sha"])):
+        if not rule_adds(ctx.get("rule_base") or ctx.get("base_sha", ctx["trunk_sha"])):
             return []
         rules = removed_rules()  # deleting risky.toml never turns the rule off (ESC-331)
         diffs0 = [{"level": "error", "code": "BREAKER_CONFIG", "detail": f"{rules['problem']}; every story closed "
@@ -6213,6 +6214,67 @@ def cmd_next(state: dict) -> int:
     return 0
 
 
+def tag_view(ctx: dict, at: str) -> dict:
+    """The trunk as of `at` (a tag, on the trunk or off it): its history, its story files, the stricter of its
+    risky.toml and the trunk's, the rule starting where the trunk's history started it (ESC-434, ESC-435)."""
+    tree = read_tree(at)
+    return {**ctx, "trunk_sha": at, "graph": read_graph([at, ctx["trunk_sha"]]), "log": read_trunk_log(at),
+            "stories": read_stories(at, ctx["cfg"], tree)[0], "rule_base": ctx["trunk_sha"],
+            "risky": merge_rules(read_trunk_files(at, tree)["risky"], ctx.get("risky"))}
+
+
+def gate_lines(view: dict, ships: set, detail: bool = False) -> list:
+    """The release gate's errors over `view` for what `ships` holds: RISKY_OPEN's commits it ships, an error led by a
+    commit it ships, a BREAKER_* difference (warnings too, ESC-432) about a story whose risky commits it ships (the
+    difference's own commits when it carries them, ESC-436), any other error. `detail`: (line, story, commits)."""
+    diffs = trunk_breaker_diffs(view)
+    named: dict[str, set] = {}
+    for c in view["log"]:
+        for sid in c["story"] + c["part_of"]:
+            named.setdefault(sid, set()).add(c["sha"])
+    risky: set = set()
+    if any(STORY_ID.fullmatch(d["detail"].split(" ", 1)[0].rstrip(":")) for d in diffs):
+        # what a story-led difference is about: the story's risky commits, never any commit naming it (ESC-433)
+        rules = view.get("risky") or removed_rules()
+        risky = risky_commits(rules, view["trunk_sha"], []) | merge_own_hits(rules, view["trunk_sha"], [])
+    out = []
+    for d in diffs:
+        first = d["detail"].split(" ", 1)[0].rstrip(":")
+        if d["code"] == "RISKY_OPEN":
+            kept = [x for x in d["commits"] if x in ships]
+            if kept:
+                w = {**d["work"], "commits": kept, "oldest": kept[0]}
+                out.append((f"error RISKY_OPEN {risky_open_detail(w, 'the trunk')}", w["id"], kept))
+            continue
+        story_led = STORY_ID.fullmatch(first)
+        if d["level"] != "error" and not (d["code"].startswith("BREAKER_") and story_led):
+            continue  # a BREAKER_CONFIG warning about `since` exempts nothing: no reason to refuse
+        if re.fullmatch(r"[0-9a-f]{12}", first):
+            out += [(f"error {d['code']} {d['detail']}", None, [])] if any(x.startswith(first) for x in ships) else []
+        elif story_led:
+            about = [x for x in (d["commits"] if "commits" in d else named.get(first, ())) if x in risky and x in ships]
+            out += [(f"error {d['code']} {d['detail']}", first, about)] if about else []
+        else:
+            out.append((f"error {d['code']} {d['detail']}", None, []))
+    return out if detail else [line for line, _, _ in out]
+
+
+def seen_on_trunk(ctx: dict, rules: dict, sid: str, shas: list[str]) -> bool:
+    """The trunk's one story file of `sid` records a last round, clean or decided, whose head (a commit here) reaches
+    every one of `shas`: a round saw them since the tag."""
+    copies = [v for s in ctx["stories"] if s["id"] == sid for v in [s, *s.get("copies", [])]]
+    if len(copies) != 1 or copies[0].get("unreadable"):
+        return False
+    record = copies[0].get("breaker") or {"entries": []}
+    if not breaker_resolved(record, rules):
+        return False
+    head = resolve_head(last_entry(record)[2], ctx["graph"])
+    if head not in ctx["graph"]:
+        return False
+    seen = reach_until(ctx["graph"], [head], set())
+    return all(x in seen for x in shas)
+
+
 def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
     """The stories whose commit (Story:, or a correction's) is in the tag and not in the previous final version
     tag (in version order); the first version takes everything before it. `tip`: the version the trunk's tip would
@@ -6246,44 +6308,23 @@ def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
             else t["release_first"].format(tag=shown, n=len(stories), stories=word))
     print("\n".join([head, *(terminal_line(f"{r['id']}  {r['title']}") for r in stories)]))
     # The gate (HARN-027): everything the version ships counts, what earlier versions shipped too (it ships it
-    # again), so the whole reach of its commit. A tag on the trunk is judged with the stories as the trunk has them now
-    # (closed with their rounds since: cleared); one off the trunk (a hotfix branch) as it would land on it (ESC-430).
-    # Every breaker error about what it ships refuses it, not only RISKY_OPEN: a close with no round, or a deleted
-    # story file, must not clear it (ESC-429).
+    # again), so the whole reach of its commit. Every breaker difference about what it ships refuses it, not only
+    # RISKY_OPEN (ESC-429, ESC-432). Two verdicts: the trunk's as it is now, and for a tag the tag's own, as of the tag
+    # (its history, story files and the stricter of its risky.toml and the trunk's, the rule starting where the
+    # trunk's started): a later revert, a narrower risky.toml or a branch forked before the rule clears nothing
+    # (ESC-430, ESC-434, ESC-435). What the tag's verdict finds is cleared only by a round the trunk's story file
+    # records whose head reaches it (a close with its rounds since the tag).
     at = ctx["trunk_sha"] if tip else refs[f"refs/tags/{tag}"]
-    view = ctx if at in first_reach(ctx["graph"], [ctx["trunk_sha"]]) else merged_view(ctx, at)
-    ships = set(first_reach(view["graph"], [at]))
-    named = {}
-    for c in view["log"]:
-        for sid in c["story"] + c["part_of"]:
-            named.setdefault(sid, set()).add(c["sha"])
-    diffs = trunk_breaker_diffs(view)
-    risky: set = set()
-    if any(STORY_ID.fullmatch(d["detail"].split(" ", 1)[0].rstrip(":")) for d in diffs):
-        # what a story-led difference is about: the story's risky commits, never any commit naming it (ESC-433)
-        rules = view.get("risky") or removed_rules()
-        risky = risky_commits(rules, view["trunk_sha"], []) | merge_own_hits(rules, view["trunk_sha"], [])
-    gate = []
-    for d in diffs:
-        if d["code"] == "RISKY_OPEN":
-            kept = [x for x in d["commits"] if x in ships]
-            if kept:
-                gate.append(f"error RISKY_OPEN {risky_open_detail({**d['work'], 'commits': kept, 'oldest': kept[0]}, 'the trunk')}")
-            continue
-        # Every breaker difference counts here, warnings too: a closed story whose last round is no valid round or left
-        # findings with no Decision judged nothing (ESC-432); `check` keeps its levels.
-        first = d["detail"].split(" ", 1)[0].rstrip(":")
-        if d["level"] != "error" and not (d["code"].startswith("BREAKER_") and STORY_ID.fullmatch(first)):
-            continue  # a BREAKER_CONFIG warning about `since` exempts nothing: no reason to refuse
-        if re.fullmatch(r"[0-9a-f]{12}", first):
-            inside = any(x.startswith(first) for x in ships)
-        elif STORY_ID.fullmatch(first):
-            inside = bool(named.get(first, set()) & risky & ships)
-        else:
-            inside = True
-        if inside:
-            gate.append(f"error {d['code']} {d['detail']}")
-    for line in gate:
+    gate = gate_lines(ctx, set(first_reach(ctx["graph"], [at])))
+    if not tip:
+        view = tag_view(ctx, at)
+        rules = ctx.get("risky") or removed_rules()
+        known = set(gate)
+        for line, sid, shas in gate_lines(view, set(first_reach(view["graph"], [at])), detail=True):
+            if line not in known and not (sid and shas and seen_on_trunk(ctx, rules, sid, shas)):
+                gate.append(line)
+                known.add(line)
+    for line in dict.fromkeys(gate):
         print(terminal_line(f"{line}; {tag} would ship it"))
     return 1 if gate else 0
 

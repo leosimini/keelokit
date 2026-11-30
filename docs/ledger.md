@@ -351,7 +351,11 @@ and into a release, with no round. So:
   ships, `BREAKER_UNRESOLVED` and `BREAKER_BAD_ENTRY`: a round that is no valid round or left findings with no
   Decision judged nothing (ESC-432). A difference about a story counts only when the version ships one of the story's
   risky commits (ESC-433); a tag off the trunk (a hotfix branch) is judged as it would
-  land on the trunk (ESC-430). Keelokit's `scripts/release.sh`
+  land on the trunk (ESC-430). A tag gets two verdicts: the trunk's as it is now, and its own as of the tag (its
+  history, its story files, the stricter of its `risky.toml` and the trunk's, the rule starting where the trunk's
+  history started it), so a later revert, a narrower `risky.toml` or a branch forked before the rule clears nothing;
+  what the tag's own verdict finds is cleared only by a round the trunk's story file records whose head reaches it
+  (ESC-434, ESC-435). A `BREAKER_STALE` counts only for the commits it names (ESC-436). Keelokit's `scripts/release.sh`
   asks it first and refuses (docs/releasing.md, step 1). The stories are read as the trunk has them now: one closed
   with its rounds since the tag clears it.
 

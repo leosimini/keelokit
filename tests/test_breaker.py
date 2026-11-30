@@ -4918,3 +4918,76 @@ class Harn027Round2Test(BreakerCase):
         r = self.gate(repo, "v1.1.0", "--tip")
         self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
         self.assertIn("error BREAKER_MISSING AUTH-001", r.stdout)
+
+
+class Harn027Round3Test(BreakerCase):
+    """HARN-027 breaker round 3: a tag on a branch forked before risky.toml was judged by its fork point's (absent)
+    rule (ESC-434); an existing tag was judged by today's trunk, so a later revert or a narrower risky.toml cleared it
+    with no round (ESC-435); a BREAKER_STALE about a commit the tag does not ship blocked it (ESC-436)."""
+
+    gate = Harn027Round1Test.gate
+
+    def test_HARN_027_S7_breaker3_a_tag_forked_before_the_rule_is_judged_by_it(self):
+        repo = GitRepo(self.tmp, name="work-r3a")
+        repo.commit("docs: plan\n\nNo-story: docs",
+                    {path_of("AUTH-001"): story("AUTH-001", touches=("scripts/verify.sh",))})
+        since = repo.commit("chore: adopt\n\nNo-story: harness")
+        repo.tag("v0.9.0")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        repo.git("checkout", "-q", "-b", "maint-0.9", "v0.9.0")
+        repo.commit("fix: hot\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo hot\n"})
+        repo.tag("v0.9.1")
+        repo.git("push", "-q", "origin", "maint-0.9", "--tags")
+        repo.git("checkout", "-q", "main")
+        self.assertEqual(self.gate(repo, "v0.9.0").returncode, 0, "before the rule")
+        r = self.gate(repo, "v0.9.1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+    def test_HARN_027_S7_breaker3_a_later_revert_does_not_clear_a_tag_that_ships_the_work(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",)),
+                             "AUTH-002": story("AUTH-002", touches=("scripts/verify.sh",))})
+        a = repo.commit("feat: A\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo a\n"})
+        repo.tag("v1.0.0")
+        repo.git("revert", "--no-edit", a)
+        msg = repo.git("log", "-1", "--format=%B")
+        repo.git("commit", "-q", "--amend", "-m", msg.strip() + "\n\nPart-of: AUTH-002")
+        repo.publish()
+        repo.git("push", "-q", "origin", "--tags")
+        r = self.gate(repo, "v1.0.0")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+    def test_HARN_027_S7_breaker3_a_narrower_risky_toml_does_not_clear_a_tag(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",)),
+                             "AUTH-002": story("AUTH-002")})
+        repo.commit("feat: A\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo a\n"})
+        repo.tag("v1.0.0")
+        harness(repo, "chore: narrow\n\nPart-of: AUTH-002", {RISKY: RISKY_TOML.replace('"scripts/verify.sh", ', "")})
+        repo.publish()
+        repo.git("push", "-q", "origin", "--tags")
+        r = self.gate(repo, "v1.0.0")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+    def test_HARN_027_S7_breaker3_a_stale_commit_the_tag_does_not_ship_does_not_block_it(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
+        a = repo.commit("feat: A\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo a\n"})
+        repo.publish()
+        repo.git("checkout", "-q", "-b", "side")
+        repo.commit("feat: B\n\nPart-of: AUTH-001", {"apps/x/migrations/1.sql": "b\n"})
+        repo.git("push", "-q", "origin", "side")
+        repo.git("checkout", "-q", "main")
+        text = (repo.path / path_of("AUTH-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, a)
+        repo.commit("feat: AUTH-001\n\nStory: AUTH-001", {path_of("AUTH-001"): text})
+        repo.tag("v1.0.0")
+        repo.publish()
+        repo.git("push", "-q", "origin", "--tags")
+        self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
+        repo.git("merge", "-q", "--no-ff", "-m", "merge side\n\nPart-of: AUTH-001", "side", when=repo.next_date())
+        repo.publish()
+        r = self.gate(repo, "v1.0.0")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.gate(repo, "v1.1.0", "--tip").returncode, 1, "the tip ships it")
