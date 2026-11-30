@@ -15,6 +15,15 @@
   it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
+- **Risky work under a story that never closes is still judged (HARN-027).** A `Part-of:` commit of an open story
+  that changes a risky path reached the trunk with no breaker round, since the breaker codes judged a story only when
+  it closed. `ledger.py check` now warns `RISKY_OPEN` (on the trunk and in a pull request) for each open story whose
+  risky commits no clean round reaches, with its oldest such commit and how many; the summary, `show <ID>`, `--json`
+  and so `/keelokit` show it. Risk comes from what the commits change, so a story file saying `risky = false` hides
+  nothing. `ledger.py --release vX.Y.Z` (and `--release vX.Y.Z --tip`, before the tag exists) refuses a version
+  that ships risky work no valid breaker round covers, of an open story or a closed one (a last round left with
+  findings, a missing or stale round, work after the close, work naming no story), with one error line each and
+  what to do in docs/releasing.md.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file

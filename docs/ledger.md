@@ -119,14 +119,14 @@ A story has one state: the most advanced one the facts prove. From lowest to hig
 
 | Command | Does |
 |---|---|
-| `ledger.py` | The summary in at most 10 lines |
+| `ledger.py` | The summary in at most 11 lines |
 | `ledger.py show <ID> [--full\|--json]` | The story's card (`--json`: the record and the why as data, below): state, date (exact or approximate), commits with subject and `Claude-Session:`, version, environments, branches, the file and its *Addendum* headings, and the why: bodies of its `Story:`/`Part-of:` commits, rows of `docs/escapes.md` and findings of `docs/bugbash/` that name it or arrive through `Finding:`, attempts (`Dropped:`), corrections, convoy events. At most 60 lines without `--full`; paths, not long contents |
 | `ledger.py next` | `ready` stories not `in-progress`, by wave and id |
 | `ledger.py take <ID>` / `take --clear` | Sets or clears `git config --worktree keelokit.story` (see LEDGER-008); with Harbor, `harbor.py story take`/`release` first (LEDGER-013) |
 | `ledger.py drop <ID> --motivo "…"` | Records an abandoned attempt (see LEDGER-008) |
 | `ledger.py check [--ci] [--json]` | Every difference, with its code |
 | `ledger.py --json` | Everything, for the dashboard, the coordinator, Harbor and the CI |
-| `ledger.py --release vX.Y.Z` | The stories that entered that version |
+| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists); exit 1 when it ships risky work no valid round covers, an open story's (`RISKY_OPEN`) or a closed one's (`BREAKER_*`, `RISKY_AFTER_CLOSE`), or work naming no story (`RISKY_NO_STORY`): the release gate, HARN-027, "Risky work under an open story" |
 | `ledger.py history --ensure` | Completes the trunk's history (SessionStart) |
 | `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only); with the breaker rule on the trunk, accepting also writes the rows' upkeep story (below) and says how a person closes it |
 | `ledger.py upkeep harness-upgrade <from> <to>` | Writes a harness upgrade's upkeep story and prints its id (HARN-024, "Upkeep stories"); `harness-upgrade` runs it |
@@ -154,6 +154,9 @@ change meaning within schema 1.
 LEDGER-013 added `harbor` (`logbook`: the logbook commit read or null, `skipped`, `error`) and, on each story,
 `delivered` (null or `{convoy, convoy_state, branch, head}`) and `workers` (the active Harbor workers holding it).
 LEDGER-014 added `swarm` (`error`) and fills each story's `swarm` list ("What the ledger reads of Swarm").
+HARN-027 added `risky_open`: null when the history cannot say, else `[{id, path, commits, oldest, files}]`, the open
+stories' risky work no round saw ("Risky work under an open story"); `show <ID> --json` has the story's commits as
+`risky_open`.
 
 ### Exit codes and difference codes
 
@@ -170,6 +173,7 @@ Exit 0: no difference. 1: differences or a refusal. 2: the environment (no git, 
 | `RISKY_NO_STORY` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path and names no story; a `No-story: release` commit touching only the release files excepted; a harness upgrade or an accepted correction names its upkeep story instead, HARN-024) | error | `check` (a pull request too) |
 | `RISKY_AFTER_CLOSE` (after the breaker rule's start, a commit, or a merge's own resolution, changes a risky path under `Story:`/`Part-of:` of stories all closed by a live `Story:` commit of an earlier landing; commits the close reaches, commits the commit recording the resolved story's last round reaches, and reverts excepted) | error | `check` (a pull request too) |
 | `BREAKER_STALE` (a risky commit of the story that does not come after its close — every minimal close reaches it, or it runs beside the close — is not reached by the head of its last clean round; a last round a person decided covers, besides its head's ancestry, what its first close after the decided round reaches, never a later re-close) | error | `check` (a pull request too) |
+| `RISKY_OPEN` (after the breaker rule's start, risky commits of an open story, on the trunk or in what a pull request brings, that no clean round of the story reaches; with the story, its oldest such commit and how many, HARN-027) | warning (an error of `--release`) | `check` (a pull request too), the summary, `show`, `--release` |
 | `BREAKER_UNRESOLVED` (the last round left findings with no person's Decision after it; the last round decides, past the cap too), `BREAKER_BAD_ENTRY` (a line under `## Breaker rounds` that is neither a round nor a Decision) | warning | `check` (a pull request too) |
 | `MERGED_VIEW_BASE` (in a pull request, the checked-out HEAD is no merge into the trunk, so the pull request is judged against the merge base of HEAD and the trunk, not the commit GitHub merged it into) | warning | `check --ci` (a pull request) |
 | `NO_STORY`, `STORY_TAKEN`, `STORY_ON_TRUNK`, `LEDGER_DIFF` | refusal | `harbor.py` (Harbor's plan) |
@@ -287,7 +291,7 @@ file in the same commit), and a `Story: <ID>` commit with a body closes it, afte
 
 Every command that writes an upkeep story prints `Upkeep story: <ID> <path>` first. The delegated review
 (workflows/ledger-review-flow.js) is an agent's: it commits the story with the corrections and `Part-of: <ID>`, never
-a Decision, and the story stays open until a decider closes it (an open story's risky work is HARN-027's question).
+a Decision, and the story stays open until a decider closes it (its risky work is RISKY_OPEN until then: HARN-027).
 Ids come from what the branch sees: two branches that each write an upkeep story from the same trunk pick the same
 id, which the story file's add/add conflict shows; renumber one before it lands (known, low: it fails closed).
 
@@ -319,6 +323,60 @@ doctor asks it for scenarios and their tests like any story. `ledger.py upkeep -
 The doctor asks an upkeep story for no scenario and skips TRACE-1 and INV-1 for it (there is no product behaviour
 to test), but only on a story the ledger holds valid. Upkeep stories all have wave 0 and their kind's touches, and
 wait for a person, not a builder: two open at once are no wave clash, and the doctor never offers one as next.
+
+### Risky work under an open story (HARN-027)
+
+The breaker codes judge a story when it closes; a story that never closes would carry its risky work to the trunk,
+and into a release, with no round. So:
+
+- **`RISKY_OPEN`** (a warning, in `check` on the trunk and in a pull request): each **open** story (a story file and
+  no live `Story:` commit: none, or only reverted ones) with **risky work** after the rule's start: a commit, not
+  reverted, that names it (`Story:`/`Part-of:`) and changes a risky path, or a merge whose own resolution does, as
+  `BREAKER_STALE` reads merges. It names the story, its oldest such commit and how many. A commit is **seen** when
+  the story's last round, as its file records it, is clean (or a decider's Decision follows it) and the round's head,
+  a commit here, reaches it; with several story files of the id no round clears it (ESC-431). Closing the story with
+  its rounds clears it too; from then on `BREAKER_*` and
+  `RISKY_AFTER_CLOSE` judge it, unchanged. An upkeep story's Decision alone covers what its first close reaches, so
+  an open upkeep story stays `RISKY_OPEN` until a decider closes it. RISKY_OPEN reads `[ledger] since` and reverts
+  as the gate does (below): a since that would exempt a `state.toml` change exempts nothing, and a revert counts only
+  when its target is among the reverter's ancestors (`check`'s closed-story codes keep their reading).
+- Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
+  `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
+  `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
+  closed story and an open one is the open one's work.
+- The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it. The summary asks the
+  risky paths of the open stories' commits only (one `diff-tree --stdin`), so its cost grows with that work, not
+  the history; a blob a partial clone lacks makes `risky_open` null (it cannot say), never a failed summary.
+- **The release gate**: `ledger.py --release vX.Y.Z` and `--release vX.Y.Z --tip` (the trunk's tip, before the tag
+  exists) exit 1 with one `error <CODE> …` line per kind of unjudged risky work in what the version ships. Keelokit's
+  `scripts/release.sh` asks `--tip` first and refuses (docs/releasing.md, step 1). It judges commit by commit, never by
+  re-reading `check`'s verdicts (four breaker rounds broke every such reading, ESC-429 to ESC-440):
+  - **what it ships**: every commit the version's commit reaches, earlier versions' too (it ships them again); a tag
+    off the trunk (a hotfix branch) as much as one on it, read with the same refs as the trunk and the tag;
+  - **risky work**: a commit, or a merge by its own resolution, that changes a path of the stricter of the tag's
+    `risky.toml` and the trunk's, after the rule's start in the trunk's history (a branch forked before the rule gets
+    no exemption; the first `risky.toml`'s own `since`, the documented adoption of work done on a branch that lands
+    later, counts as `check` reads it: it is fixed as the file first reached the trunk and names a commit that
+    existed then, so it exempts only work made before the rule) and after
+    `[ledger] since` as both the trunk and the tag have it (a committed since this clone cannot read is none; with a
+    rule start, `[ledger] since` exempts nothing the start does not, since one past it is set by a state.toml change
+    after the start and one on a side branch would exempt that branch) (only what both exempt is exempt;
+    a since that would exempt a change to `state.toml` the rule's start does not exempts nothing, so a since can
+    never exempt the change that set it; the work tree's `since` counts only with the trunk's committed one beside it,
+    RISKY_OPEN's too); a commit that a commit it also ships really reverts, with the target among
+    the reverter's ancestors, is none (a later revert on the trunk changes nothing it ships; a "revert" made where
+    its target never was reverts nothing; when this clone had to take any revert message at its word, a partial or
+    shallow one, none counts); a `No-story: release` commit of the release files only is none;
+  - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
+    round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
+    story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
+    closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
+    the tag have it, over every commit of either); with two `deciders` lists that share no name,
+    nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
+    changes nothing;
+  - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
+    `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
+    that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).
 
 ### Corrections file
 
