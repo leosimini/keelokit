@@ -119,3 +119,17 @@ The guard still only blocks or lets a call through (INV-002).
     with every option tried, case variants and the user's and managed files, the plugin entry and marketplace, strict
     JSON (NaN, comments, trailing commas, a byte-order mark, control characters), the search path's name in any case,
     INV-002, no regressions on reads and ordinary commands.
+- Round 2 · head 128c64752d0a39cffce5c31d4a892c35b90a037c · 9 findings (5 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-480 to ESC-484 · fixed in the commit that records this round, the LOW a residual
+  - HIGH, in scope (INV-002): a copy into `.claude/` from directories of very many entries ran past the hook's time
+    limit. Read by name now, never listed. Probe: /tmp/breaker2-HARN-034/probes/timeout_cmd.txt. ESC-480.
+  - HIGH ×2, in scope: copy destinations attached to -t, an abbreviated --target-directory, an option's value after
+    the last operand. Probe: /tmp/breaker2-HARN-034/probes/findings.txt. ESC-481.
+  - HIGH ×2 and LOW–MEDIUM, in scope: an abbreviated --source, short pathspec magic after `:/`, `git clean`
+    pathspecs that cover the settings. ESC-482.
+  - MEDIUM, in scope: a contents copy into the root from a source the line prepared first. ESC-483.
+  - MEDIUM, older than this story: `dd of=` naming the settings. ESC-484.
+  - LOW, residual (an expansion, older than this story): an appended entry that expands empty leaves the current
+    directory last on the search path.
+  - Held: other names (case variants, the user's, CLAUDE_CONFIG_DIR's, managed files and drop-ins), every Write and
+    Edit of the plugin entry, marketplace and strict JSON tried, the search path in any case and round 1's fix, no
+    crashes, no over-blocking against main on about 80 ordinary commands beyond the intended differences.

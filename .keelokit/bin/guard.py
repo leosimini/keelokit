@@ -1571,6 +1571,8 @@ def claude_settings(target: str) -> bool:
     word = settings_word(target)
     if not word:
         return False
+    if re.match(r"-{0,2}[A-Za-z][\w-]*=.", word) and claude_settings(word.split("=", 1)[1]):
+        return True  # an option's value: `of=.claude/settings.json` (round 2)
     if SETTINGS_FILE.search(fold(posixpath.normpath(word))):
         return True
     try:
@@ -1638,12 +1640,9 @@ def holds_claude(word: str, contents: bool) -> bool:
     if base == ".claude" or (any(c in base for c in WILDCARDS) and base[:1] in (".", "[")
                              and fnmatch.fnmatchcase(".claude", base)):
         return True
-    if contents and not any(c in w for c in WILDCARDS) and os.path.isdir(full_path(word)):
-        try:
-            return any(fold(n) == ".claude" for n in os.listdir(full_path(word)))
-        except OSError:
-            return True
-    return False
+    # By the entry's own name (round 2: listing a huge directory ran past the hook's time limit); a case-insensitive
+    # disk finds it in any case.
+    return contents and not any(c in w for c in WILDCARDS) and os.path.lexists(posixpath.join(full_path(word), ".claude"))
 
 
 SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "srm", "grm", "grmdir", "gunlink", "gshred"}
@@ -1671,33 +1670,48 @@ def unwrapped(words: list[str]) -> list[str]:
     return words[i:]
 
 
-def copy_ends(head: str, args: list[str]) -> tuple[list[str], str | None, bool]:
-    """(sources, destination, contents) of cp, mv, ln, install, rsync, scp or ditto: -t/--target-directory, else the
-    last word; ln with one word links it into the current directory. contents: the sources' contents land in the
-    destination itself (cp/mv -T, a source ending in `/.`, rsync's trailing `/`, ditto)."""
+TARGET_HEADS = {"cp", "mv", "ln", "link", "install", "gcp", "gmv", "gln", "ginstall"}
+
+
+def copy_ends(head: str, args: list[str]) -> tuple[list[str], list[str], bool]:
+    """(operands, the words that may be the destination, contents) of cp, mv, ln, install, rsync, scp or ditto: the
+    target directory (-t, attached or not, and --target-directory abbreviated as GNU reads it), else the last
+    operand and, should the words after it be an option and its value (GNU reads options after the operands), the
+    operand before them; ln with one word links it into the current directory. contents: the sources' contents land
+    in the destination itself (cp/mv -T, a source ending in `/.`, rsync's trailing `/`, ditto)."""
     plain, target, contents, i = [], None, head == "ditto", 0
+    after_option = []  # per operand: whether the word before it is an option with no `=`
     while i < len(args):
         w = args[i]
-        if w in ("-t", "--target-directory") or (re.fullmatch(r"-[a-zA-Z]*t", w) and head != "rsync"):
-            target, i = (args[i + 1] if i + 1 < len(args) else ""), i + 2
+        name, eq, value = w.partition("=")
+        short = re.fullmatch(r"-([a-zA-Z]*)t(.*)", w, re.S) if not w.startswith("--") else None
+        if head in TARGET_HEADS and short:
+            target, i = (short.group(2), i + 1) if short.group(2) else ((args[i + 1] if i + 1 < len(args) else ""), i + 2)
             continue
-        if w.startswith("--target-directory="):
-            target = w.split("=", 1)[1]
-        elif w in ("-T", "--no-target-directory") or (re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", w) and head != "rsync"):
+        if head in TARGET_HEADS and len(name) >= 3 and "--target-directory".startswith(name):
+            target, i = (value, i + 1) if eq else ((args[i + 1] if i + 1 < len(args) else ""), i + 2)
+            continue
+        if head in TARGET_HEADS and ((len(name) >= 5 and "--no-target-directory".startswith(name)) or
+                                     re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", w)):
             contents = True
         elif not w.startswith("-") or w == "-":
             plain.append(w)
+            after_option.append(i > 0 and args[i - 1].startswith("-") and "=" not in args[i - 1]
+                                and args[i - 1] != "-")
         i += 1
     if target is not None:
-        sources, dest = plain, target
+        dests = [target]
     elif len(plain) >= 2:
-        sources, dest = plain[:-1], plain[-1]
+        dests, k = [plain[-1]], len(plain) - 1
+        while k > 0 and after_option[k]:
+            k -= 1
+            dests.append(plain[k])
     elif head in ("ln", "link", "gln") and plain:
-        sources, dest = plain, posixpath.basename(posixpath.normpath(plain[0]))
+        dests = [posixpath.basename(posixpath.normpath(plain[0]))]
     else:
-        sources, dest = plain, None
-    contents = contents or any(s.endswith(("/.", "/./")) or (head == "rsync" and s.endswith("/")) for s in sources)
-    return sources, dest, contents
+        dests = []
+    contents = contents or any(s.endswith(("/.", "/./")) or (head == "rsync" and s.endswith("/")) for s in plain)
+    return plain, dests, contents
 
 
 def lands_harmlessly(dest: str, sources: list[str], contents: bool) -> bool:
@@ -1712,46 +1726,61 @@ def lands_harmlessly(dest: str, sources: list[str], contents: bool) -> bool:
         src, name = full_path(s), posixpath.basename(posixpath.normpath(settings_word(s)))
         if any(c in s for c in WILDCARDS) or holds_claude(s, False) or lands_as_settings(full, name):
             return False
-        if os.path.isdir(src):
-            try:
-                if any(lands_as_settings(full, n) or fold(n) == ".claude" for n in os.listdir(src)):
-                    return False
-            except OSError:
+        if os.path.isdir(src):  # by name, not by listing it (round 2: a huge directory ran past the time limit)
+            if fold(posixpath.basename(full)) == "managed-settings.d" or any(
+                    os.path.lexists(posixpath.join(src, n)) for n in (".claude", *SETTINGS_NAMES, "managed-settings.json")):
                 return False
         elif not os.path.isfile(src):
             return False
     return True
 
 
-def covers_settings(spec: str, base: str, moved: bool) -> bool:
+def parse_spec(spec: str) -> tuple[str, bool, bool, bool]:
+    """(pattern, top, exclude, unknown) of a git pathspec's magic, long (`:(top,exclude)x`) or short (`:/!:x`, the
+    signs `/`, `!`, `^` and an optional `:` after them; round 2)."""
+    if not spec.startswith(":"):
+        return spec, False, False, False
+    if spec.startswith(":("):
+        end = spec.find(")")
+        if end < 0:
+            return spec, False, False, True
+        words = [w.strip().split(":")[0] for w in spec[2:end].split(",")]
+        unknown = any(w not in ("top", "glob", "icase", "literal", "exclude", "") for w in words)
+        return spec[end + 1:], "top" in words, "exclude" in words, unknown
+    i = 1
+    while i < len(spec) and spec[i] in "/!^":
+        i += 1
+    magic = spec[1:i]
+    i += 1 if spec[i:i + 1] == ":" else 0
+    return spec[i:], "/" in magic, "!" in magic or "^" in magic, False
+
+
+def excludes(spec: str) -> bool:
+    return parse_spec(spec)[2]
+
+
+def covers_settings(spec: str, base: str, moved: bool, whole: bool = True) -> bool:
     """A git pathspec, read from `base`, that takes in `.claude` or its settings: the root or `.claude` itself, a glob
     matching them, a magic or expanded one the guard can't read; once the shell may be elsewhere, any `.` or `..`.
-    An exclusion takes in nothing itself (git_restores_settings reads a list of exclusions alone as the tree)."""
-    if spec.startswith(":"):
-        m = re.match(r":\(([^)]*)\)(.*)", spec, re.S)
-        if m and not re.fullmatch(r"[\w,\s]*", m.group(1)):
-            return True
-        if m:
-            spec, base = m.group(2), (ROOT.as_posix() if "top" in m.group(1) else base)
-        elif spec.startswith(":/"):
-            spec, base = spec[2:] or ".", ROOT.as_posix()
-        else:
-            return True
-    if any(c in spec for c in "$`") or spec.startswith("~"):
+    An exclusion takes in nothing itself (git_restores_settings reads a list of exclusions alone as the tree).
+    whole=False: the whole tree itself doesn't count (`git clean .` is a whole-tree operation, a residual)."""
+    spec, top, _, unknown = parse_spec(spec)
+    if unknown:
         return True
-    if moved and posixpath.basename(posixpath.normpath(spec or ".")) in (".", ".."):
+    base = ROOT.as_posix() if top else base
+    if any(c in spec for c in "$`") or spec.startswith("~"):
         return True
     full = posixpath.normpath(spec if posixpath.isabs(spec) else posixpath.join(base, spec or "."))
     rel = posixpath.relpath(full, posixpath.normpath(ROOT.as_posix()))
+    if not whole and rel == ".":
+        return False
+    if moved and posixpath.basename(posixpath.normpath(spec or ".")) in (".", ".."):
+        return True
     if rel == "." or rel.startswith("../") or rel == ".." or claude_dir(full) or claude_settings(full):
         return True
     rel = fold(rel)
     return any(c in rel for c in WILDCARDS) and any(
         fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
-
-
-def excludes(spec: str) -> bool:
-    return spec.startswith((":!", ":^")) or re.match(r":\([^)]*\bexclude\b", spec) is not None
 
 
 def git_restores_settings(args: list[str], moved: bool) -> bool:
@@ -1771,6 +1800,15 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
     if any(claude_dir(w, moved) or claude_settings(w) for w in tail if not w.startswith("-")):
         return True
     from_file = any(w.startswith("--pathspec-from-file") for w in tail)
+    if sub == "clean":  # what it removes, by pathspec (round 2); with none, or the whole tree, a residual
+        specs, skip = [], False
+        for w in tail:
+            if skip or w in ("-e", "--exclude"):  # -e's value is an ignore pattern, not a pathspec
+                skip = not skip
+                continue
+            if not w.startswith("-"):
+                specs.append(w)
+        return any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
     if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
         if "--" in tail:
             k = tail.index("--")
@@ -1783,10 +1821,12 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
         source, specs, i = False, [], 0
         while i < len(tail):
             w = tail[i]
-            if w in ("-s", "--source"):
+            name = w.split("=", 1)[0]
+            if w == "-s" or (len(name) >= 4 and "--source".startswith(name) and "=" not in w):  # `--so`: git's abbreviation
                 source, i = True, i + 2
                 continue
-            if w.startswith("--source=") or (not w.startswith("--") and re.fullmatch(r"-[a-zA-Z]*s\S*", w)):
+            if (len(name) >= 4 and "--source".startswith(name)) or \
+                    (not w.startswith("--") and re.fullmatch(r"-[a-zA-Z]*s\S*", w)):
                 source = True
             elif not w.startswith("-") or w == "--":
                 specs += [] if w == "--" else [w]
@@ -1830,23 +1870,27 @@ def settings_replaced(cmd: str) -> bool:
             if any(settings_dir(a, moved) or claude_settings(a) for a in args if not a.startswith("-")):
                 return True
         elif head in SETTINGS_COPIERS:
-            sources, dest, contents = copy_ends(head, args)
+            operands, dests, contents = copy_ends(head, args)
             moves = head in SETTINGS_MOVERS or (head == "rsync" and "--remove-source-files" in args)
-            if moves and any(settings_dir(s, moved) or claude_settings(s) for s in sources):
+            if moves and any(settings_dir(s, moved) or claude_settings(s) for s in operands if s not in dests[:1]):
                 return True
-            if dest is None:
-                continue
-            if claude_settings(dest):
-                return True
-            if settings_dir(dest, moved) and not lands_harmlessly(dest, sources, contents):
-                return True
-            try:
-                into_root = os.path.realpath(full_path(dest)) == os.path.realpath(ROOT)
-            except (OSError, ValueError):
-                into_root = False
-            if into_root and (any(holds_claude(s, contents) for s in sources) or
-                              (head == "rsync" and any(a.startswith("--del") for a in args))):
-                return True
+            for dest in dests:
+                sources = [s for s in operands if s != dest]
+                if claude_settings(dest):
+                    return True
+                if settings_dir(dest, moved) and not lands_harmlessly(dest, sources, contents):
+                    return True
+                try:
+                    into_root = os.path.realpath(full_path(dest)) == os.path.realpath(ROOT)
+                except (OSError, ValueError):
+                    into_root = False
+                # Contents copied into the root from a source that has no directory now, or on a line that names
+                # `.claude`, may bring one (round 2: the line made it first).
+                if into_root and (any(holds_claude(s, contents) for s in sources) or
+                                  (head == "rsync" and any(a.startswith("--del") for a in args)) or
+                                  (contents and (".claude" in cmd.lower() or
+                                                 not all(os.path.isdir(full_path(s)) for s in sources)))):
+                    return True
     return False
 
 
