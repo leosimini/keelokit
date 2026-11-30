@@ -726,7 +726,10 @@ try {
     return hasKey(plugins, name) ? plugins[name] : null;
   };
   const plainParsed = (config) => {  // a plain-text parser: no rule but its own plugin's sees anything there
-    try {
+    try {  // only the JavaScript language (or none) parses with languageOptions.parser: markdown/gfm ignores it
+      const plugins = config.plugins || {};
+      const js = hasKey(plugins['@'], 'languages') ? plugins['@'].languages.js : undefined;
+      if (config.language && typeof config.language === 'object' && js && config.language !== js) return false;
       const parser = config.languageOptions && config.languageOptions.parser;
       return Boolean(parser && parser.meta && PLAIN_PARSERS.has(parser.meta.name));
     } catch { return false; }

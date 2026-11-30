@@ -41,7 +41,9 @@ through a processor; a plugin owns a parser by identity or by meta.name, the pla
 since antfu ships its own plain parser for the CSS and HTML eslint-plugin-format formats; a processor alone no longer
 makes a file count, only a processor the rule's own plugin exports (eslint-plugin-json's). On any file whose parser is
 plain text, scripts too (antfu's astro formatter on .astro), a rule whose plugin doesn't own that parser, a core rule
-too, counts only as a hole (breaker round 13); a processor of its plugin doesn't make it count there.
+too, counts only as a hole (breaker round 13); a processor of its plugin doesn't make it count there. Only where the
+file's language is JavaScript (or there is none): another language (markdown/gfm, css/css) ignores the parser
+(breaker round 14).
 
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
 a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
@@ -309,3 +311,17 @@ completing commit, a cold breaker round recorded.
     with vue, react, svelte, astro, ts, markdown, pnpm and formatters match 787558e; the coordinator's 787558e false
     pass stays closed (five variants); an ordinary mix (ts, vue, svelte, astro, eslint-plugin-html, vue-i18n, @stylistic,
     n, unicorn 56) and the template's config are healthy; no project code outside the own copy; no crash.
+  - Past the cap: round 14 run by the coordinator's call (2026-11-30), narrow: the plain-parser rule on every file and
+    its ownership check, the test_CPY_1 exemption, no false error on real presets
+- Round 14 · head f17874d309634a8b379718b362ef420999d6b212 · 1 finding (HIGH) · fixed in the commit that records this round
+  - HIGH, a false error on a real preset (a regression against 787558e, and against main with a user's rule):
+    @antfu/eslint-config 10.0 with `formatters: true` or `formatters.markdown` puts `parser-plain` on .md, whose
+    `markdown/gfm` language ignores the parser, so `markdown/*` rules fire there yet read as dead. The plain-parser
+    rule now applies only under the JavaScript language (or none). Probes: breaker33n/probes/q1_antfu_markdown_formatter.py,
+    q2_antfu_markdown_preset_only.py.
+  - Notes: antfu 4.19 lints .md as JavaScript under `parser-plain`, where markdown's rules don't fire: its error is right
+    (787558e and main passed it; q4_antfu4_markdown_formatter.py). @eslint/css with antfu 10's `formatters.css` likely
+    had the same cause (covered by the same fix), but no config that ESLint itself runs was found (antfu's core rules
+    crash on the css language; q3_antfu_css_formatter_eslint_css.py), so it has no test.
+  - Held: test_CPY_1 scans LINT_SCRIPT apart from the two names; ownership by parser only as described; html-eslint 0.35
+    and graphql-eslint as user blocks override antfu's plain parser; no crash.
