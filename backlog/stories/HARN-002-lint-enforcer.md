@@ -282,4 +282,18 @@ trailer on the completing commit, addendum if the result differs.
     (healthy, UI-1/UX-4 warn); no project code in the judge, `--root`, `--brief`; no traceback, no hang. Not counted: a
     crafted block filename climbing onto a real file hides that file's comment hole (a missing warning, the block is
     linted with the rule); a rule turned on only by configuration comments reads as an error (by design).
+- Round 10 · head af8da40083952da2348616a02b66327c0cadc151 · 4 findings (4 LOW) · 2 fixed in the commit that records this round, 2 recorded as known limitations (the coordinator's stopping rule: the last round fixes only core false passes, crashes, hangs, unbounded output and false errors on ordinary configs)
+  - LOW, fixed (a hang into "couldn't resolve"): same-extension code blocks re-read their file once per block,
+    quadratic (12000 blocks, 4.7 MB: 60 s). The file is read once. Probe: breaker10/probes/p4_same_ext_blocks.py.
+  - LOW, fixed (unbounded output): the 1 MiB answer bound was per answer, the names per rule; 30 rules with long
+    nested paths made every rule "couldn't resolve", 25 printed 936 KB. Names are cut to 200 characters, a rule shows
+    fewer of them the more rules there are (100 names over all rules, at most 10 each), patterns are cut in the answer,
+    and a printed warning is cut at 4000 characters. Probe: p5_answer_total_overflow.py.
+  - LOW, recorded (a processor corner case): the pass-through check compares the BOM-less SourceCode text with the raw
+    file, where ESLint compares raw texts. Probes: p1_bom_passthrough.py, p1b_bom_added_by_processor.py.
+  - LOW, recorded (noise, a processor corner case): @eslint/markdown's recipe reports one cause twice (the block off,
+    and the file replaced). Probe: p2_markdown_healthy.py.
+  - Held: no project code in the judge, `--root`, `--brief`; scripts/test-template.sh '["site"]' and '["api","web"]'
+    healthy (the site with UI-1/UX-4 warnings, api+web with none); 40000 markdown code blocks in 10.8 s; ESLint 8.57
+    flat mode; no traceback.
 

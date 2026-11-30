@@ -612,7 +612,8 @@ try {
   const isConfigFile = (f) => /^(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.c?js)?)$/.test(path.posix.basename(f));
   const answer = rules.map((rule) => ({ rule, on: 0, onConfig: 0, replaced: 0, replacedFiles: [], off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
                                         enabling: new Set() }));
-  const note = (list, file) => { if (list.length < shown) list.push(file); };
+  const per = Math.max(1, Math.min(shown, Math.floor(100 / Math.max(1, rules.length))));  // names per list, all rules in 1 MiB
+  const note = (list, file) => { if (list.length < per) list.push(file.length > 200 ? file.slice(0, 200) + '…' : file); };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
     const set = config.rules || {};
     linted += 1;
@@ -686,10 +687,12 @@ try {
       // the blocks' own configs, a hole of its own (never on, never a scope no file is in)
       if (own || !p.config.processor) classify(p.file, p.config, p.where, own && inlineOn(p.config) ? comments(own) : []);
       const blockOn = new Set();  // rules some code block of this file is linted with
+      let fileText = null;  // read once per file, not once per block
+      if (blocks.length) { try { fileText = fs.readFileSync(abs, 'utf8'); } catch {} }
       for (const [name, seen] of blocks) {  // a processor's code block: its own config, its own comments
         const block = path.relative(cwd, name).split(path.sep).join('/');
         let same = false;
-        try { same = path.extname(name) === path.extname(abs) && seen.text === fs.readFileSync(abs, 'utf8'); } catch {}
+        same = fileText !== null && path.extname(name) === path.extname(abs) && seen.text === fileText;
         const config = same ? p.config : await eslint.calculateConfigForFile(block);
         if (!config) continue;
         classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
@@ -748,7 +751,7 @@ try {
           if (!has(b.rules, r.rule) || !level(b.rules[r.rule])) continue;
           const list = declared.get(r.rule) || [];
           for (const p of b.files ? [b.files].flat(Infinity) : []) {
-            const label = typeof p === 'string' ? p : '(a function)';
+            const label = typeof p !== 'string' ? '(a function)' : p.length > 200 ? p.slice(0, 200) + '…' : p;
             if (list.length < shown && !list.includes(label)) list.push(label);
           }
           declared.set(r.rule, list);
@@ -760,8 +763,8 @@ try {
     rule: r.rule, on: r.on, onConfig: r.onConfig, off: r.off, files: r.files, inline: r.inline, inlineFiles: r.inlineFiles,
     declared: declared.get(r.rule), unresolved: unresolved.get(r.rule) || null,
     replaced: r.replaced, replacedFiles: r.replacedFiles,
-    ...((holes) => ({ unset: holes.slice(0, shown).map(([where, u]) => ({ config: where, count: u.count, files: u.files })),
-                      unsetMore: Math.max(0, holes.length - shown) }))([...r.unset].filter(([where]) => !r.enabling.has(where))) })) });
+    ...((holes) => ({ unset: holes.slice(0, per).map(([where, u]) => ({ config: where, count: u.count, files: u.files })),
+                      unsetMore: Math.max(0, holes.length - per) }))([...r.unset].filter(([where]) => !r.enabling.has(where))) })) });
 } catch (e) { done({ error: say(e) }); }
 """
 LINT_RUNS = False  # main() sets it: the project's own copy, not --brief
@@ -972,7 +975,8 @@ def lint_problem(rid: str, target: str) -> str | None:
         holes.append(f"{rule} is on for {seen['replaced']} files whose code blocks a processor lints without it: "
                      + name_list(seen["replacedFiles"], seen["replaced"]) + " (ESLint never lints the file itself)")
     if holes:  # partial coverage: a carve-out is ordinary configuration, so a warning that names the files
-        warnings.append(f"rule {rid}: " + "; ".join(holes))
+        line = "; ".join(holes)
+        warnings.append(f"rule {rid}: " + (line if len(line) <= 4000 else line[:4000] + "…"))
     return None
 
 
