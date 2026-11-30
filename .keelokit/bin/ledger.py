@@ -4867,7 +4867,7 @@ def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits: set, merges) 
     reaches it. An upkeep story's Decision alone covers what its first close reaches, so an open one covers nothing.
     Returns [{"id", "path", "commits" (oldest first), "oldest"}], by id."""
     log, graph = ctx["log"], ctx["graph"]
-    reverted = revert_status(log, graph)
+    reverted = revert_status(ancestral_reverts(log, graph), graph)
     closed = {sid for c in log if not reverted.get(c["sha"], False) for sid in c["story"]}
     files = {s["id"]: s for s in ctx["stories"]}
     own: set | None = None
@@ -4962,13 +4962,40 @@ def breaker_start(ctx: dict, rules: dict) -> tuple[list[str], list[dict]]:
     return starts, diffs
 
 
-def judged_range(ctx: dict, rules: dict) -> tuple[list[dict], list[str], list[dict]]:
+def ancestral_reverts(log: list[dict], graph: dict) -> list[dict]:
+    """`log` with each revert's targets narrowed to commits its parents reach: a "revert" of X made where X never was
+    (a twin of X and its inverse on another branch) reverts nothing (ESC-442). RISKY_OPEN and the release gate read
+    reverts so; `check`'s closed-story codes keep their reading."""
+    out = []
+    for c in log:
+        if c["reverts"]:
+            before = reach_until(graph, list(graph.get(c["sha"], ())), set())
+            kept = [t for t in c["reverts"] if t in before]
+            c = c if kept == c["reverts"] else {**c, "reverts": kept}
+        out.append(c)
+    return out
+
+
+def state_changes(tip: str) -> set[str]:
+    """The commits `tip` reaches that change .keelokit/state.toml (one path-limited `git log`)."""
+    return set(git_read(["log", "--full-history", "--format=%H", tip, "--", STATE_FILE]).decode().split())
+
+
+def judged_range(ctx: dict, rules: dict, strict: bool = False) -> tuple[list[dict], list[str], list[dict]]:
     """(the commits the breaker rule judges, newest first; the commits where it starts; BREAKER_CONFIG warnings about
     the start): those after `[ledger] since` and not reached by the rule's start, plus every commit a pull request
     brings."""
     # `[ledger] since` narrows the range when it names a commit; without one the rule still holds from the commit
     # that brought risky.toml (ESC-313): attribution may be optional there, the breaker rounds are not.
     in_range = since_range(ctx["cfg"], ctx["log"], ctx["graph"])
+    if strict and in_range is not None:
+        # `strict` (RISKY_OPEN): a since that exempts a change to state.toml the rule's start does not exempts nothing:
+        # it would exempt the change that set it (ESC-441)
+        kept = {c["sha"] for c in in_range}
+        starts0 = breaker_start(ctx, rules)[0]
+        before = set(first_reach(ctx["graph"], starts0)) if starts0 else set()
+        if any(x not in kept and x not in before for x in state_changes(ctx["trunk_sha"]) if x in ctx["graph"]):
+            in_range = None
     in_range = ctx["log"] if in_range is None else in_range
     if ctx.get("brought"):
         # every commit a pull request brings counts, whatever `since` says: the rule already holds on the trunk
@@ -4992,7 +5019,7 @@ def risky_open_work(ctx: dict) -> list[dict]:
         if not rule_adds(ctx.get("rule_base") or ctx.get("base_sha", ctx["trunk_sha"])):
             return []
         rules = removed_rules()
-    in_range = judged_range(ctx, rules)[0]
+    in_range = judged_range(ctx, rules, strict=True)[0]
     hits = risky_commits(rules, ctx["trunk_sha"], [])
     return risky_open(ctx, rules, in_range, hits, lambda: merge_own_hits(rules, ctx["trunk_sha"], []))
 
@@ -5027,7 +5054,8 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, upkeep)
     where = "the trunk or this pull request" if ctx.get("merged") else "the trunk"
     diffs += [{"level": "warning", "code": "RISKY_OPEN", "detail": risky_open_detail(w, where), "story": w["id"],
-               "commits": w["commits"], "work": w} for w in risky_open(ctx, rules, in_range, hits, lambda: own)]
+               "commits": w["commits"], "work": w}
+              for w in risky_open(ctx, rules, judged_range(ctx, rules, strict=True)[0], hits, lambda: own)]
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
         earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
@@ -6214,6 +6242,9 @@ def cmd_next(state: dict) -> int:
     return 0
 
 
+NOBODY = "\0nobody"  # a decider no name equals
+
+
 def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     """The release gate (HARN-027): one error line per kind of unjudged risky work in what the version at `at` ships,
     empty when every risky commit it ships is judged. Commit by commit, never by re-reading `check`'s verdicts (rounds 1
@@ -6237,9 +6268,12 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     trunk_rules = ctx.get("risky")
     if trunk_rules is None and rule_adds(trunk):
         trunk_rules = removed_rules()  # deleting risky.toml never turns the rule off (ESC-331)
-    rules = merge_rules(None if tip else read_trunk_files(at, tag_tree)["risky"], trunk_rules)
+    tag_rules = None if tip else read_trunk_files(at, tag_tree)["risky"]
+    rules = merge_rules(tag_rules, trunk_rules)
     if rules is None:
         return []
+    if tag_rules and trunk_rules and tag_rules["deciders"] and trunk_rules["deciders"] and not rules["deciders"]:
+        rules = {**rules, "deciders": [NOBODY]}  # two lists with no one in common: nobody decides (ESC-443)
     lines = [f"error BREAKER_CONFIG {rules['problem']}"] if rules["problem"] else []
     graph = ctx["graph"] if tip else read_graph([at, trunk])
     log = ctx["log"]
@@ -6254,10 +6288,13 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     for since in sinces:
         matches = [x for x in graph if since and x.startswith(since.lower())]
         by_since.append(reach_until(graph, matches, set()) if len(matches) == 1 else set())
+    # a since that exempts a change to state.toml the rule's start does not exempts nothing (ESC-441)
+    changes = state_changes(at)
+    by_since = [e if not (changes & e) - exempt else set() for e in by_since]
     exempt |= set.intersection(*by_since)
     hits, own = risky_commits(rules, at, []), merge_own_hits(rules, at, [])
     shipped = [c for c in reversed(log) if c["sha"] in ships]  # oldest first
-    undone = revert_status(shipped[::-1], graph)  # reverts among what it ships only
+    undone = revert_status(ancestral_reverts(shipped[::-1], graph), graph)  # reverts among what it ships only
     # a merge counts by its own resolution only, as every breaker code reads it (a clean merge brings nothing new)
     work = [c for c in shipped if (c["sha"] in own if len(c["parents"]) > 1 else c["sha"] in hits)
             and c["sha"] not in exempt and not undone.get(c["sha"], False)]
@@ -6269,7 +6306,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     if not tip:
         for s in read_stories(at, ctx["cfg"], tag_tree)[0]:
             files.setdefault(s["id"], [s, *s.get("copies", [])])
-    reverted = revert_status(log, graph)
+    reverted = revert_status(ancestral_reverts(log, graph), graph)
     live: dict[str, list[str]] = {}
     ever: dict[str, list[str]] = {}
     for c in log:
