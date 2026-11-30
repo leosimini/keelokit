@@ -305,3 +305,16 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     reviewed, reverted, re-applied and reverted again (direct and merged), `-m 2` reverts, octopus (reduces to
     ESC-478), a criss-cross sync merge's own narrowing (stays red on the sync merge), bounded cost, no crash.
   - The coordinator ruled a narrow round 8 (2026-11-30, a plain note, not a Decision): fail-open only, through merges.
+- Round 8 · head 2c8cfe870f331f23b38e5993ba06c5d8b955242b · 2 findings: ESC-480, ESC-481 · fixed in 79abf7e
+  - Past the cap: round 8 run by the coordinator's call (2026-11-30); scope: fail-open through merges, against the
+    story's contract (its known limitations above).
+  - ESC-480 (MEDIUM, fail-open): a merge of a branch forked before the rule that narrowed risky.toml removed nothing
+    by the rule (a parent had no file), so reverting it unjudged left the work under it unjudged. ESC-481 (MEDIUM/HIGH,
+    fail-open): a merge that took a stale branch's file, undoing a reviewed widening, was no change at all; the same as
+    a plain commit was judged. A merge's change is now measured against its first parent, less what the changes it
+    brings took out. Notes (fail-closed): an orphan branch whose root adds a narrower risky.toml, merged with
+    unrelated histories, leaves no single start and turns the first add red; a `-m 2` revert of a merge is no real
+    revert. Not findings: a merge inside a merge, octopus merges, un-widening merges left unreverted (RISKY_OPEN or
+    RISKY_NO_STORY show).
+  - By the coordinator's rule (2026-11-30, a plain note): a fail-open finding was fixed conservatively, so one more
+    narrow round runs.
