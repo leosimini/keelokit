@@ -1838,6 +1838,22 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     return any(covers_settings(spec, base, moved) for spec in specs if not excludes(spec))
 
 
+def with_pieces(words: list[str]) -> list[str]:
+    """The words, each followed by its pieces when a shell character is glued to it (round 7: a subshell's `)` or a
+    redirection made `.)` or `.claude>/dev/null` of the last word). Words are only added, never dropped: every rule
+    refuses on more words, never less. A word holding a blank is another command's argument; a pathspec's long magic
+    (`:(exclude)x`) keeps its parentheses."""
+    out = []
+    for w in words:
+        out.append(w)
+        if any(c.isspace() for c in w) or w.startswith(":("):
+            continue
+        pieces = [p for p in re.split(r"[()<>;&|`{}]", w) if p]
+        if pieces != [OPENERS.sub("", w)]:
+            out += pieces
+    return out
+
+
 GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
 SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
 
@@ -1860,6 +1876,7 @@ def settings_replaced(cmd: str) -> bool:
             words = segment.split()
         if not words:
             continue
+        words = with_pieces(words)
         names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
                  for w in words]  # GNU's multi-call binary names its program in an option
         elsewhere = "env" in names and any(w in ("-C", "--chdir") or w.startswith(("--chdir=", "-C")) for w in words)

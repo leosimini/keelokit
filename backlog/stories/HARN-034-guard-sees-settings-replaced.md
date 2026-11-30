@@ -54,6 +54,7 @@ The shell rule (since round 5, the coordinator's call: every round found an opti
 of cp's, git's or a wrapper's options, so the guard no longer parses them):
 - A writer, remover or git found at any word of a segment is judged from there, whatever runs it (sudo, time, exec,
   a multi-call binary, any wrapper with any options; round 6).
+  A word with a shell character glued to it (`)`, a redirection) is read with its pieces as well (round 7).
 - A copy, move, link or install (cp, mv, ln, install, rsync, scp, ditto and their GNU, multi-call and GNOME
   spellings) that mentions a `.claude`, a settings file or a settings directory in any word after it, an option's
   value included, is refused, whichever word is the destination.
@@ -216,3 +217,10 @@ The guard still only blocks or lets a call through (INV-002).
   - LOW–MEDIUM, a false block against main: copies from the root (a deploy). Probe: probes/h.txt. ESC-498.
   - Notes: a search that deletes, a remote destination, a glob of a `.claude`, an unreadable new managed file (Claude
     Code drops it), linear time well under the bound.
+- Round 7 · head 1b0903b1454a5c91df5d1bbcacd19bc89e6fd770 · 1 finding (HIGH): ESC-499 · fixed in the commit that records this round
+  - Past the cap by the coordinator's call, looking hardest at round 6's loosening of the root-copy rule (held: a
+    root dressed as a first operand, a remote-looking or drive-looking path, `--`, `-t` and option values).
+  - HIGH, in scope: a subshell's `)` or a redirection glued to the last word hid it from the root, removal and
+    pathspec checks. Each such word is now read with its pieces as well, a monotonic fix. Probe:
+    /tmp/breaker7-HARN-034/g.sh. ESC-499.
+  - Notes: whole-tree clean from the top, globs after a `cd`, indirection (Residuals).
