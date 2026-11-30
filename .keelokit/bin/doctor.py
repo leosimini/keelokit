@@ -594,7 +594,7 @@ try {
   };
   const inlineOn = (config) => !(config.linterOptions && config.linterOptions.noInlineConfig) && !config.noInlineConfig;
   const isConfigFile = (f) => /^(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.c?js)?)$/.test(path.posix.basename(f));
-  const answer = rules.map((rule) => ({ rule, on: 0, onConfig: 0, off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
+  const answer = rules.map((rule) => ({ rule, on: 0, onConfig: 0, replaced: 0, replacedFiles: [], off: 0, files: [], inline: 0, inlineFiles: [], unset: new Map(),
                                         enabling: new Set() }));
   const note = (list, file) => { if (list.length < shown) list.push(file); };
   const classify = (file, config, where, configs) => {  // configs: the configuration comments ESLint applies, in order
@@ -637,7 +637,7 @@ try {
       const source = context.sourceCode || context.getSourceCode();
       const name = path.resolve(cwd, context.filename || context.getFilename());
       const physical = path.resolve(cwd, context.physicalFilename || (context.getPhysicalFilename && context.getPhysicalFilename()) || name);
-      read.set(name, { physical, configs: typeof source.applyInlineConfig === 'function' ? source.applyInlineConfig().configs : null });
+      read.set(name, { physical, text: source.text, configs: typeof source.applyInlineConfig === 'function' ? source.applyInlineConfig().configs : null });
       return {};
     } };
     const plugin = { rules: { inline: probe } };
@@ -666,12 +666,22 @@ try {
       if (!own && !blocks.length && !p.config.processor && !fatal.has(abs)) {
         done({ error: `ESLint did not lint ${p.file} when asked for its configuration comments` });
       }
-      // a processor's own file that ESLint never lints itself (only its code blocks) is not counted as on
+      // a processor's own file that ESLint never lints itself (only its code blocks): a rule on there is replaced by
+      // the blocks' own configs, a hole of its own (never on, never a scope no file is in)
       if (own || !p.config.processor) classify(p.file, p.config, p.where, own && inlineOn(p.config) ? comments(own) : []);
+      const blockOn = new Set();  // rules some code block of this file is linted with
       for (const [name, seen] of blocks) {  // a processor's code block: its own config, its own comments
         const block = path.relative(cwd, name).split(path.sep).join('/');
-        const config = await eslint.calculateConfigForFile(block);
-        if (config) classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
+        let same = false;
+        try { same = path.extname(name) === path.extname(abs) && seen.text === fs.readFileSync(abs, 'utf8'); } catch {}
+        const config = same ? p.config : await eslint.calculateConfigForFile(block);
+        if (!config) continue;
+        classify(block, config, p.where, inlineOn(config) ? comments(seen) : []);
+        for (const r of answer) if (has(config.rules || {}, r.rule) && level(config.rules[r.rule])) blockOn.add(r.rule);
+      }
+      if (!own && p.config.processor && blocks.length) for (const r of answer) {  // on for the file, its blocks without it
+        const set = p.config.rules || {};
+        if (has(set, r.rule) && level(set[r.rule]) && !blockOn.has(r.rule)) { r.replaced += 1; note(r.replacedFiles, p.file); }
       }
     }
   }
@@ -682,7 +692,7 @@ try {
   // the repository yet"; none does → an error. A config whose blocks can't be read leaves the rule unresolved.
   const declared = new Map(answer.map((r) => [r.rule, null]));  // null: no block turns it on; else its patterns
   const unresolved = new Map();
-  const idle = answer.filter((r) => !r.on && !r.inline && !r.off && !r.onConfig);
+  const idle = answer.filter((r) => !r.on && !r.inline && !r.off && !r.onConfig && !r.replaced);
   if (idle.length && linted) {
     const { pathToFileURL } = await import('node:url');
     const flat = (x, out) => { if (Array.isArray(x)) x.forEach((y) => flat(y, out)); else if (x && typeof x === 'object') out.push(x); return out; };
@@ -733,8 +743,9 @@ try {
   done({ linted, rules: answer.map((r) => ({
     rule: r.rule, on: r.on, onConfig: r.onConfig, off: r.off, files: r.files, inline: r.inline, inlineFiles: r.inlineFiles,
     declared: declared.get(r.rule), unresolved: unresolved.get(r.rule) || null,
-    unset: [...r.unset].filter(([where]) => !r.enabling.has(where))
-      .map(([where, u]) => ({ config: where, count: u.count, files: u.files })) })) });
+    replaced: r.replaced, replacedFiles: r.replacedFiles,
+    ...((holes) => ({ unset: holes.slice(0, shown).map(([where, u]) => ({ config: where, count: u.count, files: u.files })),
+                      unsetMore: Math.max(0, holes.length - shown) }))([...r.unset].filter(([where]) => !r.enabling.has(where))) })) });
 } catch (e) { done({ error: say(e) }); }
 """
 LINT_RUNS = False  # main() sets it: the project's own copy, not --brief
@@ -801,8 +812,8 @@ def lint_shape(answer: object) -> bool:
     names = lambda v: isinstance(v, list) and all(isinstance(f, str) for f in v)
     rules = answer.get("rules") if isinstance(answer, dict) else None
     return isinstance(rules, list) and count(answer.get("linted")) and all(
-        isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "onConfig", "off", "inline"))
-        and names(r.get("files")) and names(r.get("inlineFiles")) and (r.get("declared") is None or names(r.get("declared")))
+        isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "onConfig", "replaced", "off", "inline", "unsetMore"))
+        and names(r.get("files")) and names(r.get("inlineFiles")) and names(r.get("replacedFiles")) and (r.get("declared") is None or names(r.get("declared")))
         and (r.get("unresolved") is None or isinstance(r.get("unresolved"), str))
         and isinstance(r.get("unset"), list)
         and all(isinstance(u, dict) and isinstance(u.get("config"), str) and count(u.get("count")) and names(u.get("files"))
@@ -918,7 +929,7 @@ def lint_problem(rid: str, target: str) -> str | None:
     linted, rule = answer["linted"], f"lint rule '{target}'"
     if seen["unresolved"]:
         return f"couldn't resolve the ESLint config ({one_line(seen['unresolved'])}), so {rule} is not checked"
-    if not seen["on"] and not seen["inline"] and not seen["off"] and not seen["onConfig"] \
+    if not seen["on"] and not seen["inline"] and not seen["off"] and not seen["onConfig"] and not seen["replaced"] \
             and linted and seen["declared"] is not None:
         cut = lambda p: printable(p) if len(p) <= 80 else printable(p[:80]) + "…"
         warnings.append(f"rule {rid}: {rule} is enabled for no file in the repository yet"
@@ -936,11 +947,14 @@ def lint_problem(rid: str, target: str) -> str | None:
     if seen["inline"]:
         holes.append(f"{rule} is turned off for {seen['inline']} of {linted} files ESLint lints: "
                      + name_list(seen["inlineFiles"], seen["inline"]) + " (by a comment in the file)")
-    for u in seen["unset"][:LINT_SHOWN]:
+    for u in seen["unset"]:
         holes.append(f"{rule} is not set for {u['count']} of {linted} files ESLint lints, under another config "
                      f"({printable(u['config']) or 'none'}): " + name_list(u["files"], u["count"]))
-    if len(seen["unset"]) > LINT_SHOWN:
-        holes[-1] += f" (+{len(seen['unset']) - LINT_SHOWN} more configs)"
+    if seen["unsetMore"]:
+        holes[-1] += f" (+{seen['unsetMore']} more configs)"
+    if seen["replaced"]:
+        holes.append(f"{rule} is on for {seen['replaced']} files whose code blocks a processor lints without it: "
+                     + name_list(seen["replacedFiles"], seen["replaced"]) + " (ESLint never lints the file itself)")
     if holes:  # partial coverage: a carve-out is ordinary configuration, so a warning that names the files
         warnings.append(f"rule {rid}: " + "; ".join(holes))
     return None

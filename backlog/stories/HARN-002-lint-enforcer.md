@@ -265,4 +265,21 @@ trailer on the completing commit, addendum if the result differs.
     probe; the template's site (healthy, UI-1/UX-4 warn) and a generated api+web monorepo (healthy, no lint warning,
     1.85 s); no traceback. Noted: `doctor.py --root .` from the project's own copy resolves (its own code; the
     addendum now says "`--root` naming another directory").
+- Round 9 · head 4467f86e9f9ffb666392b1205954cf24424c03f0 · 3 findings (1 MEDIUM, 2 LOW) · fixed in the commit that records this round
+  - MEDIUM, in scope (round 8's change): a rule on only for a processor's own file (`files: ['**/*.md']` with
+    @eslint/markdown's processor, or the plugin's own recommended rules once the processor is added) read as "enabled
+    for no file in the repository yet", though ESLint lints only the code blocks. A rule on for a file whose code
+    blocks are all linted without it is a hole of its own: an error when no real file has it on, else a warning naming
+    the file (a file with no code block, or whose blocks have the rule, is none). Probe:
+    breaker9/probes/p1_processor_hides_own_file_rule.py.
+  - LOW, in scope: a pass-through processor's block (the file's text and extension unchanged) is linted with the file's
+    config, as ESLint does; the doctor asked for the virtual name's. Now the same. Probe:
+    p3_passthrough_processor_block_config.py.
+  - LOW, in scope (pre-existing in the answer since round 1): one rule's "not set under another config" holes under
+    hundreds of nested configs overflowed the 1 MiB answer, every rule unresolved. The answer itself keeps 10 configs
+    and a count. Probe: p4_unset_answer_overflow.py.
+  - Held: the round-8 cases; a processor and a language on one file; JSON and CSS languages; the template's site
+    (healthy, UI-1/UX-4 warn); no project code in the judge, `--root`, `--brief`; no traceback, no hang. Not counted: a
+    crafted block filename climbing onto a real file hides that file's comment hole (a missing warning, the block is
+    linted with the rule); a rule turned on only by configuration comments reads as an error (by design).
 
