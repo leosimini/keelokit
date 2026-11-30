@@ -630,7 +630,7 @@ class MutationScriptTest(unittest.TestCase):
                 git(root, "add", "-A")
                 run = self.run_script(root)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
-                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name.split('/')[0])} .*root")
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: {re.escape(name.split('/')[0])}/? .*root")
                 self.assertNotIn("% (95%", run.stdout)
         root = self.repo(STRONG)  # a module beside scripts/mutation.py is not what it imports
         (root / "scripts/shlex.py").write_text("raise SystemExit('scripts/shlex.py was imported')\n")
@@ -727,7 +727,12 @@ def keys(v):
         return {k if isinstance(k, str) else "\\0" + repr(k): keys(x) for k, x in v.items()}
     return [keys(x) for x in v] if isinstance(v, list) else v
 try:
-    print(json.dumps(keys(yaml.load(sys.stdin, Loader=Loader)), default=str))
+    text = sys.stdin.read()
+    # No %YAML or %TAG directive, as in the reviewed file: GitHub's runner parser takes YAML 1.1 only (ESC-491).
+    for event in yaml.parse(text, Loader=yaml.SafeLoader):
+        if isinstance(event, yaml.DocumentStartEvent) and (event.version or event.tags):
+            raise ValueError(f"directive %YAML {event.version} / %TAG {event.tags} (line {event.start_mark.line + 1})")
+    print(json.dumps(keys(yaml.load(text, Loader=Loader)), default=str))
 except (ValueError, yaml.YAMLError) as e:
     print(json.dumps({"\\0error": str(e)}))
 """
@@ -746,7 +751,8 @@ WORKFLOW_STEPS = [
 
 def workflow_document(areas: list[str]) -> dict:
     """mutation.yml as reviewed, parsed: its triggers, permissions, concurrency, one job and its steps. The timeout is
-    None here, so it differs unless problems() accepts the file's own."""
+    a sentence here, which no value matches, so it differs unless problems() accepts the file's own (a null matched the
+    None this was, ESC-491)."""
     def step(s):
         if not isinstance(s, tuple):
             return s
@@ -762,7 +768,7 @@ def workflow_document(areas: list[str]) -> dict:
         "concurrency": {"group": "mutation", "cancel-in-progress": False},
         "permissions": {"contents": "read"},
         "jobs": {"mutation": {"name": "Mutation score (${{ matrix.area }})", "runs-on": "ubuntu-latest",
-                              "timeout-minutes": None,
+                              "timeout-minutes": "a whole number of minutes from 1 to 360",
                               "strategy": {"fail-fast": False, "matrix": {"area": areas}}, "steps": steps}},
     }
 
