@@ -40,7 +40,8 @@ its own resolution, and `--release` listing a story whose close was reverted.
 How it reads (built, the union rule, after round 13): a commit is judged by the union of the risky paths and
 dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
 off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
-(a branch forked before the rule, an orphan root) by every add's version too, never the current rules. A narrowing (a commit with one
+(a branch forked before the rule, an orphan root) by the version of every add that does not descend from it (every
+add, when the one it descends from was reverted), never the current rules. A narrowing (a commit with one
 parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
@@ -254,6 +255,11 @@ Scenario: [S34] A widening after a pre-rule merge or a reverted deletion re-judg
 Scenario: [S35] Landed pre-rule work is not re-judged by a later widening
   Given a branch forked before the rule, merged after it, and then a widening
   Then check stays green
+
+Scenario: [S37] An add after a widening re-judges no landed work
+  Given landed work and a closed story, a widening, then a pre-rule branch's merge, an unrelated history's merge or a
+    reverted deletion of risky.toml
+  Then check and the gate stay green
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

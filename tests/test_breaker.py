@@ -6656,3 +6656,54 @@ class Harn025Round14Test(BreakerCase):
         self.assertEqual(self.errors(self.check(repo)[1]), [])
         self.rules_change(repo, "WID-001", self.WIDE)
         self.assertEqual(self.errors(self.check(repo)[1]), [])
+
+
+class Harn025Round15Test(BreakerCase):
+    """HARN-025 cold breaker, round 15 (past the cap, the coordinator's call): a merge of a branch forked before the
+    rule, an unrelated history or a reverted deletion counts as an add of risky.toml and carries the trunk's version
+    when it is made, so after a widening, landed work it descends from took the floor at the widened version and turned
+    red (ESC-495, false error). The floor of a commit reads only the adds that do not descend from it."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    WIDE = Harn025RulesInForceTest.WIDE
+
+    def test_HARN_025_S37_an_add_after_a_widening_re_judges_no_landed_work(self):
+        for case in ("pre-rule merge", "unrelated merge", "reverted deletion"):
+            with self.subTest(case=case):
+                repo = self.project({"WID-001": story("WID-001", touches=(RISKY,)),
+                                     "FIX-001": story("FIX-001", touches=(RISKY,)),
+                                     "OLD-001": story("OLD-001", touches=("docs/a.md",))})
+                if case == "pre-rule merge":
+                    repo.git("checkout", "-q", "-b", "old", self.since)
+                    repo.commit("feat: unrelated\n\nNo-story: docs", {"apps/web/readme.md": "x\n"})
+                    repo.git("checkout", "-q", "main")
+                w = repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "x\n"})
+                self.close(repo, "OLD-001", {"docs/guide/a.md": "a\n"}, publish=False)
+                repo.publish()
+                repo.tag("v1.0.0")
+                repo.git("push", "-q", "origin", "--tags")
+                self.rules_change(repo, "WID-001", self.WIDE)
+                self.assertEqual(self.errors(self.check(repo)[1]), [])
+                if case == "pre-rule merge":
+                    repo.git("merge", "-q", "--no-ff", "-m", "Merge old\n\nNo-story: docs", "old", when=repo.next_date())
+                elif case == "unrelated merge":
+                    repo.git("checkout", "-q", "--orphan", "vendor")
+                    repo.git("rm", "-rqf", ".")
+                    repo.commit("vendor: lib\n\nNo-story: docs", {"vendor/lib/a.txt": "a\n"})
+                    repo.git("checkout", "-q", "main")
+                    repo.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m",
+                             "Merge vendor\n\nNo-story: docs", "vendor", when=repo.next_date())
+                else:
+                    repo.git("rm", "-q", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: oops\n\nPart-of: FIX-001", when=repo.next_date())
+                    d = repo.sha()
+                    repo.git("revert", "--no-edit", d, when=repo.next_date())
+                    repo.git("commit", "-q", "--amend", "-m", f"Revert oops\n\nThis reverts commit {d}.\n\nPart-of: FIX-001")
+                    self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
+                repo.publish()
+                errs = self.errors(self.check(repo)[1])
+                self.assertNotIn(("RISKY_NO_STORY", w[:12]), errs)
+                self.assertNotIn(("BREAKER_MISSING", "OLD-001"), errs)
+                self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
