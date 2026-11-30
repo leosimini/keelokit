@@ -852,6 +852,63 @@ class MutationScriptTest(unittest.TestCase):
             git(root, "add", "-A")
             self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
+    def pick_repo(self) -> Path:
+        """ESC-469's toy: 40 identical lines no test reaches, so every sampled mutant survives and is listed."""
+        body = "".join(f"    if x == {i}:\n        return x + 1\n" for i in range(40))
+        source = "import sys\n\n\ndef bump(x):\n" + body + "    return x\n\n\nif __name__ == '__main__':\n" \
+                 "    print(bump(int(sys.argv[1])))\n"
+        tests = TEST_HEAD.replace("clamp.py", "pick.py") + """\
+    def test_none_reached(self):
+        self.assertEqual(clamp(100), "100")
+"""
+        root = self.repo(tests, mutation_break=0, source=source)
+        for rel in ("template/.keelokit/bin/clamp.py", ".keelokit/bin/clamp.py"):
+            (root / rel).rename((root / rel).with_name("pick.py"))
+        toml = root / ".keelokit/critical.toml"
+        toml.write_text(toml.read_text().replace("bin/clamp.py", "bin/pick.py"))
+        git(root, "add", "-A")
+        return root
+
+    @staticmethod
+    def listed(report: Path) -> list[str]:
+        """Each survivor's diff in a report, one string per mutant."""
+        text = report.read_text().split("\n", 2)[2]
+        return ["--- " + block for block in text.split("\n--- ") if block.strip()] if text.strip() else []
+
+    def test_HARN_001_S2_shards_partition_the_sample_exactly(self):
+        """The coordinator's split: the guard's sample runs as three scheduled jobs, `--shard i/3`, by the same hash as
+        the sample. The shards together are the unsplit sample: no mutant in two, none in none."""
+        from collections import Counter
+        root = self.pick_repo()
+        whole = self.run_script(root, "--sample", "2", "--report", "reports/whole")
+        self.assertEqual(whole.returncode, 0, whole.stdout + whole.stderr)
+        all_ = Counter(self.listed(root / "reports/whole/clamp.txt"))
+        self.assertGreater(sum(all_.values()), 20)
+        parts = []
+        for i in (1, 2, 3):
+            run = self.run_script(root, "--sample", "2", "--shard", f"{i}/3", "--report", f"reports/s{i}")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertRegex(run.stdout, rf"(?m)^clamp \(shard {i}/3\): [\d.]+% \(95%")
+            parts.append(Counter(self.listed(root / f"reports/s{i}/clamp-{i}of3.txt")))
+            self.assertTrue(parts[-1], f"shard {i} has mutants")
+        self.assertEqual(sum(parts, Counter()), all_, "the shards' union is the sample")
+        for a in range(3):
+            for b in range(a + 1, 3):
+                self.assertFalse(set(parts[a]) & set(parts[b]), f"shards {a + 1} and {b + 1} share none")
+
+    def test_HARN_001_S2_a_shard_with_no_mutant_fails_and_a_bad_shard_is_refused(self):
+        """A shard that gets no mutant has no score: it fails, never passes empty. The shard comes from the command
+        line only, `i/N` with 1 <= i <= N."""
+        root = self.repo(STRONG)
+        run = self.run_script(root, "--shard", "997/997")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp \(shard 997/997\): FAILED — no score")
+        for bad in ("0/3", "4/3", "1/0", "a/b", "2"):
+            with self.subTest(shard=bad):
+                run = self.run_script(root, "--shard", bad)
+                self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+                self.assertNotIn("% (95%", run.stdout)
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
