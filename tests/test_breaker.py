@@ -6470,3 +6470,79 @@ class Harn025Round12Test(BreakerCase):
         self.close(repo, "Y-001", rounds=round_line(1, HEAD))
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
         self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round13Test(BreakerCase):
+    """HARN-025 cold breaker, round 13 (past the cap, the coordinator's call), all fail-open: an unjudged first add of a
+    narrower risky.toml, reverted, became the rule's floor (ESC-487); an extra add on a branch forked before the rule
+    left no single start, so that branch's earlier work was judged by the current, narrower rules alone (ESC-488); a
+    root commit adding a narrower file, reverted, took out nothing (ESC-489). Each fix only judges more: with nothing
+    kept, a commit is judged by the stricter of the rule's adds' versions and the current rules."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def adopted(self, name: str, ids: tuple) -> tuple[GitRepo, str]:
+        repo = GitRepo(self.tmp, name=name)
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of(s): story(s, touches=(RISKY,)) for s in ids})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        return repo, since
+
+    def revert(self, repo: GitRepo, sha: str, sid: str) -> None:
+        repo.git("revert", "--no-edit", sha, when=repo.next_date())
+        repo.git("commit", "-q", "--amend", "-m", f"Revert {sha[:7]}\n\nThis reverts commit {sha}.\n\nPart-of: {sid}")
+
+    def assert_judged(self, repo: GitRepo, *shas: str) -> None:
+        errors, gate = self.errors(self.check(repo)[1]), self.gate(repo, "v1.0.0", "--tip").stdout
+        for sha in shas:
+            self.assertIn(("RISKY_NO_STORY", sha[:12]), errors)
+            self.assertIn("error RISKY_NO_STORY " + sha[:12], gate)
+
+    def test_HARN_025_S29_an_unjudged_first_add_reverted_is_no_floor(self):
+        repo, since = self.adopted("work-s29", ("A-001", "Z-001", "Y-001"))
+        a1 = harness(repo, "chore: first rules\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        w0 = repo.commit("chore: tweak verify on trunk\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        self.revert(repo, a1, "Y-001")
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        harness(repo, "chore: risky stories\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+        self.close(repo, "A-001", rounds=round_line(1, HEAD))
+        repo.git("checkout", "-q", "-b", "side", since)
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("checkout", "-q", "main")
+        repo.merge("side", "Merge side\n\nNo-story: docs")
+        repo.publish()
+        self.assert_judged(repo, w0, w)
+
+    def test_HARN_025_S30_an_extra_add_on_an_old_branch_judges_its_earlier_work_no_looser(self):
+        repo, since = self.adopted("work-s30", ("A-001", "Z-001", "NAR-001"))
+        harness(repo, "chore: risky stories\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+        self.close(repo, "A-001", rounds=round_line(1, HEAD))
+        harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        self.close(repo, "NAR-001", rounds=round_line(1, HEAD))
+        repo.git("checkout", "-q", "-b", "side", since)
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        harness(repo, "chore: rules\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        repo.git("checkout", "-q", "main")
+        repo.merge("side", "Merge side\n\nNo-story: harness")
+        repo.publish()
+        self.close(repo, "Z-001", rounds=round_line(1, HEAD))
+        self.assert_judged(repo, w)
+
+    def test_HARN_025_S31_a_root_commit_adding_a_narrower_file_reverted_narrows_nothing(self):
+        repo, since = self.adopted("work-s31", ("A-001", "Z-001", "Y-001"))
+        harness(repo, "chore: risky stories\n\nPart-of: A-001", {RISKY: RISKY_TOML})
+        self.close(repo, "A-001", rounds=round_line(1, HEAD))
+        repo.git("checkout", "-q", "--orphan", "side")
+        repo.git("rm", "-rfq", ".")
+        r = harness(repo, "chore: narrow rules\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        self.revert(repo, r, "Y-001")
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--no-ff", "--allow-unrelated-histories", "-m", "Merge side\n\nNo-story: harness",
+                 "side", when=repo.next_date())
+        repo.publish()
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        self.assert_judged(repo, w)

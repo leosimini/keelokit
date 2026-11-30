@@ -233,6 +233,18 @@ Scenario: [S28] A reverted narrow add on a branch from before the rule narrows n
   Given a branch forked before risky.toml, an unjudged add of a narrower file on it, work under it, the add reverted
   Then the work is judged as the rest of that branch is (the start's version)
 
+Scenario: [S29] An unjudged first add, reverted, is no floor
+  Given an unjudged first add of a narrower risky.toml, work under it, the add reverted, then a reviewed add
+  Then the work, and a branch forked before the rule, are judged by the stricter rules
+
+Scenario: [S30] An extra add on an old branch judges its earlier work no looser
+  Given a reviewed add then a reviewed narrowing on the trunk, and an old branch's work followed by an extra add
+  Then the branch's earlier work keeps the verdict the start's version gives
+
+Scenario: [S31] A root commit adding a narrower file, reverted, narrows nothing
+  Given an orphan branch whose root adds a narrower risky.toml, work under it, the root reverted, merged
+  Then the work is judged by the stricter rules
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

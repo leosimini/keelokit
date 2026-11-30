@@ -4192,19 +4192,26 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                     return True
         return False
 
+    # What judges a commit with nothing readable in its tree or ancestry (a branch forked before the rule, a root): the
+    # stricter of every add of risky.toml's version and the current rules, never one of them alone, so an unjudged first
+    # add (ESC-487) or an extra add on an old branch (ESC-488) narrows nothing (ESC-462, ESC-466, ESC-486).
+    floor_rules = now
+    for a in rule_adds(base):
+        if a in graph:
+            floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
+
     def removed(n: str) -> set:
         """What change n took out of risky.toml on its first-parent line: the paths and dimensions its first parent's
         version had and its own lacks (a merge too: that is what it does to the trunk, ESC-480, ESC-481)."""
         ps = graph.get(n, ())
         before = version.get(blobs.get(ps[0])) if ps else None
-        if (before is None or before["problem"]) and ps:
+        if before is None or before["problem"]:
             # no readable file there (deleted, broken): the versions it kept, together (ESC-485)
-            for kept in sorted(good.get(ps[0], frozenset()), key=str):
+            for kept in sorted(good.get(ps[0], frozenset()) if ps else (), key=str):
                 before = merge_rules(before, version.get(kept))
-        if before is None and ps:
-            # nothing kept either (a branch forked before the rule): what judges such a commit, the start's version,
-            # or with no single start the current rules (ESC-462, ESC-486)
-            before = version.get(blobs.get(starts[0])) if starts else now
+        if before is None:
+            # nothing kept either (a branch forked before the rule, a root commit, ESC-489): what judges such a commit
+            before = floor_rules
         if before is None:
             return set()
         after = version.get(blobs.get(n))
@@ -4221,7 +4228,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # every change on a first-parent line: a non-merge commit that changes risky.toml, or a merge whose file differs
     # from its first parent's (its own resolution, a stale branch's file, a branch's changes); parents first
     order = topo_index(graph)
-    candidates = sorted((n for n in changes if graph.get(n) and (
+    candidates = sorted((n for n in changes if n in graph and (  # a root commit too (ESC-489)
         len(graph[n]) < 2 or blobs.get(n) != blobs.get(graph[n][0]))), key=lambda n: order.get(n, 0))
     is_judged = {n: judged(n) for n in candidates}
     # A merge's cut is all it took out against its first parent, judged only by a round that reaches the merge itself:
@@ -4229,7 +4236,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # ESC-474, ESC-478, ESC-480 to ESC-482). Reverting a merge that brought a reviewed narrowing re-judges the work
     # under it (fail-closed, a known limitation): land a narrowing as its own reviewed commit, or judge the merge.
     cut = {n: removed(n) for n in candidates}
-    bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]
+    bad = [n for n in candidates if undone.get(n, False) and not is_judged[n] and cut[n]]  # roots included
     children: dict[str, list[str]] = {}
     if bad:
         for x, ps in graph.items():
@@ -4248,7 +4255,6 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             seen_n.add(y)
             before_bad.setdefault(y, set()).update(cut[n])
             stack.extend(children.get(y, ()))
-    floor = blobs.get(starts[0]) if starts else None
     rules: dict = {}
     of: dict = {}
     for x in shas:
@@ -4270,7 +4276,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
             # read it, ESC-466), or with no single start (fail closed, every commit judged) the current rules (ESC-462)
             raw = version.get(key[1])
             if not key[2] and (raw is None or raw["problem"]):  # nothing readable: a broken file fails closed (ESC-468)
-                r = merge_rules(r, version.get(floor) if starts else now)
+                r = merge_rules(r, floor_rules)
             rules[key] = r
         of[x] = key
     return {"of": of, "rules": rules}

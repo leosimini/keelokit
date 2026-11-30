@@ -244,8 +244,8 @@ the trunk (ESC-466), and so does one whose file cannot be read (broken, a direct
 that is really reverted and that no round judged (no round of a story it names, clean or followed by a decider's
 Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
 judged by what it removed too, the paths and dimensions the version before it had (with no readable file there,
-the versions kept through the deletion or break, ESC-485, and with none kept, on a branch forked before the rule, the
-version that judges such a commit: the start's, or with no single start the current rules, ESC-486) and its own lacks, however it landed
+the versions kept through the deletion or break, ESC-485, and with none kept, on a branch forked before the rule or
+a root commit, what judges such a commit, ESC-486, ESC-489) and its own lacks, however it landed
 and in however many steps (ESC-470, ESC-471, ESC-476), whatever later changes do: a later judged change carrying the
 same removal (a sync merge that only brought it in, or a reviewed re-removal) stops nothing (ESC-484; work under a
 reviewed re-removal is then judged too, fail-closed, a known limitation). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
@@ -262,8 +262,10 @@ change with its own story and rounds, so work under the narrowed file rests on a
 request still shows it red. Known limitations: partial-clone edges, exotic `--rules-ref` targets, and `check`'s
 closed-story codes honouring a later `[ledger] since` past the rule's start (RISKY_OPEN and the gate do not;
 pre-existing). An off-trunk tag's commits take the stricter of the tag's file and the trunk's too. The rule's start stays
-the graph's (ESC-398): a commit no add reaches, with no file in its tree (closed on main beside the branch that brought
-it, or a branch forked before it however it lands), is judged by the version the start brought. A closed story is
+the graph's (ESC-398): a commit no add reaches, with no file in its tree or ancestry (closed on main beside the branch
+that brought it, or a branch forked before it however it lands), is judged by the stricter of every add of
+`risky.toml`'s version and the current rules, never one of them alone, so an unjudged first add or an extra add on an
+old branch narrows nothing (ESC-487, ESC-488). A closed story is
 judged by the rules in force at its live closes, together: its front matter (touches, dimensions) and what its commits
 change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`, the summary
 and the release gate read the same per-commit rules.
