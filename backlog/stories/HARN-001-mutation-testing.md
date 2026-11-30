@@ -102,3 +102,5 @@ What was built differs from the text above in these points:
 - Round 2 · head 7223f4eb9c49ce6fd7b81ae8b68918bffee1316b · 3 findings: ESC-433, ESC-434, ESC-435 · fixed in 7c53683, 5534108
 - Round 3 · head bc51d6f708e53d42f20bf067f0610daa7290e3ef · 5 findings: ESC-436, ESC-437, ESC-438, ESC-439, ESC-440 · fixed in bea2e29, 876158c
   - Past the cap: round 4 run by the coordinator's call (2026-11-30)
+- Round 4 · head 7e620b87fcd9ea3792edb7e92ac34207b31a4032 · 3 findings: ESC-455, ESC-456, ESC-457 · fixed in d83a38e
+  - Past the cap: round 5 run by the coordinator's call (2026-11-30)
