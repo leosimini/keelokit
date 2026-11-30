@@ -1090,7 +1090,7 @@ ENTRIES = [
     ({**V, "expires": '"permanent"'}, True), ({**V, "expires": '"2999-12-31"'}, True), ({**V, "reason": '"razón"'}, True),
     ({**V, "expires": "2999-12-31"}, None),
     ({**V, "rule": '"sec-1"'}, False), ({**V, "rule": '"Sec-2"'}, False), ({**V, "rule": '"SEC-3"'}, False),
-    ({**V, "rule": '"QA-4"'}, False), ({**V, "rule": None}, False), ({**V, "rule": "7"}, False),
+    ({**V, "rule": '"QA-4"'}, True), ({**G, "rule": '"QA-4"'}, False), ({**V, "rule": None}, False), ({**V, "rule": "7"}, False),
     ({**V, "reason": None}, False), ({**V, "reason": '""'}, False), ({**V, "reason": '"  "'}, False),
     ({**V, "approver": None}, False), ({**V, "approver": '""'}, False), ({**V, "reason": "[]"}, False),
     ({**V, "glob": '"apps/mobile/*.json"'}, False), ({**V, "path": None}, False),
@@ -2124,6 +2124,291 @@ def shlex_quote(s: str) -> str:
 
 def sys_python() -> str:
     return shutil.which("python3") or "python3"
+
+
+
+# HARN-003: a QA-4 entry of .keelokit/guard-allow.toml lets QA-4's patterns into one exact file (a rule's own tests).
+# The patterns are spelled in pieces so this file's own diff carries none of them.
+SKIP = "it" + ".skip('x', () => {})\n"
+DISABLE = "// eslint" + "-disable-next-line\n"
+LISTED = "tests/rule.test.ts"
+
+
+def qa4(**fields) -> str:
+    """One QA-4 [[allow]] table for LISTED; each field is a TOML literal, None leaves it out."""
+    return allow(**{"rule": '"QA-4"', "path": f'"{LISTED}"', "reason": '"the rule\'s own tests hold what it forbids"',
+                    **fields})
+
+
+class QA4AllowTest(unittest.TestCase):
+    setUp_ = GuardTest.setUp
+    tearDown = GuardTest.tearDown
+    module = GuardTest.module
+    env = GuardRegistryTest.env
+    run_claude = GuardRegistryTest.run_claude
+    claude = GuardRegistryTest.claude
+    bash = GuardRegistryTest.bash
+    write_ = GuardRegistryTest.write
+    registry = GuardRegistryTest.registry
+    run_pre_commit = GuardRegistryTest.run_pre_commit
+    pre_commit = GuardRegistryTest.pre_commit
+    install_hook = GuardRegistryTest.install_hook
+    git_commit = GuardRegistryTest.git_commit
+
+    def setUp(self):
+        self.setUp_()
+        for rel in (LISTED, "tests/other.test.ts", "src/app.ts"):
+            (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / rel).write_text("\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "files", "--no-verify")
+
+    def write(self, rel: str, content: str = SKIP) -> int:
+        return self.write_(rel, content)
+
+    def stage(self, rel: str, content: str | bytes) -> None:
+        """Write `rel` and stage everything (`git add -A`: a name like `-x.ts` or `:(glob)x` is no option or magic)."""
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content if isinstance(content, bytes) else content.encode())
+        sh(self.repo, "git", "add", "-A")
+
+    def verdict(self, rel: str, content: str = SKIP, env: dict | None = None) -> int:
+        """pre-commit's exit code with `rel` staged as `content`; the tree is back at HEAD afterwards."""
+        self.stage(rel, content)
+        try:
+            run = subprocess.run(["python3", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                                 capture_output=True, text=True, env={**self.env(), **(env or {})})
+            self.assertNotIn("Traceback", run.stderr)
+            return run.returncode
+        finally:
+            sh(self.repo, "git", "reset", "-q")
+            sh(self.repo, "git", "checkout", "-q", "--", ".")
+            sh(self.repo, "git", "clean", "-qfd")
+
+    def forge_object(self, oid: str, kind: str, body: bytes) -> None:
+        """Overwrite the loose object `oid` with other content under the same name."""
+        import zlib
+        path = self.repo / ".git/objects" / oid[:2] / oid[2:]
+        path.chmod(0o644)
+        path.write_bytes(zlib.compress(f"{kind} {len(body)}\0".encode() + body))
+
+    # S1: the pattern goes through only in the listed file
+
+    def test_HARN_003_S1_the_claude_hook_lets_the_pattern_through_only_in_the_listed_file(self):
+        self.assertEqual(self.write(LISTED), 2, "no entry yet")
+        self.registry(qa4())
+        for tool, args in [("Write", {"content": SKIP}), ("Write", {"content": DISABLE}),
+                           ("Edit", {"old_string": "\n", "new_string": SKIP}),
+                           ("MultiEdit", {"edits": [{"old_string": "\n", "new_string": SKIP}]})]:
+            with self.subTest(tool=tool, args=args):
+                self.assertEqual(self.claude(tool, file_path=str(self.repo / LISTED), **args), 0)
+                self.assertEqual(self.claude(tool, file_path=LISTED, **args), 0, "relative to the root")
+                for other in ("tests/other.test.ts", "src/app.ts", "tests/rule.test.tsx", "rule.test.ts",
+                              f"x/{LISTED}", "tests/RULE.test.ts"):
+                    with self.subTest(other=other):
+                        self.assertEqual(self.claude(tool, file_path=str(self.repo / other), **args), 2)
+
+    def test_HARN_003_S1_an_uncommitted_entry_exempts_nothing(self):
+        self.registry(qa4(), commit=False)
+        self.assertEqual(self.write(LISTED), 2)
+        sh(self.repo, "git", "add", "-f", REGISTRY)
+        self.assertEqual(self.write(LISTED), 2, "staged is not committed")
+
+    def test_HARN_003_S1_a_listed_path_that_links_elsewhere_exempts_nothing(self):
+        self.registry(qa4() + qa4(path='"linked/rule.test.ts"'))
+        (self.repo / LISTED).unlink()
+        (self.repo / LISTED).symlink_to(self.repo / "src/app.ts")
+        self.assertEqual(self.write(LISTED), 2, "a symlink to an unlisted file")
+        (self.repo / LISTED).unlink()
+        os.link(self.repo / "src/app.ts", self.repo / LISTED)
+        self.assertEqual(self.write(LISTED), 2, "a hard link: writing it writes src/app.ts too")
+        (self.repo / "linked").symlink_to(self.repo / "src")
+        (self.repo / "src/rule.test.ts").write_text("\n")
+        self.assertEqual(self.write("linked/rule.test.ts"), 2, "through a linked directory")
+
+    def test_HARN_003_S1_no_replace_ref_or_rewritten_object_forges_an_entry(self):
+        """Round 3 and 4 of the first design: `git replace` of HEAD's registry blob, or its loose object rewritten in
+        place, made `git show HEAD:<file>` read an entry no person committed. The guard reads the registry only through
+        objects that hash to their names, and never a replace ref."""
+        self.registry("# no entries\n")
+        blob = sh(self.repo, "git", "rev-parse", f"HEAD:{REGISTRY}").stdout.strip()
+        forged = self.repo.parent / (self.repo.name + "-forged.toml")
+        forged.write_text(qa4(path='"src/app.ts"'))
+        self.addCleanup(forged.unlink)
+        new = sh(self.repo, "git", "hash-object", "-w", str(forged)).stdout.strip()
+        sh(self.repo, "git", "replace", blob, new)
+        clean = {k: v for k, v in os.environ.items() if k != "GIT_NO_REPLACE_OBJECTS"}
+        shown = subprocess.run(["git", "show", f"HEAD:{REGISTRY}"], cwd=self.repo, env=clean, capture_output=True,
+                               text=True).stdout
+        self.assertIn("src/app.ts", shown, "the replace took")
+        self.assertEqual(self.write("src/app.ts"), 2)
+        self.assertEqual(self.verdict("src/app.ts"), 1)
+        sh(self.repo, "git", "replace", "-d", blob)
+        self.forge_object(blob, "blob", forged.read_bytes())
+        self.assertIn("src/app.ts", sh(self.repo, "git", "show", f"HEAD:{REGISTRY}").stdout, "the forgery took")
+        self.assertEqual(self.write("src/app.ts"), 2)
+        self.assertEqual(self.verdict("src/app.ts"), 1)
+
+    def test_HARN_003_S1_a_huge_registry_exempts_nothing_and_a_large_commit_refuses_nothing(self):
+        """The registry itself stays within MAX_DATA (it is parsed on every call); HEAD's commit and trees, which the
+        object check reads whole, get a larger bound, so a long commit message refuses no legitimate entry."""
+        self.registry(qa4() + "# padding\n" * 120000)
+        self.assertGreater((self.repo / REGISTRY).stat().st_size, 1 << 20)
+        self.assertEqual(self.write(LISTED), 2)
+        (self.repo / REGISTRY).write_text(qa4())
+        message = self.repo.parent / (self.repo.name + "-message.txt")
+        message.write_text("registry\n\n" + "a long message line\n" * 70000)
+        self.addCleanup(message.unlink)
+        sh(self.repo, "git", "add", "-f", REGISTRY)
+        sh(self.repo, "git", "commit", "-q", "-F", str(message), "--no-verify")
+        self.assertGreater(len(sh(self.repo, "git", "cat-file", "commit", "HEAD").stdout), 1 << 20)
+        self.assertEqual(self.write(LISTED), 0)
+        self.assertEqual(self.write("src/app.ts"), 2)
+
+    def test_HARN_003_S1_a_packed_or_sha256_registry_still_counts(self):
+        self.registry(qa4())
+        sh(self.repo, "git", "gc", "-q")
+        self.assertFalse(list((self.repo / ".git/objects").glob("??/*")), "everything packed")
+        self.assertEqual(self.write(LISTED), 0)
+        self.assertEqual(self.verdict(LISTED), 0)
+        sha256 = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, sha256)
+        sh(sha256, "git", "init", "-q", "--object-format=sha256", "-b", "main")
+        (sha256 / ".keelokit/bin").mkdir(parents=True)
+        shutil.copy(GUARD, sha256 / ".keelokit/bin/guard.py")
+        (sha256 / LISTED).parent.mkdir(parents=True)
+        (sha256 / LISTED).write_text("\n")
+        (sha256 / REGISTRY).write_text(qa4())
+        sh(sha256, "git", "add", "-A")
+        sh(sha256, "git", "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", "init", "--no-verify")
+        run = subprocess.run(["python3", str(sha256 / ".keelokit/bin/guard.py"), "--claude"], cwd=sha256,
+                             input=json.dumps({"tool_name": "Write", "tool_input": {
+                                 "file_path": str(sha256 / LISTED), "content": SKIP}}), capture_output=True, text=True)
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    # S2: one exact file, QA-4 only; the other rules stay whole
+
+    def test_HARN_003_S2_a_qa_4_entry_is_one_exact_file(self):
+        for fields in [{"path": None, "glob": '"tests/*.test.ts"'}, {"path": '"tests/*.test.ts"'},
+                       {"path": '"tests/"'}, {"path": f'"./{LISTED}"'}, {"path": f'"/{LISTED}"'},
+                       {"path": '"tests/../tests/rule.test.ts"'}, {"rule": '"qa-4"'}]:
+            with self.subTest(fields=fields):
+                self.registry(qa4(**fields))
+                self.assertEqual(self.write(LISTED), 2)
+                self.assertEqual(self.verdict(LISTED), 1)
+
+    def test_HARN_003_S2_a_qa_4_entry_lets_no_secret_or_env_file_through(self):
+        self.registry(qa4() + qa4(path='"apps/api/.env"'))
+        self.assertEqual(self.write(LISTED, f"k = '{AWS_KEY}'\n"), 2)
+        self.assertEqual(self.write("apps/api/.env", "A=1\n"), 2)
+        self.assertEqual(self.verdict(LISTED, f"k = '{AWS_KEY}'\n"), 1)
+        # …and an entry for another rule lets no pattern through.
+        self.registry(allow(path=f'"{LISTED}"') + allow(rule='"SEC-2"', path=f'"{LISTED}"'))
+        self.assertEqual(self.write(LISTED), 2)
+        self.assertEqual(self.verdict(LISTED), 1)
+
+    # S3: an expired or incomplete entry exempts nothing
+
+    def test_HARN_003_S3_an_expired_or_incomplete_entry_exempts_nothing(self):
+        for fields in [{"expires": '"2000-01-01"'}, {"expires": "2000-01-01"}, {"expires": '"soon"'},
+                       {"reason": None}, {"reason": '"  "'}, {"approver": None}, {"approver": '""'}]:
+            with self.subTest(fields=fields):
+                self.registry(qa4(**fields))
+                self.assertEqual(self.write(LISTED), 2)
+                self.assertEqual(self.verdict(LISTED), 1)
+        self.registry("[[allow]\nnot toml")
+        self.assertEqual(self.write(LISTED), 2)
+
+    # S5: the git hook honours the same entry
+
+    def test_HARN_003_S5_the_pre_commit_hook_follows_the_same_entry(self):
+        self.registry(qa4())
+        self.assertEqual(self.verdict(LISTED), 0)
+        self.assertEqual(self.verdict(LISTED, DISABLE), 0)
+        self.assertEqual(self.verdict("tests/other.test.ts"), 1)
+        self.stage(LISTED, SKIP)
+        self.stage("src/app.ts", SKIP)
+        run = self.run_pre_commit()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("src/app.ts", run.stderr)
+        self.assertNotIn(LISTED, run.stderr)
+
+    def test_HARN_003_S5_an_agent_cannot_compose_an_entry(self):
+        """Round 10 of the first design: two agent commits, each harmless alone, merged into an entry no person
+        committed. The registry is the person's: every agent write is blocked, and every commit that changes it (a
+        draft table, a rename of one, an unscoped neighbour) needs allowTamper, so there is nothing to compose."""
+        self.registry("# no entries\n")
+        for text in ['[draft]\nrule = "QA-4"\n', "# a comment\n", qa4().replace("[[allow]]", "[draft]"),
+                     "# no entries\n" + allow()]:
+            with self.subTest(text=text):
+                self.assertEqual(self.write(REGISTRY, text), 2)
+                self.stage(REGISTRY, text)
+                run = self.run_pre_commit()
+                self.assertEqual(run.returncode, 1)
+                self.assertIn("keelokit.allowTamper", run.stderr)
+                sh(self.repo, "git", "reset", "-q")
+                sh(self.repo, "git", "checkout", "-q", "--", ".")
+
+    def test_HARN_003_S5_a_rewritten_staged_object_hides_no_entry(self):
+        """Round 7 of the first design: a staged blob holding an entry, its loose object rewritten in place for the
+        commit (same name and size, no entry), read as harmless. The registry as staged is read only through a blob
+        that hashes to the name the index gives it: a first registry so forged needs allowTamper, and honours nothing."""
+        wanted = qa4(path='"src/app.ts"').encode()
+        oid = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=wanted,
+                             capture_output=True).stdout.decode().strip()
+        sh(self.repo, "git", "update-index", "--add", "--cacheinfo", f"100644,{oid},{REGISTRY}")
+        self.forge_object(oid, "blob", b"#" * (len(wanted) - 1) + b"\n")
+        run = self.run_pre_commit()
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("keelokit.allowTamper", run.stderr)
+        sh(self.repo, "git", "reset", "-q")
+        self.registry(qa4())  # a person's registry; then a forged copy of it staged with a pattern elsewhere
+        blob = sh(self.repo, "git", "rev-parse", f":{REGISTRY}").stdout.strip()
+        self.forge_object(blob, "blob", qa4(path='"src/app.ts"').encode())
+        self.assertEqual(self.verdict("src/app.ts"), 1)
+
+    def test_HARN_003_S1_a_forged_diff_header_moves_no_line(self):
+        """Round 1 of the first design: an added line `++ b/<listed>` read as a `+++` header in the one -U0 diff, and
+        the lines after it counted as the listed file's. The hook diffs file by file and reads no header."""
+        self.registry(qa4())
+        self.assertEqual(self.verdict("src/app.test.ts", "/*\n++ b/" + LISTED + "\n*/\n" + SKIP), 1)
+        self.assertEqual(self.verdict("src/app.test.ts", "diff --git a/x b/x\n+++ b/" + LISTED + "\n@@ -0,0 +1 @@\n" + SKIP), 1)
+        self.assertEqual(self.verdict("docs/a.md", "x\n++ b/src/app.test.ts\n" + SKIP), 0, "prose, as before")
+        self.assertEqual(self.verdict(LISTED, "x\n++ b/src/app.test.ts\n" + SKIP), 0)
+
+    def test_HARN_003_S5_any_listed_path_diff_config_or_pathspec_setting(self):
+        """Round 1 and 2 of the first design: a path with a space or a non-ASCII letter, diff.noprefix,
+        diff.mnemonicPrefix, diff.external or color, and GIT_*_PATHSPECS made the hook block a listed file or
+        check no file at all."""
+        spaced, accented = "tests/a b.test.ts", "tests/régle.test.ts"
+        self.registry(qa4() + qa4(path=json.dumps(spaced)) + qa4(path=json.dumps(accented, ensure_ascii=False)))
+        for rel in (spaced, accented):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write(rel), 0)
+                self.assertEqual(self.verdict(rel), 0)
+        for key, value in (("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("diff.external", "/bin/true"),
+                           ("color.diff", "always")):
+            with self.subTest(config=key):
+                sh(self.repo, "git", "config", key, value)
+                self.assertEqual(self.verdict(LISTED), 0)
+                self.assertEqual(self.verdict("src/app.ts"), 1)
+                sh(self.repo, "git", "config", "--unset", key)
+        for var in ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS", "GIT_ICASE_PATHSPECS"):
+            for rel in ("src/app.ts", "src/*.ts", ":(glob)x.ts", "-x.ts"):
+                with self.subTest(var=var, rel=rel):
+                    self.assertEqual(self.verdict(rel, env={var: "1"}), 1)
+            with self.subTest(var=var, listed=True):
+                self.assertEqual(self.verdict(LISTED, env={var: "1"}), 0)
+
+    def test_HARN_003_S5_a_renamed_listed_file_carries_its_patterns_out(self):
+        """Moving the listed file elsewhere adds its patterns there: git's rename detection must not hide them."""
+        self.registry(qa4())
+        (self.repo / LISTED).write_text(SKIP + "".join(f"line {i}\n" for i in range(40)))
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "tests with the pattern", "--no-verify")
+        sh(self.repo, "git", "mv", LISTED, "src/app.test.ts")
+        self.assertEqual(self.pre_commit(), 1)
 
 
 if __name__ == "__main__":

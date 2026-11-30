@@ -13,6 +13,9 @@ may not write the file nor run `ledger.py backfill --accept` (docs/ledger.md, "C
 them is the `[ledger.approval]` table of .keelokit/state.toml, the person's too: agents may not change it, and
 only when the trunk's committed table delegates the approval may an agent run `backfill --accept --delegated
 <run>` (with the run's verdicts in .keelokit/ledger-reviews/<run>.json) and commit the rows it wrote.
+.keelokit/guard-allow.toml may also let QA-4's patterns into exact files (HARN-003): a rule's own tests hold what it
+forbids. Both callers read the file only through git objects that hash to their names (no replace ref, no rewritten
+loose object).
 
 It is a speed bump for agents, not a sandbox: a determined shell (variables, eval, scripts)
 can get around pattern checks. CI and the git hooks are the backstop.
@@ -25,6 +28,7 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
+import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import posixpath  # noqa: E402
@@ -139,17 +143,18 @@ def rel_shown(path: Path) -> str:
         return str(path)
 
 
-def git_run(*args: str) -> subprocess.CompletedProcess:
-    """A git call of the Claude hook: within what is left of GIT_SECONDS, and its output within MAX_DATA."""
+def git_run(*args: str, stdin: bytes | None = None, limit: int | None = None) -> subprocess.CompletedProcess:
+    """A git call of the Claude hook: within what is left of GIT_SECONDS, and its output within MAX_DATA (or the
+    limit given)."""
     left = _GIT_DEADLINE - time.monotonic()
     if left <= 0:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s")
     try:
-        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left)
+        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left, input=stdin)
     except subprocess.TimeoutExpired:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s") from None
-    if len(out.stdout) > MAX_DATA:
-        raise GuardLimit(f"`git {' '.join(args)}` gave more than {MAX_DATA >> 20} MB")
+    if len(out.stdout) > (limit or MAX_DATA):
+        raise GuardLimit(f"`git {' '.join(args)}` gave more than {(limit or MAX_DATA) >> 20} MB")
     return out
 
 
@@ -273,12 +278,12 @@ def secret_in(text: str) -> str | None:
     return None
 
 
-# --- The registry of paths SEC-1 and SEC-2 let through (HARN-020) --------------------------------
+# --- The registry of paths SEC-1, SEC-2 (HARN-020) and QA-4 (HARN-003) let through ------------------
 # .keelokit/guard-allow.toml: [[allow]] entries with rule, path or glob, reason, approver, expires.
 # BOUNDS: the doctor (bin/doctor.py, check_guard_allow) keeps its own copy of everything between
 # here and "end of the bounds"; change both together (a test compares them).
 REGISTRY = ".keelokit/guard-allow.toml"
-ALLOW_RULES = ("SEC-1", "SEC-2")
+ALLOW_RULES = ("SEC-1", "SEC-2", "QA-4")  # QA-4: exact paths only (HARN-003), a rule's own tests
 WILDCARDS = "*?["  # a path has none of these; a glob has `*` and `?` only (no `[` or `]`)
 
 
@@ -300,12 +305,14 @@ def allow_problem(entry: object, today: dt.date | None = None) -> str | None:
     if not isinstance(entry, dict):
         return "is not a table"
     if entry.get("rule") not in ALLOW_RULES:
-        return "rule is SEC-1 or SEC-2"
+        return "rule is SEC-1, SEC-2 or QA-4"
     if not _plain(entry.get("reason")) or not _plain(entry.get("approver")):
         return "needs a reason and an approver"
     path, glob = entry.get("path"), entry.get("glob")
     if (path is None) == (glob is None):
         return "needs exactly one of path or glob"
+    if entry["rule"] == "QA-4" and glob is not None:
+        return "a QA-4 entry names one file with path (no glob)"
     if path is not None:
         parts = _components(path) if _plain(path) else None
         if parts is None or any(c in path for c in WILDCARDS):
@@ -354,15 +361,9 @@ def active_allowed(text: str | bytes | None) -> list[dict]:
 
 def committed_registry() -> list[dict]:
     """The registry as of the last commit: what the Claude hook honours, so a write an agent slips past
-    the shell check exempts nothing until a human commits it. No registry there means no entries."""
-    out = git_run("show", f"HEAD:{REGISTRY}")
-    return active_allowed(out.stdout) if out.returncode == 0 else []
-
-
-def staged_registry() -> list[dict]:
-    """The registry as staged, so an unstaged edit exempts nothing."""
-    out = subprocess.run(["git", "show", f":{REGISTRY}"], cwd=ROOT, capture_output=True)
-    return active_allowed(out.stdout) if out.returncode == 0 else []
+    the shell check exempts nothing until a human commits it. No registry there means no entries. Read only through
+    objects that hash to their names (HARN-003): no rewritten loose object or replace ref forges an entry."""
+    return active_allowed(head_blob(REGISTRY))
 
 
 def rel_posix(path: str) -> str | None:
@@ -381,6 +382,121 @@ def allowed(entries: list[dict], rule: str, path: str) -> bool:
 
 def is_registry(path: str) -> bool:
     return bool(path) and rel_posix(path) == REGISTRY
+
+
+# head_blob reads HEAD's commit and the trees down to the file whole, to hash them: a long commit message or a root
+# directory of tens of thousands of entries passes MAX_DATA, so they get a bound of their own. The file itself stays
+# within MAX_DATA: it is parsed on every call, and tens of MB of TOML would outrun Claude Code's hook timeout.
+HEAD_OBJECTS_DATA = 64 << 20
+# A file whose objects don't hash to their names reads as this: unreadable, so it exempts nothing.
+FORGED = b"\xff forged object"
+
+
+def plain_git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """A git call of the pre-commit hook (no deadline, no size limit: a person is at the terminal)."""
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=stdin)
+
+
+def head_blob(path: str) -> bytes | None:
+    """The file at `path` in HEAD (the Claude hook's read), only when every object from HEAD's commit down to its blob
+    hashes to its name and names the next one: an agent that rewrites a loose object in place (same name, other
+    content) or plants a forged tree gets FORGED, never its text (HARN-003). None when there is no HEAD or no such
+    file."""
+    parts = path.split("/")
+    revs = ["HEAD^{commit}", "HEAD^{tree}"] + [f"HEAD:{'/'.join(parts[:i])}" for i in range(1, len(parts) + 1)]
+    oids = []
+    for rev in revs:  # each a fixed spelling that starts with HEAD
+        out = git_run("rev-parse", "--verify", "-q", rev)
+        if out.returncode != 0:  # no HEAD, or no such file in it
+            return None if rev != "HEAD^{tree}" else FORGED
+        oids.append(out.stdout.decode("ascii", "replace").strip())
+    algo = git_run("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    if algo not in ("sha1", "sha256"):
+        return FORGED
+    batch = git_run("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode(), limit=HEAD_OBJECTS_DATA)
+    if batch.returncode != 0:
+        return FORGED
+    data, objects = batch.stdout, []
+    for oid in oids:
+        head, nl, data = data.partition(b"\n")
+        fields = head.decode("ascii", "replace").split(" ")
+        if not nl or len(fields) != 3 or fields[0] != oid or not fields[2].isdigit():
+            return FORGED
+        size = int(fields[2])
+        if fields[1] == "blob" and size > MAX_DATA:  # parsed on every call: past the bound, every call blocks (ESC-276)
+            raise GuardLimit(f"{path} as of HEAD is over {MAX_DATA >> 20} MB")
+        body, data = data[:size], data[size + 1:]
+        if len(body) != size or hashlib.new(algo, f"{fields[1]} {size}\0".encode() + body).hexdigest() != oid:
+            return FORGED
+        objects.append((fields[1], body))
+    kinds = ["commit"] + ["tree"] * len(parts) + ["blob"]
+    if [k for k, _ in objects] != kinds or not objects[0][1].startswith(f"tree {oids[1]}\n".encode()):
+        return FORGED
+    for i, name in enumerate(parts):  # each tree names the next object
+        if tree_entry(objects[i + 1][1], name, len(oids[0]) // 2) != oids[i + 2]:
+            return FORGED
+    return objects[-1][1]
+
+
+def tree_entry(tree: bytes, name: str, width: int) -> str | None:
+    """The object name a raw tree gives an entry, or None."""
+    want, i = name.encode("utf-8", "surrogateescape"), 0
+    while i < len(tree):
+        space, nul = tree.find(b" ", i), tree.find(b"\0", i)
+        if space < 0 or nul < space or nul + 1 + width > len(tree):
+            return None
+        if tree[space + 1:nul] == want:
+            return tree[nul + 1:nul + 1 + width].hex()
+        i = nul + 1 + width
+    return None
+
+
+def staged_blob(path: str) -> bytes | None:
+    """The staged file at `path` (the pre-commit's read), only when its blob hashes to the name the index gives it
+    (HARN-003: an agent could rewrite a staged loose object in place for the commit and put it back after). None when
+    it is not staged; FORGED when the object doesn't match, isn't a regular file's blob, or passes MAX_DATA."""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
+    entries = [e for e in listed.stdout.split(b"\0") if e]
+    if listed.returncode != 0 or not entries:
+        return None
+    meta, _, name = entries[0].partition(b"\t")
+    fields = meta.decode("ascii", "replace").split(" ")
+    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
+            or fields[0] not in ("100644", "100755"):
+        return FORGED  # a conflict, a link or a submodule: nothing honest to read
+    oid = fields[1]
+    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    batch = plain_git("cat-file", "--batch", stdin=f"{oid}\n".encode())
+    head, nl, body = batch.stdout.partition(b"\n")
+    kind = head.decode("ascii", "replace").split(" ")
+    if batch.returncode != 0 or not nl or len(kind) != 3 or kind[:2] != [oid, "blob"] or not kind[2].isdigit() \
+            or int(kind[2]) > MAX_DATA or algo not in ("sha1", "sha256"):
+        return FORGED
+    body = body[:int(kind[2])]
+    if len(body) != int(kind[2]) or hashlib.new(algo, f"blob {len(body)}\0".encode() + body).hexdigest() != oid:
+        return FORGED
+    return body
+
+
+def qa4_allowed(entries: list[dict], path: str) -> bool:
+    """Whether QA-4's patterns may go into this path (HARN-003): an active QA-4 entry of the registry names it, as
+    typed and as really written alike (no symlink leads in or out), and it is no hard link (writing it would write
+    another file)."""
+    if not path or not entries:
+        return False
+    names = {rel_posix(path), real_rel(path)}
+    if None in names or len(names) != 1:
+        return False
+    try:
+        real = ((ROOT / path) if not Path(path).is_absolute() else Path(path)).resolve()
+        if real.exists() and (not real.is_file() or real.stat().st_nlink > 1):
+            return False
+    except (OSError, RuntimeError):
+        return False
+    name = names.pop()
+    return any(e["rule"] == "QA-4" and e.get("path") == name for e in entries)
 
 
 CORRECTIONS = "backlog/ledger-corrections.toml"
@@ -746,7 +862,7 @@ def tamper_in(text: str, path: str = "") -> str | None:
     return next((label for pattern, label in TAMPER if re.search(pattern, text)), None)
 
 
-REGISTRY_WHY = (f"QA-4: {REGISTRY} lists what SEC-1 and SEC-2 let through and is the human's: ask in chat; "
+REGISTRY_WHY = (f"QA-4: {REGISTRY} lists what SEC-1, SEC-2 and QA-4 let through and is the human's: ask in chat; "
                 "they edit it and commit with `git -c keelokit.allowTamper=true commit`")
 
 
@@ -1362,7 +1478,7 @@ def tool_problem(tool: str, args: dict) -> str | None:
         if label := secret_in(text):
             return f"SEC-1: looks like a {label}; reference it from the secret store"
     for text in parts:
-        if label := tamper_in(text, path):
+        if (label := tamper_in(text, path)) and not qa4_allowed(allow, path):
             return f"QA-4: {label} needs the human's yes — ask in chat, don't silence the check"
     return None
 
@@ -1409,6 +1525,30 @@ def gitleaks(allow: list[dict]) -> int:
         return subprocess.run([*cmd, "--config", name], cwd=ROOT).returncode
     finally:
         os.unlink(name)
+
+
+def staged_additions() -> dict[str, list[str]]:
+    """Each staged file (its index path) → its added lines. One diff per file, so no header is parsed: an added line
+    that looks like one (`++ b/<path>` shows as `+++ b/<path>`) can't move the lines after it to another file, and no
+    path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a QA-4 path adds its
+    patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs."""
+    names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
+                           capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
+    # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (with GIT_LITERAL_PATHSPECS=1, a
+    # `:(literal)` prefix reads as part of the name, and every diff would come back empty).
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    added: dict[str, list[str]] = {}
+    for path in filter(None, names):
+        diff = subprocess.run(["git", "-c", "diff.noprefix=false", "diff", "--cached", "-U0", "--no-renames",
+                               "--no-ext-diff", "--no-textconv", "--no-color", "--", path],
+                              cwd=ROOT, capture_output=True, env=env).stdout.decode("utf-8", "replace")
+        lines = diff.split("\n")
+        start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
+        plus = [line[1:] for line in lines[start:] if line.startswith("+")]
+        if plus:
+            added[path] = plus
+    return added
 
 
 def staged_rows(path: str) -> bool:
@@ -1474,14 +1614,16 @@ def git_pre_commit() -> int:
         ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
     ).stdout.splitlines()
     problems = []
-    allow = staged_registry()
+    staged_allow = staged_blob(REGISTRY)
+    allow = active_allowed(staged_allow)
     allow_tamper = subprocess.run(
         ["git", "config", "--bool", "keelokit.allowTamper"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip() == "true"
     for line in staged:
         status, _, path = line.partition("\t")
-        # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through.
-        if path == REGISTRY and not allow_tamper and not (status == "A" and not allow):
+        # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
+        # one whose staged blob doesn't hash to its name proves nothing (HARN-003).
+        if path == REGISTRY and not allow_tamper and not (status == "A" and not allow and staged_allow is not FORGED):
             problems.append(f"QA-4: {path} is changed. If a human decided this, commit with "
                             "`git -c keelokit.allowTamper=true commit …` and say why in the message.")
         # The template's corrections file (comments only, no [[row]]) may be added; any other change is the human's.
@@ -1499,14 +1641,7 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
             problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
-    diff = subprocess.run(["git", "diff", "--cached", "-U0"], cwd=ROOT, capture_output=True, text=True).stdout
-    added: dict[str, list[str]] = {}
-    current = ""
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else ""
-        elif line.startswith("+"):
-            added.setdefault(current, []).append(line[1:])
+    added = staged_additions()
     # Secrets: the whole staged file, not only its added lines, so one split over two edits or two
     # commits is still whole here.
     for line in staged:
@@ -1516,7 +1651,9 @@ def git_pre_commit() -> int:
         blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
         if label := secret_in(blob.decode("utf-8", "replace")):
             problems.append(f"SEC-1: {path} contains a {label}")
-    tampered = [(f, lbl) for f, lines in added.items() if (lbl := tamper_in("\n".join(lines), f))]
+    # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
+    tampered = [(f, lbl) for f, lines in added.items()
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
@@ -1532,6 +1669,10 @@ def git_pre_commit() -> int:
 
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
+    # No git call of the guard reads a replace ref: `git replace` would let an agent swap the blob behind
+    # `HEAD:<file>` or `:<file>` (the registry it honours) without a commit (HARN-003).
+    os.environ.pop("GIT_REPLACE_REF_BASE", None)
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
     if mode == "--claude" and PLUGIN_MODE and (why := git_dir_problem()):  # ESC-280
         print(f"Keelokit guard: {why}; the call is blocked", file=sys.stderr)
         return 2

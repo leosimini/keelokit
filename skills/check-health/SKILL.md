@@ -63,8 +63,10 @@ the way `/keelokit:project-adopt` does.
 
 A file the guard blocks but the repo legitimately has (a public key such as `google-services.json`, a
 `.env` template with placeholders) is not an exception: it goes in `.keelokit/guard-allow.toml`, per
-path, for SEC-1 or SEC-2 only. That file is the human's: the guard blocks agents from editing it, so
-tell the user which entry to add (rule, path or glob, reason, approver) and they commit it with
+path, for SEC-1 or SEC-2. So does a rule's own test file that must contain what QA-4 forbids (a skipped test, an
+`eslint-disable`): a QA-4 entry names that one file (`path`, never a glob), and the guard lets the pattern in there
+only, while QA-4 stays whole for the doctor (HARN-003). That file is the human's: the guard blocks agents from
+editing it, so tell the user which entry to add (rule, path or glob, reason, approver) and they commit it with
 `git -c keelokit.allowTamper=true commit`. The doctor lists every active entry.
 
 ## Who approves the ledger's corrections
