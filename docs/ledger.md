@@ -241,7 +241,8 @@ a round on the narrowing.** A commit whose own tree has no readable file after o
 the base's current file too (ESC-312), so a pull request is judged by the base's rules and its own ancestry; one that
 adds `risky.toml` first, to a base with no rule, is judged once it lands, as before. A commit that does not descend
 from every add of `risky.toml` (a branch forked before the rule, an orphan root, however it lands) is judged by every
-add's version and the current rules too (ESC-398). An off-trunk tag's commits take the stricter of the tag's file and
+add's version too (ESC-398), never the current file, so a later widening re-judges none of it (ESC-492). Only a commit with one parent can be a
+narrowing: a merge names its branch's story, not the change (ESC-491). An off-trunk tag's commits take the stricter of the tag's file and
 the trunk's too. A closed story is judged by the rules in force at its live closes, together: its front matter and what
 its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`,
 the summary and the release gate read the same per-commit rules. Rounds 1 to 13 broke every finer reading of

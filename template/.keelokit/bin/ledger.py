@@ -4144,8 +4144,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     decider's Decision follows a round of a story it names that reaches it (an upkeep story: the decider's Decision
     alone). A commit whose own tree has no readable file after one was in its ancestry fails closed (every closed story
     risky); a commit the trunk (`--rules-ref`'s commit, else the pull request's base, else the trunk's tip) does not
-    reach takes `now`, the caller's current rules, too; one with no version anywhere in its ancestry is judged by every
-    add of risky.toml and `now` together (ESC-398). Fixed git calls: one path-limited `git log --raw` (tree_versions),
+    reach takes `now`, the caller's current rules, too; one that does not descend from every add, or with no version
+    anywhere in its ancestry, is judged by every add's version too, never `now` (ESC-398, ESC-492). Fixed git calls: one path-limited `git log --raw` (tree_versions),
     an `ls-tree` and a `cat-file` per version, and one `git log` for the adds."""
     base = ctx.get("rules_sha") or ctx.get("base_sha") or ctx["trunk_sha"]
     # the trunk's graph, with the rules' commit's when no ref the ledger reads holds it (ESC-464)
@@ -4215,8 +4215,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     children: dict = {}
     for n in sorted(changes):
         ps = graph.get(n, ())
-        if n not in graph or not ps or (len(ps) > 1 and blobs.get(n) == blobs.get(ps[0])):
-            continue
+        if n not in graph or len(ps) != 1:
+            continue  # a root or a merge frees nothing: a merge names its branch's story, not the change (ESC-491)
         before, after = blobs.get(ps[0]), blobs.get(n)
         if after is None or version.get(after) is None or version[after]["problem"]:
             continue  # a deletion or a broken file frees nothing: it fails closed
@@ -4252,14 +4252,21 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 freed[y] = (old[0] | fp, old[1] | fd)
 
     # A commit that does not descend from every add of risky.toml (a branch forked before the rule, an orphan root,
-    # however it lands) is judged by every add's version and the current rules too: its own ancestry holds no rule it
-    # landed under (ESC-398, ESC-462, ESC-486 to ESC-489)
+    # however it lands) is judged by every add's version too: its own ancestry holds no rule it landed under (ESC-398,
+    # ESC-462, ESC-486 to ESC-489). The adds' versions only, never the current rules: a later widening re-judges no
+    # landed work (ESC-492, ESC-493).
     adds = [a for a in rule_adds(base) if a in graph]
-    floor_rules = now
+    floor_rules = None
     for a in adds:
         floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
+    if floor_rules is None:
+        floor_rules = now
     below_all: dict = {}
     if adds:
+        if not children:
+            for xx, qs in graph.items():
+                for q in qs:
+                    children.setdefault(q, []).append(xx)
         down = [set() for _ in adds]
         for i, a in enumerate(adds):
             stack = [a]
@@ -4268,10 +4275,6 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 if y in down[i]:
                     continue
                 down[i].add(y)
-                if not children:
-                    for xx, qs in graph.items():
-                        for q in qs:
-                            children.setdefault(q, []).append(xx)
                 stack.extend(children.get(y, ()))
         for x in shas:
             below_all[x] = all(x in d for d in down)

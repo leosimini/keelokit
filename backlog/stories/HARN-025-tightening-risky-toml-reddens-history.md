@@ -39,9 +39,9 @@ its own resolution, and `--release` listing a story whose close was reverted.
 
 How it reads (built, the union rule, after round 13): a commit is judged by the union of the risky paths and
 dimensions of every risky.toml version in its ancestry, its own tree's included; for what a pull request brings (or an
-off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml (a
-branch forked before the rule, an orphan root) by every add's version and the current rules too. A narrowing frees what
-it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
+off-trunk tag holds), the base's current rules too; a commit that does not descend from every add of risky.toml
+(a branch forked before the rule, an orphan root) by every add's version too, never the current rules. A narrowing (a commit with one
+parent, never a merge) frees what it took out for its descendants only when a decider's Decision follows a round of a story it names whose head reaches
 it (an upkeep story: the decider's Decision alone). The coordinator's first wording (the version at the commit's arrival
 on the first-parent chain) was built first and broken by round 1 (fast-forwards rewrite that chain); the own-tree
 reading that followed kept a machinery for narrowings (cuts, put-backs, kept versions, start fallbacks) that rounds 6 to
@@ -242,6 +242,18 @@ Scenario: [S31] A root commit adding a narrower file, reverted, narrows nothing
 Scenario: [S32] A narrowing frees nothing until a decider's Decision follows its round
   Given a story narrowing risky.toml with a clean round, and No-story work on a path it removed
   Then the work is judged by the wider rules, unless a decider's Decision follows that round
+
+Scenario: [S33] A sync merge naming a story frees no narrowing nobody decided
+  Given an undecided narrowing synced into a story's branch by a merge naming it, and a decided round on that story
+  Then No-story work on a path the narrowing removed is judged by the wider rules, landed by merge or fast-forward
+
+Scenario: [S34] A widening after a pre-rule merge or a reverted deletion re-judges nothing
+  Given landed work after a pre-rule branch's merge, or after a reverted deletion of risky.toml, and then a widening
+  Then check and the gate stay green
+
+Scenario: [S35] Landed pre-rule work is not re-judged by a later widening
+  Given a branch forked before the rule, merged after it, and then a widening
+  Then check stays green
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert

@@ -6572,3 +6572,87 @@ class Harn025UnionRuleTest(BreakerCase):
                 found = ("RISKY_NO_STORY", w[:12]) in self.errors(self.check(repo)[1])
                 gate = ("error RISKY_NO_STORY " + w[:12]) in self.gate(repo, "v1.0.0", "--tip").stdout
                 self.assertEqual((found, gate), (not decided, not decided))
+
+
+class Harn025Round14Test(BreakerCase):
+    """HARN-025 cold breaker, round 14 (past the cap, the coordinator's call), the first on the union rule: a sync merge
+    naming a story read as a narrowing, so that story's decided round freed a narrowing nobody decided (ESC-491,
+    fail-open); the floor for commits not below every add counted a pre-rule branch's merge or a reverted deletion as
+    an add and read the current rules, so a widening re-judged landed history (ESC-492) and landed pre-rule work
+    (ESC-493). Only a non-merge change frees anything; the floor reads the adds' versions alone, never the current
+    rules."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+    WIDE = Harn025RulesInForceTest.WIDE
+
+    def test_HARN_025_S33_a_sync_merge_naming_a_story_frees_no_narrowing_nobody_decided(self):
+        for landing in ("merge", "ff"):
+            with self.subTest(landing=landing):
+                repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,)),
+                                     "FEA-001": story("FEA-001", touches=("apps/web/page.ts",))})
+                repo.git("checkout", "-q", "-b", "fea")
+                repo.commit("feat: page\n\nPart-of: FEA-001", {"apps/web/page.ts": "x\n"})
+                repo.git("checkout", "-q", "main")
+                self.rules_change(repo, "NAR-001", self.NARROW, decided=False)
+                repo.git("checkout", "-q", "fea")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge main into fea\n\nPart-of: FEA-001", "main",
+                         when=repo.next_date())
+                text = (repo.path / path_of("FEA-001")).read_text() + "\n## Breaker rounds\n" + \
+                    round_line(1, repo.sha()) + "- Decision · Leo · 2026-11-30 · ship the page\n"
+                repo.commit("feat: FEA-001\n\nWhy.\n\nStory: FEA-001", {path_of("FEA-001"): text})
+                repo.git("checkout", "-q", "main")
+                if landing == "merge":
+                    repo.git("merge", "-q", "--no-ff", "-m", "Merge fea", "fea", when=repo.next_date())
+                else:
+                    repo.git("merge", "-q", "--ff-only", "fea")
+                w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo 9\n"})
+                repo.publish()
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+    def test_HARN_025_S34_a_widening_after_a_pre_rule_merge_or_a_reverted_deletion_re_judges_nothing(self):
+        for case in ("pre-rule merge", "reverted deletion"):
+            with self.subTest(case=case):
+                repo = self.project({"FIX-001": story("FIX-001", touches=(RISKY,)),
+                                     "WID-001": story("WID-001", touches=(RISKY,)),
+                                     "OLD-001": story("OLD-001", touches=("docs/a.md",))})
+                if case == "pre-rule merge":
+                    repo.git("checkout", "-q", "-b", "old", self.since)
+                    repo.commit("feat: unrelated\n\nNo-story: docs", {"apps/web/readme.md": "x\n"})
+                    repo.git("checkout", "-q", "main")
+                repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "x\n"})
+                self.close(repo, "OLD-001", {"docs/guide/a.md": "a\n"}, publish=False)
+                if case == "pre-rule merge":
+                    repo.git("merge", "-q", "--no-ff", "-m", "Merge old\n\nNo-story: docs", "old", when=repo.next_date())
+                else:
+                    repo.git("rm", "-q", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: oops\n\nPart-of: FIX-001", when=repo.next_date())
+                    d = repo.sha()
+                    repo.git("revert", "--no-edit", d, when=repo.next_date())
+                    repo.git("commit", "-q", "--amend", "-m", f"Revert oops\n\nThis reverts commit {d}.\n\nPart-of: FIX-001")
+                    self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
+                repo.publish()
+                repo.tag("v1.0.0")
+                repo.git("push", "-q", "origin", "--tags")
+                self.assertEqual(self.errors(self.check(repo)[1]), [])
+                self.rules_change(repo, "WID-001", self.WIDE)
+                self.assertEqual(self.errors(self.check(repo)[1]), [])
+                self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
+
+    def test_HARN_025_S35_landed_pre_rule_work_is_not_re_judged_by_a_later_widening(self):
+        repo = GitRepo(self.tmp, name="work-s35")
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of("WID-001"): story("WID-001", touches=(RISKY,))})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        repo.git("checkout", "-q", "-b", "old")
+        repo.commit("docs: guide\n\nNo-story: docs", {"docs/guide/x.md": "x\n"})
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge old\n\nNo-story: docs", "old", when=repo.next_date())
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        self.assertEqual(self.errors(self.check(repo)[1]), [])
+        self.rules_change(repo, "WID-001", self.WIDE)
+        self.assertEqual(self.errors(self.check(repo)[1]), [])
