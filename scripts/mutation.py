@@ -434,6 +434,14 @@ def compiled_python(work: Path) -> list[str]:
                   and (p.suffix in (".pyc", ".pyo", ".so", ".pyd") or p.name == "__pycache__"))
 
 
+def nested_python(tests: Path) -> list[str]:
+    """Python files in a directory under tests/: such a directory is a package to every test process, whether or not it
+    has an __init__ (a namespace package), so one named after a module the standard library imports only if it exists
+    ran in each of them (ESC-505). Tests are modules directly in tests/."""
+    return sorted(str(p.relative_to(tests.parent)) for p in tests.rglob("*")
+                  if p.parent != tests and p.is_file() and (p.suffix in (".py", ".pyc", ".so", ".pyd")))
+
+
 def test_packages(tests: Path) -> list[str]:
     """Packages directly in tests/: Python imports a package before a module of the same name, so a
     tests/test_guard/__init__.py would replace the trusted tests/test_guard.py (ESC-498). Tests are modules here."""
@@ -523,13 +531,21 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if compiled := compiled_python(work):
             return None, (f"{', '.join(compiled[:5])} came with the checkout: Python loads compiled modules without "
                           "checking them against their source; remove them")
+        if nested := nested_python(work / "tests"):
+            return None, (f"{', '.join(nested[:5])} in tests/: Python in a directory there is a package every test "
+                          "process could import, namespace or not; tests are modules directly in tests/")
         if packages := test_packages(work / "tests"):
             return None, (f"{', '.join(packages)} in tests/ would be imported in place of a test module of that name; "
                           "tests are modules here")
         if library := library_names(work / "tests"):
             return None, (f"{', '.join(library)} in tests/ would be imported by every test process, which starts there, "
                           "in place of the library of that name; rename them")
-        (work / "mutmut_config.py").write_text(HOOK)
+        # mutmut runs from a directory of its own, holding the hook and its cache only, and is given the mutated file
+        # and the tests by their paths in the copy: it puts its working directory first on sys.path, and the copy's
+        # root there let a namespace package (no __init__) run inside it through a library's optional import (ESC-505).
+        view = work / ".mutation" / "mutmut"
+        view.mkdir(parents=True)
+        (view / "mutmut_config.py").write_text(HOOK)
         env = {**os.environ, "MUTATION_MAP": str(work / ".mutation/map.json")}
         me = Path(__file__).resolve()
         # mutmut splits it with shlex: quoted, a path with a space stays one argument (ESC-439).
@@ -539,9 +555,10 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         # mutmut leads its own group, with the runner it starts: whatever ends this run (SIGTERM to this process
         # alone, Ctrl-C, an error) passes SIGTERM to that group, so the runner stops its workers and removes their
         # TMPDIR, where killing mutmut alone left them running until the mutant's deadline (ESC-482).
-        mutmut = subprocess.Popen([sys.executable, "-I", "-m", "mutmut", "run", "--paths-to-mutate", area["mutate"],
-                                   "--runner", baseline, "--tests-dir", "tests/", "--no-progress", "--simple-output"],
-                                  cwd=work, env=env, text=True, start_new_session=True,
+        mutmut = subprocess.Popen([sys.executable, "-I", "-m", "mutmut", "run", "--paths-to-mutate",
+                                   str(work / area["mutate"]), "--runner", baseline, "--tests-dir", str(work / "tests"),
+                                   "--no-progress", "--simple-output"],
+                                  cwd=view, env=env, text=True, start_new_session=True,
                                   stdout=None if args.verbose else subprocess.PIPE,
                                   stderr=None if args.verbose else subprocess.PIPE)
         try:
@@ -550,7 +567,7 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
             stop_group(mutmut)
             raise
         code = mutmut.returncode
-        c = counts(work / ".mutmut-cache")
+        c = counts(view / ".mutmut-cache")
         notes = work / ".mutation"
         if (notes / "errors").exists():
             print((notes / "errors").read_text()[-3000:], file=sys.stderr)
@@ -566,10 +583,10 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if report:
             out = report
             out.parent.mkdir(parents=True, exist_ok=True)
-            with sqlite3.connect(work / ".mutmut-cache") as db:
+            with sqlite3.connect(view / ".mutmut-cache") as db:
                 ids = [i for (i,) in db.execute("SELECT id FROM Mutant WHERE status = 'bad_survived' ORDER BY id")]
-            shows = [subprocess.run([sys.executable, "-I", "-m", "mutmut", "show", str(i)], cwd=work, env=env,
-                                    capture_output=True, text=True).stdout for i in ids]
+            shows = [subprocess.run([sys.executable, "-I", "-m", "mutmut", "show", str(i)], cwd=view, env=env,
+                                    capture_output=True, text=True).stdout.replace(f"{work}/", "") for i in ids]
             out.write_text(f"{label(area, args)}: {len(ids)} survivors (sample 1 in {sample})\n\n" + "\n".join(shows))
         low, high = interval(killed, killed + survived)
         print(f"{label(area, args)}: {score:.1f}% (95%: {low:.1f}–{high:.1f}) — {killed} killed, {survived} survived, "
