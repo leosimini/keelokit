@@ -2570,5 +2570,78 @@ class EnvironmentConfigTest(unittest.TestCase):
         self.assertEqual(self.claude("Write", file_path=str(self.repo / "src/../" / LISTED), content=SKIP), 0)
 
 
+    # Breaker round 1
+
+    def test_HARN_032_S1_a_shadow_git_dir_allows_nothing(self):
+        """Round 1: a git dir of the agent's whose refs, objects and index link into the real one carried a config
+        (local to git) with allowTamper, and the project's hooks still ran on the real work tree."""
+        shadow = self.outside / "shadow"
+        shadow.mkdir()
+        shutil.copy(self.repo / ".git/HEAD", shadow / "HEAD")
+        for name in ("refs", "objects", "index", "logs"):
+            (shadow / name).symlink_to(self.repo / ".git" / name)
+        (shadow / "config").write_text((self.repo / ".git/config").read_text() + self.tamper_cfg.read_text())
+        for env in ({"GIT_DIR": str(shadow)}, {"GIT_DIR": str(shadow), "GIT_WORK_TREE": str(self.repo)},
+                    {"GIT_COMMON_DIR": str(shadow)}):
+            with self.subTest(env=env):
+                self.assertEqual(self.verdict("src/app.ts", env=env), 1)
+
+    def test_HARN_032_S1_a_config_key_spelled_through_the_shell_is_refused(self):
+        """Round 1: a key the shell assembles (`${K}Tamper`, `$(printf …)`) passed the literal check."""
+        for cmd in ('K=keelokit.allow; GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=${K}Tamper GIT_CONFIG_VALUE_0=true git commit',
+                    'git -c "$(printf keelokit.allow%s Tamper)=true" commit -m x', "git -c ${K}=true commit",
+                    "K=keelokit.allow; git config --local ${K}Tamper true", "git config `echo k` true",
+                    "git --config-env=${K}=HOME commit", "git --config-env ${K}=HOME commit",
+                    "GIT_CONFIG_PARAMETERS=\"'${K}'='true'\" git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ('git -c user.name="$NAME" commit -m x', "git config --get ${K}", 'git config user.email "$EMAIL"',
+                    "git -c core.pager=cat log", 'GIT_CONFIG_VALUE_0="$X" git log'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_032_S2_more_spellings_of_a_search_path_are_refused(self):
+        """Round 1: a quoted or escaped `git`, a wrapper before env, a single `&`, a case branch, git-core's
+        git-commit, env -S, a process substitution and a for loop all got past the first parser."""
+        for cmd in ("PATH=/evil:$PATH g''it commit -m x", "PATH=/evil:$PATH g\\it commit -m x",
+                    "nice env PATH=/evil:$PATH git commit -m x", "timeout 9 env PATH=/evil git commit",
+                    "command env PATH=/evil git commit", "nohup env PATH=/evil git push",
+                    "true & PATH=/evil:$PATH git commit -m x", "case 1 in 1) PATH=/evil:$PATH git commit;; esac",
+                    "PATH=/evil:$PATH /usr/lib/git-core/git-commit -qm x", "env -S 'PATH=/evil git commit -m x'",
+                    "env --split-string='PATH=/evil git commit'", "cat <(PATH=/evil git commit -m x)",
+                    "for PATH in /evil; do git commit -m x; done", "PATH=/evil; git commit -m x",
+                    "export PYTHONPATH=/evil && make && git commit -m x",
+                    "GIT_CONFIG_GLOBAL=/tmp/t.cfg nice git merge x", "PATH=/evil bash -c 'git commit -m x'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_032_S2_a_search_path_for_another_command_is_fine(self):
+        """Round 1: any `git` anywhere armed the check for every command of the line, and a commit message was read
+        as an assignment."""
+        for cmd in ("PYTHONPATH=. python3 -m pytest -q && git add -A && git commit -m x",
+                    "PYTHONPATH=src python3 -m unittest; git status",
+                    'export PATH="$HOME/.local/bin:$PATH" && uv sync && git diff --stat',
+                    "LD_LIBRARY_PATH=/opt/lib ./bin/app --version; git log -1", "cd ~/git/proj && PYTHONPATH=. pytest",
+                    'git commit -m "(PATH=/usr/bin) is now set in CI"', "git commit -m '$PATH=x'",
+                    'git commit -m "!PATH=x"', "PATH=/x:$PATH git status", "HOME=/tmp/h git log",
+                    "GIT_CONFIG_GLOBAL=/tmp/t.cfg git diff"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_032_S2_the_check_is_linear_on_a_padded_line(self):
+        """Round 1: the first parser rescanned the rest of the line at every `{` or keyword (quadratic), and a padded
+        line outlived the hook's timeout, which lets the call through (ESC-276)."""
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "piece, tail = sys.stdin.read().split('\\0')\n"
+                "s = piece * (200_000 // len(piece)) + tail\n"
+                "sys.exit(0 if guard.bash_problem(s, []) else 3)\n")
+        for piece in ("true { A=1 ", "{ ", "then ", "A=1 ", "do PATH=/x ", "for A in x; ", "<(", "$(", "git ", "; "):
+            with self.subTest(piece=piece):
+                r = subprocess.run([sys_python(), "-I", "-c", code], input=f"{piece}\0; PATH=/evil git commit -m x",
+                                   text=True, capture_output=True, timeout=20, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
