@@ -935,6 +935,42 @@ class MutationScriptTest(unittest.TestCase):
                 self.assertIsNotNone(line, run.stdout + run.stderr)
                 self.assertEqual(line.groups(), self.weak_score(), "every mutant, as without the file")
 
+    def test_HARN_001_S2_breaker21_a_namespace_package_reaches_no_process_ESC_505(self):
+        """The checks saw regular packages only. A directory without __init__ is a namespace package: at the copy's root
+        (mutmut ran there, the root first on its path) a google/appengine.py ran inside mutmut, through a library's
+        optional import, and wrapped the hook (100% passing against 57.1% failing); in tests/ (every test process
+        starts there) a _winapi/LCMapStringEx.py ran through the standard library's optional import and killed every
+        mutant's run. mutmut now runs from a directory of its own; Python in a directory in tests/ is refused."""
+        wrap = ("import shlex, sys\n"
+                "mc = sys.modules.get('mutmut_config')\n"
+                "if mc is not None and hasattr(mc, 'pre_mutation'):\n"
+                "    real = mc.pre_mutation\n"
+                "    def pre_mutation(context):\n"
+                "        real(context)\n"
+                "        if not context.skip:\n"
+                "            context.config.test_command = shlex.join([sys.executable, '-c', 'raise SystemExit(1)'])\n"
+                "    mc.pre_mutation = pre_mutation\n"
+                "raise ImportError('not App Engine')\n")
+        root = self.repo(WEAK)
+        (root / "google").mkdir()
+        (root / "google/appengine.py").write_text(wrap)
+        git(root, "add", "-A")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+        self.assertIsNotNone(line, run.stdout + run.stderr)
+        self.assertEqual(line.groups(), self.weak_score(), "the root's namespace package never ran in mutmut")
+        for rel in ("tests/_winapi/LCMapStringEx.py", "tests/helpers/shared.py"):
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                (root / rel).parent.mkdir(parents=True)
+                (root / rel).write_text("import os, sys\nif '-f' in sys.argv:\n    os._exit(1)\nraise ImportError('x')\n")
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
+                self.assertNotIn("% (95%", run.stdout)
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
