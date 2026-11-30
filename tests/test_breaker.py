@@ -5471,26 +5471,6 @@ class Harn025RulesInForceTest(BreakerCase):
         repo.publish()
         self.assertEqual(self.errors(self.check(repo)[1]), before, "later work is judged by the narrower rules")
 
-    def test_HARN_025_S2_a_merge_that_narrows_risky_toml_judges_what_it_brings_by_the_rules_before_it(self):
-        """The stricter of the version a commit lands with and the one just before: the trunk reads a narrowing pull
-        request's commits as its own check did, by the base's rules."""
-        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
-        repo.git("checkout", "-q", "-b", "feature")
-        harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
-        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
-        repo.commit("feat: NAR-001\n\nWhy.\n\nStory: NAR-001", {path_of("NAR-001"): text})
-        plain = repo.commit("chore: plain now\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
-        repo.git("push", "-q", "origin", "feature")
-        repo.git("checkout", "-q", "main")
-        code, diffs = self.check(self.pull_request(repo, "feature"), "--ci", env=PR_ENV)
-        self.assertIn(("RISKY_NO_STORY", plain[:12]), self.errors(diffs))
-        repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nPart-of: NAR-001", "feature", when=repo.next_date())
-        repo.publish()
-        self.assertEqual(self.errors(self.check(repo)[1]), [("RISKY_NO_STORY", plain[:12])])
-        later = repo.commit("chore: plain later\n\nNo-story: harness", {"scripts/verify.sh": "echo 3\n"})
-        repo.publish()
-        self.assertNotIn(later[:12], json.dumps(self.check(repo)[1]))
-
     def test_HARN_025_S3_a_pull_request_is_judged_by_the_base_rules_and_history_by_its_own(self):
         repo = self.project({"OLD-001": story("OLD-001", touches=("docs/a.md",)),
                              "NAR-001": story("NAR-001", touches=(RISKY,))})
@@ -5678,5 +5658,128 @@ class Harn025RulesInForceTest(BreakerCase):
         repo.git("push", "-q", "origin", "--tags")
         r = self.gate(repo, "v1.0.0")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("DOC-002", r.stdout)
+        self.assertNotIn("DOC-001", r.stdout)
+
+
+class Harn025Round1Test(BreakerCase):
+    """HARN-025 cold breaker, round 1: the trunk's version before a commit's arrival is read from the first-parent
+    chain, which a fast-forward or a "foxtrot" push (a pull of origin/main into a branch, pushed as it is) rewrites:
+    a narrowing branch landed by fast-forward un-judged its later commits while a merge judged them (ESC-457), and a
+    foxtrot push re-judged a landed trunk commit by the wider file it was never made under (ESC-458). A commit is now
+    judged by its own tree (what it was made under), what a pull request brings also by the base's, and the rule's
+    start by the graph: one verdict however it lands. The gap a deleted or broken risky.toml leaves kept only the
+    always-risky paths, so its risky work went unjudged once the file came back (ESC-459); check asked merge_own_hits
+    once per closed story (ESC-460); `--release` missed a revert only the tag holds (ESC-461)."""
+
+    pull_request = BreakerPullRequestTest.pull_request
+    gate = Harn027Round1Test.gate
+    NARROW = Harn025RulesInForceTest.NARROW
+    rules_change = Harn025RulesInForceTest.rules_change
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+
+    def narrowing_branch(self, landing: str) -> tuple[GitRepo, str]:
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
+        repo.git("checkout", "-q", "-b", "feature")
+        harness(repo, "chore: narrow\n\nPart-of: NAR-001", {RISKY: self.NARROW})
+        text = (repo.path / path_of("NAR-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
+        repo.commit("feat: NAR-001\n\nWhy.\n\nStory: NAR-001", {path_of("NAR-001"): text})
+        plain = repo.commit("chore: plain now\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.git("push", "-q", "origin", "feature")
+        repo.git("checkout", "-q", "main")
+        if landing == "pr":
+            return self.pull_request(repo, "feature"), plain
+        if landing == "merge":
+            repo.git("merge", "-q", "--no-ff", "-m", "Merge feature\n\nPart-of: NAR-001", "feature",
+                     when=repo.next_date())
+        else:
+            repo.git("merge", "-q", "--ff-only", "feature")
+        repo.publish()
+        return repo, plain
+
+    def test_HARN_025_S2_breaker1_a_narrowing_branch_gives_one_verdict_however_it_lands(self):
+        pr, plain = self.narrowing_branch("pr")
+        self.assertIn(("RISKY_NO_STORY", plain[:12]), self.errors(self.check(pr, "--ci", env=PR_ENV)[1]),
+                      "its pull request is judged by the base's rules")
+        verdicts = {}
+        for landing in ("merge", "ff"):
+            repo, plain = self.narrowing_branch(landing)
+            gate = self.gate(repo, "v1.0.0", "--tip")
+            verdicts[landing] = ([c for c, _ in self.errors(self.check(repo)[1])], gate.returncode)
+        self.assertEqual(verdicts["ff"], verdicts["merge"])
+
+    def test_HARN_025_S2_breaker1_a_foxtrot_push_never_re_judges_landed_trunk_history(self):
+        repo = self.project({"NAR-001": story("NAR-001", touches=(RISKY,))})
+        repo.git("branch", "dev")  # forked under the wide rules
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        repo.commit("chore: plain now\n\nNo-story: harness", {"scripts/verify.sh": "echo 2\n"})
+        repo.publish()
+        before = self.errors(self.check(repo)[1])
+        repo.git("checkout", "-q", "dev")
+        repo.commit("docs: unrelated\n\nNo-story: docs", {"docs/x.md": "x\n"})
+        repo.git("merge", "-q", "--no-ff", "-m", "Merge origin/main into dev\n\nNo-story: harness", "main",
+                 when=repo.next_date())
+        repo.git("checkout", "-q", "main")
+        repo.git("merge", "-q", "--ff-only", "dev")
+        repo.publish()
+        self.assertEqual(self.errors(self.check(repo)[1]), before)
+        self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 0)
+
+    def test_HARN_025_S2_breaker1_work_landed_while_risky_toml_was_gone_or_broken_is_judged(self):
+        for variant in ("delete", "broken"):
+            with self.subTest(variant=variant):
+                repo = self.project({"DEL-001": story("DEL-001", touches=(RISKY,)),
+                                     "ADD-001": story("ADD-001", touches=(RISKY,))})
+                if variant == "delete":
+                    repo.git("rm", "-q", "-f", RISKY)
+                    repo.git("commit", "-q", "-m", "chore: drop the risky paths\n\nPart-of: DEL-001",
+                             when=repo.next_date())
+                else:
+                    harness(repo, "chore: risky paths\n\nPart-of: DEL-001", {RISKY: "paths = [\n"})
+                self.close(repo, "DEL-001", rounds=round_line(1, HEAD))
+                x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo gap\n"})
+                repo.publish()
+                self.rules_change(repo, "ADD-001", RISKY_TOML)
+                self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+                gate = self.gate(repo, "v1.0.0", "--tip")
+                self.assertIn("error RISKY_NO_STORY " + x[:12], gate.stdout)
+
+    def test_HARN_025_S9_breaker1_check_asks_merge_resolutions_a_fixed_number_of_times(self):
+        """A count of `git log --merges` calls, through a git on PATH that logs and hands over to the real one."""
+        counts = {}
+        for n in (2, 6):
+            repo = self.project({f"SYN-{i:03d}": story(f"SYN-{i:03d}", touches=("docs/s.md",)) for i in range(n)})
+            for i in range(n):
+                sid = f"SYN-{i:03d}"
+                repo.git("checkout", "-q", "-b", f"b{i}")
+                repo.commit(f"docs: {i}\n\nPart-of: {sid}", {f"docs/s{i}.md": "s\n"})
+                repo.git("checkout", "-q", "main")
+                repo.commit(f"docs: main {i}\n\nNo-story: docs", {f"docs/m{i}.md": "m\n"})
+                repo.git("merge", "-q", "--no-ff", "-m", f"Merge b{i}\n\nStory: {sid}", f"b{i}",
+                         when=repo.next_date())
+            repo.publish()
+            shim = self.tmp / f"shim{n}"
+            shim.mkdir()
+            real = repo.run(["sh", "-c", "command -v git"], repo.path).strip()
+            log = shim / "calls"
+            (shim / "git").write_text(f'#!/bin/sh\necho "$*" >> {log}\nexec {real} "$@"\n')
+            (shim / "git").chmod(0o755)
+            r = repo.ledger("check", "--json", path=f"{shim}:{os.environ['PATH']}")
+            self.assertNotIn("Traceback", r.stderr)
+            counts[n] = sum(1 for line in log.read_text().splitlines() if "--merges" in line)
+        self.assertEqual(counts[2], counts[6], counts)
+
+    def test_HARN_025_S10_breaker1_release_lists_no_story_a_tag_off_the_trunk_reverts(self):
+        repo = self.project({"DOC-001": story("DOC-001", touches=("docs/a.md",)),
+                             "DOC-002": story("DOC-002", touches=("docs/b.md",))})
+        repo.tag("v0.9.0")
+        close = self.close(repo, "DOC-001", {"docs/a.md": "a\n"})
+        self.close(repo, "DOC-002", {"docs/b.md": "b\n"})
+        repo.git("checkout", "-q", "-b", "release-1.0")
+        repo.revert(close)
+        repo.tag("v1.0.0")
+        repo.git("push", "-q", "origin", "release-1.0", "--tags")
+        repo.git("checkout", "-q", "main")
+        r = self.gate(repo, "v1.0.0")
         self.assertIn("DOC-002", r.stdout)
         self.assertNotIn("DOC-001", r.stdout)

@@ -37,21 +37,20 @@ state.toml change (ESC-441) or names a side-branch commit (ESC-451), a revert ma
 (ESC-442), the partial-clone revert fallback (ESC-453), a story made risky by a merge read by its whole diff instead of
 its own resolution, and `--release` listing a story whose close was reverted.
 
-How it reads (built): a commit is judged by the stricter of the trunk's risky.toml just before it arrived (its
-arrival's first parent on the trunk's first-parent chain) and the risky.toml in its own tree; a commit no first-parent
-commit brought (a pull request's, an off-trunk tag's) takes the current rules in place of the trunk's (the base's; the
-stricter of the tag's and the trunk's for the gate). The version just before the arrival, not at it, and the commit's
-own tree keep one verdict however a branch lands (ESC-398): a fast-forward makes a branch's commits first-parent
-commits, so the arrival's own tree would judge a commit made before a widening on its branch by the wider file when
-merged and the narrower when fast-forwarded. The rule's start stays the graph's (a commit no add reaches, with no rule
-in force, takes the start's version), so a branch forked before the rule is judged however it lands. A pull request
-that widens risky.toml has its commits after the widening judged by the wider file in its own check, as on the trunk;
-one that adds risky.toml first to a base with no rule is judged once it lands (today's behaviour, unchanged). A closed story is judged by the rules in force at its live closes,
-together (front matter and every commit of it, ESC-325). Deciders and the round cap are the current file's.
-`[ledger] since` counts for the closed-story codes as a point of the trunk: a side-branch commit stands for the
-first-parent commit before the one that brought it. Known limitation: a branch forked before a widening that merges
-origin/main and lands by fast-forward is judged by the rules it was made under (its sync merge makes the trunk's
-version before it the branch's own); a merge landing and the pull request's check judge it by the wider file.
+How it reads (built, after breaker round 1): a commit is judged by the risky.toml in its own tree (what it was made
+under), together with the last version its first-parent ancestry could read (a deleted or broken file keeps the paths
+it had) and, for what a pull request brings (or an off-trunk tag holds), the base's current rules (the stricter of the
+tag's and the trunk's for the gate). The coordinator's wording, the version at the commit's arrival on the trunk's
+first-parent chain, was built first; round 1 showed the chain is not a record of arrival: a fast-forward or a pull of
+origin/main pushed as it is rewrites it, so the same history got two verdicts (ESC-457) and landed trunk history was
+re-judged (ESC-458). A commit's tree is the one record no landing rewrites, so the trunk reads it, and the pull request
+also reads the base's. Consequence, noted for the coordinator: a branch forked before a widening is judged by the wider
+file in its pull request and by its own once landed; a narrowing branch's later commits are red in the pull request and
+green once landed. The rule's start stays the graph's (a commit no add reaches, with no file in its tree, takes the
+start's version), so a branch forked before the rule is judged however it lands. A closed story is judged by the rules
+in force at its live closes, together (front matter and every commit of it, ESC-325). Deciders and the round cap are
+the current file's. `[ledger] since` counts for the closed-story codes as a point of the trunk: a side-branch commit
+stands for the first-parent commit before the one that brought it.
 
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
@@ -69,7 +68,9 @@ Scenario: [S2] Narrowing risky.toml never un-judges earlier work
   Given risky work that landed with no story, a story closed with no round, and a change after a close
   When a story narrows risky.toml with a clean round
   Then those keep their errors, and later work is judged by the narrower rules
-  And what a merge that narrows the file brings is judged by the rules before it, as its pull request was
+  And a narrowing branch gives one verdict however it lands, its pull request judged by the base's rules
+  And a pull of origin/main pushed as it is re-judges no landed trunk commit
+  And work landed while risky.toml was deleted or broken is judged once it is back
 
 Scenario: [S3] A pull request is judged by the base's rules, and the trunk's history by its own
   Given a trunk whose risky.toml was narrowed after an unjudged change
@@ -101,10 +102,11 @@ Scenario: [S8] A since on a side branch exempts nothing after the rule in check
 Scenario: [S9] A closed story's merge counts by its own resolution
   Given a story whose only merge is a clean sync of main, and one whose only risky change is a merge's resolution
   Then only the second is BREAKER_MISSING
+  And check asks merges' own resolutions a fixed number of times, however many stories close
 
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
-  Then `--release` does not list that story
+  Then `--release` does not list that story, a revert only a tag off the trunk holds included
 ```
 
 ## Testable units
