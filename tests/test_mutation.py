@@ -8,11 +8,13 @@ import os
 import re
 import runpy
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -307,7 +309,7 @@ class MutationScriptTest(unittest.TestCase):
 
     # Breaker round 4 (head 7e620b8).
 
-    def test_HARN_001_S2_breaker4_a_sample_with_every_mutant_killed_is_not_certain_ESC_456(self):
+    def test_HARN_001_S2_breaker4_a_sample_with_every_mutant_killed_is_not_certain_ESC_469(self):
         """The normal interval is zero wide at 0% and 100%: 41 of 41 killed printed `100.0% ±0.0`, as if every
         untested mutant were known to die. The Wilson interval is never zero wide and stays inside 0–100."""
         run = self.run_script(self.repo(STRONG))
@@ -317,7 +319,7 @@ class MutationScriptTest(unittest.TestCase):
         self.assertLess(float(line[1]), 100.0)
         self.assertEqual(float(line[2]), 100.0)
 
-    def test_HARN_001_S2_breaker4_identical_lines_are_sampled_one_by_one_ESC_456(self):
+    def test_HARN_001_S2_breaker4_identical_lines_are_sampled_one_by_one_ESC_469(self):
         """The sample key was the line's code and the mutation index: every copy of a repeated line was in or out
         together (guard.py's `return None` ×31 was all in at 1 in 4), so the interval counted them as independent
         picks. Each copy now carries how many identical lines come before it."""
@@ -341,7 +343,7 @@ class MutationScriptTest(unittest.TestCase):
         listed = (root / "reports/mutation/clamp.txt").read_text().count("-        return x + 1\n")
         self.assertNotIn(listed, (0, 40, 80), run.stdout)
 
-    def test_HARN_001_S2_breaker4_an_exported_git_dir_reaches_no_other_repository_ESC_457(self):
+    def test_HARN_001_S2_breaker4_an_exported_git_dir_reaches_no_other_repository_ESC_470(self):
         """A git hook, or a person debugging one, exports GIT_DIR: the mutation run (its copy's tests run git in
         throwaway repos) then committed into, and deleted the branches of, the repository GIT_DIR named."""
         victim = Path(tempfile.mkdtemp())
@@ -367,7 +369,7 @@ class MutationScriptTest(unittest.TestCase):
         log = subprocess.run(["git", "log", "--format=%s", "main"], cwd=victim, capture_output=True, text=True).stdout
         self.assertEqual(log.split(), ["victim"])
 
-    def test_HARN_001_S2_breaker4_the_guard_tests_under_an_exported_git_dir_reach_no_other_repository_ESC_457(self):
+    def test_HARN_001_S2_breaker4_the_guard_tests_under_an_exported_git_dir_reach_no_other_repository_ESC_470(self):
         """test_guard_mutants.py's fixture git passed the environment on: run with GIT_DIR exported, its trunk test
         deleted that repository's main and rewrote its index."""
         victim = Path(tempfile.mkdtemp())
@@ -382,6 +384,104 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(after, before)
         status = subprocess.run(["git", "status", "--porcelain"], cwd=victim, capture_output=True, text=True).stdout
         self.assertEqual(status, "")
+
+
+    def test_HARN_001_S1_breaker5_two_areas_of_one_name_are_refused_ESC_474(self):
+        """Two areas named alike: the second was scored from the first one's coverage map, 0% for a file its own
+        tests kill (the baseline picked the first area of that name)."""
+        twin = textwrap.dedent("""\
+            [[area]]
+            name = "clamp"
+            why = "w"
+            paths = ["template/.keelokit/bin/clamp.py"]
+            mutate = "template/.keelokit/bin/clamp.py"
+            tests = ["tests/test_clamp.py"]
+            """)
+        run = self.run_script(self.repo(STRONG, area=twin))
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("area 'clamp' is named twice", run.stderr)
+        self.assertNotIn("% (95%", run.stdout, "no score from another area's map")
+        nameless = twin.replace('name = "clamp"\n', "")
+        run = self.run_script(self.repo(STRONG, area=nameless))
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("every area has a `name`", run.stderr)
+
+    def test_HARN_001_S2_breaker5_the_sample_is_drawn_on_one_python_ESC_475(self):
+        """The sample key is the line's code as Python's tokenizer reads it, which changed between 3.11 and 3.12
+        (f-strings): the same code on another Python drew another sample and gave another score. The script runs on
+        the Python the weekly job sets up, and refuses another."""
+        workflow = (ROOT / ".github/workflows/mutation.yml").read_text()
+        self.assertIn("python-version: '3.12'", workflow)
+        root = self.repo(STRONG)
+        other = "3.11" if sys.version_info[:2] == (3, 12) else "3.13"
+        run = subprocess.run([UV, "run", "--quiet", "--no-project", "--python", other, "python3", "scripts/mutation.py",
+                              "--min-tested", "1"], cwd=root, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2, run.stdout + run.stderr)
+        self.assertIn("runs on Python 3.12", run.stderr)
+        self.assertNotIn("% (95%", run.stdout)
+        run = self.run_script(root)  # scripts/mutation.sh picks 3.12 whatever python3 is
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_HARN_001_S2_breaker5_a_terminated_run_leaves_no_test_and_no_copy_behind_ESC_476(self):
+        """SIGTERM (a cancelled job, `timeout`, `kill`) skipped every cleanup: the mutant's tests, each leading its
+        own session, kept running under init, and the repo's scratch copy and the mutant's TMPDIR stayed."""
+        sleepy = TEST_HEAD + """\
+    def test_bounds(self):
+        import os, time
+        if "mutant-" in os.environ.get("TMPDIR", ""):
+            Path(os.environ["MUTATION_TEST_PIDS"], str(os.getpid())).touch()
+            time.sleep(300)
+        self.assertEqual(clamp(5, 5), "pass")
+"""
+        root = self.repo(sleepy)
+        tmp, pids = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(shutil.rmtree, pids, True)
+        run = subprocess.Popen(["scripts/mutation.sh", "--jobs", "1", "--min-tested", "1"], cwd=root,
+                               env={**os.environ, "TMPDIR": str(tmp), "MUTATION_TEST_PIDS": str(pids)},
+                               start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        def kill(sig):
+            try:
+                os.killpg(run.pid, sig)
+            except ProcessLookupError:
+                pass
+        self.addCleanup(kill, signal.SIGKILL)
+        for _ in range(1200):  # until a mutant's test is under way
+            if any(pids.iterdir()) or run.poll() is not None:
+                break
+            time.sleep(0.25)
+        worker = [int(p.name) for p in pids.iterdir()]
+        self.assertTrue(worker, "a mutant's test started")
+        kill(signal.SIGTERM)
+        run.wait(timeout=120)
+
+        def alive(pid):
+            try:
+                os.kill(pid, 0)
+                return True
+            except ProcessLookupError:
+                return False
+        for _ in range(240):
+            if not alive(worker[0]) and not [p for p in tmp.iterdir() if p.name.startswith(("mutant-", "mutation-"))]:
+                break
+            time.sleep(0.25)
+        self.assertFalse(alive(worker[0]), "the mutant's test went with the run")
+        self.assertEqual([p.name for p in tmp.iterdir() if p.name.startswith(("mutant-", "mutation-"))], [])
+
+    def test_HARN_001_S4_breaker5_the_guard_tests_read_no_git_config_or_temp_path_of_the_machine_ESC_473(self):
+        """test_guard_mutants.py kept HOME: a person's global `core.hooksPath` turned its hooks-off cases on, a
+        global `commit.gpgsign` failed its trunk test's commit and left a state.toml behind, and a TMPDIR with `+`
+        or `(` in it was read as a regex."""
+        home, odd = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp(suffix="+x(1)"))
+        self.addCleanup(shutil.rmtree, home, True)
+        self.addCleanup(shutil.rmtree, odd, True)
+        (home / ".gitconfig").write_text("[core]\n\thooksPath = .githooks\n[commit]\n\tgpgsign = true\n"
+                                         "[gpg]\n\tprogram = false\n")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_CONFIG", "XDG_CONFIG"))}
+        run = subprocess.run([sys.executable, "-m", "unittest", "tests.test_guard_mutants"], cwd=ROOT, capture_output=True,
+                             text=True, env={**env, "HOME": str(home), "TMPDIR": str(odd)})
+        self.assertEqual(run.returncode, 0, run.stderr[-3000:])
 
 
 class RunTestsTest(unittest.TestCase):
@@ -537,7 +637,7 @@ class MutationWorkflowTest(unittest.TestCase):
                 found.append(f"job {name} permissions: {job['permissions']}")
         return found
 
-    def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_455(self):
+    def test_HARN_001_S3_breaker4_the_workflow_is_read_as_github_reads_it_ESC_468(self):
         """The trigger and permission checks matched text: a YAML-escaped `"pull\\x5frequest_target":`, a quoted
         `"push":`, write scopes listed after `contents: read`, a job-level `permissions: write-all` and a cron
         day-of-week of 8 all passed, though GitHub reads them as pull-request triggers, write access and no run."""
@@ -549,6 +649,42 @@ class MutationWorkflowTest(unittest.TestCase):
             "job scopes": ("    runs-on: ubuntu-latest\n", "    runs-on: ubuntu-latest\n    permissions: write-all\n"),
             "day 8": (re.search(r"cron: '(\d+ \d+ \* \* )\d'", self.TEXT)[0],
                       re.sub(r"\d'$", "8'", re.search(r"cron: '(\d+ \d+ \* \* )\d'", self.TEXT)[0])),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                self.assertNotEqual(self.problems(self.TEXT.replace(old, new, 1)), [])
+
+    def test_HARN_001_S3_breaker5_nothing_around_the_steps_changes_what_they_run_ESC_471(self):
+        """The workflow test pinned the steps' text only: a `defaults` shell of `true {0}` (the score step then runs
+        nothing and passes), a matrix `exclude` of the guard, a job `container` image, `services`, or checkout of
+        another repository or ref all passed it, as did the doctor."""
+        job = "    runs-on: ubuntu-latest\n"
+        checkout = "          persist-credentials: false\n"
+        edits = {
+            "workflow defaults": ("jobs:\n", "defaults:\n  run:\n    shell: 'true {0}'\njobs:\n"),
+            "workflow env": ("jobs:\n", "env:\n  SAMPLE: '999'\njobs:\n"),
+            "job defaults": (job, job + "    defaults:\n      run:\n        shell: 'true {0}'\n"),
+            "job env": (job, job + "    env:\n      AREA: doctor\n"),
+            "job if": (job, job + "    if: false\n"),
+            "job continue-on-error": (job, job + "    continue-on-error: true\n"),
+            "container": (job, job + "    container: ghcr.io/someone/image:latest\n"),
+            "services": (job, job + "    services:\n      db:\n        image: someone/image\n"),
+            "self-hosted": (job, "    runs-on: self-hosted\n"),
+            "matrix exclude": ("        area: [guard, doctor]\n",
+                               "        area: [guard, doctor]\n        exclude:\n          - area: guard\n"),
+            "matrix include": ("        area: [guard, doctor]\n",
+                               "        area: [guard, doctor]\n        include:\n          - area: extra\n"),
+            "matrix of one": ("        area: [guard, doctor]\n", "        area: [doctor]\n"),
+            "fail-fast": ("      fail-fast: false\n", "      fail-fast: true\n"),
+            "checkout repository": (checkout, checkout + "          repository: someone/fork\n"),
+            "checkout ref": (checkout, checkout + "          ref: any-branch\n"),
+            "checkout credentials": (checkout, "          persist-credentials: true\n"),
+            "python": ("python-version: '3.12'", "python-version: '3.11'"),
+            "uv with": ("      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n",
+                        "      - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0\n"
+                        "        with:\n          version: '0.1.0'\n"),
+            "second job": ("    steps:\n", "    steps:\n      - run: 'true'\n  other:\n    runs-on: ubuntu-latest\n    steps:\n", ),
         }
         for name, (old, new) in edits.items():
             with self.subTest(edit=name):

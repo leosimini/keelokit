@@ -27,7 +27,7 @@ class GuardTables(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # A git hook (or a person debugging one) exports GIT_DIR and friends: every fixture git call, and the guard's
-        # own in this process, would act on that repository instead of the temporary one (ESC-457, as ESC-090).
+        # own in this process, would act on that repository instead of the temporary one (ESC-470, as ESC-090).
         cls._env = unittest.mock.patch.dict(os.environ, {k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
                                             clear=True)
         cls._env.start()
@@ -63,6 +63,9 @@ class GuardTables(unittest.TestCase):
 
     def write(self, path: str, content: str = "x") -> str | None:
         return self.g.tool_problem("Write", {"file_path": path, "content": content})
+
+    def notebook(self, path: str, source: str) -> str | None:
+        return self.g.tool_problem("NotebookEdit", {"notebook_path": path, "new_source": source})
 
     # --- Token regexes (SECRETS): each family is caught, in a command and in a file, and named. ---
 
@@ -305,6 +308,14 @@ class GuardTables(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertIsNone(self.write(settings, text))
         self.assertIsNone(self.write("docs/settings.json", off[0]))
+        # A tool other than Write, Edit or MultiEdit (a NotebookEdit) is read on its own text (ESC-472).
+        for text in off:
+            with self.subTest(notebook=text):
+                self.assertEqual(self.notebook(settings, text), self.g.SETTINGS_WHY)
+        for text in ['{"disableAllHooks": false, "enabledPlugins": {"keelokit@x": true, "o": false}}',
+                     '{"env": {"FOO": "x"}, "enabledPlugins": [], "x": 1}', 'not json enabledPlugins']:
+            with self.subTest(notebook=text):
+                self.assertIsNone(self.notebook(settings, text))
 
     def test_git_config_and_hooks_are_refused_and_other_git_files_pass(self):
         for t in [".git/config", ".git/config.worktree", ".git/hooks", ".git/hooks/pre-commit",
