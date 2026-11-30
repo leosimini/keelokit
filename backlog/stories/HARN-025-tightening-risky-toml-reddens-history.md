@@ -121,3 +121,17 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
 `Story: HARN-025` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
+- Round 1 · head 4dbb09d599f5f3d5e935310c0fb6967141e06b59 · 5 findings: ESC-457, ESC-458, ESC-459, ESC-460, ESC-461 · fixed in 20dc86a
+  - ESC-457 (HIGH): a narrowing branch landed by fast-forward un-judged its later commits while a merge landing
+    judged them. ESC-458 (MEDIUM): a pull of origin/main pushed as it is re-judged a landed trunk commit by the wider
+    file it was never made under. Both from reading "the trunk's version before arrival" off the first-parent chain,
+    which landings rewrite: a commit is now judged by its own tree (plus the base's rules in a pull request), one
+    verdict however it lands; the narrowing branch's later work stays red in its pull request (the base's rules) and
+    is green once landed. ESC-459 (HIGH): work landed while risky.toml was deleted or broken went unjudged once it
+    came back (the gap kept only the always-risky paths). ESC-460 (LOW): check asked merge_own_hits once per closed
+    story. ESC-461 (LOW): `--release` listed a story whose close only an off-trunk tag reverts. Not findings: widening
+    by merge and fast-forward, a narrowing pull request, re-closes after a widening, `--rules-ref`, since cases,
+    reverts made where their target never was, a directory, symlink or octopus, unrelated histories. Pre-existing,
+    noted: `check`'s closed-story codes read the work tree's uncommitted since locally (ESC-445's check is RISKY_OPEN's
+    and the gate's only); a close shipped in v1.0 and reverted later may be missing from `--release v1.0.0` (records
+    drop reverted closes; not probed).
