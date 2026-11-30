@@ -1950,11 +1950,39 @@ def alias_sets_config(value: str) -> bool:
     value = value.strip()
     if value.startswith("!"):
         return bool(SHELL_ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", value[1:])))  # -C (a directory) is no -c
-    try:
-        words = shlex.split(value, posix=True)
-    except ValueError:
+    words = git_split(value)
+    if words is None:
         return True  # unreadable: count it
-    return bool(words) and (words[0].startswith("-") or "allowtamper" in value.lower())
+    return bool(words) and (words[0].startswith("-") or "allowtamper" in " ".join(words).lower())
+
+
+def git_split(value: str) -> list[str] | None:
+    """An alias's words as git splits them (split_cmdline, round 8): blanks separate words outside quotes, quotes join
+    pieces, a backslash escapes the next character anywhere but inside single quotes (`"\\-c"` is `-c`). None for an
+    unclosed quote, which git refuses too."""
+    words, word, quote, i, started = [], "", "", 0, False
+    while i < len(value):
+        c = value[i]
+        if c == "\\" and quote != "'" and i + 1 < len(value):
+            word, started, i = word + value[i + 1], True, i + 2
+            continue
+        if quote:
+            if c == quote:
+                quote = ""
+            else:
+                word += c
+        elif c in "'\"":
+            quote, started = c, True
+        elif c.isspace():
+            if started:
+                words.append(word)
+            word, started = "", False
+        else:
+            word, started = word + c, True
+        i += 1
+    if quote:
+        return None
+    return words + [word] if started else words
 
 
 def allow_tamper_set() -> bool:
@@ -1984,13 +2012,16 @@ def allow_tamper_set() -> bool:
               if origin == "command line:"]
     if not values or values[-1] != "true" or out.stdout.count("\n") != len(values):
         return False
-    return not any(alias_sets_config(value) for value in visible_aliases())
+    voiding = sorted({name for name, value in visible_aliases() if alias_sets_config(value)})
+    YES_VOIDED_BY[:] = voiding
+    return not voiding
 
 
 CONFIG_FILE_ENV = ("GIT_CONFIG", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")
+YES_VOIDED_BY: list[str] = []  # the aliases that voided the person's yes on this run, to name them
 
 
-def visible_aliases() -> list[str]:
+def visible_aliases() -> list[tuple[str, str]]:
     """Every alias value git could have expanded for this commit: read with the hook's environment, again with no
     environment-named config file (round 7: a shell alias ran git with GIT_CONFIG_GLOBAL=/dev/null, hiding the file
     that defines it), and again from the account's own home (one an alias moved HOME or XDG_CONFIG_HOME away from).
@@ -2007,8 +2038,8 @@ def visible_aliases() -> list[str]:
         out = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
                              text=True, errors="replace", env=env)
         if out.returncode not in (0, 1):  # 1: no alias at all
-            return ["-c unreadable"]
-        values += [entry.partition("\n")[2] for entry in out.stdout.split("\0") if entry]
+            return [("(an alias git could not list)", "-c unreadable")]
+        values += [(name, value) for name, _, value in (e.partition("\n") for e in out.stdout.split("\0") if e)]
     return values
 
 
@@ -2065,6 +2096,10 @@ def git_pre_commit() -> int:
             problems.append("SEC-1: gitleaks found a secret in the staged changes")
     for p in problems:
         print(f"✖ {p}", file=sys.stderr)
+    if problems and YES_VOIDED_BY:
+        print(f"  keelokit.allowTamper on the command line counts for nothing while {', '.join(YES_VOIDED_BY)} can set "
+              "git config before its subcommand (it could have given that yes): remove it and commit again (HARN-032).",
+              file=sys.stderr)
     return 1 if problems else 0
 
 

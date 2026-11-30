@@ -43,6 +43,8 @@ environment around a hook-running git is a speed bump, kept where it is cheap an
 - A variable set by `read`, `getopts`, `mapfile`, `declare -n` or `printf -v`.
 - A script the agent wrote and runs by name, a shell alias (`!…`) among them: one that rewrites or deletes itself, or
   builds its `-c` from pieces, before git runs leaves nothing the pre-commit can read afterwards (round 7).
+  So does an alias removed while the commit runs, by another job of the same command line, after git expanded it
+  and before the hook reads it (round 8): no read after the fact can see it.
 - An agent that sets GIT_CONFIG_PARAMETERS (the environment `git -c` gives the hooks) through a shell spelling the Bash
   check misses gets the person's yes: the same speed-bump residual as the other spellings, with the same backstop, a
   person's review of `.keelokit/` (CODEOWNERS, branch protection). An alias that sets config before its subcommand
@@ -227,3 +229,18 @@ The guard still only blocks or lets a call through (INV-002).
     p4_false_denial_aliases.sh. ESC-458.
   - Out of scope, recorded: shell spellings that build or clear GIT_CONFIG_PARAMETERS (Residuals). Held: the settings
     refusal and its whole-file judgement, INV-002, a visible alias, the person's documented flow.
+  - Past the cap: round 8 run by the coordinator's call (2026-11-30), scoped to the three-way alias read, aliases
+    hiding from it, the narrowed matching, the person's flow, crashes or timeouts.
+- Round 8 · head e745f03e7b2146a416e101fe5824815eed98acb3 · 3 findings (1 HIGH, 1 MEDIUM, 1 LOW): ESC-459, ESC-460 · HIGH and LOW fixed in the commit that records this round, the MEDIUM a residual
+  - HIGH, in scope: an alias read by the shell's rules, not git's, missed an option git runs (git drops a backslash
+    before any character inside double quotes and joins quoted pieces). Aliases are split as git splits them, and
+    a real commit through such an alias is the test. Probes: /tmp/breaker8-HARN-032/probes/p1_escaped_dash_alias.sh,
+    p3_alias_matching_corpus.py. ESC-459.
+  - MEDIUM, residual: another job of the same command line removed a visible alias after git expanded it and before
+    the hook read it. No read after the fact can see it; recorded with the self-rewriting alias under Residuals.
+    Probe: p2_race_unset_alias.sh.
+  - LOW, as designed: an ordinary shell alias that passes -c voids the person's yes with no word why. The pre-commit
+    now names the alias. Probe: p4_shell_alias_false_denial.sh. ESC-460.
+  - Held: a visible `-c` alias, an includeIf alias through a linked path, relative includes from the command line
+    (git refuses them), INV-002. Not finished by the breaker: worktree config, aliases in git's config environment,
+    HOME and XDG tricks against the account-home read, alias chains; a linked worktree's flow (round 7 held it).
