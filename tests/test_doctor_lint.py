@@ -1162,6 +1162,52 @@ class LintEnforcer:
             self.assertEqual(code, 1, out)
             self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
 
+    TS_PARSERS = (ESLINT, "@eslint/js@10.0.1", "eslint-plugin-jsonc@2.21.1", "eslint-plugin-yml@1.19.1", "typescript-eslint@8.74.0",
+                  "typescript@5.9.3")
+
+    def test_HARN_033_H33_12_1_a_js_plugin_s_rule_on_only_for_parsed_json_and_yaml_is_an_error(self):
+        """The coordinator's final breaker at 787558e: the template's own `@typescript-eslint/no-explicit-any`, off for
+        every script, read as on through the .json and .yml jsonc's and yml's presets lint as JavaScript."""
+        config = ("import tseslint from 'typescript-eslint';\nimport jsonc from 'eslint-plugin-jsonc';\nimport yml from 'eslint-plugin-yml';\n"
+                  "export default [...jsonc.configs['flat/recommended-with-json'], ...yml.configs['flat/recommended'],\n"
+                  "  { plugins: { '@typescript-eslint': tseslint.plugin }, rules: { '@typescript-eslint/no-explicit-any': 'error' } },\n"
+                  "  { files: ['**/*.{js,mjs,cjs,ts}'], rules: { '@typescript-eslint/no-explicit-any': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.ts": "export const a: number = 1;\n", "package.json": '{"name": "x"}\n',
+                                                             "ci.yml": "a: 1\n"}, eslint=self.TS_PARSERS,
+                                             rules=("@typescript-eslint/no-explicit-any",)))
+            self.assertEqual(code, 1, out)
+            self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
+
+    ANTFU4 = ("9.39.5", "@antfu/eslint-config@4.19.0")
+    ANTFU10 = ("10.1.0", "@antfu/eslint-config@10.0.0")
+    ANTFU_RULES = ("no-console", "style/semi", "node/prefer-global/process", "unicorn/prefer-node-protocol", "jsonc/no-dupe-keys",
+                   "yaml/no-empty-key", "toml/keys-order")
+    ANTFU_FILES = {"src/index.js": "export const a = 1\n", "src/b.mjs": "export const b = 2\n", "package.json": '{"name": "x"}\n',
+                   "data.json": '{"a": 1}\n', "ci.yml": "a: 1\n", "conf.toml": "a = 1\n", "README.md": "# Doc\n\n```js\nconst c = 1\n```\n"}
+
+    def test_HARN_033_H33_12_2_a_popular_preset_s_plugin_rules_off_for_every_script_are_errors(self):
+        """@antfu/eslint-config 4.19 lints JSON, YAML and TOML as JavaScript: its plugin rules off for every script
+        read as on there."""
+        config = ("import antfu from '@antfu/eslint-config';\n"
+                  "export default antfu({}, { files: ['**/*.{js,mjs,cjs,ts,mts,cts,jsx,tsx}', '**/*.md/**'],\n"
+                  "  rules: { 'node/prefer-global/process': 'off', 'style/semi': 'off', 'unicorn/prefer-node-protocol': 'off' } });\n")
+        rules = ("node/prefer-global/process", "style/semi", "unicorn/prefer-node-protocol")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, self.ANTFU_FILES, eslint=self.ANTFU4, rules=rules))
+            self.assertEqual(code, 1, out)
+            for i in range(1, len(rules) + 1):
+                self.assertTrue(any("ERROR" in line for line in self.rule_lines(out, f"R-{i}")), out)
+
+    def test_HARN_033_H33_12_3_antfu_s_presets_still_read_healthy(self):
+        config = "import antfu from '@antfu/eslint-config';\nexport default antfu();\n"
+        for eslint in (self.ANTFU4, self.ANTFU10):
+            for which in self.each():
+                code, out = self.ci(self.project(which, config, self.ANTFU_FILES, eslint=eslint, rules=self.ANTFU_RULES))
+                self.assertEqual(code, 0, (eslint, out))  # antfu turns some rules off for config files and code blocks:
+                for i in range(1, len(self.ANTFU_RULES) + 1):  # real holes, warnings; never an error
+                    self.assertFalse(any("ERROR" in line for line in self.rule_lines(out, f"R-{i}")), (eslint, out))
+
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
                 "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")
