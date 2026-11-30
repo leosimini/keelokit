@@ -154,7 +154,7 @@ change meaning within schema 1.
 LEDGER-013 added `harbor` (`logbook`: the logbook commit read or null, `skipped`, `error`) and, on each story,
 `delivered` (null or `{convoy, convoy_state, branch, head}`) and `workers` (the active Harbor workers holding it).
 LEDGER-014 added `swarm` (`error`) and fills each story's `swarm` list ("What the ledger reads of Swarm").
-HARN-027 added `risky_open`: null when the history cannot say, else `[{id, path, commits, oldest}]`, the open
+HARN-027 added `risky_open`: null when the history cannot say, else `[{id, path, commits, oldest, files}]`, the open
 stories' risky work no round saw ("Risky work under an open story"); `show <ID> --json` has the story's commits as
 `risky_open`.
 
@@ -334,7 +334,8 @@ and into a release, with no round. So:
   reverted, that names it (`Story:`/`Part-of:`) and changes a risky path, or a merge whose own resolution does, as
   `BREAKER_STALE` reads merges. It names the story, its oldest such commit and how many. A commit is **seen** when
   the story's last round, as its file records it, is clean (or a decider's Decision follows it) and the round's head,
-  a commit here, reaches it. Closing the story with its rounds clears it too; from then on `BREAKER_*` and
+  a commit here, reaches it; with several story files of the id no round clears it (ESC-431). Closing the story with
+  its rounds clears it too; from then on `BREAKER_*` and
   `RISKY_AFTER_CLOSE` judge it, unchanged. An upkeep story's Decision alone covers what its first close reaches, so
   an open upkeep story stays `RISKY_OPEN` until a decider closes it.
 - Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
@@ -344,7 +345,10 @@ and into a release, with no round. So:
 - The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it.
 - **The release gate**: `ledger.py --release vX.Y.Z` reports the open stories' risky work inside what the version
   ships (everything its commit reaches, earlier versions' too: it ships them again) as `error RISKY_OPEN` and exits 1;
-  `--release vX.Y.Z --tip` asks the same of the trunk's tip before the tag exists. Keelokit's `scripts/release.sh`
+  `--release vX.Y.Z --tip` asks the same of the trunk's tip before the tag exists. Every other breaker error about
+  what it ships refuses it too (`BREAKER_*`, `RISKY_NO_STORY`, `RISKY_AFTER_CLOSE`), so closing the story with no
+  round or deleting its file clears nothing (ESC-429); a tag off the trunk (a hotfix branch) is judged as it would
+  land on the trunk (ESC-430). Keelokit's `scripts/release.sh`
   asks it first and refuses (docs/releasing.md, step 1). The stories are read as the trunk has them now: one closed
   with its rounds since the tag clears it.
 

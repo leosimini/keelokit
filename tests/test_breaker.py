@@ -4710,7 +4710,7 @@ class Harn027RiskyOpenTest(BreakerCase):
         self.assertIn(shas[0][:7], r.stdout)
         facts = json.loads(repo.ledger("--json").stdout)
         self.assertEqual(facts["risky_open"], [{"id": "AUTH-001", "path": path_of("AUTH-001"),
-                                                "commits": shas, "oldest": shas[0]}])
+                                                "commits": shas, "oldest": shas[0], "files": 1}])
         record = json.loads(repo.ledger("show", "AUTH-001", "--json").stdout)
         self.assertEqual(record["risky_open"], shas)
 
@@ -4810,3 +4810,69 @@ class Harn027RiskyOpenTest(BreakerCase):
         fetch = next(i for i, l in enumerate(lines) if l.startswith("git fetch"))
         self.assertGreater(gate, fetch, "after the fetch: the trunk it asks is origin's")
         self.assertIn("RISKY_OPEN", (ROOT / "docs/releasing.md").read_text())
+
+
+class Harn027Round1Test(BreakerCase):
+    """HARN-027 breaker round 1: the release gate read only RISKY_OPEN, so closing the story with no round or deleting
+    its file let a version ship risky work unjudged (ESC-429); a tag off the trunk was never judged (ESC-430); a second
+    file of the id could record the round that cleared RISKY_OPEN (ESC-431)."""
+
+    open_work = Harn027RiskyOpenTest.open_work
+    risky_open = staticmethod(Harn027RiskyOpenTest.risky_open)
+
+    def gate(self, repo: GitRepo, *args: str):
+        r = repo.ledger("--release", *args)
+        self.assertNotIn("Traceback", r.stderr)
+        return r
+
+    def test_HARN_027_S7_breaker1_a_close_with_no_round_does_not_clear_the_gate(self):
+        repo, shas = self.open_work()
+        repo.tag("v1.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        self.close(repo, "AUTH-001")
+        for args in (("v1.0.0",), ("v1.1.0", "--tip")):
+            r = self.gate(repo, *args)
+            with self.subTest(args=args):
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertRegex(r.stdout, r"error BREAKER_MISSING AUTH-001")
+
+    def test_HARN_027_S7_breaker1_deleting_the_story_file_does_not_clear_the_gate(self):
+        repo, shas = self.open_work()
+        repo.git("rm", "-q", path_of("AUTH-001"))
+        repo.git("commit", "-q", "-m", "docs: drop\n\nNo-story: docs", when=repo.next_date())
+        repo.publish()
+        r = self.gate(repo, "v1.0.0", "--tip")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_NO_STORY " + shas[0][:12], r.stdout)
+
+    def test_HARN_027_S7_breaker1_a_gate_error_outside_the_version_does_not_block_it(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
+        repo.tag("v1.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        repo.commit("feat: later\n\nNo-story: harness", {"scripts/verify.sh": "echo later\n"})
+        repo.publish()
+        self.assertEqual(self.gate(repo, "v1.0.0").returncode, 0)
+        self.assertEqual(self.gate(repo, "v1.1.0", "--tip").returncode, 1)
+
+    def test_HARN_027_S7_breaker1_a_tag_off_the_trunk_is_judged(self):
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",))})
+        repo.tag("v1.0.0")
+        repo.git("checkout", "-q", "-b", "hotfix")
+        repo.commit("fix: hot\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo hot\n"})
+        repo.tag("v1.0.1")
+        repo.git("push", "-q", "origin", "hotfix", "--tags")
+        repo.git("checkout", "-q", "main")
+        repo.publish()
+        r = self.gate(repo, "v1.0.1")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("error RISKY_OPEN AUTH-001", r.stdout)
+
+    def test_HARN_027_S3_breaker1_a_second_file_of_the_id_clears_nothing(self):
+        repo, shas = self.open_work()
+        repo.commit("docs: copy\n\nNo-story: docs",
+                    {"backlog/stories/AUTH-001-copy.md": story("AUTH-001", rounds=round_line(1, shas[-1]))})
+        repo.publish()
+        found = self.risky_open(self.check(repo)[1])
+        self.assertEqual(len(found), 1)
+        self.assertIn("2 story files", found[0]["detail"])
+        self.assertEqual(self.gate(repo, "v1.0.0", "--tip").returncode, 1)

@@ -4888,22 +4888,27 @@ def risky_open(ctx: dict, rules: dict, in_range: list[dict], hits: set, merges) 
     found = []
     for sid in sorted(work, key=id_key):
         seen: set = set()
-        for v in [files[sid], *files[sid].get("copies", [])]:
-            record = v.get("breaker") or {"entries": []}
-            if not v.get("unreadable") and breaker_resolved(record, rules):
-                head = resolve_head(last_entry(record)[2], graph)
-                seen = reach_until(graph, [head], set()) if head in graph else set()
-                break
+        copies = [files[sid], *files[sid].get("copies", [])]
+        # Several files of the id: no round clears it, so a second file never records the round nobody reviews in the
+        # story's own (ESC-431); closing it hands it to breaker_diffs, which warns the same.
+        record = (copies[0].get("breaker") or {"entries": []}) if len(copies) == 1 and not copies[0].get("unreadable") \
+            else {"entries": []}
+        if breaker_resolved(record, rules):
+            head = resolve_head(last_entry(record)[2], graph)
+            seen = reach_until(graph, [head], set()) if head in graph else set()
         left = [x for x in work[sid] if x not in seen]
         if left:
-            found.append({"id": sid, "path": files[sid]["path"], "commits": left, "oldest": left[0]})
+            found.append({"id": sid, "path": ", ".join(v["path"] for v in copies), "commits": left,
+                          "oldest": left[0], "files": len(copies)})
     return found
 
 
 def risky_open_detail(w: dict, where: str) -> str:
     n = len(w["commits"])
+    files = (f" ({w['files']} story files have this id: no round clears it until one is left)"
+             if w.get("files", 1) > 1 else "")
     return (f"{w['id']}: {n} risky commit{'s' if n > 1 else ''} (oldest {short(w['oldest'])}) of this open story "
-            f"reached {where} with no clean breaker round on a head that reaches {'them' if n > 1 else 'it'}; run a "
+            f"reached {where} with no clean breaker round on a head that reaches {'them' if n > 1 else 'it'}{files}; run a "
             f"cold round on that head and record it under `## Breaker rounds` in {w['path']}, and close the story "
             "with its rounds: a release refuses it (`ledger.py --release`)")
 
@@ -5021,7 +5026,7 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     diffs += risky_after_close(in_range, ctx["log"], ctx["graph"], hits, own, ctx["stories"], rules, known, upkeep)
     where = "the trunk or this pull request" if ctx.get("merged") else "the trunk"
     diffs += [{"level": "warning", "code": "RISKY_OPEN", "detail": risky_open_detail(w, where), "story": w["id"],
-               "commits": w["commits"]} for w in risky_open(ctx, rules, in_range, hits, lambda: own)]
+               "commits": w["commits"], "work": w} for w in risky_open(ctx, rules, in_range, hits, lambda: own)]
     earlier = read_stories(starts[0], ctx["cfg"])[0] if starts else []  # the files as the rule found them
     if ctx.get("merged"):
         earlier += read_stories(ctx["base_sha"], ctx["cfg"])[0]  # risk is sticky: the trunk's files too (ESC-401)
@@ -6238,16 +6243,38 @@ def cmd_release(state: dict, tag: str, tip: bool = False) -> int:
     head = (t["release"].format(tag=shown, prev=previous[-1][1], n=len(stories), stories=word) if previous
             else t["release_first"].format(tag=shown, n=len(stories), stories=word))
     print("\n".join([head, *(terminal_line(f"{r['id']}  {r['title']}") for r in stories)]))
-    # The gate: everything the version ships counts, what earlier versions shipped too (it ships it again), so the
-    # whole reach of its commit; the stories as the trunk has them now (closed with their rounds since: cleared).
-    ships = set(first_reach(ctx["graph"], [ctx["trunk_sha"] if tip else refs[f"refs/tags/{tag}"]]))
+    # The gate (HARN-027): everything the version ships counts, what earlier versions shipped too (it ships it
+    # again), so the whole reach of its commit. A tag on the trunk is judged with the stories as the trunk has them now
+    # (closed with their rounds since: cleared); one off the trunk (a hotfix branch) as it would land on it (ESC-430).
+    # Every breaker error about what it ships refuses it, not only RISKY_OPEN: a close with no round, or a deleted
+    # story file, must not clear it (ESC-429).
+    at = ctx["trunk_sha"] if tip else refs[f"refs/tags/{tag}"]
+    view = ctx if at in first_reach(ctx["graph"], [ctx["trunk_sha"]]) else merged_view(ctx, at)
+    ships = set(first_reach(view["graph"], [at]))
+    named = {}
+    for c in view["log"]:
+        for sid in c["story"] + c["part_of"]:
+            named.setdefault(sid, set()).add(c["sha"])
     gate = []
-    for w in risky_open_work(ctx):
-        kept = [x for x in w["commits"] if x in ships]
-        if kept:
-            gate.append({**w, "commits": kept, "oldest": kept[0]})
-    for w in gate:
-        print(terminal_line(f"error RISKY_OPEN {risky_open_detail(w, 'the trunk')}; {tag} would ship it"))
+    for d in trunk_breaker_diffs(view):
+        if d["code"] == "RISKY_OPEN":
+            kept = [x for x in d["commits"] if x in ships]
+            if kept:
+                gate.append(f"error RISKY_OPEN {risky_open_detail({**d['work'], 'commits': kept, 'oldest': kept[0]}, 'the trunk')}")
+            continue
+        if d["level"] != "error":
+            continue
+        first = d["detail"].split(" ", 1)[0].rstrip(":")
+        if re.fullmatch(r"[0-9a-f]{12}", first):
+            inside = any(x.startswith(first) for x in ships)
+        elif STORY_ID.fullmatch(first):
+            inside = bool(named.get(first, set()) & ships)
+        else:
+            inside = True
+        if inside:
+            gate.append(f"error {d['code']} {d['detail']}")
+    for line in gate:
+        print(terminal_line(f"{line}; {tag} would ship it"))
     return 1 if gate else 0
 
 
