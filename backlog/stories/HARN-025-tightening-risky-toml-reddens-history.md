@@ -351,3 +351,13 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     again), so the work under the merge went unjudged; a brought change's cut comes off only when that change is
     judged or itself undone. Notes: the merges asked of `brought_by` grow with merges that change risky.toml (not per
     commit or per story). By the coordinator's rule this round had a finding, so the coordinator decides what follows.
+- Round 10 · head 69b58932fc0fca658fbc4d93134587ef1397155e · 1 finding: ESC-484 · fixed in d7df84c
+  - Past the cap: round 10 run by the coordinator's call (2026-11-30); scope: fail-open through merges and reverts,
+    against the simplified merge rule.
+  - ESC-484 (MEDIUM, fail-open): a later judged change carrying the same removal stopped an unjudged, reverted
+    narrowing's put-back, so a judged sync merge that only brought the narrowing in hid the work under it when the
+    branch landed by fast-forward; a put-back is never stopped now (ESC-479's case becomes fail-closed, a known
+    limitation). Notes: the put-back walks every descendant once per bad change (O(bad x commits)); a `-m 2` revert of
+    a narrowing merge is no exact inverse, so no revert. Not findings: a stale sync merge dropping a reviewed widening
+    (RISKY_OPEN for its story, refused by the gate), reverts of reverts, a judged merge bringing an unjudged narrowing,
+    reverse-order merges. By the coordinator's rule a fail-open finding goes back to the coordinator.
