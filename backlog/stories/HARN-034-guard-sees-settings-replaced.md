@@ -45,6 +45,8 @@ person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODE
 - Further spellings of a path (expansions, brace lists, a `cd` the guard can't follow, `find … -delete`), Windows-only
   aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and runs by name, inline
   interpreter code among them.
+- Paths a command reads from its input (`xargs`), and a setting made through an array subscript (`PATH[0]=…`,
+  round 1).
 - A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
   neither `.claude` nor a link to it.
 
@@ -95,3 +97,25 @@ The guard still only blocks or lets a call through (INV-002).
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-034` on the completing commit, its breaker rounds recorded below.
+
+## Breaker rounds
+- Round 1 · head 2f2b848eb2d1cf2ff3a2d31bbd4dbcd5ce86e6ca · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round
+  - HIGH, in scope (a regression of this story's S5): the search path's own reference in an appended value was read
+    in any case, so a value naming another, empty variable passed and put the current directory first. Only the
+    assigned name is read in any case. Probe: /tmp/breaker1-HARN-034/probes/b.sh. ESC-473.
+  - MEDIUM, in scope: pathspecs from a file after a lone commit, and pathspecs that only exclude, covered the settings.
+    ESC-474.
+  - MEDIUM, in scope: CLAUDE_CONFIG_DIR as written, a copy into a settings directory other than `.claude`; LOW: the
+    managed drop-in directory, the long s in the user settings' path. ESC-475.
+  - MEDIUM, in scope: a glob over the settings' names in rm, mv, cp, ln. ESC-476.
+  - MEDIUM and LOW, in scope: rsync's removal options, `git clean` naming the settings, other copiers and removers,
+    `timeout` and busybox. ESC-477.
+  - LOW, over-blocking (a regression against main): another project's `.claude` with no `cd` on the line, a
+    directory copied into `.claude`. ESC-478.
+  - LOW (blocked by the plugin's time bound, never let through): mv's sources expanded as globs. ESC-479.
+  - Residual (a Bash-check spelling, older than this story): an array subscript (`PATH[0]=…`) sets the search path.
+    Not tested by the breaker: keys only managed settings honour (they do nothing in a project's file).
+  - Held: checkout and restore from a commit in every spelling tried, moves, links, copies and removals over `.claude`
+    with every option tried, case variants and the user's and managed files, the plugin entry and marketplace, strict
+    JSON (NaN, comments, trailing commas, a byte-order mark, control characters), the search path's name in any case,
+    INV-002, no regressions on reads and ordinary commands.

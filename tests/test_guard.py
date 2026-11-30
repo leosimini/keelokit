@@ -3202,8 +3202,7 @@ class SettingsReplacedTest(unittest.TestCase):
                     "Bash_Env=/tmp/x git commit -m x", "Path=/tmp/x:$Path git commit -m x"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("Path=$Path:/opt/bin git commit -m x", "PATH=$PATH:/opt/bin git commit -m x",
-                    "Path=/tmp/x npm test"):
+        for cmd in ("PATH=$PATH:/opt/bin git commit -m x", "Path=/tmp/x npm test"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 

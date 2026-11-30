@@ -28,7 +28,6 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
-import glob  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -1310,15 +1309,14 @@ def appends_path(op: str, value: str) -> bool:
     entry makes the current directory one."""
     if op == "+":
         added = value[1:] if value.startswith(":") else None
-    else:  # the variable's own value, in any case (Windows reads `Path` as PATH, HARN-034)
-        m = re.match(r"(?i)\$(?:path|\{path\})(?::|$)", value)
-        added = value[m.end():] if m and value[m.end() - 1:m.end()] == ":" else None
-        if m and m.end() == len(value) and not value.endswith(":"):
+    else:  # `$PATH` as written: `$Path` is another, empty variable to bash and zsh (HARN-034, round 1)
+        added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
+        if value in ("$PATH", "${PATH}"):
             return True
     # An entry is absolute, under the home, or an expansion (`$(go env GOPATH)/bin`, `$GOBIN`); never empty or bare
     # relative, which name the current directory.
-    return added is not None and all(e.startswith(("/", "~/", "$")) and
-                                     not re.fullmatch(r"(?i)\$(?:path|\{path\})", e) for e in added.split(":"))
+    return added is not None and all(e.startswith(("/", "~/", "$")) and e not in ("$PATH", "${PATH}")
+                                     for e in added.split(":"))
 
 
 def risky_assignment(name: str, op: str, value: str | None) -> str | None:
@@ -1519,37 +1517,73 @@ def hooked(target: str) -> bool:
 SETTINGS_FILE = re.compile(r"(?i)(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json"
                            r"|managed-settings\.d/[^/]+\.json)$")
 SETTINGS_NAMES = {"settings.json", "settings.local.json"}
+MANAGED_DIRS = ("/etc/claude-code", "/Library/Application Support/ClaudeCode", "C:/Program Files/ClaudeCode")
+CONFIG_DIR_FORMS = re.compile(r"^(?:\$CLAUDE_CONFIG_DIR|\$\{CLAUDE_CONFIG_DIR\})(?=/|$)")
 SETTINGS_WHY = ("QA-2: Claude Code's settings decide whether Keelokit's hooks and plugin run; turning them off is the "
                 "person's call")
+
+
+def settings_word(word: str) -> str:
+    """A path as the guard reads it for the settings (HARN-034): $PWD, ~ and $HOME expanded (expand_word),
+    CLAUDE_CONFIG_DIR as written in the command, a backslash read as a separator (Windows)."""
+    w = expand_word(word.lstrip(">")).replace("\\", "/")
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        w = CONFIG_DIR_FORMS.sub(lambda m: os.environ["CLAUDE_CONFIG_DIR"], w)
+    return w
+
+
+def full_path(word: str) -> str:
+    w = settings_word(word)
+    return posixpath.normpath(w if posixpath.isabs(w) else posixpath.join(ROOT.as_posix(), w))
+
+
+def fold(text: str) -> str:
+    """Case folding as a case-insensitive disk does it (`ſ` is `s`), not only lower case."""
+    return text.casefold()
 
 
 def known_settings() -> list[Path]:
     """The settings files Claude Code reads by a path of their own: the project's, the user's, and the ones in the
     directory CLAUDE_CONFIG_DIR names (HARN-034)."""
+    return [d / name for d in user_settings_dirs() for name in sorted(SETTINGS_NAMES)]
+
+
+def user_settings_dirs() -> list[Path]:
     home = Path(os.path.expanduser("~"))
-    dirs = [ROOT / ".claude", home / ".claude"] + ([Path(os.environ["CLAUDE_CONFIG_DIR"])]
+    return [ROOT / ".claude", home / ".claude"] + ([Path(os.environ["CLAUDE_CONFIG_DIR"])]
                                                   if os.environ.get("CLAUDE_CONFIG_DIR") else [])
-    return [d / name for d in dirs for name in sorted(SETTINGS_NAMES)]
+
+
+def lands_as_settings(directory: str, pattern: str) -> bool:
+    """A file of this name (or glob) in a settings directory is one Claude Code reads: a settings name, the managed
+    file's, or any `.json` drop-in in managed-settings.d."""
+    pattern = fold(pattern)
+    names = SETTINGS_NAMES | {"managed-settings.json"}
+    if fold(posixpath.basename(directory)) == "managed-settings.d":
+        return pattern.endswith(".json") or any(c in pattern for c in WILDCARDS)
+    return any(fnmatch.fnmatchcase(n, pattern) for n in names)
 
 
 def claude_settings(target: str) -> bool:
-    """Claude Code's settings by the name given, in any case, or by what it reaches through a link (round 9 of
-    HARN-032: a directory link to .claude, or a link to the file, gave the settings another name; HARN-034: a case
-    variant, the managed files, CLAUDE_CONFIG_DIR's)."""
-    word = expand_word(target.lstrip(">")).replace("\\", "/")  # a backslash is a separator on Windows
+    """Claude Code's settings by the name given, in any case, or a glob over their names, or by what it reaches
+    through a link (round 9 of HARN-032: a directory link to .claude, or a link to the file, gave the settings another
+    name; HARN-034: a case variant, the managed files, CLAUDE_CONFIG_DIR's, a glob)."""
+    word = settings_word(target)
     if not word:
         return False
-    norm = posixpath.normpath(word)
-    if SETTINGS_FILE.search(norm):
+    if SETTINGS_FILE.search(fold(posixpath.normpath(word))):
         return True
     try:
-        full = posixpath.normpath(word if posixpath.isabs(word) else (ROOT / word).as_posix())
+        full = full_path(target)
+        parent, base = posixpath.split(full)
+        if any(c in base for c in WILDCARDS) and settings_dir(parent, True) and lands_as_settings(parent, base):
+            return True
         known = known_settings()
-        if full.lower() in {posixpath.normpath(k.as_posix()).lower() for k in known}:
+        if fold(full) in {fold(posixpath.normpath(k.as_posix())) for k in known}:
             return True
         real = Path(full).resolve()
-        if SETTINGS_FILE.search(real.as_posix()) or \
-                real.as_posix().lower() in {k.resolve().as_posix().lower() for k in known}:
+        if SETTINGS_FILE.search(fold(real.as_posix())) or \
+                fold(real.as_posix()) in {fold(k.resolve().as_posix()) for k in known}:
             return True
         if real.is_file():
             for k in known:
@@ -1560,55 +1594,88 @@ def claude_settings(target: str) -> bool:
     return False
 
 
-def claude_dir(word: str) -> bool:
-    """The word names a `.claude` directory as a whole, in any case (the project's, or another one once the shell may
-    be elsewhere), a glob the shell expands to it, or a path that reaches the project's through a link (HARN-034)."""
-    w = expand_word(word.lstrip(">")).replace("\\", "/")
+def claude_dir(word: str, moved: bool = False) -> bool:
+    """The word names the project's `.claude` directory as a whole, in any case, as a glob the shell expands to it or
+    through a link; once the shell may be elsewhere (moved), any `.claude` (HARN-034; round 1: another project's,
+    named with no `cd` on the line, is not the project's)."""
+    w = settings_word(word)
     if not w:
         return False
-    base = posixpath.basename(posixpath.normpath(w)).lower()
-    if base == ".claude":
-        return True
-    if any(c in base for c in WILDCARDS) and base[:1] in (".", "[") and fnmatch.fnmatchcase(".claude", base):
+    full = full_path(word)
+    parent, base = posixpath.split(full)
+    base = fold(base)
+    named = base == ".claude" or (any(c in base for c in WILDCARDS) and base[:1] in (".", "[")
+                                   and fnmatch.fnmatchcase(".claude", base))
+    if named and (moved or fold(parent) == fold(posixpath.normpath(ROOT.as_posix()))):
         return True
     try:
         target = (ROOT / ".claude").resolve()
-        real = Path(w if posixpath.isabs(w) else (ROOT / w).as_posix()).resolve()
+        if named and fold(Path(parent).resolve().as_posix()) == fold(target.parent.as_posix()):
+            return True
+        real = Path(full).resolve()
         return real == target or (real.exists() and target.exists() and os.path.samefile(real, target))
     except (OSError, RuntimeError, ValueError):
         return False
 
 
-def abs_word(word: str) -> str:
-    w = expand_word(word)
-    return w if posixpath.isabs(w) else (ROOT / w).as_posix()
+def settings_dir(word: str, moved: bool = False) -> bool:
+    """A directory whose files Claude Code reads as settings: the project's `.claude` (claude_dir), the user's and
+    CLAUDE_CONFIG_DIR's, a managed-settings.d, and the managed file's own directory (HARN-034, round 1)."""
+    if claude_dir(word, moved):
+        return True
+    full = fold(full_path(word))
+    dirs = [d for d in user_settings_dirs()[1:]] + [Path(d) for d in MANAGED_DIRS]
+    return fold(posixpath.basename(full)) == "managed-settings.d" or \
+        full in {fold(posixpath.normpath(d.as_posix())) for d in dirs}
 
 
 def holds_claude(word: str, contents: bool) -> bool:
-    """A source (its glob expanded) that is a `.claude` directory, or, when its contents are copied (`dir/.`, rsync's
-    `dir/`, `cp -T`), a directory holding one."""
-    for e in (glob.glob(abs_word(word)) if any(c in word for c in WILDCARDS) else [abs_word(word)]):
-        if claude_dir(e):
+    """A source that lands as a `.claude` directory where it is copied: one named so (or a glob that names it), or,
+    when its contents are copied (`dir/.`, rsync's `dir/`, `cp -T`, ditto), a directory holding one. Read by name: no
+    glob is expanded (round 1: expanding one walked the disk)."""
+    w = settings_word(word)
+    base = fold(posixpath.basename(posixpath.normpath(w))) if w else ""
+    if base == ".claude" or (any(c in base for c in WILDCARDS) and base[:1] in (".", "[")
+                             and fnmatch.fnmatchcase(".claude", base)):
+        return True
+    if contents and not any(c in w for c in WILDCARDS) and os.path.isdir(full_path(word)):
+        try:
+            return any(fold(n) == ".claude" for n in os.listdir(full_path(word)))
+        except OSError:
             return True
-        if contents and os.path.isdir(e):
-            try:
-                if any(n.lower() == ".claude" for n in os.listdir(e)):
-                    return True
-            except OSError:
-                return True
     return False
 
 
-SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash"}
-SETTINGS_COPIERS = {"cp", "install", "ln", "link", "rsync", "scp", "mv"}
+SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "srm", "grm", "grmdir", "gunlink", "gshred"}
+SETTINGS_MOVERS = {"mv", "gmv"}
+SETTINGS_COPIERS = {"cp", "install", "ln", "link", "rsync", "scp", "ditto", "gcp", "gln", "ginstall"} | SETTINGS_MOVERS
+WRAPPERS = PREFIXES | {"busybox", "stdbuf", "ionice", "doas"}
 RECURSIVE = re.compile(r"-[a-zA-Z]*[rRa][a-zA-Z]*|--recursive|--archive")
 
 
+def unwrapped(words: list[str]) -> list[str]:
+    """The command's words after the wrappers that run the rest (sudo, env, nice, busybox, `timeout [opts] DURATION`)
+    and leading NAME=value words."""
+    i = 0
+    while i < len(words):
+        w = words[i]
+        if Path(w).name in WRAPPERS or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w):
+            i += 1
+        elif Path(w).name in ("timeout", "gtimeout"):
+            i += 1
+            while i < len(words) and words[i].startswith("-"):
+                i += 2 if words[i] in ("-s", "-k", "--signal", "--kill-after") else 1
+            i += 1  # the duration
+        else:
+            break
+    return words[i:]
+
+
 def copy_ends(head: str, args: list[str]) -> tuple[list[str], str | None, bool]:
-    """(sources, destination, contents) of cp, mv, ln, install, rsync or scp: -t/--target-directory, else the last
-    word; ln with one word links it into the current directory. contents: the sources' contents land in the
-    destination itself (cp/mv -T, a source ending in `/.`, rsync's trailing `/`)."""
-    plain, target, contents, i = [], None, False, 0
+    """(sources, destination, contents) of cp, mv, ln, install, rsync, scp or ditto: -t/--target-directory, else the
+    last word; ln with one word links it into the current directory. contents: the sources' contents land in the
+    destination itself (cp/mv -T, a source ending in `/.`, rsync's trailing `/`, ditto)."""
+    plain, target, contents, i = [], None, head == "ditto", 0
     while i < len(args):
         w = args[i]
         if w in ("-t", "--target-directory") or (re.fullmatch(r"-[a-zA-Z]*t", w) and head != "rsync"):
@@ -1625,7 +1692,7 @@ def copy_ends(head: str, args: list[str]) -> tuple[list[str], str | None, bool]:
         sources, dest = plain, target
     elif len(plain) >= 2:
         sources, dest = plain[:-1], plain[-1]
-    elif head in ("ln", "link") and plain:
+    elif head in ("ln", "link", "gln") and plain:
         sources, dest = plain, posixpath.basename(posixpath.normpath(plain[0]))
     else:
         sources, dest = plain, None
@@ -1633,20 +1700,33 @@ def copy_ends(head: str, args: list[str]) -> tuple[list[str], str | None, bool]:
     return sources, dest, contents
 
 
-def plain_files(sources: list[str], args: list[str]) -> bool:
-    """Every source is an existing regular file not named like a settings file, copied without recursion: it lands in
-    `.claude/` under its own harmless name (`cp agent.md .claude/`)."""
-    return bool(sources) and not any(RECURSIVE.fullmatch(a) for a in args) and all(
-        not any(c in s for c in WILDCARDS) and os.path.isfile(abs_word(s)) and not os.path.islink(abs_word(s))
-        and posixpath.basename(s).lower() not in SETTINGS_NAMES for s in sources)
+def lands_harmlessly(dest: str, sources: list[str], contents: bool) -> bool:
+    """Into an existing settings directory (not a link), each source lands under its own name, none of them one
+    Claude Code reads there (`cp agent.md .claude/`, `cp -r agents .claude/`). A source must exist now and be no
+    `.claude` nor a directory holding a settings file: should the directory be gone by the time the command runs
+    (another part of the line), such a source would become it."""
+    full = full_path(dest)
+    if not sources or contents or not os.path.isdir(full) or os.path.islink(full):
+        return False
+    for s in sources:
+        src, name = full_path(s), posixpath.basename(posixpath.normpath(settings_word(s)))
+        if any(c in s for c in WILDCARDS) or holds_claude(s, False) or lands_as_settings(full, name):
+            return False
+        if os.path.isdir(src):
+            try:
+                if any(lands_as_settings(full, n) or fold(n) == ".claude" for n in os.listdir(src)):
+                    return False
+            except OSError:
+                return False
+        elif not os.path.isfile(src):
+            return False
+    return True
 
 
 def covers_settings(spec: str, base: str, moved: bool) -> bool:
     """A git pathspec, read from `base`, that takes in `.claude` or its settings: the root or `.claude` itself, a glob
-    matching them, a magic or expanded one the guard can't read (an exclusion aside); once the shell may be elsewhere,
-    any `.` or `..`."""
-    if spec.startswith((":!", ":^")) or re.match(r":\([^)]*\bexclude\b", spec):
-        return False
+    matching them, a magic or expanded one the guard can't read; once the shell may be elsewhere, any `.` or `..`.
+    An exclusion takes in nothing itself (git_restores_settings reads a list of exclusions alone as the tree)."""
     if spec.startswith(":"):
         m = re.match(r":\(([^)]*)\)(.*)", spec, re.S)
         if m and not re.fullmatch(r"[\w,\s]*", m.group(1)):
@@ -1663,16 +1743,21 @@ def covers_settings(spec: str, base: str, moved: bool) -> bool:
         return True
     full = posixpath.normpath(spec if posixpath.isabs(spec) else posixpath.join(base, spec or "."))
     rel = posixpath.relpath(full, posixpath.normpath(ROOT.as_posix()))
-    if rel == "." or rel.startswith("../") or rel == ".." or claude_dir(spec) or claude_settings(rel):
+    if rel == "." or rel.startswith("../") or rel == ".." or claude_dir(full) or claude_settings(full):
         return True
-    rel = rel.lower()
+    rel = fold(rel)
     return any(c in rel for c in WILDCARDS) and any(
         fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
 
 
+def excludes(spec: str) -> bool:
+    return spec.startswith((":!", ":^")) or re.match(r":\([^)]*\bexclude\b", spec) is not None
+
+
 def git_restores_settings(args: list[str], moved: bool) -> bool:
-    """A git command that writes `.claude` or its settings: a work-tree writer naming them, or a checkout or restore
-    from another commit whose pathspecs cover them."""
+    """A git command that writes or removes `.claude` or its settings: a work-tree writer (clean among them) naming
+    them, or a checkout or restore from another commit whose pathspecs cover them (a list of exclusions alone is the
+    whole tree; pathspecs read from a file can't be checked)."""
     rest, base = list(args), ROOT.as_posix()
     while rest and rest[0].startswith("-"):
         if rest[0] == "-C" and len(rest) > 1:
@@ -1681,18 +1766,19 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
     if not rest:
         return False
     sub, tail = rest[0], rest[1:]
-    if sub not in GIT_WRITES | {"checkout-index"}:
+    if sub not in GIT_WRITES | {"checkout-index", "clean"}:
         return False
-    if any(claude_dir(w) or claude_settings(w) for w in tail if not w.startswith("-")):
+    if any(claude_dir(w, moved) or claude_settings(w) for w in tail if not w.startswith("-")):
         return True
+    from_file = any(w.startswith("--pathspec-from-file") for w in tail)
     if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
         if "--" in tail:
             k = tail.index("--")
             source = any(not w.startswith("-") for w in tail[:k])
             specs = tail[k + 1:]
         else:
-            plain = [w for w in tail if not w.startswith("-")]
-            source, specs = len(plain) >= 2, plain[1:]
+            plain = [w for i, w in enumerate(tail) if not w.startswith("-") and tail[i - 1:i] != ["--pathspec-from-file"]]
+            source, specs = len(plain) >= 2 or (from_file and bool(plain)), plain[1:]
     elif sub == "restore":
         source, specs, i = False, [], 0
         while i < len(tail):
@@ -1709,17 +1795,18 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
         return False
     if not source:
         return False
-    if any(w.startswith("--pathspec-from-file") for w in tail):
+    if from_file or (specs and all(excludes(s) for s in specs)):
         return True
-    return any(covers_settings(spec, base, moved) for spec in specs)
+    return any(covers_settings(spec, base, moved) for spec in specs if not excludes(spec))
 
 
 def settings_replaced(cmd: str) -> bool:
     """HARN-034: a shell command that puts other settings in place or takes them away without naming a write the
-    other checks read: removing, moving, linking or copying over a `.claude` directory as a whole (copying it
-    elsewhere is a read), copying a `.claude` into the project's root, a git checkout or restore that brings
-    `.claude` or its settings from another commit, and, once the shell may be elsewhere on a line that names
-    `.claude`, a write naming a settings file by its bare name. Best effort like every shell rule (Residuals)."""
+    other checks read: removing, moving, linking or copying over a settings directory as a whole (copying it
+    elsewhere is a read), copying a `.claude` into the project's root or deleting there (rsync --delete), a git
+    checkout or restore that brings `.claude` or its settings from another commit, `git clean` naming them, and, once
+    the shell may be elsewhere on a line that names `.claude`, a write naming a settings file by its bare name. Best
+    effort like every shell rule (Residuals)."""
     moved = bool(CHDIR.search(unquoted(cmd)))
     near = moved and ".claude" in cmd.lower()
     for segment in segments(cmd):
@@ -1727,37 +1814,38 @@ def settings_replaced(cmd: str) -> bool:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        while words and (words[0] in PREFIXES or re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", words[0])):
-            words = words[1:]
+        words = unwrapped(words)
         if not words:
             continue
         head, args = Path(OPENERS.sub("", words[0])).name, words[1:]
-        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w.lstrip(">")) for w in words):
+        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
             return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
         if near and WRITE_CMD.search(unquoted(segment)) and \
-                any(posixpath.basename(t).lower() in SETTINGS_NAMES for t in write_targets(segment)):
+                any(fold(posixpath.basename(t)) in SETTINGS_NAMES for t in write_targets(segment)):
             return True
         if head == "git":
             if git_restores_settings(args, moved):
                 return True
         elif head in SETTINGS_REMOVERS:
-            if any(claude_dir(a) or claude_settings(a) for a in args if not a.startswith("-")):
+            if any(settings_dir(a, moved) or claude_settings(a) for a in args if not a.startswith("-")):
                 return True
         elif head in SETTINGS_COPIERS:
             sources, dest, contents = copy_ends(head, args)
-            if head == "mv" and any(holds_claude(s, False) or claude_settings(s) for s in sources):
+            moves = head in SETTINGS_MOVERS or (head == "rsync" and "--remove-source-files" in args)
+            if moves and any(settings_dir(s, moved) or claude_settings(s) for s in sources):
                 return True
             if dest is None:
                 continue
             if claude_settings(dest):
                 return True
-            if claude_dir(dest) and not plain_files(sources, args):
+            if settings_dir(dest, moved) and not lands_harmlessly(dest, sources, contents):
                 return True
             try:
-                into_root = os.path.realpath(abs_word(dest)) == os.path.realpath(ROOT)
+                into_root = os.path.realpath(full_path(dest)) == os.path.realpath(ROOT)
             except (OSError, ValueError):
                 into_root = False
-            if into_root and any(holds_claude(s, contents) for s in sources):
+            if into_root and (any(holds_claude(s, contents) for s in sources) or
+                              (head == "rsync" and any(a.startswith("--del") for a in args))):
                 return True
     return False
 
