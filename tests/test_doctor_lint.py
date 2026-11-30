@@ -898,6 +898,34 @@ class LintEnforcer:
             self.assertEqual(code, 0, out)
             self.assertEqual(self.rule_lines(out), [], out)
 
+    def test_HARN_033_H33_2_a_language_plugin_s_rule_on_js_files_still_counts(self):
+        """jsonc, yml, toml, html-eslint export languages and still run their rules on JS files through a parser."""
+        plug = ("import markdown from '@eslint/markdown';\n"
+                "const plug = { languages: { md: markdown.languages.commonmark }, rules: { 'no-x': { meta: { schema: [] }, create: () => ({}) } } };\n")
+        cases = {"enforced": (plug + "export default [{ plugins: { local: plug }, rules: { 'local/no-x': 'error' } }];\n", 0),
+                 "off for every JS file": (plug + "export default [{ plugins: { local: plug }, rules: { 'local/no-x': 'error' } },\n"
+                                           "  { files: ['**/*.{js,mjs}'], rules: { 'local/no-x': 'off' } }];\n", 1)}
+        for which in self.each():
+            for name, (config, expect) in cases.items():
+                with self.subTest(name):
+                    code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n"}, eslint=self.MARKDOWN,
+                                                     rules=("local/no-x",)))
+                    self.assertEqual(code, expect, out)
+                    self.assertNotIn("enabled for no file in the repository yet", out)
+
+    def test_HARN_033_H33_1_an_unscoped_rule_id_names_its_plugin_as_eslint_does(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const rule = { meta: { schema: [] }, create: () => ({}) };\n"
+                  "export default [{ plugins: { local: { rules: { 'md/no-x': rule } }, 'local/md': { languages: { commonmark: markdown.languages.commonmark } } } },\n"
+                  "  { files: ['**/*.md'], language: 'local/md/commonmark' },\n"
+                  "  { rules: { 'local/md/no-x': 'error' } },\n"
+                  "  { files: ['**/*.{js,mjs}'], rules: { 'local/md/no-x': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("local/md/no-x",)))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1", out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
