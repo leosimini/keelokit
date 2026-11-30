@@ -1,0 +1,308 @@
+"""HARN-002: the doctor reads a `lint:` enforcer from ESLint's own resolved config, never from the config's text.
+
+Run: python3 -m unittest discover -s tests (needs node and npm: a real ESLint is installed once into a cache)."""
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+# The repo's own doctor has drifted from the template's (another story reconciles them): both get the same check.
+DOCTORS = {"template": REPO / "template/.keelokit/bin/doctor.py", "repo": REPO / ".keelokit/bin/doctor.py"}
+ESLINT = "10.1.0"  # the template's major (package.json.jinja: eslint ^10)
+PRESET = "export default [{ rules: { 'no-console': 'error' } }];\n"
+
+
+def eslint_modules() -> Path:
+    """A node_modules holding a real ESLint, installed once per machine into the temp dir (npm, no scripts)."""
+    cache = Path(tempfile.gettempdir()) / f"keelokit-test-eslint-{ESLINT}"
+    if (cache / "node_modules/eslint/package.json").exists():
+        return cache / "node_modules"
+    npm = shutil.which("npm")
+    if not npm:
+        raise AssertionError("HARN-002's tests need npm (and node) to install a real ESLint")
+    work = Path(tempfile.mkdtemp(prefix="keelokit-eslint-"))
+    subprocess.run([npm, "install", "--prefix", str(work), f"eslint@{ESLINT}", "--no-audit", "--no-fund",
+                    "--no-package-lock", "--ignore-scripts", "--loglevel=error"], check=True, capture_output=True,
+                   timeout=300)
+    try:
+        work.rename(cache)
+    except OSError:  # another run got there first
+        shutil.rmtree(work, ignore_errors=True)
+    return cache / "node_modules"
+
+
+class LintEnforcer:
+    """The tests, run once per doctor copy (the TestCase classes at the bottom)."""
+
+    WHICH = ""
+
+    def project(self, which: str, config: str | None, files: dict[str, str] | None = None, eslint: bool = True,
+                rules: tuple[str, ...] = ("no-console",), doctor_text: str | None = None) -> Path:
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        bin_ = root / ".keelokit/bin"
+        bin_.mkdir(parents=True)
+        (bin_ / "doctor.py").write_text(doctor_text or DOCTORS[which].read_text())
+        shutil.copy(DOCTORS[which].with_name("ledger.py"), bin_ / "ledger.py")
+        entries = "\n".join(f'[[rule]]\nid = "R-{i}"\nlevel = "MUST"\nrule = "r"\nwhy = "w"\nenforced_by = ["lint:{r}"]\n'
+                            for i, r in enumerate(rules, 1))
+        self.put(root, ".keelokit/harness/rules.toml", entries)
+        for f in ("product", "domain", "constraints", "environments"):
+            self.put(root, f"docs/context/{f}.md", f"# {f}\n")
+        self.put(root, "docs/context/gaps.md", "| Id | File | Missing | Owner | Question | Blocking |\n|---|---|---|---|---|---|\n")
+        self.put(root, ".gitignore", "node_modules\n")
+        if config is not None:
+            self.put(root, "eslint.config.mjs", config)
+        for rel, text in (files or {"src/a.js": "export const a = 1;\n"}).items():
+            self.put(root, rel, text)
+        if eslint:
+            (root / "node_modules").symlink_to(eslint_modules(), target_is_directory=True)
+        env = self.env()
+        for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "init"]):
+            subprocess.run(["git", *argv], cwd=root, env=env, check=True, capture_output=True)
+        return root
+
+    @staticmethod
+    def put(root: Path, rel: str, text: str) -> None:
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(textwrap.dedent(text))
+
+    @staticmethod
+    def env(**extra: str) -> dict[str, str]:
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+        env.update(extra)
+        return env
+
+    def doctor(self, root: Path, *args: str, script: Path | None = None, env: dict | None = None) -> str:
+        r = subprocess.run([sys.executable, str(script or root / ".keelokit/bin/doctor.py"), *args], cwd=root,
+                           env=env or self.env(), capture_output=True, text=True, timeout=300)
+        self.assertNotIn("Traceback", r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    @staticmethod
+    def rule_lines(out: str, rid: str = "R-1") -> list[str]:
+        return [line for line in out.splitlines() if f"rule {rid}:" in line]
+
+    def each(self) -> list[str]:
+        return [self.WHICH]
+
+    # --- S1 ---------------------------------------------------------------------------------------------------
+
+    def test_HARN_002_S1_a_rule_enabled_only_through_a_spread_preset_is_enforced(self):
+        config = "import preset from './preset.mjs';\nexport default [...preset, { files: ['src/**'] }];\n"
+        for which in self.each():
+            root = self.project(which, config, {"preset.mjs": PRESET, "src/a.js": "export const a = 1;\n"})
+            self.assertNotIn("no-console", (root / "eslint.config.mjs").read_text(), "fixture: the config never names it")
+            out = self.doctor(root)
+            self.assertEqual(self.rule_lines(out), [], out)
+            self.assertEqual(subprocess.run([sys.executable, ".keelokit/bin/doctor.py", "--ci"], cwd=root, env=self.env(),
+                                            capture_output=True, text=True, timeout=300).returncode, 0, out)
+
+    def test_HARN_002_S1_a_rule_named_off_in_text_that_eslint_never_applies_is_still_enforced(self):
+        """A rule the text names as 'off' only in a block for files nothing in the repo matches: the old grep's false fail."""
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['generated/**'], rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config))
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_S1_a_rule_no_file_enables_is_not_enabled(self):
+        for which in self.each():
+            root = self.project(which, "export default [{ rules: { 'no-debugger': 'error' } }];\n")
+            self.assertIn("rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", self.doctor(root))
+
+    def test_HARN_002_S1_an_unknown_rule_is_reported_as_eslint_rejects_it(self):
+        for which in self.each():
+            root = self.project(which, "export default [{ rules: { 'no-such-rule': 'error' } }];\n", rules=("no-such-rule",))
+            out = self.doctor(root)
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config", line)
+            self.assertIn("no-such-rule", line)
+
+    # --- S2 ---------------------------------------------------------------------------------------------------
+
+    def test_HARN_002_S2_a_rule_turned_off_for_some_files_names_them(self):
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['src/legacy/**'], rules: { 'no-console': 'off' } }];\n")
+        files = {"src/a.js": "export {};\n", "src/legacy/b.js": "export {};\n", "src/legacy/c.mjs": "export {};\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            self.assertIn("rule R-1: lint rule 'no-console' is turned off for 2 of 4 files ESLint lints: "
+                          "src/legacy/b.js, src/legacy/c.mjs", out)
+
+    def test_HARN_002_S2_a_long_list_of_uncovered_files_is_cut_with_a_count(self):
+        config = ("export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['old/**'], rules: { 'no-console': 'off' } }];\n")
+        files = {f"old/f{i:02}.js": "export {};\n" for i in range(30)} | {"src/a.js": "export {};\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files))
+            [line] = self.rule_lines(out)
+            self.assertIn("is turned off for 30 of 32 files ESLint lints: old/f00.js, ", line)
+            self.assertIn("old/f09.js (+20 more)", line)
+            self.assertNotIn("old/f10.js", line)
+
+    def test_HARN_002_S2_a_rule_scoped_to_some_files_is_no_hole(self):
+        """The template's own UI-1: no-restricted-syntax is set for apps/** only. Not set elsewhere is a scope; only
+        an explicit off is a hole."""
+        config = "export default [{ files: ['apps/**'], rules: { 'no-restricted-syntax': ['error', 'WithStatement'] } }];\n"
+        files = {"apps/web/a.js": "export {};\n", "packages/x/b.js": "export {};\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files, rules=("no-restricted-syntax",)))
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_S2_files_eslint_ignores_are_not_counted(self):
+        config = ("export default [{ ignores: ['dist/**'] }, { rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['dist/**'], rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "dist/b.js": "x;\n"}))
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    # --- S3 ---------------------------------------------------------------------------------------------------
+
+    def no_node_path(self) -> str:
+        """A PATH with git and nothing else: no node."""
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d, True)
+        (d / "git").symlink_to(shutil.which("git"))
+        return str(d)
+
+    def test_HARN_002_S3_without_node_the_doctor_says_it_could_not_resolve_the_config(self):
+        config = "export default [{ rules: { 'no-console': 'off' } }];\n"  # a guess would say "turned off"
+        for which in self.each():
+            root = self.project(which, config)
+            out = self.doctor(root, env=self.env(PATH=self.no_node_path()))
+            [line] = self.rule_lines(out)
+            self.assertIn("ERROR rule R-1: couldn't resolve the ESLint config (node is not on PATH), so lint rule "
+                          "'no-console' is not checked", line)
+            self.assertNotIn("turned off", line)
+            self.assertNotIn("not enabled", line)
+
+    def test_HARN_002_S3_without_eslint_installed_the_doctor_says_so(self):
+        for which in self.each():
+            out = self.doctor(self.project(which, "export default [];\n", eslint=False))
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config (ESLint is not installed in this project: "
+                          "no node_modules/eslint; install the project's dependencies)", line)
+
+    def test_HARN_002_S3_without_an_eslint_config_the_doctor_says_so(self):
+        for which in self.each():
+            out = self.doctor(self.project(which, None))
+            [line] = self.rule_lines(out)
+            self.assertIn("lint rule 'no-console' is not enabled (no ESLint config at the repository root)", line)
+
+    def test_HARN_002_S3_a_config_that_throws_is_reported_not_guessed(self):
+        config = "throw new Error('boom from the config');\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config))
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config (", line)
+            self.assertIn("boom from the config", line)
+
+    # --- Bounds: the doctor runs the project's config, never forever, never flooded ---------------------------
+
+    def test_HARN_002_a_config_that_never_finishes_is_stopped(self):
+        config = "setInterval(() => {}, 1000);\nawait new Promise(() => setInterval(() => {}, 1000));\nexport default [];\n"
+        for which in self.each():
+            text = DOCTORS[which].read_text()
+            self.assertIn("LINT_TIMEOUT = 60\n", text)
+            root = self.project(which, config, doctor_text=text.replace("LINT_TIMEOUT = 60\n", "LINT_TIMEOUT = 3\n"))
+            out = self.doctor(root)
+            [line] = self.rule_lines(out)
+            self.assertIn("couldn't resolve the ESLint config (ESLint did not finish within 3 s)", line)
+
+    def test_HARN_002_a_child_the_config_leaves_behind_holds_nothing_up(self):
+        """A config that spawns a long-lived child keeping the doctor's stdio: the doctor neither waits for it nor
+        leaves it running."""
+        mark = "child.pid"
+        config = textwrap.dedent(f"""\
+            import {{ spawn }} from 'node:child_process';
+            import {{ writeFileSync }} from 'node:fs';
+            const c = spawn(process.execPath, ['-e', 'setInterval(() => {{}}, 1000)'], {{ stdio: 'inherit' }});
+            writeFileSync('{mark}', String(c.pid));
+            await new Promise(() => setInterval(() => {{}}, 1000));
+            export default [];
+            """)
+        for which in self.each():
+            text = DOCTORS[which].read_text().replace("LINT_TIMEOUT = 60\n", "LINT_TIMEOUT = 3\n")
+            root = self.project(which, config, doctor_text=text)
+            out = self.doctor(root)
+            self.assertIn("did not finish within 3 s", out)
+            pid = int((root / mark).read_text())
+            status = Path(f"/proc/{pid}/status")
+            state = re.search(r"(?m)^State:\s*(\S)", status.read_text()) if status.exists() else None
+            alive = bool(state) and state[1] != "Z"  # a zombie is dead, waiting for init to reap it
+            if alive:
+                os.kill(pid, 9)
+            self.assertFalse(alive, "the config's child outlived the doctor")
+
+    def test_HARN_002_a_config_that_floods_its_output_floods_nothing(self):
+        config = ("process.stdout.write('x'.repeat(20 * 1024 * 1024));\nprocess.stderr.write('y'.repeat(20 * 1024 * 1024));\n"
+                  "export default [{ rules: { 'no-console': 'error' } }];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config))
+            self.assertEqual(self.rule_lines(out), [], out[:2000])
+            self.assertLess(len(out), 100_000)
+
+    def test_HARN_002_an_error_message_is_cut_to_one_short_line(self):
+        config = "throw new Error('first line ' + 'z'.repeat(5000) + '\\nsecond line\\u001b[31m');\n"
+        for which in self.each():
+            out = self.doctor(self.project(which, config))
+            [line] = self.rule_lines(out)
+            self.assertIn("first line", line)
+            self.assertNotIn("second line", out)
+            self.assertNotIn("\x1b", out)
+            self.assertLess(len(line), 1000)
+
+    # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
+
+    def canary(self) -> str:
+        return ("import { writeFileSync } from 'node:fs';\nwriteFileSync('ran', 'the config ran');\n"
+                "export default [{ rules: { 'no-console': 'off' } }];\n")
+
+    def test_HARN_002_the_base_s_judge_runs_no_project_code(self):
+        """CI's judge runs the base's doctor from .git/keelokit-judge before any code of the pull request (ESC-424/426)."""
+        for which in self.each():
+            root = self.project(which, self.canary())
+            judge = root / ".git/keelokit-judge"
+            shutil.copytree(root / ".keelokit/bin", judge)
+            out = self.doctor(root, "--ci", script=judge / "doctor.py")
+            self.assertFalse((root / "ran").exists(), "the judge ran the project's eslint config")
+            self.assertEqual(self.rule_lines(out), [], out)
+            self.assertIn("warn  lint enforcers not checked (R-1): this copy of the doctor runs no project code", out)
+
+    def test_HARN_002_the_plugin_s_hooks_run_no_project_code(self):
+        """The plugin's hooks run their own doctor with --root (HARN-004): opening a repo runs none of its code."""
+        for which in self.each():
+            root = self.project(which, self.canary())
+            out = self.doctor(root, "--root", str(root), script=DOCTORS[which])
+            self.assertFalse((root / "ran").exists(), "the plugin's doctor ran the project's eslint config")
+            self.assertEqual(self.rule_lines(out), [], out)
+            self.doctor(root, "--root", str(root), "--brief", script=DOCTORS[which])
+            self.assertFalse((root / "ran").exists())
+
+    def test_HARN_002_brief_runs_no_project_code(self):
+        for which in self.each():
+            root = self.project(which, self.canary())
+            self.doctor(root, "--brief")
+            self.assertFalse((root / "ran").exists(), "--brief (SessionStart) ran the project's eslint config")
+            self.doctor(root)
+            self.assertTrue((root / "ran").exists(), "fixture: the full report resolves the config")
+
+
+class TemplateDoctorLintTest(LintEnforcer, unittest.TestCase):
+    WHICH = "template"
+
+
+class RepoDoctorLintTest(LintEnforcer, unittest.TestCase):
+    WHICH = "repo"
+
+
+if __name__ == "__main__":
+    unittest.main()
