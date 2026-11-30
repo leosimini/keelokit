@@ -153,3 +153,4 @@ What was built differs from the text above in these points:
 - Round 13 · head b64f2660e326e0cd1d7bd213d1a3ea17ac1acb20 · 3 findings: ESC-493, ESC-494, ESC-495 · fixed in 633e7f3
   - Past the cap: round 14 run by the coordinator's call (2026-11-30)
 - Round 14 · head f48d25dff4adc913405757c474bba4ac08ffc939 · 1 finding: ESC-496 · fixed in f018271
+  - Past the cap: round 15 run by the coordinator's call (2026-11-30)
