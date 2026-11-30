@@ -783,6 +783,51 @@ class LintEnforcer:
             self.assertIn("(+20 more configs)", line)
             self.assertNotIn("pkgs/p10/", line)
 
+    # --- Breaker round 9 ---------------------------------------------------------------------------------------
+
+    def test_HARN_002_B9_1_a_rule_on_only_for_a_file_a_processor_replaces_is_not_enabled(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ files: ['**/*.md'], rules: { 'no-console': 'error' } }, ...markdown.configs.processor];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n", "README.md": self.README},
+                                             eslint=self.MARKDOWN))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints", out)
+            self.assertNotIn("enabled for no file in the repository yet", out)
+
+    def test_HARN_002_B9_1_a_file_a_processor_replaces_is_named_beside_real_coverage(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ files: ['src/**', '**/*.md'], rules: { 'no-console': 'error' } }, ...markdown.configs.processor];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "README.md": self.README}, eslint=self.MARKDOWN))
+            [line] = self.rule_lines(out)
+            self.assertIn("warn  rule R-1:", line)
+            self.assertIn("files whose code blocks a processor lints without it: README.md (ESLint never lints the file itself)", line)
+
+    def test_HARN_002_B9_2_a_pass_through_block_is_judged_by_its_file_s_config(self):
+        config = ("const pass = { preprocess: (text) => [{ text, filename: '0.js' }], postprocess: (m) => m.flat() };\n"
+                  "export default [{ rules: { 'no-console': 'error' } },\n"
+                  "  { files: ['src/*.js'], plugins: { p: { processors: { pass } } }, processor: 'p/pass', rules: { 'no-console': 'off' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "console.log(1);\n"}))
+            self.assertEqual(code, 1, out)
+            self.assertIn("ERROR rule R-1: lint rule 'no-console' is not enabled for any file ESLint lints but its config files", out)
+
+    def test_HARN_002_B9_3_many_nested_configs_keep_the_answer_small(self):
+        rules = ("no-console", "no-debugger", "no-alert", "no-eval", "eqeqeq", "no-var", "curly")
+        root = "export default [{ rules: { " + ", ".join(f"'{r}': 'error'" for r in rules) + " } }];\n"
+        files = {"src/a.js": "export {};\n"}
+        for i in range(60):
+            files[f"packages/package-with-a-long-name-{i:03}/eslint.config.mjs"] = "export default [{}];\n"
+            files[f"packages/package-with-a-long-name-{i:03}/src/index.js"] = "export {};\n"
+        for which in self.each():
+            text = DOCTORS[which].read_text()
+            self.assertIn("LINT_RESULT_MAX = 1 << 20\n", text)
+            root_dir = self.project(which, root, files, rules=rules, doctor_text=text.replace("LINT_RESULT_MAX = 1 << 20\n", "LINT_RESULT_MAX = 1 << 14\n"))
+            code, out = self.ci(root_dir)
+            self.assertNotIn("too large", out)
+            self.assertEqual(code, 0, out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
