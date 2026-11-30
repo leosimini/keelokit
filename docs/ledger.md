@@ -240,7 +240,10 @@ and green once landed (the narrowing itself had its round), and a branch forked 
 wider file in its pull request, by its own once landed (merge it after `origin/main`, or rebase it, for the trunk to
 judge it by the wider). A pull request that adds `risky.toml` first, to a base with no rule, is judged once it lands,
 as before. A commit with no file in its tree or its ancestry takes the start's version too, in a pull request as on
-the trunk (ESC-466). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
+the trunk (ESC-466), and so does one whose file cannot be read (broken, a directory, ESC-468). A version a really
+reverted commit brought counts together with the one before it, so reverting a narrowing never leaves the work made
+under it judged by the narrower file alone (ESC-470). The release gate counts a closed story's commits that do not come
+after its first close by the rules it closed under, as check does (ESC-467, ESC-469). Why the two consequences above are accepted (the coordinator, 2026-11-30): one verdict however a branch
 lands matters more than reading "the version at arrival", which no landing records; and a narrowing is itself a risky
 change with its own story and rounds, so work under the narrowed file rests on a reviewed narrowing, while the pull
 request still shows it red. Known limitations: partial-clone edges, exotic `--rules-ref` targets, and `check`'s

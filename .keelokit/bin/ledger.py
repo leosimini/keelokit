@@ -4085,12 +4085,13 @@ RULES_NOW = "now"
 RULES_ODD = "odd"
 
 
-def tree_versions(graph: dict, shas: list[str]) -> dict[str, tuple | None]:
+def tree_versions(graph: dict, shas: list[str]) -> tuple[dict, dict]:
     """commit -> the risky.toml its tree holds: (mode, blob id) of the file, RULES_ODD when the path holds anything
-    else (a directory, a submodule), None when there is none. From one path-limited `git log --raw` (each commit
-    against its first parent: trees only, so a blobless clone reads it too), then down the graph, parents first."""
+    else (a directory, a submodule), None when there is none; and commit -> the commit that brought that version along
+    its first parents. From one path-limited `git log --raw` (each commit against its first parent: trees only, so a
+    blobless clone reads it too), then down the graph, parents first."""
     if not shas:
-        return {}
+        return {}, {}
     out = git_read(["-c", "core.quotePath=false", "log", "--stdin", "--full-history", "--diff-merges=first-parent",
                     "--root", "--raw", "--no-abbrev", "--no-renames", "--format=%x00%H", "--", RISKY_FILE],
                    "".join(f"{x}\n" for x in dict.fromkeys(shas)).encode()).decode(errors="replace")
@@ -4111,11 +4112,16 @@ def tree_versions(graph: dict, shas: list[str]) -> dict[str, tuple | None]:
                 own = (fields[1], fields[3]) if fields[1] in ("100644", "100755") else RULES_ODD
         change[head.strip()] = RULES_ODD if odd and own is None else own
     found: dict[str, tuple | None] = {}
+    src: dict[str, str | None] = {}
     for x in sorted(topo_index(graph).items(), key=lambda kv: kv[1]):
         x = x[0]
         parents = graph.get(x, ())
-        found[x] = change[x] if x in change else (found.get(parents[0]) if parents else None)
-    return found
+        if x in change:
+            found[x], src[x] = change[x], x
+        else:
+            found[x] = found.get(parents[0]) if parents else None
+            src[x] = src.get(parents[0]) if parents else None
+    return found, src
 
 
 def rules_at(sha: str) -> dict | None:
@@ -4148,7 +4154,10 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     same = base == ctx["trunk_sha"] and not ctx.get("merged") and graph is ctx["graph"] and "placed" in ctx
     on_trunk = ctx["placed"][0] if same else first_reach(graph, [base])
     shas = [c["sha"] for c in (ctx["log"] if log is None else log)]
-    blobs = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
+    blobs, src = tree_versions(graph, list(dict.fromkeys([base, *shas, *starts[:1]])))
+    # a version a commit that is really reverted brought counts with the one before it: reverting an unjudged
+    # narrowing never leaves the work made under it judged by the narrower file alone (ESC-470)
+    undone = revert_status(ancestral_reverts(ctx["log"] if log is None else log, graph), graph)
     reps: dict = {}  # a version -> one commit whose tree holds it
     for x, v in blobs.items():
         if v is not None:
@@ -4167,7 +4176,10 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     rules: dict = {}
     of: dict = {}
     for x in shas:
-        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()))
+        by = src.get(x)
+        prior = blobs.get(graph[by][0]) if by and undone.get(by, False) and graph.get(by) else None
+        key = (RULES_NOW if x not in on_trunk else None, blobs.get(x), good.get(x, frozenset()) | (
+            frozenset([prior]) if prior is not None else frozenset()))
         if key not in rules:
             own = version.get(key[1])
             if own is None and key[2]:
@@ -6636,8 +6648,15 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     for sid, closes in live.items():
         judge = story_rules(tl, [x for x in closes if x in ships]) if sid in naming else None
         if judge is not None:
+            # what does not come after its first close, as breaker_diffs reads it: a commit after the close is judged
+            # by its own tree (RISKY_AFTER_CLOSE's), never by the rules the story closed under (ESC-469)
+            minimal, ancestors = first_closes(graph, [x for x in ever.get(sid, []) if x in ships])
+            firsts = set(minimal)
+            before_firsts = set().union(*(ancestors[c] for c in minimal))
+            stop = before_firsts - firsts
             inwork |= {x for x in risky_under(judge, at, naming[sid], graph)
-                       if x not in exempt and not undone.get(x, False)}
+                       if x not in exempt and not undone.get(x, False)
+                       and (x in before_firsts or not reach_until(graph, [x], stop) & firsts)}
     work = [c for c in shipped if c["sha"] in inwork]
     if not work:
         return lines

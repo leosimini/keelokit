@@ -5964,3 +5964,37 @@ class Harn025Round4Test(BreakerCase):
                 repo.publish()
                 self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
                 self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
+
+
+class Harn025Round5Test(BreakerCase):
+    """HARN-025 cold breaker, round 5 (past the cap, the coordinator's last): the gate counted a closed story's commits
+    after its close by the rules it closed under, where check judges them by their own trees (ESC-469); reverting an
+    unjudged narrowing left the work made under it judged by nothing (ESC-470)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    rules_change = Harn025RulesInForceTest.rules_change
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S4_breaker5_check_and_the_gate_agree_on_work_after_a_close_under_a_narrower_file(self):
+        repo = self.project({"S-001": story("S-001", touches=("scripts/verify.sh",)),
+                             "NAR-001": story("NAR-001", touches=(RISKY,))})
+        self.close(repo, "S-001", {"scripts/verify.sh": "echo 1\n"}, rounds=round_line(1, HEAD))
+        self.rules_change(repo, "NAR-001", self.NARROW)
+        repo.commit("chore: tweak\n\nPart-of: S-001", {"scripts/verify.sh": "echo 2\n"})
+        repo.publish()
+        self.assertEqual(self.errors(self.check(repo)[1]), [])
+        gate = self.gate(repo, "v1.0.0", "--tip")
+        self.assertEqual(gate.returncode, 0, gate.stdout)
+
+    def test_HARN_025_S2_breaker5_a_reverted_narrowing_narrows_nothing(self):
+        repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
+                             "Y-001": story("Y-001", touches=(RISKY,))})
+        n = harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})
+        x = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+        repo.git("revert", "--no-edit", n)
+        repo.git("commit", "-q", "--amend", "-m", f'Revert "chore: narrow"\n\nThis reverts commit {n}.\n\nPart-of: Y-001')
+        self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", x[:12]), self.errors(self.check(repo)[1]))
+        self.assertIn("error RISKY_NO_STORY " + x[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
