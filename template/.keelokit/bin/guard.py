@@ -1514,12 +1514,25 @@ def claude_settings(target: str) -> bool:
     return bool(SETTINGS_FILE.search(posixpath.normpath(expand_word(target.lstrip(">")))))
 
 
+# What git reads to find its repository, its config or its programs, and what the hooks' loader or bash read (HARN-032).
+SETTINGS_GIT_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_EXEC_PATH", "GIT_CEILING_DIRECTORIES",
+                    "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_EXTERNAL_DIFF", "GIT_ATTR_SOURCE"}
+SETTINGS_ENV_KEY = re.compile(r'"((?:[^"\\]|\\.)*)"\s*:')
+
+
+def settings_env_risky(key: str) -> bool:
+    """An `env` key of Claude Code's settings that would change what the hooks run or what git reads."""
+    return key in ("PATH", "SHELL", "BASH_ENV") or key in SETTINGS_GIT_ENV or \
+        key.startswith(("PYTHON", "CLAUDE_", "GIT_CONFIG", "LD_", "DYLD_"))
+
+
 def turns_hooks_off(text: str) -> bool:
     """Settings that turn hooks or the plugin off, or change what the hooks' shell finds or git reads (an `env` PATH,
     GIT_*), read as
     JSON when they parse (escaped keys included, ESC-300), else as text."""
     try:
-        data = json.loads(text)
+        data = json.loads(text.lstrip("\ufeff"))
     except ValueError:
         data = None
     if isinstance(data, dict):
@@ -1527,9 +1540,17 @@ def turns_hooks_off(text: str) -> bool:
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
         return bool(data.get("disableAllHooks")) or any("keelokit" in str(k).lower() and v is not True
                                                          for k, v in plugins.items()) or \
-            any(str(k) in ("PATH", "SHELL", "BASH_ENV") or str(k).startswith(("PYTHON", "CLAUDE_", "GIT_", "LD_", "DYLD_"))
-                for k in env)  # GIT_*, LD_*, DYLD_*, BASH_ENV: what git and its hooks read (HARN-032)
-    return "disableAllHooks" in text or ("enabledPlugins" in text and "keelokit" in text.lower())
+            any(settings_env_risky(str(k)) for k in env)
+    keys = (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text))  # text a lenient reader may still take
+    return "disableAllHooks" in text or ("enabledPlugins" in text and "keelokit" in text.lower()) or \
+        any(settings_env_risky(k) for k in keys)
+
+
+def json_unescape(key: str) -> str:
+    try:
+        return json.loads(f'"{key}"')
+    except ValueError:
+        return key
 
 
 def plugin_command(cmd: str) -> bool:
@@ -1743,6 +1764,15 @@ def real_rel(path: str) -> str | None:
     return norm
 
 
+def settings_after_problem(tool: str, args: dict, path: str) -> bool:
+    """An Edit or MultiEdit of Claude Code's settings judged as the whole file it leaves (round 6: each new piece alone
+    is no JSON); a call whose result can't be read counts as a change."""
+    if tool not in ("Edit", "MultiEdit"):
+        return False
+    after = state_after(tool, args, expand_word(path))
+    return after is None or turns_hooks_off(after)
+
+
 def tool_problem(tool: str, args: dict) -> str | None:
     allow = committed_registry()
     if tool in SHELL_TOOLS:  # ESC-285: every tool that runs a shell command, not only Bash
@@ -1754,7 +1784,7 @@ def tool_problem(tool: str, args: dict) -> str | None:
         return GIT_INTERNALS_WHY
     if path and in_plugin(path):
         return PLUGIN_WHY
-    if path and claude_settings(path) and any(turns_hooks_off(x) for x in parts):
+    if path and claude_settings(path) and (any(turns_hooks_off(x) for x in parts) or settings_after_problem(tool, args, path)):
         return SETTINGS_WHY
     if path and hooked(path):
         return HOOKS_ON_WHY
@@ -1907,24 +1937,42 @@ def redecided(r: dict, review: dict) -> bool:
     return review.get("mode") in ("delegated", "mixed")
 
 
+# An alias that puts a config setting before its subcommand (`-c …`, `--config-env …`) hands the hooks
+# GIT_CONFIG_PARAMETERS like the person's own `-c` (breaker round 6).
+ALIAS_SETS_CONFIG = re.compile(r"(?:^|\s)(?:-c|--config-env)(?:\s|=|$)|allowtamper")
+
+
 def allow_tamper_set() -> bool:
     """keelokit.allowTamper as the person gave it (HARN-032): on the commit's command line, `git -c
-    keelokit.allowTamper=true commit`, which git hands its hooks as GIT_CONFIG_PARAMETERS (scope "command"). No config
-    file allows, the repository's own included: breaker rounds 1, 4 and 5 put allowTamper into a config git reads by
-    files the agent writes (a git dir the environment names, `.git/commondir`, a worktree's `.git` file, a section
-    renamed into [keelokit], a hard link to .git/config, a whole .git swapped for a copy), and none of them shows as
-    such. Nor does git's numbered config environment (GIT_CONFIG_COUNT, which `git -c` never sets), nor GIT_CONFIG, a
-    file `git config` reads instead of all the others and calls the command line. A value git can't read as a boolean
-    allows nothing."""
+    keelokit.allowTamper=true commit`, which git hands its hooks as GIT_CONFIG_PARAMETERS. No config file allows, the
+    repository's own included: breaker rounds 1, 4 and 5 put allowTamper into a config git reads by files the agent
+    writes, and none of them shows as such. The read runs outside any repository, with no system or global config, no
+    numbered config environment (GIT_CONFIG_COUNT, which `-c` never sets) and no GIT_CONFIG, so only the command line
+    is read; a value from a file the command line includes (`-c include.path=…`) doesn't count. When any alias git can
+    see sets config before its subcommand, the command line may be that alias's, not the person's (round 6), and
+    nothing allows: fail closed, the person runs `git -c … commit` without such an alias."""
     env = {k: v for k, v in os.environ.items()
-           if k not in ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE")
+           if k not in ("GIT_CONFIG", "GIT_CONFIG_COUNT", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE",
+                        "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM")
            and not k.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))}
-    out = subprocess.run(["git", "config", "--show-scope", "--type=bool", "--get-all", "keelokit.allowTamper"],
-                         cwd=ROOT, capture_output=True, text=True, env=env)
+    nowhere = tempfile.mkdtemp()
+    try:
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+                   GIT_CEILING_DIRECTORIES=os.path.dirname(nowhere))
+        out = subprocess.run(["git", "config", "--show-origin", "--type=bool", "--get-all", "keelokit.allowTamper"],
+                             cwd=nowhere, capture_output=True, text=True, env=env)
+    finally:
+        os.rmdir(nowhere)
     if out.returncode != 0:
         return False
-    command = [v for scope, _, v in (line.partition("\t") for line in out.stdout.splitlines()) if scope == "command"]
-    return bool(command) and command[-1] == "true"
+    values = [v for origin, _, v in (line.partition("\t") for line in out.stdout.splitlines())
+              if origin == "command line:"]
+    if not values or values[-1] != "true" or out.stdout.count("\n") != len(values):
+        return False
+    aliases = subprocess.run(["git", "config", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
+                             text=True)
+    return not any(ALIAS_SETS_CONFIG.search(re.sub(r"[\\'\"]", "", line.partition(" ")[2]).lower())
+                   for line in aliases.stdout.splitlines())
 
 
 def git_pre_commit() -> int:

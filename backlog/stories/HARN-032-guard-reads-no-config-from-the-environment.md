@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard reads no config the environment names, and its hooks run what the project ships"
 wave = 36
 depends_on = ["HARN-003"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.githooks/", ".githooks/", "tests/test_guard.py", "tests/test_copier.py", "tests/test_doctor.py", "tests/test_guard_corrections.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "template/.githooks/", ".githooks/", "tests/test_guard.py", "tests/test_copier.py", "tests/test_doctor.py", "tests/test_guard_corrections.py", "docs/design.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-032-guard-reads-no-config-from-the-environment.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -42,6 +42,10 @@ environment around a hook-running git is a speed bump, kept where it is cheap an
 - `eval` of a command substitution (`eval "$(…)"`): it runs a program's output, as a script by name does.
 - A variable set by `read`, `getopts`, `mapfile`, `declare -n` or `printf -v`.
 - A script the agent wrote and runs by name.
+- An agent that sets GIT_CONFIG_PARAMETERS (the environment `git -c` gives the hooks) through a shell spelling the Bash
+  check misses gets the person's yes: the same speed-bump residual as the other spellings, with the same backstop, a
+  person's review of `.keelokit/` (CODEOWNERS, branch protection). An alias that sets config before its subcommand
+  fails the yes closed instead (round 6).
 - Hookless commits (HARN-003's residual), including `git --work-tree`, `GIT_WORK_TREE` or `core.worktree`, which make
   the relative hooks path resolve under another directory, and an alias or hooks path in a config file an environment
   variable names. Backstop: a person's review of `.keelokit/` before it reaches the trunk.
@@ -192,3 +196,22 @@ The guard still only blocks or lets a call through (INV-002).
     p7b_scaling.py.
   - Held: a person's `git -c keelokit.allowTamper=true commit` in a plain clone and a linked worktree; commondir and
     worktree redirects; `--text`; `python3 -I` on every hook; item 4; over-blocking against main on about 30 common lines.
+  - Past the cap: round 6 run by the coordinator's call (2026-11-30), scoped to the command-line-only source as the
+    pre-commit reads it, the settings `env` refusal, the person's documented flow, crashes or timeouts, over-blocking.
+- Round 6 · head 56e572f66e913c18e68caa76109e9c56f44f5ea5 · 4 findings (2 HIGH, 2 LOW): ESC-454 to ESC-456 · fixed in the commit that records this round
+  - HIGH, in scope: an alias in any config file (including one outside the repository) put `-c keelokit.allowTamper`
+    or `-c include.path=<file>` before the subcommand, which git hands the hooks like the person's own `-c`; a value
+    from an included file showed as the command line's too. The read now runs outside any repository and counts only
+    values whose origin is the command line, and an alias that sets config before its subcommand fails the yes closed.
+    Probes: /tmp/breaker6-HARN-032/probes/p2_alias_from_config_file.sh, p1_c_matrix.sh. ESC-454.
+  - HIGH, in scope (a regression of round 5's settings check): an Edit or MultiEdit adding a key to the settings' `env`
+    passed, since each new piece alone is no JSON. The settings are judged as the whole file the call leaves (a call
+    whose result can't be read counts as a change), and text that is no strict JSON (a byte-order mark, comments) is
+    read for its keys. Probe: p4_settings_env_by_edit.py. ESC-455.
+  - LOW ×2, in scope: every GIT_* key in the settings' `env` was refused (GIT_PAGER, GIT_EDITOR, GIT_AUTHOR_*: main
+    allowed them); now only what git reads to find its repository, config or programs. A value that is no boolean in
+    a config file made the person's `-c` fail; config files are no longer read for it. Probes: p3_settings_env.py,
+    p1_c_matrix.sh. ESC-456.
+  - Held: the `-c` matrix (true/yes/on/1, the bare key, any case, `--config-env`, a later false), a person's flow in a
+    plain clone, a subdirectory, `git -C`, `--amend`, a linked worktree and a fresh clone; INV-002; over-blocking on 27
+    common git lines against main.

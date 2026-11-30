@@ -3,12 +3,13 @@
 ## Unreleased
 
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
-  pre-commit honours `keelokit.allowTamper` only from the commit's command line (`git -c keelokit.allowTamper=true
-  commit`), never from a config file: not a global, system or environment-named one, and no longer the repository's
-  own `.git/config` either (files an agent writes reach it unseen), so a person who kept it set there must pass `-c`
-  as the guard's messages always said. This read needs git 2.26 or newer (`git config --show-scope`); with an older
-  git the pre-commit honours no allowTamper (it fails closed). Claude Code settings may no longer set `GIT_*`, `LD_*`,
-  `DYLD_*` or `BASH_ENV` in `env`.
+  person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
+  (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass
+  `-c` on the commit, as the guard's messages always said. While any git alias sets config before its subcommand
+  (`-c …`, `--config-env …`), even `-c` gives no yes: remove the alias or commit without it. This read needs git 2.26 or newer (`git config --show-scope`); with an older
+  git the pre-commit honours no allowTamper (it fails closed). Claude Code settings may no longer set, in `env`, what git reads to
+  find its repository, config or programs (`GIT_DIR`, `GIT_CONFIG*`, `GIT_EXEC_PATH` …), `LD_*`, `DYLD_*` or `BASH_ENV`;
+  `GIT_PAGER`, `GIT_EDITOR` and the like stay fine.
   The pre-commit reads every staged file's diff as text, so no setting, attribute or NUL byte that makes git call a
   file binary hides its added lines from QA-4's check. Every git hook runs its Python with `python3 -I`, so no module
   written next to its script, and no `PYTHON*` variable, changes what it runs. Claude's hook refuses a git command
