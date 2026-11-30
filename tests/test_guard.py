@@ -3627,5 +3627,53 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
 
+    # Breaker round 8 (past the cap, the coordinator's call: monotonic readings, no lexer)
+
+    def test_HARN_034_S1_glue_after_magic_and_expansions_kept_whole(self):
+        """Round 8: glue after a long magic pathspec, `${PWD}`/`$(pwd)` split apart by the pieces, and a redirect
+        piece that fed the rm and stash value-skip."""
+        evil = self.outside / "evil"
+        evil.mkdir()
+        (evil / "settings.json").write_text("{}\n")
+        for cmd in ("git checkout HEAD~1 -- ':(top).claude'>/dev/null", "(git checkout HEAD~1 -- ':(top)')",
+                    "git checkout HEAD~1 -- ':(top).claude'&", "git restore -s HEAD~1 ':(top).claude'&>/dev/null",
+                    "git restore -s HEAD~1 -- ':(icase).CLAUDE'>/dev/null", "git rm -rq ':(top).claude'>/dev/null",
+                    "git stash push -- ':(top).claude'>/dev/null", f"cp -r {evil}/. ${{PWD}}>/dev/null",
+                    f'cp -r {evil}/. "${{PWD}}">/dev/null', f"cp -r {evil}/. ${{PWD}})", "(rm -rf ${PWD}/.claude)",
+                    "rm -rf ${PWD}/.claude>/dev/null", f"cp -r {evil}/. $(pwd)>/dev/null",
+                    f"rsync -a --delete {evil}/ ${{PWD}}>/dev/null", "git rm -rq --ignore-unmatch x>-e :/.claude",
+                    "git rm -rq --ignore-unmatch x>-m :/.claude", "git stash push -- x>-m :/.claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_quoting_braces_and_the_current_directory(self):
+        """Round 8 (older than this story): ANSI-C quoting, brace expansion and `~+` (the current directory) gave
+        `.claude`, a settings name or the root in a shape the rules didn't read. Braces past a cap are refused."""
+        evil = self.outside / "evil"
+        evil.mkdir()
+        for cmd in ("rm -rf $'.claude'", 'rm -rf $".claude"', "rm -rf $'\\x2eclaude'",
+                    "cp /tmp/s.json $'\\x2eclaude/settings.json'", "cd sub && cp a $'settings.json'",
+                    "rm -rf .clau{d,}e", "rm -rf {x,.claude}", "rm -rf .{claude,x}", "mv .clau{d,}e /tmp/x",
+                    "cp /tmp/s.json .clau{d,}e/settings.json", "git checkout HEAD~1 -- .clau{d,}e",
+                    "git checkout HEAD~1 -- {.claude,src}", "cd sub && cp a sett{i,}ngs.json", "rm -rf .clau{d..d}e",
+                    "rm -rf ~+/.claude", f"cp -r {evil}/. ~+", f"rsync -a {evil}/ ~+", f"ditto {evil} ~+",
+                    "rm -rf x" + "{a,b}" * 12):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("rm -rf build/{a,b}", "cp src/{a,b}.ts /tmp/", "echo $'hello\\n'", "ls ~+"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_git_work_tree_commands_with_a_redirect_are_refused(self):
+        """Round 8, an intended over-block (the coordinator's call): a redirect on the segment of a git checkout,
+        restore, rm, stash or clean is refused; drop the redirect. Kept by this test so no change loosens it quietly."""
+        for cmd in ("git checkout HEAD -- src/a.ts 2>/dev/null", "git checkout HEAD -- src/a.ts >/dev/null",
+                    "git restore -s HEAD src/a.ts 2>&1 >/dev/null", "git rm -q --cached src/a.ts 2>/dev/null",
+                    "git stash push -- src 2>/dev/null", "git clean -fd src 2>/dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("git checkout HEAD -- src/a.ts"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
