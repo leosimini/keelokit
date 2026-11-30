@@ -23,7 +23,7 @@ SECONDS = {
     "test_verify": 80, "test_dashboard": 72, "test_hooks": 44, "test_guard_corrections": 26, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 10, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
-    "test_paths": 0.5, "test_mutation": 30,
+    "test_paths": 0.5, "test_mutation": 36,
 }
 
 

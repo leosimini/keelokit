@@ -78,7 +78,8 @@ def git(cwd: Path, *args: str) -> None:
 
 @unittest.skipUnless(UV, "needs uv (scripts/mutation.sh runs mutmut through it)")
 class MutationScriptTest(unittest.TestCase):
-    def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP, parent: Path | None = None) -> Path:
+    def repo(self, tests: str, mutation_break: int = 70, source: str = CLAMP, parent: Path | None = None,
+             area: str = "") -> Path:
         root = Path(tempfile.mkdtemp(dir=parent))
         self.addCleanup(shutil.rmtree, root, True)
         for rel, text in {
@@ -95,7 +96,7 @@ class MutationScriptTest(unittest.TestCase):
                 paths = ["template/.keelokit/bin/clamp.py", ".keelokit/bin/clamp.py"]
                 mutate = "template/.keelokit/bin/clamp.py"
                 tests = ["tests/test_clamp.py"]
-                """),
+                """) + area,
         }.items():
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
             (root / rel).write_text(text)
@@ -282,6 +283,27 @@ class MutationScriptTest(unittest.TestCase):
         self.assertFalse((root / "reports/mutation/clamp.txt").exists(), "the earlier report is gone")
 
 
+    def test_HARN_001_S2_stability_an_area_names_its_own_sample_and_the_flag_overrides_it(self):
+        """The coordinator's round 4 ask: a sample big enough that churn cannot flip the score, per area, since the
+        guard needs more of its mutants tested than the doctor."""
+        root = self.repo(STRONG, area="sample = 2\n")
+        own = self.run_script(root)
+        self.assertEqual(own.returncode, 0, own.stdout + own.stderr)
+        self.assertIn("(sample 1 in 2", own.stdout)
+        flag = self.run_script(root, "--sample", "1")
+        self.assertIn("(sample 1 in 1", flag.stdout)
+
+    def test_HARN_001_S2_stability_the_score_carries_its_95_percent_interval(self):
+        run = self.run_script(self.repo(WEAK, mutation_break=0))
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertRegex(run.stdout, r"(?m)^clamp: \d+\.\d% ±\d+\.\d at 95% — ")
+
+    def test_HARN_001_S2_stability_a_bad_area_sample_is_refused(self):
+        run = self.run_script(self.repo(STRONG, area="sample = 0\n"))
+        self.assertNotEqual(run.returncode, 0)
+        self.assertIn("sample", run.stderr)
+
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
@@ -319,6 +341,17 @@ class CriticalAreasTest(unittest.TestCase):
                     self.assertTrue((ROOT / p).is_file(), p)
         self.assertIsInstance(data.get("mutation_break"), int)
 
+    def test_HARN_001_S2_stability_the_guard_is_sampled_densely_enough_to_hold_its_score(self):
+        """At 1 in 20 the guard tested 65 mutants: ±12 points at 95% around 52.3%, against a break at 45. Its own
+        sample keeps the interval's low end above the break (the measure is in the story's addendum)."""
+        data = tomllib.loads((ROOT / ".keelokit/critical.toml").read_text())
+        areas = {a["name"]: a for a in data["area"]}
+        for name, area in areas.items():
+            with self.subTest(area=name):
+                self.assertIsInstance(area.get("sample"), int)
+                self.assertGreaterEqual(area["sample"], 1)
+        self.assertLessEqual(areas["guard"]["sample"], 5)
+
 
 class MutationWorkflowTest(unittest.TestCase):
     TEXT = (ROOT / ".github/workflows/mutation.yml").read_text() if (ROOT / ".github/workflows/mutation.yml").exists() else ""
@@ -353,7 +386,7 @@ class MutationWorkflowTest(unittest.TestCase):
         score = [s for s in steps if "scripts/mutation.sh" in s]
         self.assertEqual(len(score), 1, "one step runs the script")
         self.assertNotRegex(score[0], r"(?m)^\s*if:", "the score step always runs")
-        self.assertRegex(score[0], r'scripts/mutation\.sh --area "\$AREA" --sample "\$SAMPLE"')
+        self.assertRegex(score[0], r'scripts/mutation\.sh --area "\$AREA" \$\{SAMPLE:\+--sample "\$SAMPLE"\}')
         self.assertNotIn("--min-tested", jobs, "the job keeps the script's floor of tested mutants")
         for s in steps:
             self.assertNotRegex(s, r"(?m)^\s*(continue-on-error|working-directory):")
@@ -373,9 +406,9 @@ class MutationWorkflowTest(unittest.TestCase):
         steps = [s for s in re.split(r"(?m)^      - ", steps_text) if s.strip()]
         score = ('name: Mutation score\n'
                  '        env:\n'
-                 "          SAMPLE: ${{ inputs.sample || '20' }}\n"
+                 "          SAMPLE: ${{ inputs.sample }}\n"
                  '          AREA: ${{ matrix.area }}\n'
-                 '        run: scripts/mutation.sh --area "$AREA" --sample "$SAMPLE" --report reports/mutation')
+                 '        run: scripts/mutation.sh --area "$AREA" ${SAMPLE:+--sample "$SAMPLE"} --report reports/mutation')
         survivors = ('name: Survivors\n'
                      '        if: always()\n'
                      '        run: cat reports/mutation/*.txt 2>/dev/null || echo "no report"')
@@ -385,6 +418,12 @@ class MutationWorkflowTest(unittest.TestCase):
             if s.startswith("uses: "):
                 self.assertRegex(s.splitlines()[0], r"^uses: [\w.-]+/[\w.-]+@[0-9a-f]{40}$", "an action pinned by sha")
                 self.assertNotRegex(s, r"(?m)^\s*(run|env|shell):", s)
+
+
+    def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
+        """A workflow default would override every area's own sample with one number."""
+        dispatch = self.head().split("workflow_dispatch:", 1)[1]
+        self.assertNotRegex(dispatch, r"default: *'?\d", "no sample by default: each area's own applies")
 
 
 class DoctorMutationTest(unittest.TestCase):
