@@ -126,7 +126,7 @@ A story has one state: the most advanced one the facts prove. From lowest to hig
 | `ledger.py drop <ID> --motivo "…"` | Records an abandoned attempt (see LEDGER-008) |
 | `ledger.py check [--ci] [--json]` | Every difference, with its code |
 | `ledger.py --json` | Everything, for the dashboard, the coordinator, Harbor and the CI |
-| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists); exit 1 when it ships risky work of an open story (`RISKY_OPEN`, the release gate: HARN-027) |
+| `ledger.py --release vX.Y.Z [--tip]` | The stories that entered that version (`--tip`: what the trunk's tip would ship, before the tag exists); exit 1 when it ships risky work no valid round covers, an open story's (`RISKY_OPEN`) or a closed one's (`BREAKER_*`, `RISKY_AFTER_CLOSE`), or work naming no story (`RISKY_NO_STORY`): the release gate, HARN-027, "Risky work under an open story" |
 | `ledger.py history --ensure` | Completes the trunk's history (SessionStart) |
 | `ledger.py backfill --propose [--from FILE…]` / `backfill --accept` | Proposes correction rows / accepts them (a person only); with the breaker rule on the trunk, accepting also writes the rows' upkeep story (below) and says how a person closes it |
 | `ledger.py upkeep harness-upgrade <from> <to>` | Writes a harness upgrade's upkeep story and prints its id (HARN-024, "Upkeep stories"); `harness-upgrade` runs it |

@@ -42,10 +42,20 @@ Three facts shape the process:
    `.gitmodules` setting may hide a change from the ledger's git reads). HARN-024 (a harness upgrade,
    and an accepted correction, land without RISKY_NO_STORY: each gets an upkeep story) was the last one before it;
    `python3 .keelokit/bin/ledger.py show HARN-024` says whether it is on the trunk.
-   No risky work of an open story may ship either (HARN-027): `python3 .keelokit/bin/ledger.py --release vX.Y.Z --tip`
-   lists what the trunk's tip would ship and reports each open story whose risky commits no clean breaker round
-   reaches as `RISKY_OPEN`, an error (exit 1); `scripts/release.sh` asks it first and refuses while there is any.
-   Close each story it names with its rounds (an upkeep story with a decider's Decision), then release.
+   No risky work that no valid breaker round covers may ship either (HARN-027):
+   `python3 .keelokit/bin/ledger.py --release vX.Y.Z --tip` lists what the trunk's tip would ship and prints one
+   `error <CODE> …` line (exit 1) for each kind of unjudged risky work in it, open stories' and closed stories' alike;
+   `scripts/release.sh` asks it first and refuses while there is any. What each code asks of you:
+   - `RISKY_OPEN`: an open story's risky work. Close the story with its breaker rounds (an upkeep story with a
+     decider's Decision).
+   - `BREAKER_UNRESOLVED`: a closed story whose last round left findings, or is no valid round. A decider's
+     `Decision` line after it, or a fresh round that comes back clean on the head that lands.
+   - `BREAKER_MISSING`, `BREAKER_STALE`, `BREAKER_BAD_ENTRY`: no round, a round whose head does not reach the work,
+     or several story files of the id. A new round on the right head, recorded by the story (one story file).
+   - `RISKY_AFTER_CLOSE`: risky work after its story closed. A new round on it, recorded by a re-close.
+   - `RISKY_NO_STORY`: risky work naming no story. Give it a story with its rounds (an upkeep story for an upgrade or
+     a correction); a commit already on the trunk keeps its message, so that story's round has to reach it.
+   - `BREAKER_CONFIG`: a `risky.toml` the ledger cannot use. Fix the file.
 2. Pick the version:
    - **patch** (0.5.1): fixes and wording.
    - **minor** (0.6.0): new skills, agents or rules, template changes, anything with upgrade
