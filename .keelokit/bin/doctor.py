@@ -668,21 +668,16 @@ try {
       }
     }
   }
-  // A rule on for no file but the config files: the `files` patterns of the config blocks that enable it (the configs'
-  // exported blocks, presets spread, never the text; ESLint 8's overrides, through relative `extends` too, of the
-  // .eslintrc files that govern a linted file). Whether a pattern names a file is asked of ESLint itself, never matched
-  // here: a second ESLint, ignores off, gets one in-memory marker block per pattern, so ESLint's own matching (`./`,
-  // basePath, matchBase, braces) says which listed files it names. A pattern is a scope no file is in yet only if it
-  // names no listed file, and ESLint marks a sample path it names and lints that path with the rule on. A config whose
-  // blocks can't be read leaves those rules unresolved, never "not enabled".
-  const declared = new Map(answer.map((r) => [r.rule, []]));
+  // A rule on for no file in the repository (config files aside): whether an exported config block turns it on at all
+  // (presets spread, never the text; ESLint 8's overrides, through relative `extends` too, of the .eslintrc files a
+  // linted file's cascade reads), and the `files` patterns of those blocks, listed for information only. No glob is
+  // matched here (the coordinator's decision after round 7): a block turns it on → a warning, "enabled for no file in
+  // the repository yet"; none does → an error. A config whose blocks can't be read leaves the rule unresolved.
+  const declared = new Map(answer.map((r) => [r.rule, null]));  // null: no block turns it on; else its patterns
   const unresolved = new Map();
-  const idle = answer.filter((r) => !r.on && !r.inline && !r.off);
-  if (idle.length) {
+  const idle = answer.filter((r) => !r.on && !r.inline && !r.off && !r.onConfig);
+  if (idle.length && linted) {
     const { pathToFileURL } = await import('node:url');
-    const fromESLint = createRequire(createRequire(path.join(cwd, 'x.js')).resolve('eslint'));
-    let braceExpand = (p) => [p];
-    try { const m = fromESLint('minimatch'); const f = m.braceExpand || (m.minimatch && m.minimatch.braceExpand); if (f) braceExpand = f; } catch {}
     const flat = (x, out) => { if (Array.isArray(x)) x.forEach((y) => flat(y, out)); else if (x && typeof x === 'object') out.push(x); return out; };
     const load = async (where) => {  // the blocks a config file exports, as ESLint would load it (jiti for TypeScript)
       const abs = path.resolve(cwd, where);
@@ -706,80 +701,24 @@ try {
         } catch { throw first; }
       }
     };
-    const PATTERN_MAX = 1000;  // a longer pattern is no scope the doctor samples (ESLint still applies it)
-    const fill = (p) => {  // the paths a glob names, one per brace alternative (at most 20)
-      return braceExpand(p).slice(0, 20).map((alt) => {
-        const s = alt.replace(/!\([^)]*\)/g, 'zz').replace(/[+@?*]\(([^|)]*)[^)]*\)/g, '$1')
-          .replace(/\[\[:[a-z]+:\]\]/g, 'a')
-          .replace(/\[([!^]?)([^\]]*)\]/g, (m, neg, set) => (neg ? ['k', 'q', 'z', 'w'].find((c) => !set.includes(c)) : set[0]) || 'k')
-          .replace(/\*\*/g, '__keelokit_probe__').replace(/[*?]/g, 'x');
-        return /\.[^/.]+$/.test(path.posix.basename(s)) ? s : path.posix.join(s, 'x.js');
-      });
-    };
-    const strip = (p) => p.replace(/^(\.\/)+/, '');
-    const entries = [];  // one per (block, files entry, idle rule): the patterns relative to the root, and their base
-    const sources = legacy ? [...rcUsed] : [...configsSeen].filter(Boolean);
+    // ESLint 8: the root's .eslintrc, and those a linted file's cascade reads (never a fixture ESLint doesn't load)
+    const sources = legacy ? [...new Set([...(rcFiles.has('.') ? [rcFiles.get('.')] : []), ...rcUsed])] : [...configsSeen].filter(Boolean);
     for (const where of sources) {
       let blocks;
       try { blocks = await load(where); } catch (e) {
         for (const r of idle) if (!unresolved.has(r.rule)) unresolved.set(r.rule, `reading the blocks of ${where}: ${say(e)}`);
         continue;
       }
-      const base = path.posix.dirname(where);
       for (const b of blocks) {
-        if (!b.files || !b.rules) continue;
-        const bp = typeof b.basePath !== 'string' ? null : path.isAbsolute(b.basePath)
-          ? path.relative(cwd, b.basePath).split(path.sep).join('/') : path.posix.join(base, b.basePath);
-        const root = path.posix.normalize(bp === null ? base : bp || '.').replace(/\/+$/, '') || '.';
-        if (root.startsWith('..') || path.posix.isAbsolute(root)) continue;
+        if (!b.rules || typeof b.rules !== 'object') continue;
         for (const r of idle) {
           if (!has(b.rules, r.rule) || !level(b.rules[r.rule])) continue;
-          // flat: an entry is a pattern, or a list (AND); eslintrc: each pattern on its own (OR)
-          for (const entry of legacy ? [b.files].flat(Infinity) : [b.files].flat()) {
-            const all = [entry].flat(Infinity);
-            if (!all.length || all.some((p) => typeof p !== 'string' || p.startsWith('!') || p.length > PATTERN_MAX)) continue;
-            entries.push({ rule: r.rule, root, all, label: all.join(' & ') });
+          const list = declared.get(r.rule) || [];
+          for (const p of b.files ? [b.files].flat(Infinity) : []) {
+            const label = typeof p === 'string' ? p : '(a function)';
+            if (list.length < shown && !list.includes(label)) list.push(label);
           }
-        }
-      }
-    }
-    if (entries.length) {
-      // ESLint's own matching: marker i on a file means entry i's patterns name it
-      const markers = Object.fromEntries(entries.map((_, i) => ['m' + i, { meta: { schema: [] }, create: () => ({}) }]));
-      const plugin = { rules: markers };
-      const at = (root, p) => {  // a pattern relative to the root, as ESLint reads it from its config's directory
-        const q = strip(p);
-        if (root === '.') return q;
-        return legacy && !q.includes('/') ? `${root}/**/${q}` : `${root}/${q}`;  // eslintrc: matchBase for a bare name
-      };
-      const blocks = entries.map((e, i) => {
-        const files = e.all.map((p) => at(e.root, p));
-        return legacy ? { files, rules: { ['keelokit-scope/m' + i]: 'error' } }
-                      : { files: [files.length > 1 ? files : files[0]], rules: { ['keelokit-scope/m' + i]: 'error' } };
-      });
-      const marker = legacy
-        ? new ESLint({ cwd, ignore: false, plugins: { 'keelokit-scope': plugin }, overrideConfig: { plugins: ['keelokit-scope'], overrides: blocks } })
-        : new ESLint({ cwd, ignore: false, overrideConfig: [{ plugins: { 'keelokit-scope': plugin } }, ...blocks] });
-      const marked = async (file) => {
-        try { const c = await marker.calculateConfigForFile(file); return new Set(Object.keys((c && c.rules) || {})); } catch { return new Set(); }
-      };
-      const taken = new Set();  // entries that name a listed file
-      for (const f of listed) {
-        if (taken.size === entries.length) break;
-        for (const k of await marked(f)) if (k.startsWith('keelokit-scope/m')) taken.add(Number(k.slice(16)));
-      }
-      for (const [i, e] of entries.entries()) {
-        const list = declared.get(e.rule);
-        if (taken.has(i) || list.includes(e.label) || list.length >= shown) continue;
-        const candidates = e.all.map(fill);  // an AND list: a path every member names (pairs of dir and name tried)
-        const paths = [...candidates.flat(), ...candidates.flat().flatMap((a) => candidates.flat().map((b) => path.posix.join(path.posix.dirname(a), path.posix.basename(b))))]
-          .slice(0, 200).map((s) => path.posix.normalize(e.root === '.' ? s : path.posix.join(e.root, s)));
-        for (const file of paths) {
-          if (file.startsWith('..') || path.posix.isAbsolute(file) || listed.includes(file)) continue;
-          if (!(await marked(file)).has('keelokit-scope/m' + i)) continue;
-          let config;
-          try { config = (await eslint.isPathIgnored(file)) ? undefined : await eslint.calculateConfigForFile(file); } catch { continue; }
-          if (config && level((config.rules || {})[e.rule])) { list.push(e.label); break; }
+          declared.set(r.rule, list);
         }
       }
     }
@@ -856,7 +795,7 @@ def lint_shape(answer: object) -> bool:
     rules = answer.get("rules") if isinstance(answer, dict) else None
     return isinstance(rules, list) and count(answer.get("linted")) and all(
         isinstance(r, dict) and isinstance(r.get("rule"), str) and all(count(r.get(k)) for k in ("on", "onConfig", "off", "inline"))
-        and names(r.get("files")) and names(r.get("inlineFiles")) and names(r.get("declared"))
+        and names(r.get("files")) and names(r.get("inlineFiles")) and (r.get("declared") is None or names(r.get("declared")))
         and (r.get("unresolved") is None or isinstance(r.get("unresolved"), str))
         and isinstance(r.get("unset"), list)
         and all(isinstance(u, dict) and isinstance(u.get("config"), str) and count(u.get("count")) and names(u.get("files"))
@@ -972,10 +911,11 @@ def lint_problem(rid: str, target: str) -> str | None:
     linted, rule = answer["linted"], f"lint rule '{target}'"
     if seen["unresolved"]:
         return f"couldn't resolve the ESLint config ({one_line(seen['unresolved'])}), so {rule} is not checked"
-    if not seen["on"] and not seen["inline"] and not seen["off"] and seen["declared"]:
+    if not seen["on"] and not seen["inline"] and not seen["off"] and not seen["onConfig"] \
+            and linted and seen["declared"] is not None:
         cut = lambda p: printable(p) if len(p) <= 80 else printable(p[:80]) + "…"
-        warnings.append(f"rule {rid}: {rule} is enabled only for files that don't exist yet ("
-                        + ", ".join(cut(p) for p in seen["declared"]) + ")")
+        warnings.append(f"rule {rid}: {rule} is enabled for no file in the repository yet"
+                        + (" (" + ", ".join(cut(p) for p in seen["declared"]) + ")" if seen["declared"] else ""))
         return None
     if not seen["on"] and not seen["inline"]:
         return (f"{rule} is not enabled for any file ESLint lints" + (" but its config files" if seen["onConfig"] else "")

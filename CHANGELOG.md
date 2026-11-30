@@ -8,7 +8,7 @@
   off for some files (by the config, by a `/* eslint rule: off */` comment, or by a nested config that never sets it)
   is a warning that names those files. A rule on for no file is an error, and so is a config the doctor can't
   resolve: without node or `node_modules/eslint`, or when the config throws, it says so instead of guessing, so run
-  it after installing the dependencies. A rule enabled only for patterns no file matches yet is a warning naming them.
+  it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the

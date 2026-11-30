@@ -77,9 +77,11 @@ trailer on the completing commit, addendum if the result differs.
   can't confirm is, never a guess (S3).
 - **A scope no file is in yet** (CI's "Template (site)" job on the pull request: a fresh site has only an .astro page,
   so UI-1's `no-restricted-syntax`, set for `apps/**/*.{ts,tsx}`, is on for no file). When a rule is on, off and
-  commented for no file, the doctor reads the config files' exported blocks (presets spread, never the text) for the
-  `files` patterns of the blocks that enable it: if there are any, a warning names them; if none, "not enabled" stays
-  an error.
+  commented for no file (config files aside), the doctor reads the config files' exported blocks (presets spread,
+  never the text; ESLint 8's overrides and relative `extends`): if a block turns it on, a warning, "enabled for no
+  file in the repository yet", lists their `files` patterns for information only; if none does, "not enabled" stays
+  an error. No glob is matched (the coordinator's decision after round 7: rounds 4-7 kept finding the doctor's own
+  matching, and then its sampling through ESLint, out of step with ESLint's).
 - **No grep fallback.** The text match was wrong both ways (LOG-209); as a fallback it would bring the false
   verdicts back exactly where ESLint can't be asked. Unresolved is reported as such instead.
 - **Who runs project code.** Reading an ESLint config runs it (JavaScript). The doctor already ran none: the base's
@@ -231,4 +233,20 @@ trailer on the completing commit, addendum if the result differs.
     (scripts/test-template.sh '["site"]' healthy); a `./src` basePath with a block's ignores and global `ignores` stay
     errors; long patterns cut. Outside: ESLint 8 overrides reached through a package `extends` are not read (a false
     error, the stated scope: relative `extends`).
+- Round 7 · head dc752be601bad957e8ab03bdbc86b9f531979cea · 5 findings (2 MEDIUM, 3 LOW) · fixed in the commit that records this round, by the coordinator's simplification
+  - All five in the future-scope check: a marker error swallowed as "no file named" (MEDIUM); ESLint 10 reads
+    overrideConfig patterns relative to a nested config, so the markers missed files under one (MEDIUM, B5-2 back) and
+    real future scopes in nested configs read as errors (LOW); ESLint 8's per-alternative matchBase in braces, `./`
+    patterns and nested overrides (LOW). Probes: breaker7/probes/p1_rc_marker_throw.py, p3_nested_masked.py,
+    p2_nested_bases.py, p6_rc_shapes.py.
+  - The coordinator's decision (2026-11-30): the surface goes instead of being chased. A rule on for no file in the
+    repository, that some exported config block turns on, is a warning listing the blocks' patterns for information;
+    no glob is matched, no sample is asked about. An error when no block turns it on, when it is on only for the config
+    files, off for every file, or unresolvable (S3). The markers and samples are gone; the tests of rounds 4-6 that
+    expected an error for a scope ESLint never reaches expect the warning. ESLint 8: the root's .eslintrc is read as
+    well as those a linted file's cascade reads.
+  - Held: the judge, `--root` and `--brief` ran no config; the template's UI-1, I18N-1 and E2E-2 shapes warn
+    (scripts/test-template.sh '["site"]' healthy); 20000 files with 300 blocks in seconds; no traceback, no hang.
+    Pre-existing, noted: a broken nested config in an ignored directory makes ESLint's own isPathIgnored throw, so
+    every rule is "couldn't resolve" while `eslint .` passes (a false error, never a guess).
 
