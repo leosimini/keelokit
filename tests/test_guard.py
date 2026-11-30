@@ -3833,5 +3833,18 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash(f"cp -r {self.outside}/{{c,d}} /tmp/elsewhere/"), 0)
 
 
+    # Breaker round 13 (the coordinator's last round)
+
+    def test_HARN_034_S1_a_cd_made_by_brace_expansion(self):
+        """Round 13: braces that expand to a cd or pushd (an empty alternative dropped) moved the shell unseen."""
+        for cmd in ("{,cd} .claude && cp /tmp/e.json settings.json", "{,pushd} .claude && cp /tmp/e.json settings.json",
+                    "{,,cd} .claude && rm settings.json", "{,cd} .claude && git checkout HEAD~2 -- settings.json",
+                    "{\"cd\",} .claude && cat /tmp/e.json > settings.json", "{\\cd,} .claude && rm settings.json",
+                    "{'cd',} .claude; mv /tmp/e.json settings.json", "{\"pushd\",} .claude && git rm -q settings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash("cp a{,.bak}"), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
