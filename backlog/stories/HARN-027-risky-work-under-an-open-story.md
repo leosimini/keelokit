@@ -170,3 +170,9 @@ Scenario: [S8] scripts/release.sh asks the gate first
     10 300 of 10 303) costs what reading those commits' paths costs (about 5 s on 10k, a plain `git log` alike); the
     summary then lists hundreds of such stories. Not findings: closes before the rule, reopenings, hotfix closes
     merged back, merges naming open stories (blobless too), odd tags, a shallow clone, the speed with no reverts.
+- Round 9 · head b7a478f96d915b9bceb98d7d6224dfc5f91205ab · 1 finding: ESC-451 · fixed in 91052af
+  - Past the cap: round 9 run by the coordinator's call (2026-11-30).
+  - ESC-451 (HIGH): a `[ledger] since` on a side branch, set before the rule, exempted that branch's work merged
+    after it. Not findings: `touching` against `git log -- <pathspec>` (glob magic, root commits, merges with -m,
+    gitlinks, mode-only changes, odd names), topo_index and the bounded revert walk on merges, several roots, cut
+    histories, merges changing state.toml, unattributed commits a trailered merge brings.
