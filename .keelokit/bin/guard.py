@@ -28,6 +28,7 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import fnmatch  # noqa: E402
+import functools  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -1548,6 +1549,14 @@ def known_settings() -> list[Path]:
     return [d / name for d in user_settings_dirs() for name in sorted(SETTINGS_NAMES)]
 
 
+@functools.lru_cache(maxsize=4)
+def known_forms(config_dir: str, home: str) -> tuple[list[Path], set[str], set[str]]:
+    """known_settings, by name and resolved, case-folded: once per hook run (round 3: resolved again for every word,
+    a long command ran far slower than main)."""
+    known = known_settings()
+    return known, {fold(posixpath.normpath(k.as_posix())) for k in known}, {fold(k.resolve().as_posix()) for k in known}
+
+
 def user_settings_dirs() -> list[Path]:
     home = Path(os.path.expanduser("~"))
     return [ROOT / ".claude", home / ".claude"] + ([Path(os.environ["CLAUDE_CONFIG_DIR"])]
@@ -1580,12 +1589,11 @@ def claude_settings(target: str) -> bool:
         parent, base = posixpath.split(full)
         if any(c in base for c in WILDCARDS) and settings_dir(parent, True) and lands_as_settings(parent, base):
             return True
-        known = known_settings()
-        if fold(full) in {fold(posixpath.normpath(k.as_posix())) for k in known}:
+        known, named, resolved = known_forms(os.environ.get("CLAUDE_CONFIG_DIR", ""), os.path.expanduser("~"))
+        if fold(full) in named:
             return True
         real = Path(full).resolve()
-        if SETTINGS_FILE.search(fold(real.as_posix())) or \
-                fold(real.as_posix()) in {fold(k.resolve().as_posix()) for k in known}:
+        if SETTINGS_FILE.search(fold(real.as_posix())) or fold(real.as_posix()) in resolved:
             return True
         if real.is_file():
             for k in known:
@@ -1645,7 +1653,8 @@ def holds_claude(word: str, contents: bool) -> bool:
     return contents and not any(c in w for c in WILDCARDS) and os.path.lexists(posixpath.join(full_path(word), ".claude"))
 
 
-SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "srm", "grm", "grmdir", "gunlink", "gshred"}
+SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "trash-put", "srm", "grm", "grmdir", "gunlink",
+                     "gshred"}
 SETTINGS_MOVERS = {"mv", "gmv"}
 SETTINGS_COPIERS = {"cp", "install", "ln", "link", "rsync", "scp", "ditto", "gcp", "gln", "ginstall"} | SETTINGS_MOVERS
 WRAPPERS = PREFIXES | {"busybox", "stdbuf", "ionice", "doas"}
@@ -1671,6 +1680,21 @@ def unwrapped(words: list[str]) -> list[str]:
 
 
 TARGET_HEADS = {"cp", "mv", "ln", "link", "install", "gcp", "gmv", "gln", "ginstall"}
+SHORT_TAKES = {"install": "gmoS", "ginstall": "gmoS"}  # short options whose value follows them; S (a suffix) for all
+
+
+def short_target(head: str, word: str) -> str | None:
+    """-t's value in a cluster of short options (`-rt.`: "."; `-vt`: "" for the next word), or None; a letter that
+    takes a value ends the cluster first (round 3: `-Sxt` is the suffix "xt", `-groot` install's group)."""
+    if not word.startswith("-") or word.startswith("--"):
+        return None
+    takes = SHORT_TAKES.get(head, "S")
+    for k, c in enumerate(word[1:], 1):
+        if c == "t":
+            return word[k + 1:]
+        if c in takes or not c.isalpha():
+            return None
+    return None
 
 
 def copy_ends(head: str, args: list[str]) -> tuple[list[str], list[str], bool]:
@@ -1684,9 +1708,9 @@ def copy_ends(head: str, args: list[str]) -> tuple[list[str], list[str], bool]:
     while i < len(args):
         w = args[i]
         name, eq, value = w.partition("=")
-        short = re.fullmatch(r"-([a-zA-Z]*)t(.*)", w, re.S) if not w.startswith("--") else None
-        if head in TARGET_HEADS and short:
-            target, i = (short.group(2), i + 1) if short.group(2) else ((args[i + 1] if i + 1 < len(args) else ""), i + 2)
+        short = short_target(head, w)
+        if head in TARGET_HEADS and short is not None:
+            target, i = (short, i + 1) if short else ((args[i + 1] if i + 1 < len(args) else ""), i + 2)
             continue
         if head in TARGET_HEADS and len(name) >= 3 and "--target-directory".startswith(name):
             target, i = (value, i + 1) if eq else ((args[i + 1] if i + 1 < len(args) else ""), i + 2)
@@ -1712,6 +1736,20 @@ def copy_ends(head: str, args: list[str]) -> tuple[list[str], list[str], bool]:
         dests = []
     contents = contents or any(s.endswith(("/.", "/./")) or (head == "rsync" and s.endswith("/")) for s in plain)
     return plain, dests, contents
+
+
+def rsync_relative_lands(dest: str, operands: list[str], moved: bool) -> bool:
+    """rsync -R recreates each source's path (after a `/./`, else the whole of it) under the destination: one that
+    passes through a `.claude` lands in a settings directory there (round 3)."""
+    for s in operands:
+        if s == dest:
+            continue
+        implied = s.split("/./", 1)[1] if "/./" in s else s.lstrip("/")
+        comps = [c for c in posixpath.normpath(implied).split("/") if c not in ("", ".")]
+        for k, c in enumerate(comps):
+            if fold(c) == ".claude" and settings_dir(posixpath.join(dest, *comps[:k + 1]), moved):
+                return True
+    return False
 
 
 def lands_harmlessly(dest: str, sources: list[str], contents: bool) -> bool:
@@ -1797,18 +1835,27 @@ def git_restores_settings(args: list[str], moved: bool) -> bool:
     sub, tail = rest[0], rest[1:]
     if sub not in GIT_WRITES | {"checkout-index", "clean"}:
         return False
-    if any(claude_dir(w, moved) or claude_settings(w) for w in tail if not w.startswith("-")):
+    if sub == "clean" and any(w == "--dry-run" or re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", w) for w in tail):
+        return False  # a dry run removes nothing (round 3)
+
+    def at(w: str) -> str:  # a path as git reads it, from where `-C` put it (round 3)
+        word = settings_word(w)
+        return w if posixpath.isabs(word) or w.startswith(("~", "$", ":")) else posixpath.join(base, w)
+    if any(claude_dir(at(w), moved) or claude_settings(at(w)) for w in tail if not w.startswith("-")):
         return True
     from_file = any(w.startswith("--pathspec-from-file") for w in tail)
-    if sub == "clean":  # what it removes, by pathspec (round 2); with none, or the whole tree, a residual
-        specs, skip = [], False
-        for w in tail:
-            if skip or w in ("-e", "--exclude"):  # -e's value is an ignore pattern, not a pathspec
+    if sub in ("clean", "rm", "stash"):  # what they remove or put back, by pathspec (rounds 2 and 3); with none, or
+        specs, skip = [], False        # the whole tree, a residual
+        words = tail[tail.index("--") + 1:] if sub == "stash" and "--" in tail else tail
+        for w in words:
+            if skip or w in ("-e", "--exclude", "-m", "--message"):  # a value, not a pathspec
                 skip = not skip
                 continue
-            if not w.startswith("-"):
+            if not w.startswith("-") and not (sub == "stash" and w in ("push", "save")):
                 specs.append(w)
-        return any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
+        if sub == "stash" and "--" not in tail and tail[:1] != ["push"]:
+            return False
+        return from_file or any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
     if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
         if "--" in tail:
             k = tail.index("--")
@@ -1858,6 +1905,9 @@ def settings_replaced(cmd: str) -> bool:
         if not words:
             continue
         head, args = Path(OPENERS.sub("", words[0])).name, words[1:]
+        if head == "gio" and args:  # GNOME's file tool (round 3)
+            head, args = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}.get(
+                args[0], "gio"), args[1:]
         if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
             return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
         if near and WRITE_CMD.search(unquoted(segment)) and \
@@ -1874,19 +1924,29 @@ def settings_replaced(cmd: str) -> bool:
             moves = head in SETTINGS_MOVERS or (head == "rsync" and "--remove-source-files" in args)
             if moves and any(settings_dir(s, moved) or claude_settings(s) for s in operands if s not in dests[:1]):
                 return True
+            relative = head == "rsync" and any(a == "--relative" or re.fullmatch(r"-[a-zA-Z]*R[a-zA-Z]*", a)
+                                               for a in args)
+            parents = {os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~"))}
             for dest in dests:
-                sources = [s for s in operands if s != dest]
                 if claude_settings(dest):
                     return True
-                if settings_dir(dest, moved) and not lands_harmlessly(dest, sources, contents):
+                if relative and rsync_relative_lands(dest, operands, moved):
                     return True
-                try:
-                    into_root = os.path.realpath(full_path(dest)) == os.path.realpath(ROOT)
+                into_root, sources = False, None
+                if settings_dir(dest, moved):
+                    sources = [s for s in operands if s != dest]  # only when needed (round 3: quadratic)
+                    if not lands_harmlessly(dest, sources, contents):
+                        return True
+                try:  # the project's root or the home, where a `.claude` is read (round 3: the home)
+                    into_root = os.path.realpath(full_path(dest)) in parents
                 except (OSError, ValueError):
                     into_root = False
+                if not into_root:
+                    continue
+                sources = sources if sources is not None else [s for s in operands if s != dest]
                 # Contents copied into the root from a source that has no directory now, or on a line that names
                 # `.claude`, may bring one (round 2: the line made it first).
-                if into_root and (any(holds_claude(s, contents) for s in sources) or
+                if (any(holds_claude(s, contents) for s in sources) or
                                   (head == "rsync" and any(a.startswith("--del") for a in args)) or
                                   (contents and (".claude" in cmd.lower() or
                                                  not all(os.path.isdir(full_path(s)) for s in sources)))):
@@ -2160,14 +2220,36 @@ def strict_settings(text: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def plugin_markets(data: dict) -> set[str]:
+    """The marketplaces Keelokit's plugin comes from: `keelokit`, and the `@marketplace` of every keelokit entry in
+    these settings or in the settings files Claude Code reads (round 3: a plugin installed from a marketplace of
+    another name)."""
+    names = {"keelokit"}
+    texts = [data]
+    for k in known_settings():
+        try:
+            texts.append(strict_settings(read_data(k).decode("utf-8", "replace").lstrip("\ufeff")) or {})
+        except OSError:
+            continue
+    for d in texts:
+        plugins = d.get("enabledPlugins") if isinstance(d.get("enabledPlugins"), dict) else {}
+        names |= {fold(str(k).split("@", 1)[1]) for k in plugins if "keelokit" in fold(str(k)) and "@" in str(k)}
+    return names
+
+
+def keelokit_market(name: object, markets: set[str]) -> bool:
+    return "keelokit" in fold(str(name)) or fold(str(name)) in markets
+
+
 def keelokit_entries(text: str, lenient: bool = False) -> set[tuple[str, str]]:
     """The keelokit plugin entries the settings enable, and the keelokit marketplaces they know (HARN-034); lenient:
     as the file is now, a byte-order mark stripped, so that a mark the person's file has doesn't hide what it holds."""
     data = strict_settings(text.lstrip("\ufeff") if lenient else text) or {}
     plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
     markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
+    names = plugin_markets(data)
     return {("plugin", str(k)) for k, v in plugins.items() if v is True and "keelokit" in str(k).lower()} | \
-        {("marketplace", str(k)) for k in markets if "keelokit" in str(k).lower()}
+        {("marketplace", str(k)) for k in markets if keelokit_market(k, names)}
 
 
 def settings_risks(text: str) -> set[tuple]:
@@ -2180,11 +2262,12 @@ def settings_risks(text: str) -> set[tuple]:
         env = data.get("env") if isinstance(data.get("env"), dict) else {}
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
         markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
+        names = plugin_markets(data) if markets else set()
         return ({("env", str(k), json.dumps(v)) for k, v in env.items() if settings_env_risky(str(k))}
                 | ({("disableAllHooks",)} if data.get("disableAllHooks") else set())
                 | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True}
                 | {("marketplace", str(k), json.dumps(v, sort_keys=True)) for k, v in markets.items()
-                   if "keelokit" in str(k).lower()})
+                   if keelokit_market(k, names)})
     found = {("env", k) for k in (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text)) if settings_env_risky(k)}
     found.add(("unreadable",))
     if "disableAllHooks" in text:

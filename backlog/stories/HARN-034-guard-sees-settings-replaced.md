@@ -40,7 +40,7 @@ judge whole-tree git operations.
 Residuals (accepted; the guard is a speed bump, not a sandbox, consistent with HARN-003 and HARN-032; backstop: a
 person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODEOWNERS and branch protection):
 - Whole-tree git operations that bring another commit's settings: switching branches, merging, resetting, rebasing,
-  `stash pop`, `read-tree`, `checkout-index --all`, a restore from the index that an index-only command staged first.
+  `stash pop`, `read-tree`, `sparse-checkout`, `checkout-index --all`, `git rm` or `git clean` of the whole tree, a restore from the index that an index-only command staged first.
 - Archives and patches whose contents hold settings (`tar`, `unzip`, `git apply`, `patch`).
 - Further spellings of a path (expansions, brace lists, a `cd` the guard can't follow, `find … -delete`), Windows-only
   aliases of a name (short 8.3 names, trailing dots, streams), and a script the agent wrote and runs by name, inline
@@ -133,3 +133,19 @@ The guard still only blocks or lets a call through (INV-002).
   - Held: other names (case variants, the user's, CLAUDE_CONFIG_DIR's, managed files and drop-ins), every Write and
     Edit of the plugin entry, marketplace and strict JSON tried, the search path in any case and round 1's fix, no
     crashes, no over-blocking against main on about 80 ordinary commands beyond the intended differences.
+- Round 3 · head d0845ee220061bb7b9eef1833fa43e2969decaed · 10 findings (3 HIGH, 3 MEDIUM, 1 LOW–MEDIUM, 3 LOW): ESC-485 to ESC-489 · fixed in the commit that records this round, one MEDIUM a residual
+  - HIGH, in scope (a regression of round 2's option reading; main let it through too): a value attached to another
+    short option read as -t. Probe: /tmp/breaker3-HARN-034/probes/findings.txt. ESC-485.
+  - HIGH ×2, in scope (older than this story): `git rm` pathspecs by glob or magic, and `git -C` for rm, mv and
+    stash; LOW: a `git clean` dry run was refused. ESC-486.
+  - MEDIUM ×2 and LOW, in scope: a copy that lands a `.claude` in the home, rsync -R through `.claude`, gio and
+    trash-put. ESC-487.
+  - LOW–MEDIUM, in scope: the marketplace named by the plugin's `@` entry. Probe: probes/c2.jsonl. ESC-488.
+  - LOW (blocked by the plugin's time bound, never let through): many operands after options, quadratic. Probe:
+    probes/e2_*.jsonl. ESC-489.
+  - MEDIUM, residual (a whole-tree operation, now named under Residuals): `git sparse-checkout` drops `.claude` from
+    the work tree.
+  - Held: checkout and restore in every spelling tried, clean's pathspecs, copy options after rounds 1 and 2, other
+    names, every Write and Edit of the entry, marketplace and strict JSON, the search path in any case, no crashes,
+    no over-blocking against main on about 150 commands beyond the intended differences.
+  - Cap of 3 reached with these fixes unverified by a fresh round: another round is the coordinator's call.
