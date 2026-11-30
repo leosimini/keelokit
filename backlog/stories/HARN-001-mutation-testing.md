@@ -197,3 +197,5 @@ What was built differs from the text above in these points:
 - Round 24 · head 100b2027e27901935fc121db93877d95b7ffa12e · 1 finding, a module beside a script the doctor's tests run, made a known limitation by the coordinator's call
   - Past the cap: round 25 run by the coordinator's call (2026-11-30)
 - Round 25 · head c24fc7a67bb870d33fcd2237fd3e4082c2efdc1f · clean
+  - Past the cap: round 26 run by the coordinator's call (2026-11-30)
+- Round 26 · head 71b8550fdb3be718ce3b93093d7ff32ed5edf46b · 1 finding: ESC-509 · fixed in cc48dc8
