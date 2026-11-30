@@ -950,6 +950,34 @@ class MutationWorkflowTest(unittest.TestCase):
             with self.subTest(action=step[0]):
                 self.assertIn(f"uses: {step[0]} ", ci, "the same reviewed commit as ci.yml's")
 
+    def test_HARN_001_S3_breaker10_the_workflow_is_the_reviewed_document_key_by_key_ESC_488(self):
+        """Keys were checked, not every value: a top-level `True:` key (allowed for a bare `on`, which the loader
+        already reads as text), `timeout-minutes: 300 minutes` or `5:00` (sexagesimal 300 to YAML 1.1, text to
+        GitHub), a list for a name or a description, or a broken expression in the job's name all passed, and each
+        makes a file GitHub refuses."""
+        edits = {
+            "True key": ("\nconcurrency:", "\nTrue: 1\nconcurrency:"),
+            "true key": ("\nconcurrency:", "\ntrue: x\nconcurrency:"),
+            "timeout text": ("timeout-minutes: 300", "timeout-minutes: 300 minutes"),
+            "timeout sexagesimal": ("timeout-minutes: 300", "timeout-minutes: 5:00"),
+            "timeout over 360": ("timeout-minutes: 300", "timeout-minutes: 361"),
+            "timeout float": ("timeout-minutes: 300", "timeout-minutes: 300.0"),
+            "job name list": ("    name: Mutation score (${{ matrix.area }})", "    name: [Mutation score]"),
+            "job name expression": ("(${{ matrix.area }})", "(${{ matrix.area ) }})"),
+            "workflow name map": ("name: Mutation\n", "name: {a: b}\n"),
+            "description list": ("        description: '", "        description: ['"),
+        }
+        for name, (old, new) in edits.items():
+            with self.subTest(edit=name):
+                self.assertIn(old, self.TEXT)
+                text = self.TEXT.replace(old, new, 1)
+                if name == "description list":
+                    text = text.replace("many hours)'\n", "many hours)']\n", 1)
+                self.assertNotEqual(self.problems(text), [])
+        for minutes in ("120", "360"):
+            with self.subTest(timeout=minutes):
+                self.assertEqual(self.problems(self.TEXT.replace("timeout-minutes: 300", f"timeout-minutes: {minutes}")), [])
+
     def test_HARN_001_S2_stability_the_weekly_run_takes_each_area_own_sample(self):
         """A workflow default would override every area's own sample with one number."""
         dispatch = self.head().split("workflow_dispatch:", 1)[1]
