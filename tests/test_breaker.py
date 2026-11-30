@@ -6217,7 +6217,9 @@ class Harn025Round7Test(BreakerCase):
         self.assertIn(("RISKY_NO_STORY", w[:12]), check)
         self.assertIn("error RISKY_NO_STORY " + w[:12], gate)
 
-    def test_HARN_025_S21_an_unjudged_removal_stops_at_a_later_reviewed_removal_of_the_same_path(self):
+    def test_HARN_025_S21_an_unjudged_removal_is_never_stopped_by_a_later_reviewed_removal(self):
+        """Since round 10 (ESC-484): a put-back is never stopped, so work under a later reviewed re-removal of the same
+        path is judged by it too (fail-closed, a known limitation)."""
         repo = self.project({"Z-001": story("Z-001", touches=("docs/z.md",)),
                              "NAR-002": story("NAR-002", touches=(RISKY,)),
                              "NAR-003": story("NAR-003", touches=(RISKY,)),
@@ -6233,8 +6235,8 @@ class Harn025Round7Test(BreakerCase):
         self.close(repo, "Y-001", rounds=round_line(1, HEAD))
         self.assertEqual((repo.path / RISKY).read_text(), RISKY_TOML)
         check, gate = self.verdicts(repo)
-        self.assertNotIn(("RISKY_NO_STORY", w[:12]), check)
-        self.assertNotIn(w[:12], gate)
+        self.assertIn(("RISKY_NO_STORY", w[:12]), check)
+        self.assertIn("error RISKY_NO_STORY " + w[:12], gate)
 
 
 class Harn025Round8Test(BreakerCase):
@@ -6365,3 +6367,40 @@ class Harn025SimplifiedMergeTest(BreakerCase):
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
         self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)
 
+
+
+class Harn025Round10Test(BreakerCase):
+    """HARN-025 cold breaker, round 10 (past the cap, the coordinator's call; fail-open through merges): a later judged
+    change that carried the same removal stopped an unjudged, reverted narrowing's put-back, so a judged sync merge
+    that only brought the narrowing in hid the work under it when the branch landed by fast-forward (ESC-484). A
+    put-back is never stopped now (the conservative reading; ESC-479's case is fail-closed, a known limitation)."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    NARROW = Harn025RulesInForceTest.NARROW
+
+    def test_HARN_025_S26_a_judged_sync_merge_stops_no_put_back_however_the_branch_lands(self):
+        for landing in ("merge", "ff"):
+            with self.subTest(landing=landing):
+                repo = self.project({"Z-001": story("Z-001", touches=(RISKY,)),
+                                     "FEAT-001": story("FEAT-001", touches=("docs/feat.md",)),
+                                     "Y-001": story("Y-001", touches=(RISKY,))})
+                repo.git("checkout", "-q", "-b", "feature")
+                repo.commit("feat: f\n\nPart-of: FEAT-001", {"docs/feat.md": "f\n"})
+                repo.git("checkout", "-q", "main")
+                n = harness(repo, "chore: narrow\n\nPart-of: Z-001", {RISKY: self.NARROW})
+                repo.git("checkout", "-q", "feature")
+                repo.git("merge", "-q", "--no-ff", "-m", "Merge branch 'main' into feature\n\nPart-of: FEAT-001",
+                         "main", when=repo.next_date())
+                self.close(repo, "FEAT-001", rounds=round_line(1, HEAD), publish=False)
+                repo.git("checkout", "-q", "main")
+                if landing == "ff":
+                    repo.git("merge", "-q", "--ff-only", "feature")
+                else:
+                    repo.merge("feature", "Merge pull request #3 from me/feature\n\nPart-of: FEAT-001")
+                w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
+                repo.git("revert", "--no-edit", n, when=repo.next_date())
+                repo.git("commit", "-q", "--amend", "-m", f"Revert narrow\n\nThis reverts commit {n}.\n\nPart-of: Y-001")
+                self.close(repo, "Y-001", rounds=round_line(1, HEAD))
+                self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+                self.assertIn("error RISKY_NO_STORY " + w[:12], self.gate(repo, "v1.0.0", "--tip").stdout)

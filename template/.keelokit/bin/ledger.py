@@ -4158,7 +4158,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     version[None] = None
     # A change to risky.toml that is really reverted and that no round judged (an unjudged narrowing, undone) narrows
     # nothing: every commit it is an ancestor of is judged by what it removed too, through merges and steps alike
-    # (ESC-470, S11 to S13), until a later reviewed change removes the same thing again (ESC-479). A reviewed one keeps
+    # (ESC-470, S11 to S13), whatever later changes do (ESC-484). A reviewed one keeps
     # judging the work landed under it, reverted or not (S15). A merge whose risky.toml differs from its first parent's
     # is a change of its own on the trunk, judged only by a round that reaches the merge itself (below).
     records = ctx["log"] if log is None else log
@@ -4221,17 +4221,17 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 children.setdefault(p_, []).append(x)
     before_bad: dict[str, set] = {}
     for n in bad:
-        for item in cut[n]:
-            # a later reviewed change that takes the same thing out again judges what comes under it (ESC-479)
-            stops = {j for j in candidates if j != n and is_judged[j] and item in cut[j]}
-            stack, seen_n = [n], set()
-            while stack:
-                y = stack.pop()
-                if y in seen_n or y in stops:
-                    continue
-                seen_n.add(y)
-                before_bad.setdefault(y, set()).add(item)
-                stack.extend(children.get(y, ()))
+        # every descendant, never stopped: a later judged change carrying the same removal (a sync merge that only
+        # brought n in, or a reviewed re-removal) judges nothing of n's (ESC-484; ESC-479's case is fail-closed, a
+        # known limitation)
+        stack, seen_n = [n], set()
+        while stack:
+            y = stack.pop()
+            if y in seen_n:
+                continue
+            seen_n.add(y)
+            before_bad.setdefault(y, set()).update(cut[n])
+            stack.extend(children.get(y, ()))
     # the last versions each commit's ancestry could read, parents first: its own when readable, else those of every
     # parent (a merge's first parent alone would let a pull of origin/main pushed as it is narrow them, ESC-463)
     good: dict = {}

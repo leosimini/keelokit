@@ -244,8 +244,9 @@ the trunk (ESC-466), and so does one whose file cannot be read (broken, a direct
 that is really reverted and that no round judged (no round of a story it names, clean or followed by a decider's
 Decision, reaches it; a merge is judged by the changes it brings) narrows nothing: every commit it is an ancestor of is
 judged by what it removed too, the paths and dimensions the version before it had and its own lacks, however it landed
-and in however many steps (ESC-470, ESC-471, ESC-476), until a later reviewed change removes the same thing again
-(ESC-479). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
+and in however many steps (ESC-470, ESC-471, ESC-476), whatever later changes do: a later judged change carrying the
+same removal (a sync merge that only brought it in, or a reviewed re-removal) stops nothing (ESC-484; work under a
+reviewed re-removal is then judged too, fail-closed, a known limitation). Once a round judged a change it stays judged, whatever later rounds say (ESC-475). A merge
 whose `risky.toml` differs from its first parent's is a change of its own on the trunk: all it took out against its
 first parent, judged only by a round that reaches the merge itself, whatever it brings (the coordinator's
 simplification, after rounds 6 to 9 each broke a finer reading: ESC-474, ESC-477, ESC-478, ESC-480 to ESC-482).
