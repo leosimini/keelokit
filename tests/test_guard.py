@@ -3607,5 +3607,25 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("git clean -fd -e node_modules"), 0)
 
 
+    # Breaker round 7 (past the cap, the coordinator's call)
+
+    def test_HARN_034_S1_a_shell_character_glued_to_a_word(self):
+        """Round 7: a subshell's `)` or a redirection glued to the last word hid it from the root, removal and pathspec
+        checks (the word read as `.)` or `.claude>/dev/null`)."""
+        evil = self.outside / "evil"
+        evil.mkdir()
+        (evil / "settings.json").write_text("{}\n")
+        for cmd in (f"(cp -a {evil}/. .)", f"(cp -rT {evil} .)", f"cp -a {evil}/. .>/dev/null", "(rm -rf .claude)",
+                    "rm -rf .claude>/dev/null", "git checkout HEAD~1 -- .claude>/dev/null",
+                    "git checkout HEAD~1 -- .>/dev/null", "(git checkout HEAD~1 -- .)", "(rsync -a --delete /tmp/e/ .)",
+                    f"cp -rT {evil} .>/dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("(cp -a ./. /tmp/b)", "(rsync -a ./ host:/srv/)", "rm -rf build>/dev/null",
+                    "git checkout -- src/a.ts>/dev/null", "git checkout HEAD~1 -- src ':(exclude)src/b.ts'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
