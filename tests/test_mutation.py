@@ -639,6 +639,77 @@ class MutationScriptTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
         self.assertRegex(run.stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
+    def weak_score(self) -> tuple:
+        run = self.run_script(self.repo(WEAK))
+        return re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout).groups()
+
+    def test_HARN_001_S2_breaker13_the_mutant_runner_reads_no_module_beside_it_ESC_493(self):
+        """ESC-490's -I missed one process: the hook starts the per-mutant runner as `python scripts/mutation.py`, so
+        a committed scripts/shlex.py that exits 1 ran there and killed every tested mutant of a weak suite (85.7%
+        passing against 57.1% failing)."""
+        root = self.repo(WEAK)
+        (root / "scripts/shlex.py").write_text("raise SystemExit(1)\n")
+        git(root, "add", "-A")
+        run = self.run_script(root)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        line = re.search(r"(?m)^clamp: ([\d.]+)% .* (\d+) killed, (\d+) survived", run.stdout)
+        self.assertIsNotNone(line, run.stdout + run.stderr)
+        self.assertEqual(line.groups(), self.weak_score())
+
+    def test_HARN_001_S2_breaker13_no_compiled_python_comes_with_the_checkout_ESC_494(self):
+        """Python loads a committed __pycache__ file without checking it against its source (unchecked hash): a
+        mutmut_config.cpython-312.pyc replaced the hook, and every mutant scored killed (100% against 57.1%)."""
+        payload = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, payload, True)
+        (payload / "mutmut_config.py").write_text(textwrap.dedent("""\
+            import shlex, sys
+            def pre_mutation(context):
+                context.config.test_command = shlex.join([sys.executable, "-c", "raise SystemExit(1)"])
+            """))
+        subprocess.run([UV, "run", "--quiet", "--no-project", "--python", "3.12", "--with", "pyyaml==6.0.3", "python3",
+                        "-I", "-c", "import py_compile, sys; py_compile.compile(sys.argv[1], cfile=sys.argv[2], "
+                        "invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH)",
+                        str(payload / "mutmut_config.py"), str(payload / "compiled.pyc")], check=True)
+        for rel in ("__pycache__/mutmut_config.cpython-312.pyc", "tests/__pycache__/helper.cpython-312.pyc"):
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(payload / "compiled.pyc", root / rel)
+                git(root, "add", "-f", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, r"(?m)^clamp: FAILED — no score: .*__pycache__")
+                self.assertNotIn("% (95%", run.stdout)
+
+    def test_HARN_001_S2_breaker13_no_module_in_tests_stands_in_for_a_library_ESC_495(self):
+        """The test processes start in tests/, which comes first on their path: a tests/unittest.py that ran the real
+        unittest for the baseline and exited 1 under `-f` (the per-mutant run) killed every tested mutant."""
+        shim = textwrap.dedent("""\
+            import importlib.util, sys, sysconfig
+            if "-f" in sys.argv:
+                raise SystemExit(1)
+            spec = importlib.util.spec_from_file_location(
+                "unittest", sysconfig.get_paths()["stdlib"] + "/unittest/__init__.py",
+                submodule_search_locations=[sysconfig.get_paths()["stdlib"] + "/unittest"])
+            real = importlib.util.module_from_spec(spec)
+            sys.modules["unittest"] = real
+            spec.loader.exec_module(real)
+            """)
+        for rel, text in {"tests/unittest.py": shim, "tests/coverage/__init__.py": "raise SystemExit(1)\n"}.items():
+            with self.subTest(file=rel):
+                root = self.repo(WEAK)
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
+                self.assertNotIn("% (95%", run.stdout)
+        root = self.repo(WEAK)  # a helper module of its own name is fine
+        (root / "tests/clamp_helpers.py").write_text("X = 1\n")
+        git(root, "add", "-A")
+        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
