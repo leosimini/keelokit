@@ -4256,12 +4256,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     # ESC-462, ESC-486 to ESC-489). The adds' versions only, never the current rules: a later widening re-judges no
     # landed work (ESC-492, ESC-493).
     adds = [a for a in rule_adds(base) if a in graph]
-    floor_rules = None
-    for a in adds:
-        floor_rules = merge_rules(floor_rules, version.get(blobs.get(a)))
-    if floor_rules is None:
-        floor_rules = now
     below_all: dict = {}
+    down: list = []
     if adds:
         if not children:
             for xx, qs in graph.items():
@@ -4278,6 +4274,25 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 stack.extend(children.get(y, ()))
         for x in shas:
             below_all[x] = all(x in d for d in down)
+    # A broken add counts in the floor as the first readable version after it on the trunk's first-parent chain (its
+    # fixing edit), by its paths and dimensions; with none, the broken version, which judges every story (ESC-500)
+    chain: list = []
+    y = base
+    while y in graph:
+        chain.append(y)
+        y = graph[y][0] if graph.get(y) else None
+    chain.reverse()  # oldest first
+    floor_rules = None
+    for i, a in enumerate(adds):
+        v = version.get(blobs.get(a))
+        if v is not None and v["problem"]:
+            fix = next((version[blobs[c]] for c in chain if c in down[i] and version.get(blobs.get(c)) is not None
+                        and not version[blobs[c]]["problem"]), None)
+            if fix is not None:
+                v = {**risky_config(b"", True), "paths": fix["paths"], "dimensions": fix["dimensions"]}
+        floor_rules = merge_rules(floor_rules, v)
+    if floor_rules is None:
+        floor_rules = now
     rules: dict = {}
     of: dict = {}
     for x in shas:

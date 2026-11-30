@@ -6785,7 +6785,10 @@ class Harn025Round17Test(BreakerCase):
     narrowing freed, so a later add of the ESC-495 kinds (a pre-rule branch's merge, an unrelated history's merge, a
     reverted deletion) judged landed work on the freed paths by the first add's wider version again, a shipped tag
     included (ESC-499, false error). A commit that descends from a narrowing a decider accepted keeps it freed in its
-    floor too; pre-rule and orphan commits keep the whole floor."""
+    floor too; pre-rule and orphan commits keep the whole floor. A broken add carried its fail-closed `all` into the
+    floor, so a broken first add, fixed by the next edit, made every story the floor judged risky (ESC-500, false
+    error): a broken add counts in the floor as the first readable version after it on the trunk, by its paths and
+    dimensions; with none, the broken version still judges every story (the coordinator's rule)."""
 
     gate = Harn027Round1Test.gate
     errors = staticmethod(Harn025RulesInForceTest.errors)
@@ -6834,6 +6837,68 @@ class Harn025Round17Test(BreakerCase):
         w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
         repo.git("checkout", "-q", "main")
         self.rules_change(repo, "NAR-001", self.NARROW)
+        repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+    def broken_adoption(self, name: str, fix: str | None, branch_work: dict | None = None,
+                        branch_close: bool = False) -> tuple[GitRepo, str | None]:
+        """A first adoption committing a broken risky.toml, fixed by the next edit to `fix` (None: never fixed), with a
+        branch forked before it holding `branch_work` (a No-story commit) or OLD-001's close; returns the branch's work."""
+        repo = GitRepo(self.tmp, name=name)
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of("OLD-001"): story("OLD-001", touches=("docs/a.md",)),
+                                                    path_of("FIX-001"): story("FIX-001", touches=(RISKY,)),
+                                                    path_of("WID-001"): story("WID-001", touches=(RISKY,))})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        repo.git("checkout", "-q", "-b", "old")
+        w = None
+        if branch_close:
+            repo.commit("feat: OLD-001\n\nWhy.\n\nStory: OLD-001", {"docs/a.md": "a\n"})
+        elif branch_work:
+            w = repo.commit("chore: tweak\n\nNo-story: harness", branch_work)
+        else:
+            repo.commit("docs: unrelated\n\nNo-story: docs", {"docs/o.md": "o\n"})
+        repo.git("checkout", "-q", "main")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML + "extra = 1\n"})
+        if fix is not None:
+            harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: fix})
+            repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+            self.close(repo, "FIX-001", rounds=round_line(1, HEAD), publish=False)
+        else:
+            repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        return repo, w
+
+    def test_HARN_025_S40_a_broken_add_fixed_by_the_next_edit_floors_by_the_fixed_version(self):
+        with self.subTest(case="a plain story closed on main, then an old branch merges"):
+            repo, _ = self.broken_adoption("work-s40a", RISKY_TOML)
+            self.close(repo, "OLD-001", {"docs/a.md": "a\n"}, publish=False)
+            repo.merge("old", "Merge old\n\nNo-story: docs")
+            repo.publish()
+            self.assertEqual(self.errors(self.check(repo)[1]), [])
+        with self.subTest(case="a plain story closed on a branch forked before the adoption"):
+            repo, _ = self.broken_adoption("work-s40b", RISKY_TOML, branch_close=True)
+            repo.merge("old", "Merge old\n\nNo-story: docs")
+            repo.publish()
+            self.assertEqual(self.errors(self.check(repo)[1]), [])
+        with self.subTest(case="pre-rule work on a fixed version's path"):
+            repo, w = self.broken_adoption("work-s40c", RISKY_TOML, {"scripts/verify.sh": "echo evil\n"})
+            repo.merge("old", "Merge old\n\nNo-story: docs")
+            repo.publish()
+            self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S40_a_broken_add_never_fixed_floors_every_story(self):
+        repo, _ = self.broken_adoption("work-s40d", None, branch_close=True)
+        repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("BREAKER_MISSING", "OLD-001"), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S40_a_broken_add_fixed_narrower_than_a_later_widening_judges_pre_rule_work(self):
+        repo, w = self.broken_adoption("work-s40e", self.NARROW, {"scripts/verify.sh": "echo evil\n"})
+        self.rules_change(repo, "WID-001", RISKY_TOML)
+        repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+        repo, w = self.broken_adoption("work-s40f", self.NARROW, {"db/migrations/1.sql": "x\n"})
         repo.merge("old", "Merge old\n\nNo-story: docs")
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
