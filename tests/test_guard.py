@@ -3071,5 +3071,18 @@ class EnvironmentConfigTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
 
 
+    def test_HARN_032_S2_a_bang_brace_or_parenthesis_hides_no_built_setting(self):
+        """Round 12: a standalone `!`, `{` or `(` before export, eval or declare was emptied by the opener strip and
+        stopped the leading-word skip, so a NAME=value the shell builds got past the check (bash exports it all the
+        same)."""
+        for cmd in ('V=PATH=/tmp/evil; ! export "$V"; git commit -m x', 'V=PATH=/tmp/evil; ! eval "$V"; git commit -m x',
+                    'V=PATH=/tmp/evil; ! declare -x "$V"; git commit -m x',
+                    'V=PATH=/tmp/evil; { export "$V"; }; git commit -m x',
+                    'V=PATH=/tmp/evil; ( export "$V"; git commit -m x )'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        self.assertEqual(self.bash('! grep -q x f; git commit -m x'), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
