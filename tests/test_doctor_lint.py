@@ -1009,6 +1009,38 @@ class LintEnforcer:
             self.assertEqual(code, 0, out)
             self.assertEqual(self.rule_lines(out), [], out)
 
+    def test_HARN_033_H33_5_1_the_language_name_is_the_one_the_config_wrote(self):
+        """html-eslint's preset registers its plugin as @html-eslint, the user's block as `html` with language html/html:
+        ESLint matches the written name, not the first key holding the language object."""
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const u = { rules: { r: { meta: { schema: [], languages: ['mk/commonmark'] }, create: () => ({}) } } };\n"
+                  "export default [{ files: ['**/*.md'], plugins: { '@first/x': markdown, mk: markdown, u }, language: 'mk/commonmark',\n"
+                  "  rules: { 'u/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("u/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_033_H33_5_2_a_scoped_language_plugin_s_name_is_split_at_its_last_slash(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "const u = { rules: { r: { meta: { schema: [], languages: ['@acme/lang/*'] }, create: () => ({}) } } };\n"
+                  "export default [{ files: ['**/*.md'], plugins: { '@acme/lang': markdown, u }, language: '@acme/lang/commonmark',\n"
+                  "  rules: { 'u/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"README.md": "# Doc\n", "src/a.js": "export {};\n"},
+                                             eslint=self.MARKDOWN, rules=("u/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_033_H33_5_3_javascript_s_host_is_plugins_js_before_the_core(self):
+        config = ("const local = { rules: { r: { meta: { schema: [], languages: ['ecma/js'] }, create: () => ({}) } } };\n"
+                  "export default [{ plugins: { js: { meta: { namespace: 'ecma' } }, local }, rules: { 'local/r': 'error' } }];\n")
+        for which in self.each():
+            code, out = self.ci(self.project(which, config, {"src/a.js": "export {};\n"}, rules=("local/r",)))
+            self.assertEqual(code, 0, out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
     def canary(self) -> str:
