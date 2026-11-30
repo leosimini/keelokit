@@ -406,20 +406,28 @@ class UnitShardTest(unittest.TestCase):
     def ci_shards(self, text: str | None = None) -> tuple[str, list, int]:
         """The unit job's name, its shard matrix and the shard count it passes unit_shard.py, read from the parsed
         workflow as GitHub reads it (round 26: a regex over the text took a commented-out matrix, an `exclude:` and a
-        step-level `if:`, each leaving a shard unrun while the names still said 1/N to N/N)."""
+        step-level `if:`, each leaving a shard unrun while the names still said 1/N to N/N; round 27: a `shell:` or a
+        `defaults:` turned the step into a no-op, and `true` stood in for shard 1). A step before it that changes the
+        PATH is not caught here: review reads those."""
         import yaml
         if text is None:
             text = (ROOT / ".github/workflows/ci.yml").read_text()
-        job = yaml.safe_load(text)["jobs"]["unit"]
-        calls = [s["run"] for s in job["steps"] if "unit_shard.py" in s.get("run", "")]
-        self.assertEqual(len(calls), 1, "one step runs unit_shard.py")
+        workflow = yaml.safe_load(text)
+        self.assertNotIn("defaults", workflow, "no workflow-level defaults reach the unit step")
+        job = workflow["jobs"]["unit"]
+        steps = [s for s in job["steps"] if "unit_shard.py" in s.get("run", "")]
+        self.assertEqual(len(steps), 1, "one step runs unit_shard.py")
         call = re.fullmatch(r"cd tests && python3 -m unittest -v \$\(python3 \.\./scripts/unit_shard\.py "
-                            r"\$\{\{ matrix\.shard \}\} (\d+)\)", calls[0])
-        self.assertIsNotNone(call, calls[0])
+                            r"\$\{\{ matrix\.shard \}\} (\d+)\)", steps[0]["run"])
+        self.assertIsNotNone(call, steps[0]["run"])
         self.assertEqual(set(job["strategy"]["matrix"]), {"shard"}, "the shards alone: no include or exclude")
-        for where in [job, *job["steps"]]:
-            self.assertFalse({"if", "continue-on-error"} & set(where), f"no shard is skipped or let fail: {where}")
-        return job["name"], job["strategy"]["matrix"]["shard"], int(call.group(1))
+        self.assertFalse({"if", "continue-on-error", "defaults", "env"} & set(job), f"the unit job runs as is: {job}")
+        for step in job["steps"]:
+            self.assertFalse({"if", "continue-on-error", "shell"} & set(step), f"skipped, let fail or re-shelled: {step}")
+        self.assertEqual(set(steps[0]), {"run"}, "the unit_shard.py step is its command alone")
+        shards = job["strategy"]["matrix"]["shard"]
+        self.assertTrue(isinstance(shards, list) and all(type(n) is int for n in shards), shards)
+        return job["name"], shards, int(call.group(1))
 
     def test_HARN_001_the_job_name_the_matrix_and_the_shard_count_agree(self):
         """Branch protection lists the jobs by name: "… 1/N" to "… N/N" must be the N shards that run, so a name,
@@ -432,19 +440,26 @@ class UnitShardTest(unittest.TestCase):
         self.assertEqual(matrix, list(range(1, k + 1)))
 
     def test_HARN_001_a_shard_left_out_of_the_run_fails_the_sync_check(self):
-        """Round 26's three shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
+        """Rounds 26 and 27's shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
         import yaml
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         matrix = "        shard: [1, 2, 3, 4, 5, 6, 7]\n"
         run = ("      - run: cd tests && python3 -m unittest -v"
                " $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 7)\n")
-        self.assertIn(matrix, text)
-        self.assertIn(run, text)
+        name = "    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/7\n"
+        lines = text.splitlines(keepends=True)
+        for line in (matrix, run, name):
+            self.assertEqual(lines.count(line), 1, line)
         edits = {
             "exclude": text.replace(matrix, matrix + "        exclude:\n          - shard: 3\n"),
             "commented matrix": text.replace(matrix, "        # was shard: [1, 2, 3, 4, 5, 6, 7]\n        shard:\n"
                                              + "".join(f"          - {n}\n" for n in range(1, 7))),
             "step if": text.replace(run, run.replace("      - run:", "      - if: matrix.shard != 7\n        run:")),
+            "step shell": text.replace(run, run + "        shell: echo {0}\n"),
+            "job defaults": text.replace(name, name + "    defaults:\n      run:\n        shell: echo {0}\n"),
+            "workflow defaults": text.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: echo {0}\njobs:\n", 1),
+            "step env": text.replace(run, run + "        env:\n          PYTHONPATH: /tmp\n"),
+            "true for 1": text.replace(matrix, "        shard: [true, 2, 3, 4, 5, 6, 7]\n"),
         }
         for label, edited in edits.items():
             with self.subTest(label):
