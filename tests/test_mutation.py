@@ -1037,6 +1037,33 @@ class MutationScriptTest(unittest.TestCase):
         git(root, "add", "-A")
         self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
+    def test_HARN_001_S2_coordinator_executables_only_in_the_trusted_places_ESC_508(self):
+        """ESC-507 closed as a class (the coordinator's call): an executable anywhere but the trusted places (the area's
+        paths' directories, tests/, .githooks/, template/.githooks/, hooks/, scripts/, template/scripts/) fails the
+        area, a directory reached through a symlink included."""
+        def tools(root):
+            (root / "tools").mkdir()
+            (root / "tools/run").write_text("#!/bin/sh\nexit 0\n")
+            (root / "tools/run").chmod(0o755)
+        def linked_bin(root):
+            tools(root)
+            os.symlink("tools", root / "bin")
+        for name, make, shown in (("a new directory", tools, "tools/run"),
+                                  ("a directory through a symlink", linked_bin, "bin/run")):
+            with self.subTest(case=name):
+                root = self.repo(WEAK)
+                make(root)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(shown)}")
+                self.assertNotIn("% (95%", run.stdout)
+        root = self.repo(WEAK)  # scripts/ is a trusted place: mutation.sh itself is executable there
+        (root / "scripts/other.sh").write_text("#!/bin/sh\nexit 0\n")
+        (root / "scripts/other.sh").chmod(0o755)
+        git(root, "add", "-A")
+        self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
+
 class RunTestsTest(unittest.TestCase):
     def test_HARN_001_S2_breaker2_a_failed_worker_counts_when_another_ends_in_the_same_pass_ESC_433(self):
         """run_tests set `failed` from each worker it found finished in a pass: a failed worker followed by a passed
