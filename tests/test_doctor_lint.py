@@ -19,16 +19,17 @@ ESLINT = "10.1.0"  # the template's major (package.json.jinja: eslint ^10)
 PRESET = "export default [{ rules: { 'no-console': 'error' } }];\n"
 
 
-def eslint_modules(version: str = ESLINT) -> Path:
-    """A node_modules holding a real ESLint, installed once per machine into the temp dir (npm, no scripts)."""
-    cache = Path(tempfile.gettempdir()) / f"keelokit-test-eslint-{version}"
+def eslint_modules(version: str = ESLINT, *extra: str) -> Path:
+    """A node_modules holding a real ESLint (and `extra` packages), installed once per machine into the temp dir (npm,
+    no scripts)."""
+    cache = Path(tempfile.gettempdir()) / "-".join(["keelokit-test-eslint", version, *(e.replace("/", "_") for e in extra)])
     if (cache / "node_modules/eslint/package.json").exists():
         return cache / "node_modules"
     npm = shutil.which("npm")
     if not npm:
         raise AssertionError("HARN-002's tests need npm (and node) to install a real ESLint")
     work = Path(tempfile.mkdtemp(prefix="keelokit-eslint-"))
-    subprocess.run([npm, "install", "--prefix", str(work), f"eslint@{version}", "--no-audit", "--no-fund",
+    subprocess.run([npm, "install", "--prefix", str(work), f"eslint@{version}", *extra, "--no-audit", "--no-fund",
                     "--no-package-lock", "--ignore-scripts", "--loglevel=error"], check=True, capture_output=True,
                    timeout=300)
     try:
@@ -43,7 +44,8 @@ class LintEnforcer:
 
     WHICH = ""
 
-    def project(self, which: str, config: str | None, files: dict[str, str] | None = None, eslint: bool | str = True,
+    def project(self, which: str, config: str | None, files: dict[str, str] | None = None,
+                eslint: bool | str | tuple[str, ...] = True,
                 rules: tuple[str, ...] = ("no-console",), doctor_text: str | None = None) -> Path:
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root, True)
@@ -63,7 +65,8 @@ class LintEnforcer:
         for rel, text in (files or {"src/a.js": "export const a = 1;\n"}).items():
             self.put(root, rel, text)
         if eslint:
-            modules = eslint_modules(eslint) if isinstance(eslint, str) else eslint_modules()
+            modules = (eslint_modules(eslint) if isinstance(eslint, str) else eslint_modules(*eslint)
+                       if isinstance(eslint, tuple) else eslint_modules())
             (root / "node_modules").symlink_to(modules, target_is_directory=True)
         env = self.env()
         for argv in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "init"]):
@@ -471,6 +474,75 @@ class LintEnforcer:
             out = self.doctor(root, env=self.env(GIT_DIR=str(root / "no-such-git-dir")))
             [line] = self.rule_lines(out)
             self.assertIn("couldn't resolve the ESLint config (git ls-files failed", line)
+
+    # --- Breaker round 3 ---------------------------------------------------------------------------------------
+
+    MARKDOWN = (ESLINT, "@eslint/markdown@7.5.1")
+    README = "# Doc\n\n```js\nconsole.log(1);\n```\n"
+
+    def test_HARN_002_B3_1_a_hole_in_the_code_blocks_a_processor_lints_is_reported(self):
+        base = ("import markdown from '@eslint/markdown';\n"
+                "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor{extra}];\n")
+        cases = {"config": (base.replace("{extra}", ", { files: ['**/*.md/**'], rules: { 'no-console': 'off' } }"),
+                            self.README, "turned off for 1 of 4 files ESLint lints: README.md/0.js"),
+                 "comment": (base.replace("{extra}", ""), "# Doc\n\n```js\n/* eslint no-console: 'off' */\nconsole.log(1);\n```\n",
+                             "turned off for 1 of 4 files ESLint lints: README.md/0.js (by a comment in the file)")}
+        for which in self.each():
+            for name, (config, readme, expect) in cases.items():
+                with self.subTest(name):
+                    out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "README.md": readme},
+                                                   eslint=self.MARKDOWN))
+                    [line] = self.rule_lines(out)
+                    self.assertIn(expect, line)
+
+    def test_HARN_002_B3_1_code_blocks_a_processor_lints_clean_are_no_hole(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor];\n")
+        for which in self.each():
+            out = self.doctor(self.project(which, config, {"src/a.js": "export {};\n", "README.md": self.README},
+                                           eslint=self.MARKDOWN))
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_B3_2_a_package_json_eslintconfig_in_the_cascade_governs(self):
+        for which in self.each():
+            root = self.project(which, None, {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n',
+                                              "src/a.js": "export {};\n",
+                                              "apps/web/package.json": '{"name": "web", "eslintConfig": {"root": true}}\n',
+                                              "apps/web/x.js": "console.log(1);\n"}, eslint="8.57.1")
+            [line] = self.rule_lines(self.doctor(root))
+            self.assertIn("is not set for 1 of 2 files ESLint lints, under another config (apps/web/package.json): "
+                          "apps/web/x.js", line)
+
+    def test_HARN_002_B3_3_a_language_s_own_comment_syntax_is_read(self):
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ files: ['**/*.md'], plugins: { markdown }, language: 'markdown/commonmark',\n"
+                  "  rules: { 'markdown/no-html': 'error' } }];\n")
+        files = {"README.md": "# Doc\n", "docs/b.md": "<!-- eslint markdown/no-html: off -->\n\n<b>x</b>\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, config, files, eslint=self.MARKDOWN, rules=("markdown/no-html",)))
+            [line] = self.rule_lines(out)
+            self.assertIn("turned off for 1 of 2 files ESLint lints: docs/b.md (by a comment in the file)", line)
+
+    def test_HARN_002_B3_4_an_eslintrc_that_is_not_root_governs_nothing_of_its_own(self):
+        """A nested .eslintrc without `root: true` cascades onto its parent: the parent's scope stays a scope."""
+        for which in self.each():
+            root = self.project(which, None, {
+                ".eslintrc.json": '{"root": true, "overrides": [{"files": ["apps/**"], "rules": {"no-console": "error"}}]}\n',
+                "apps/a.js": "export {};\n", "scripts/x.js": "console.log(1);\n",
+                "scripts/.eslintrc.json": '{"env": {"node": true}}\n'}, eslint="8.57.1")
+            out = self.doctor(root)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_B3_5_no_temporary_directory_is_reported_not_raised(self):
+        for which in self.each():
+            root = self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n")
+            run = ("import runpy, sys, tempfile; tempfile.tempdir = '/no/such/tmp'; sys.argv = ['doctor.py'];"
+                   " runpy.run_path('.keelokit/bin/doctor.py', run_name='__main__')")
+            r = subprocess.run([sys.executable, "-c", run], cwd=root, env=self.env(), capture_output=True, text=True,
+                               timeout=300)
+            self.assertNotIn("Traceback", r.stdout + r.stderr)
+            [line] = self.rule_lines(r.stdout)
+            self.assertIn("couldn't resolve the ESLint config (no temporary directory", line)
 
     # --- Where no project code may run: the base's judge, the plugin's hooks, --brief -------------------------
 
