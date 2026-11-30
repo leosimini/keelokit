@@ -3846,5 +3846,23 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(self.bash("cp a{,.bak}"), 0)
 
 
+    # Breaker round 14 (the coordinator's last round)
+
+    def test_HARN_034_S1_a_move_glued_to_shell_characters_or_spelled_for_env(self):
+        """Round 14: a quoted, escaped or braced cd glued to an opener or a single `&`, and env's chdir option
+        abbreviated or in a cluster, moved the shell unseen."""
+        for cmd in ('("cd" .claude && cp /tmp/x settings.json)', "(\\cd .claude && cp /tmp/x settings.json)",
+                    "({,cd} .claude && cp /tmp/x settings.json)", 'true&"cd" .claude && cp /tmp/x settings.json',
+                    '("cd" .claude && git clean -f)', '("cd" .claude && git checkout HEAD~1 -- settings.json)',
+                    '("popd" && cp /tmp/x settings.json)', "env --ch=.claude cp /tmp/x settings.json",
+                    "env --chd .claude cp /tmp/x settings.json", "env --c=.claude cp /tmp/x settings.json",
+                    "env -vC .claude cp /tmp/x settings.json", "env -iC.claude cp /tmp/x settings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("(cd src && npm test)", "env -i ls", "env --unset=X ls"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
