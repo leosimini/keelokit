@@ -17,8 +17,9 @@ runs. With a files-less `{ rules: { … } }` block and a non-JS language block, 
 "on only for config files → error" were bypassed: the markdown or JSON files read as coverage.
 
 A rule counts on a file of a language it can run on. A rule that declares `meta.languages` (@eslint/json, @eslint/css,
-eslint-plugin-markdown-preferences) counts where it says, matched against the file's language name (`plugin/name`,
-`plugin/*`; JavaScript is `js/js`). An undeclared core rule, or an undeclared rule of a plugin that provides no
+eslint-plugin-markdown-preferences, eslint-plugin-unicorn) counts where it says, matched as ESLint 10.16's own
+`doesRuleSupportLanguage` matches it: `*` is any language, `plugin/name` and `plugin/*` name the language's plugin by
+its registered name or its `meta.namespace` (JavaScript is `js/js`). An undeclared core rule, or an undeclared rule of a plugin that provides no
 languages (typescript-eslint, react), runs on JavaScript only: that is the found case. An undeclared rule of a plugin
 that provides languages (@eslint/markdown, jsonc, yml, toml, html-eslint) counts on every file, as before HARN-033:
 such rules run on other plugins' languages and on JS through a parser (breaker rounds 1 and 2). The plugin is named as
@@ -29,9 +30,11 @@ early ESLint 9) every file counts.
 Does NOT do: limit an undeclared rule of a language-providing plugin to the languages it really runs on (an
 @eslint/markdown rule turned on by a files-less block still counts on JS files, where it never fires: as before
 HARN-033); count an undeclared core or JS-plugin rule on a non-JS file a plugin makes it run on; doubt a rule's
-declared `meta.languages`, which ESLint itself never enforces (eslint-plugin-package-json's `/experimental` entry writes
-`['json/json']` onto the main plugin's shared rule objects, so its parser recipe's rules read as set for no file:
-breaker round 3, recorded by the coordinator's call). Known limitation (breaker round 4, LOW, fails closed): a rule set *off* on files
+declared `meta.languages`. ESLint 10.1 ignores the field; ESLint 10.16 (what `^10.11` resolves to) enforces it, refusing a
+config that turns a rule on for a language it doesn't declare. So eslint-plugin-package-json's `/experimental` entry,
+which writes `['json/json']` onto the main plugin's shared rule objects, makes the parser recipe's rules read as set for
+no file under ESLint 10.1 (breaker round 3, recorded by the coordinator's call), and makes ESLint 10.16 itself refuse
+that config (the doctor then says it couldn't resolve it). Known limitation (breaker round 4, LOW, fails closed): a rule set *off* on files
 of a language it never runs on (eslint-plugin-jsonc's and yml's presets turn `no-unused-vars` and others off for their
 files) is counted there too, so a rule otherwise scoped only to files that don't exist yet reads as an error, not the
 "enabled for no file in the repository yet" warning (HARN-002's close gave the same error); the error's "set for N
@@ -101,7 +104,7 @@ completing commit, a cold breaker round recorded.
     rule: a rule set anywhere is never a scope no file is in, and on for no file where it runs is an error ("…; it is
     set for N files of a language it never runs on"). Probes: breaker33c/probes/p_on_only_in_wrong_language.py,
     p_regress_error_to_warning.py.
-  - LOW, recorded (plugin-language heuristics, the coordinator's call): ESLint never enforces `meta.languages`;
+  - LOW, recorded (plugin-language heuristics, the coordinator's call): ESLint 10.1 doesn't enforce `meta.languages`;
     eslint-plugin-package-json's `/experimental` entry writes it onto the main plugin's shared rule objects, so its
     parser recipe's rules read as set for no file. In "Does NOT do". Probe: p_package_json.py.
   - Held: both copies identical; ids split as ESLint does; odd declarations and languages bounded; unicorn declares
@@ -118,4 +121,11 @@ completing commit, a cold breaker round recorded.
   - Held: no core rule declares `meta.languages` (core rules are held to JavaScript); odd ids bounded; both copies
     identical; a rule on for JS and off in md/json/yml still healthy; HARN-002's S1, S2, S3, bounds and no project code in
     the judge, `--root`, `--brief` (the 158 tests pass).
+- After the close, the coordinator's final cold breaker at a719cf51f6c57ef7b9177c665b516266bc9797d9 (PR #48) found a
+  blocking MEDIUM, a regression against main: a rule declaring `meta.languages: ["*"]` (eslint-plugin-unicorn 80's
+  filename-case, no-abusive-eslint-disable, prefer-https, comment-content, no-leading-empty-lines) read as running
+  nowhere, a false error; and a LOW: a language plugin registered under another name (@eslint/json as `j`) didn't
+  match by its `meta.namespace`. Both fixed as ESLint 10.16's `doesRuleSupportLanguage` matches; the premise "ESLint
+  never enforces meta.languages" corrected (10.16 does).
+  - Past the cap: round 5 run by the coordinator's call (2026-11-30), narrow, on the language matching
 

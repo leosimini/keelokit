@@ -646,9 +646,21 @@ try {
     const id = name === '@' ? rule : rule.slice(name.length + 1);
     const def = own && hasKey(own.rules, id) ? own.rules[id] : null;
     const declared = def && def.meta && Array.isArray(def.meta.languages) ? def.meta.languages.filter((d) => typeof d === 'string') : null;
-    if (declared) {
+    if (declared) {  // matched as ESLint's own doesRuleSupportLanguage (lib/config/config.js, ESLint 10.16) matches it
+      if (declared.includes('*')) return true;
       const lang = isJs ? 'js/js' : languageName(config);
-      return lang !== null && declared.some((d) => d === lang || (d.endsWith('/*') && lang.startsWith(d.slice(0, -1))));
+      if (lang === null) return false;
+      const cut = lang.indexOf('/');
+      const langPlugin = lang.slice(0, cut), langPart = lang.slice(cut + 1);
+      const host = langPlugin === 'js' ? plugins['@'] : (hasKey(plugins, langPlugin) ? plugins[langPlugin] : null);
+      const names = host && host.meta && typeof host.meta.namespace === 'string' ? [langPlugin, host.meta.namespace] : [langPlugin];
+      return declared.some((d) => {
+        if (d === lang) return true;
+        const at = d.indexOf('/');
+        if (at < 0) return false;
+        const plugin = d.slice(0, at), part = d.slice(at + 1);
+        return names.includes(plugin) && (part === '*' || part === langPart);
+      });
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
     if (name === '@' || !providesLanguages) return isJs;
