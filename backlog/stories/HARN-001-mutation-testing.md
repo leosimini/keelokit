@@ -128,6 +128,10 @@ What was built differs from the text above in these points:
     the area's file). Those files are reviewed like code and protected by the guard and, once Leo sets it,
     CODEOWNERS. Everything else in the checkout is the threat: config, root modules, compiled code, tests/
     shadows.
+  - The trusted places for an executable (the coordinator's call): the directories of the area's own paths,
+    tests/, .githooks/, template/.githooks/, hooks/, scripts/ and template/scripts/, reviewed like code
+    (scripts/verify.sh and scripts/mutation.sh are risky paths). An executable anywhere else fails the area
+    (ESC-507, ESC-508).
   - So a change to a file the area's tests execute can make a mutant run fail where the baseline passed, and
     raise the score (round 15): a module beside the area's file named after one the guard or doctor imports,
     or a sibling script the area's code or tests run. A follow-up story widens the trusted set to the files
