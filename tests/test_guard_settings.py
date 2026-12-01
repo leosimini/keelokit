@@ -865,6 +865,28 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
 
+    def test_HARN_034_S1_inline_config_is_read_past_a_redirection(self):
+        """Round 20: the word before a value was the redirection bash drops, not `-c`, so the value went unread. Once a
+        git segment holds a `-c` or `--config-env` word, every word naming an alias or help.autocorrect is read as one."""
+        for cmd in ("git -c 2>/dev/null alias.co=checkout co HEAD~1 -- .", "git -c>/dev/null alias.co=checkout co HEAD~1 -- .",
+                    "git -c > /dev/null alias.co=checkout co HEAD~1 -- .", "git -c </dev/null alias.co=checkout co HEAD~1 -- .",
+                    "git -c 2>&1 alias.co=checkout co HEAD~1 -- .", "git -c <<<x alias.co=checkout co HEAD~1 -- .",
+                    "git -c &>/dev/null alias.co=checkout co HEAD~1 -- .", "git -c 3<>/tmp/x alias.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null help.autocorrect=1 chekcout HEAD~1 -- .",
+                    "git --config-env 2>/dev/null alias.co=V co HEAD~1 -- .",
+                    "git --config-env 2>/dev/null help.autocorrect=V chekcout HEAD~1 -- .",
+                    "git -c 2>/dev/null alias.x=stash x", "git -c 2>/dev/null alias.r=rm r -r .claude",
+                    "git -c 2>/dev/null alias.co=restore co -s HEAD~1 .claude",
+                    "true; git -c 2>/dev/null alias.co=checkout co HEAD~1 -- .claude"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -c 2>/dev/null alias.c=commit c -m msg", "git -c core.editor=vim commit",
+                    "git -c user.name=x commit -m y"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        # An intended over-block: a word naming an alias in a git segment that sets inline config.
+        self.assertEqual(self.bash("git -c user.name=x commit -m alias.y=z"), 2)
+
 
 
 if __name__ == "__main__":
