@@ -162,3 +162,15 @@ recorded below.
     the registry, a replace ref swapping origin/main's tip, origin/main with and without `-X theirs`), worktrees with
     a split index, mode-only changes, renames, `merge --continue`, a state.toml symlink (ledger.py reads no symlink).
   - Two rounds in a row with findings: reported to the coordinator before round 3.
+- Round 3 · head a444425 · 2 findings (MEDIUM, fail-open, in scope, one cause) · reported to the coordinator, not yet fixed
+  - MEDIUM, in scope, fail-open (main too): the tree listings read subtrees through `ls-tree -r`, which checks only
+    the root tree against its name; a subtree rewritten in place made HEAD's side, or the written tree in the index
+    check, list what the guard was meant to see. Probes: breaker3/p01_forged_head_subtree.sh,
+    p06_cachetree_forged_subtree.py.
+  - Out of this story's claims, pre-existing, for the coordinator's backlog: DB-1 on an addition at a path
+    origin/main already has; QA-4 through a symlink into an exempt path; a QA-4 pattern split over an unchanged and
+    an added line; `.ENV` on a case-insensitive disk (reasoned).
+  - Held: the environment git gives the hooks; the merge hook under every strategy git commits by itself; T and
+    gitlink transitions for each rule; the corrections append; the merge exemption bounded to the tip's hashed
+    copies; a 70-state differential against main (no regression; two stricter verdicts).
+  - Cap of 3 reached with findings: round 4 is the coordinator's call.
