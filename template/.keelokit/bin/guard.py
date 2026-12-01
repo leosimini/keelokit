@@ -2087,6 +2087,133 @@ def inline_config_unplain(segment: str, words: list[str]) -> bool:
     return False
 
 
+# Round 22, the coordinator's call: the only keys git may be given inline, as HARN-001's, HARN-032's and LOG-4's tests
+# set them. SAFE_KEYS take any plain value; RUN_KEYS run what they name, so only a value from their set; alias.* is
+# judged by inline_alias_writes; every other key is refused, whatever its value.
+SAFE_KEYS = {"user.name", "user.email", "color.ui"}
+RUN_KEYS = {"core.editor": {"vi", "vim"}, "core.pager": {"cat"}}
+GIT_GLOBAL_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path",
+                       "--super-prefix", "--list-cmds", "--attr-source"}
+
+
+def config_key(key: str) -> str | None:
+    """A config key as git compares it (section and name lowercased; a subsection kept), or None when git's grammar
+    refuses it."""
+    parts = key.split(".")
+    if len(parts) < 2 or not re.fullmatch(r"[A-Za-z0-9-]+", parts[0]) or \
+            not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", parts[-1]):
+        return None  # git's own grammar: it refuses such a key and runs nothing
+    return ".".join([parts[0].lower(), *parts[1:-1], parts[-1].lower()])
+
+
+def config_key_allowed(key: str, value: str | None, from_env: bool) -> bool:
+    """Whether git may be given this key inline: a value None is a bare key (true), from_env a value git reads from
+    the environment (--config-env, git's config environment), which is never judged."""
+    name = config_key(key)
+    if name is None:
+        return True  # git dies on it (exit 128) before running anything; later rules still speak
+    if name.startswith("alias.") and len(name.split(".")) == 2:
+        return True  # inline_alias_writes judges it
+    if name in SAFE_KEYS:
+        return True
+    if name in RUN_KEYS:
+        return not from_env and value is not None and value.strip("'\"") in RUN_KEYS[name] and \
+            value in (value.strip("'\""), f"'{value.strip(chr(39))}'", f'"{value.strip(chr(34))}"')
+    return False
+
+
+def sq_step(text: str, i: int) -> tuple[str, int] | None:
+    """One single-quoted string of git's own quoting (`'\\''` and `'\\!'` for a quote and a bang) at i: its text and
+    where it ends, or None when there is none."""
+    if text[i:i + 1] != "'":
+        return None
+    out, i = "", i + 1
+    while True:
+        j = text.find("'", i)
+        if j < 0:
+            return None
+        out, i = out + text[i:j], j + 1
+        if text[i:i + 1] == "\\" and text[i + 1:i + 2] in ("'", "!") and text[i + 2:i + 3] == "'":
+            out, i = out + text[i + 1], i + 3
+            continue
+        return out, i
+
+
+def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
+    """GIT_CONFIG_PARAMETERS read as git reads it: `'key'='value'` or `'key=value'` entries apart by blanks; None when
+    git couldn't parse it."""
+    out, i = [], 0
+    while True:
+        while i < len(text) and text[i].isspace():
+            i += 1
+        if i >= len(text):
+            return out
+        step = sq_step(text, i)
+        if step is None:
+            return None
+        key, i = step
+        if text[i:i + 1] == "=":
+            step = sq_step(text, i + 1)
+            if step is None:
+                return None
+            value, i = step
+            out.append((key, value))
+        else:
+            key, eq, value = key.partition("=")
+            out.append((key, value if eq else None))
+        if i < len(text) and not text[i].isspace():
+            return None
+
+
+def inline_config_key_refused(segment: str) -> bool:
+    """Inline config of a key off the list (round 22): any key that isn't in SAFE_KEYS, RUN_KEYS (with a listed value)
+    or alias.*, set by `-c` or `--config-env` among git's own options (a `-c` after the subcommand is the subcommand's,
+    as LOG-4's `commit -cn`), or through git's config environment (GIT_CONFIG_PARAMETERS read as git reads it; the
+    config files GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM name are HARN-032's, a residual here). Run on a segment
+    inline_config_unplain passed."""
+    raw = raw_tokens(segment) or []
+    for w in raw:
+        try:
+            word = shlex.split(w, posix=True)[0] if w else ""
+        except (ValueError, IndexError):
+            return True
+        m = re.fullmatch(r"(?i)(GIT_CONFIG_\w*)=(.*)", word, re.S)
+        if not m:
+            continue
+        name, text = m.group(1), m.group(2)
+        if re.fullmatch(r"GIT_CONFIG_KEY_\d+", name):
+            if not config_key_allowed(text, None, True) or config_key(text) in RUN_KEYS or \
+                    (config_key(text) or "").startswith("alias."):
+                return True  # its value comes from the environment, so only a key that takes any value
+        elif name.upper() == "GIT_CONFIG_PARAMETERS":
+            pairs = config_parameters(text)
+            if pairs is None or any(not config_key_allowed(key, value, False) or (
+                    (config_key(key) or "").startswith("alias.") and value is not None and value not in ALIAS_SAFE)
+                    for key, value in pairs):
+                return True  # read as git reads it, by the same list (the coordinator's call)
+    for k, w in enumerate(raw):
+        if Path(re.sub(r"['\"]", "", w)).name != "git":
+            continue
+        j = k + 1
+        while j < len(raw) and raw[j].startswith("-"):
+            opt = raw[j]
+            if opt in ("-c", "--config-env"):
+                setting = raw[j + 1] if j + 1 < len(raw) else ""
+                j += 2
+            elif opt.startswith("--config-env="):
+                setting, j = opt[len("--config-env="):], j + 1
+            elif opt.startswith("-c"):
+                setting, j = opt[2:], j + 1
+            else:
+                j += 2 if opt in GIT_GLOBAL_WITH_ARG else 1
+                continue
+            env = opt.startswith("--config-env")
+            key, eq, value = setting.partition("=")
+            if not config_key_allowed(key, value if eq else None, env) or (env and not eq):
+                return True
+    return False
+
+
 def inline_alias_writes(word: str, before: list[str]) -> bool:
     """An alias set for this command that isn't on the allowlist (round 6, narrowed after the merge with HARN-001 and
     round 17, the coordinator's call): through git's config environment or --config-env always (its value isn't on
@@ -2233,8 +2360,9 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
-        if any(head == "git" for _, head in positions) and inline_config_unplain(segment, words):
-            return True  # rounds 20 and 21, the coordinator's call: inline config on a plain line only
+        if any(head == "git" for _, head in positions) and (inline_config_unplain(segment, words) or
+                                                             inline_config_key_refused(segment)):
+            return True  # rounds 20 to 22, the coordinator's call: inline config on a plain line, of listed keys only
         # Every word of the segment, as before round 18 (round 19: reading git's options only stopped at a redirection
         # or an empty expansion before `-c`); a subcommand's `-c` naming such config is an intended over-block.
         config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \

@@ -184,7 +184,11 @@ segment running git with inline config is plain or refused: no redirection, expa
 excepted), glob, brace or comment anywhere in it, each setting's key letter-first and quote-free, its value unquoted or quoted whole in one
 pair of matching quotes holding neither, a variable allowed only as the whole double-quoted value of a key in
 VARIABLE_KEYS (user.name, user.email: what HARN-032's tests set), for git's config environment only with that key
-named on the line or no pair named there (an over-block by design: such a line spelled any other way is refused); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+named on the line or no pair named there (an over-block by design: such a line spelled any other way is refused);
+and git is given inline only listed keys (SAFE_KEYS user.name, user.email, color.ui with any plain value; RUN_KEYS
+core.editor as vi or vim and core.pager as cat; alias.* by the allowlist), whether by `-c` or `--config-env` among
+git's own options (a `-c` after the subcommand is the subcommand's), git's config environment, or its parameters
+variable read as git reads it; a key outside git's grammar is left to the later rules, since git runs nothing then; and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
 still run against the guard's mutants (MUT-1), kept by a test.
 
 ## Breaker rounds
@@ -430,3 +434,16 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: quoted, escaped, braced and expanded spellings of `-c`; spellings of the value word; help.autocorrect in any
     form; `--config-env` in both forms; subshells, groups, pipelines and wrappers; no regression against round 20's
     head; HARN-001's cases and ordinary inline config pass; no crash.
+- Round 22 · head caf601d43e4bd6468b177ef198e50c427b576ec4 · 1 finding (HIGH): fixed in the commit that records this round
+  - Narrow, on plain-or-refused inline config; the splitter and tokenizer probes it planned were cut short, so the
+    next round covers them.
+  - HIGH: the guard read only some keys set inline, so a plain setting of a key that runs a command (a pager, an
+    editor, a monitor, a driver) reached a restore or removal of the settings. By the coordinator's call, git is now
+    given inline only listed keys (the rule above), in any spelling git reads as the same key; this replaces plain-value
+    checking for every key that runs something, and closes the glued spelling of the hook path that main's own check
+    missed. Probe: /tmp/breaker22-HARN-034/.
+  - A deliberate tightening of main's contract, not a weakened test: HARN-032's case of harmless keys in git's
+    parameters variable now carries a listed key (user.name) in place of a meaningless one; its intent, harmless keys
+    pass, is kept.
+  - Residual, the coordinator's backlog: config files named through git's config environment or written by git
+    config can carry keys that run a command; HARN-032's territory, its own story.
