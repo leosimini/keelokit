@@ -182,3 +182,17 @@ recorded below.
     name; `merge-tree` alone reads unchecked, and it only gates the merge hook's candidate, whose files are then
     checked through hashed objects. ESC-604. Past the cap: round 4, scoped to whether any object the guard reads, or
     any object git commits, can differ from what the guard judged.
+- Round 4 (past the cap, the coordinator's call) · head dc4687e · 2 MEDIUM fail-open in scope, 1 LOW fail-open, 1 LOW fail-closed · reported to the coordinator, not yet fixed
+  - MEDIUM, in scope, fail-open: a HEAD commit object the guard couldn't read, while git still committed on it, read
+    as a first commit, so changes against HEAD (DB-1, the person's files) went unseen. Probes:
+    breaker4/p01_missing_head_replace.sh, p02_missing_head_replace_push.sh, p03_missing_head_person_files.sh.
+  - MEDIUM, in scope, fail-open (main too): an origin/main tip commit object the guard couldn't read hashed switched
+    DB-1 off. Probes: breaker4/p09_missing_tip_db1.sh, p09b_forged_tip_db1.sh.
+  - LOW, in scope, fail-open: an amend takes its parents as git parses them, replace refs included, while the guard
+    judges against HEAD. Probe: breaker4/p06_amend_replace_parent.sh.
+  - LOW, in scope, fail-closed: the blob diff without `--` failed on a file named like an object id. Probe:
+    breaker4/p05_diff_oid_named_file.sh.
+  - Out of scope, for the coordinator's backlog: a merge resolved by hand is judged against its first parent only
+    (breaker4/p07_merge_drops_main_file.sh).
+  - Held: the committed tree is the judged tree (commit as is, -a, -i, -o, --amend, merge); tree parsing; packed and
+    loose duplicates; alternates; merge-tree as a gate; symbolic refs and worktrees.
