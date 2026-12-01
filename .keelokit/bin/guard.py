@@ -27,6 +27,7 @@ if sys.version_info < (3, 11):
     sys.exit(1)  # non-blocking: Claude shows the message, the tool call proceeds
 
 import datetime as dt  # noqa: E402
+import functools  # noqa: E402
 import fnmatch  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
@@ -465,7 +466,7 @@ def staged_blob(path: str) -> bytes | None:
         return None
     meta, _, name = entries[0].partition(b"\t")
     fields = meta.decode("ascii", "replace").split(" ")
-    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
+    if len(entries) != 1 or name != path.encode("utf-8", "surrogateescape") or len(fields) != 3 or fields[2] != "0" \
             or fields[0] not in ("100644", "100755"):
         return FORGED  # a conflict, a link or a submodule: nothing honest to read
     oid = fields[1]
@@ -2110,6 +2111,189 @@ def visible_aliases() -> list[tuple[str, str]]:
     return values
 
 
+# HARN-035: a merge commit is judged by what the merge itself adds. A file a merged parent already on origin/main
+# holds byte for byte was judged there; while a merge is in progress it is not the branch's addition. Only whole files:
+# no line or match is ever main's on its own (breaker rounds 1 to 3 found three ways to steer that; the coordinator's
+# rule). A file both sides changed, or main's edited in the resolution, is judged whole against the first parent:
+# take main's version in the merge and re-apply the change in a plain commit. Nothing from the environment or
+# config decides what is landed: MERGE_HEAD must hold plain object names, origin/main is the full ref name, and a
+# parent counts only when reached from origin/main's tip through commit objects that hash to their names (no replace
+# ref, graft, commit-graph or rewritten object makes one). No MERGE_HEAD, no origin/main, a parent not reached: judged
+# as before.
+OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# The coordinator's ASCII gate (after breaker rounds 4 to 6, ESC-519, ESC-520, ESC-522): only a path of printable ASCII
+# with no backslash or double quote can be main's. Every listing, locale and encoding spells such a path with the same
+# bytes, so each lookup sees the same file; any other path is judged as on main, whatever its status.
+ASCII_PATH = re.compile(r"[\x20\x21\x23-\x5b\x5d-\x7e]+")
+
+
+def verified(oids: list[str]) -> dict[str, tuple[str, bytes]]:
+    """oid → (kind, body) of each object named that hashes to its name, from one `cat-file --batch`; a missing or
+    forged object, or one over MAX_DATA, is left out. Only plain object names are asked for."""
+    oids = [o for o in oids if OID.fullmatch(o)]
+    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    if not oids or algo not in ("sha1", "sha256"):
+        return {}
+    data = plain_git("cat-file", "--batch", stdin="".join(f"{o}\n" for o in oids).encode()).stdout
+    found: dict[str, tuple[str, bytes]] = {}
+    for oid in oids:
+        head, nl, data = data.partition(b"\n")
+        fields = head.decode("ascii", "replace").split(" ")
+        if not nl or fields[0] != oid:
+            break  # the stream is not what was asked for: nothing more from it
+        if len(fields) != 3 or not fields[2].isdigit():
+            continue  # `<oid> missing`
+        size = int(fields[2])
+        body, data = data[:size], data[size + 1:]
+        if len(body) == size <= MAX_DATA and hashlib.new(algo, f"{fields[1]} {size}\0".encode() + body).hexdigest() == oid:
+            found[oid] = (fields[1], body)
+    return found
+
+
+def reached(tip: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
+    """Which `wanted` commits `tip` reaches, each with its tree, walking parent by parent through commit objects that
+    hash to their names; and whether the walk was whole (no object on the way missing, as in a shallow clone, or
+    forged)."""
+    # rev-list only says which objects to read at once; the walk below goes by the parents the objects name.
+    objects = verified([tip, *plain_git("rev-list", tip).stdout.decode("ascii", "replace").split()])
+    found: dict[str, str] = {}
+    seen: set[str] = set()
+    whole, queue = True, [tip]
+    while queue and len(found) < len(wanted):
+        objects.update(verified([o for o in queue if o not in objects and o not in seen]))
+        parents = []
+        for oid in queue:
+            if oid in seen:
+                continue
+            seen.add(oid)
+            kind, body = objects.get(oid, ("", b""))
+            header = body.split(b"\n\n", 1)[0].decode("ascii", "replace").split("\n")
+            if kind != "commit" or not header[0].startswith("tree ") or not OID.fullmatch(header[0][5:]):
+                whole = False  # missing (shallow) or forged: no way through it
+                continue
+            if oid in wanted:
+                found[oid] = header[0][5:]
+            for line in header[1:]:  # git reads only the run of `parent` lines right after `tree` (ESC-515)
+                if not line.startswith("parent "):
+                    break
+                if OID.fullmatch(line[7:]):
+                    parents.append(line[7:])
+        queue = parents
+    return found, whole
+
+
+@functools.cache
+def landed_parents() -> tuple[tuple[str, str], ...]:
+    """(commit, its tree) of each commit a merge in progress brings in (MERGE_HEAD) that is on origin/main and not
+    already in HEAD: git reduces a MERGE_HEAD parent HEAD has and writes no merge (breaker round 1, ESC-513). When
+    the walk from HEAD can't be read whole, nothing is proved new: none."""
+    where = plain_git("rev-parse", "--git-path", "MERGE_HEAD").stdout.decode("utf-8", "surrogateescape").strip()
+    try:
+        heads = set(read_data(ROOT / where).decode("ascii").split()) if where else set()
+    except (OSError, GuardLimit, UnicodeDecodeError):
+        return ()
+    tip, head = (plain_git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}").stdout.decode("ascii", "replace").strip()
+                 for ref in ("refs/remotes/origin/main", "HEAD"))
+    if not heads or not all(OID.fullmatch(h) for h in (*heads, tip, head)):
+        return ()
+    landed, _ = reached(tip, heads)
+    if not landed:
+        return ()
+    in_head, whole = reached(head, set(landed))
+    if not whole and len(in_head) < len(landed):
+        return ()
+    # git decides the commit's parents on the graph it sees (replace refs, grafts): a parent HEAD has there is reduced,
+    # and no merge is written (ESC-517).
+    return tuple((c, t) for c, t in landed.items() if c not in in_head and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True, env=GIT_ENV).returncode == 1)
+
+
+def index_entry(path: str) -> tuple[str, str] | None | bytes:
+    """(mode, oid) the index gives `path`; None when it has none (a deletion), FORGED when it has more (a conflict)."""
+    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
+    env["GIT_LITERAL_PATHSPECS"] = "1"
+    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
+    entries = [e for e in listed.stdout.split(b"\0") if e]
+    if listed.returncode != 0:
+        return FORGED
+    if not entries:
+        return None
+    meta, _, name = entries[0].partition(b"\t")
+    fields = meta.decode("ascii", "replace").split(" ")
+    if len(entries) != 1 or name != path.encode("utf-8", "surrogateescape") or len(fields) != 3 or fields[2] != "0":
+        return FORGED
+    return fields[0], fields[1]
+
+
+def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
+    """(mode, oid) of `path` in `tree`, read through tree objects that hash to their names; None when it has no such
+    file, FORGED when an object on the way doesn't hash to its name."""
+    entry: tuple[str, str] = ("40000", tree)
+    for name in path.split("/"):
+        if entry[0] != "40000":
+            return None
+        obj = verified([entry[1]]).get(entry[1])
+        if not obj or obj[0] != "tree":
+            return FORGED
+        raw, i, width, entry = obj[1], 0, len(entry[1]) // 2, None
+        want = name.encode("utf-8", "surrogateescape")
+        while i < len(raw):
+            space, nul = raw.find(b" ", i), raw.find(b"\0", i)
+            if space < 0 or nul < space or nul + 1 + width > len(raw):
+                return FORGED
+            if raw[space + 1:nul] == want:
+                entry = (raw[i:space].decode("ascii", "replace"), raw[nul + 1:nul + 1 + width].hex())
+                break
+            i = nul + 1 + width
+        if entry is None:
+            return None
+    return entry
+
+
+@functools.cache
+def staged_listing() -> dict[str, str]:
+    """Each staged path → its status, from git's NUL-separated listing: the only spellings the merge exemption maps
+    (breaker round 5, ESC-520: a newline-split listing can cut a name short into another file's)."""
+    out = plain_git("diff", "--cached", "--name-status", "-z", "--no-renames").stdout.decode("utf-8", "surrogateescape")
+    fields = out.split("\0")
+    return {fields[k + 1]: fields[k] for k in range(0, len(fields) - 1, 2) if fields[k]}
+
+
+@functools.cache
+def tip_tree() -> str:
+    """origin/main's tip tree, read through its hashed commit object; "" when there is none."""
+    tip = plain_git("rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}").stdout.decode(
+        "ascii", "replace").strip()
+    kind, body = verified([tip]).get(tip, ("", b""))
+    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
+    return tree if OID.fullmatch(tree) else ""
+
+
+def landed_same(path: str, status: str = "M") -> bool:
+    """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it, and as
+    origin/main's tip has it, so whatever it holds is main's now. How a listing entry maps to the index and the trees
+    (the coordinator's rules after breaker rounds 4 and 5, ESC-519 to ESC-521): only a spelling git's NUL-separated
+    listing holds, with that status, and only through the ASCII gate (ASCII_PATH); a change needs an index entry under that very spelling
+    equal to the landed parent's entry and the tip's; a deletion (`D`) counts only when HEAD has the path and the
+    landed parent, the tip and the index lack it. Absence on both sides alone proves nothing; a copy main has since
+    changed (a stale landed side commit, an older main commit) is judged whole."""
+    landed = landed_parents()
+    tip = tip_tree() if landed else ""
+    if not tip or not ASCII_PATH.fullmatch(path) or staged_listing().get(path) != status:
+        return False
+    staged = index_entry(path)
+    if status != "D":
+        return isinstance(staged, tuple) and tree_path(tip, path) == staged and \
+            any(tree_path(tree, path) == staged for _, tree in landed)
+    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
+    kind, body = verified([head]).get(head, ("", b""))
+    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
+    if staged is not None or not OID.fullmatch(tree) or not isinstance(tree_path(tree, path), tuple) \
+            or tree_path(tip, path) is not None:
+        return False
+    return any(tree_path(t, path) is None for _, t in landed)
+
+
 def git_pre_commit() -> int:
     staged = subprocess.run(
         ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
@@ -2120,6 +2304,7 @@ def git_pre_commit() -> int:
     allow_tamper = allow_tamper_set()
     for line in staged:
         status, _, path = line.partition("\t")
+        found = len(problems)
         # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
         # one whose staged blob doesn't hash to its name proves nothing (HARN-003).
         if path == REGISTRY and not allow_tamper and not (status == "A" and not allow and staged_allow is not FORGED):
@@ -2140,6 +2325,8 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
             problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
+        if len(problems) > found and landed_same(path, status):  # HARN-035: main's own change, merged
+            del problems[found:]
     added = staged_additions()
     # Secrets: the whole staged file, not only its added lines, so one split over two edits or two
     # commits is still whole here.
@@ -2148,11 +2335,11 @@ def git_pre_commit() -> int:
         if status == "D" or allowed(allow, "SEC-1", path):
             continue
         blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
-        if label := secret_in(blob.decode("utf-8", "replace")):
+        if (label := secret_in(blob.decode("utf-8", "replace"))) and not landed_same(path, status):
             problems.append(f"SEC-1: {path} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
     tampered = [(f, lbl) for f, lines in added.items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)]
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f) and not landed_same(f, staged_listing().get(f, ""))]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
@@ -2170,8 +2357,12 @@ def git_pre_commit() -> int:
     return 1 if problems else 0
 
 
+GIT_ENV: dict[str, str] = {}  # the environment git itself runs the commit with, replace refs and all
+
+
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
+    GIT_ENV.update(os.environ)
     # No git call of the guard reads a replace ref: `git replace` would let an agent swap the blob behind
     # `HEAD:<file>` or `:<file>` (the registry it honours) without a commit (HARN-003).
     os.environ.pop("GIT_REPLACE_REF_BASE", None)
