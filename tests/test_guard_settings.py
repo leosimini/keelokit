@@ -841,7 +841,7 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git -c 'alias.x=\\commit' x", "git -c help.autocorrect=never status"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c", "git -c alias.c c 2>/dev/null"):
+        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
         # Intended over-blocks since round 19: inline config is read from every word of the segment, so a subcommand's
@@ -880,12 +880,94 @@ class SettingsReplacedTest(unittest.TestCase):
                     "true; git -c 2>/dev/null alias.co=checkout co HEAD~1 -- .claude"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git -c 2>/dev/null alias.c=commit c -m msg", "git -c core.editor=vim commit",
+        for cmd in ("git -c alias.c=commit c -m msg", "git -c core.editor=vim commit",
                     "git -c user.name=x commit -m y"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
         # An intended over-block: a word naming an alias in a git segment that sets inline config.
         self.assertEqual(self.bash("git -c user.name=x commit -m alias.y=z"), 2)
+
+    def test_HARN_034_S1_a_config_key_built_by_the_shell_is_refused_past_a_redirection(self):
+        """Round 21: a key the shell assembles holds no literal `alias.`, so past a redirection it went unread. Once a
+        git segment sets inline config, a word whose key (before its first `=`) holds an expansion is refused, as QA-4
+        refuses one right after `-c`."""
+        for cmd in ("git -c 2>/dev/null ali${X:-a}s.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null ${X:-alias}.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null `echo ali`as.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null alias${X:-.}co=checkout co HEAD~1 -- .claude",
+                    "git -c >/dev/null help.${X:-autocorrect}=1 chekcout HEAD~1 -- .",
+                    "git -c 2>/dev/null ali${X:-a}s.r=rm r -rq --cached .claude",
+                    "git -c 2>/dev/null ali${X:-a}s.st=stash st -q", "git -c 2>&1 ali${X-a}s.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null ali${X:=a}s.co=checkout co HEAD~1 -- .",
+                    "git -c 2>/dev/null ali${X:-as.co=checkout} co HEAD~1 -- .",
+                    "git -c 2>/dev/null help.autocorrec${X:-t}=immediate chekcout HEAD~1 -- .",
+                    "git --config-env 2>/dev/null ali${X:-a}s.co=V co HEAD~1 -- ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_inline_config_segments_are_plain_or_refused(self):
+        """Rounds 20 and 21, the coordinator's call: a segment running git with inline config is refused unless plain,
+        for every config key, the hook path included; plain inline config passes."""
+        for cmd in ("git -c 2>/dev/null core.hooksPath=/dev/null commit -m x",
+                    "git -c 2>/dev/null core.hooks${X:-P}ath=/dev/null commit -m x",
+                    "git -c core.editor=vim commit -m x >/dev/null", "git -c core.editor=vim commit -m x 2>&1",
+                    "git -c core.editor=vim commit -m x &>/dev/null", "git -c core.editor=vim commit -m x <<<y",
+                    "git -c core.editor=vim commit -m $MSG",
+                    "git -c user.name=`whoami` commit -m y", "git -c user.name=$(whoami) commit -m y",
+                    "git -c user\\.name=x commit -m y", "git -c 'user.name'=x commit -m y", 'git -c "a.b=c" log',
+                    "git -c core.x=y log -- *.py", "git -c core.x=y log -- a?", "git -c core.x=y log -- [ab]",
+                    "git -c core.x=y log {a,b}", "git -c core.x=y log # z", "git -c =x log", "git -c .x=y log",
+                    "git -c -x log", "git --config-env 'a.b=V' log", "git --config-env=_a.b=V log",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=$D git commit -m x",
+                    "env GIT_CONFIG_COUNT=1 git log >/dev/null", "git -c 2>/dev/null alias.c=commit c -m msg"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -c alias.c=commit c -m msg", "git -c alias.c c", "git -c core.editor=vim commit",
+                    "git -c user.name=x commit -m y", 'git -c user.name=x commit -m "a message"',
+                    "git -c core.pager=cat log --oneline", "git -c color.ui=never status", "git log >/dev/null",
+                    "git commit -m x 2>&1"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_an_inline_config_value_is_quoted_whole_or_not_at_all(self):
+        """The coordinator's call: a value may be wrapped whole in one pair of matching quotes holding neither quote
+        (HARN-001's `alias.c='commit'`); the allowlist judges it dequoted. Any other quoting is refused."""
+        for cmd in ("git -c alias.c='commit' c", 'git -c alias.c="commit" c', "git -c user.name='A B' commit -m y",
+                    'git -c user.name="A B" commit -m y'):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("git -c alias.c='com'mit c", 'git -c alias.c="co""mmit" c', "git -c alias.c='commit'' -n' c",
+                    "git -c alias.c='com'\"mit\" c", "git -c alias.c=co'mmit' c", "git -c alias.c='' c",
+                    'git -c alias.c="" c', "git -c alias.c='co\"mmit' c", "git -c 'alias.c=commit' c",
+                    "git -c alias.'c'=commit c", "git '-c' alias.co=checkout co HEAD~1 -- .",
+                    'git "-c" alias.co=checkout co HEAD~1 -- .', "git -'c' alias.co=checkout co HEAD~1 -- .",
+                    "git -c alias.c='commit c", "git -c alias.co='checkout' co HEAD~1 -- .",
+                    "git -c'alias.co=checkout' co HEAD~1 -- ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_034_S1_a_variable_inline_value_is_allowed_only_for_keys_that_cannot_run_anything(self):
+        """The coordinator's call: a value the shell supplies can't be judged, so it is allowed only whole, as one
+        double-quoted variable, for a key in VARIABLE_KEYS (HARN-032's contract); an escaped blank is plain (LOG-4's)."""
+        for cmd in ('git -c alias.co="$X" co HEAD~1 -- .', 'git -c core.hooksPath="$X" commit -m x',
+                    'git -c core.editor="$X" commit', 'git -c core.pager="$X" log', 'git -c include.path="$X" log',
+                    'git -c user.name=$NAME commit -m x', 'git -c user.name="$NAME"x commit -m x',
+                    'git -c user.name="${NAME}" commit -m x', 'git -c user.name="$(id)" commit -m x',
+                    'git -c user.name="$NAME" commit -m $MSG', 'git --config-env user.name="$NAME" commit -m x',
+                    'git -c "$K"="$NAME" commit -m x',
+                    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0="$X" git x',
+                    'GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0="$X" git commit -m x',
+                    'GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0="$X" git log', 'GIT_CONFIG_VALUE_0=$X git log',
+                    "git -c\\ alias.co=checkout co HEAD~1 -- .", "git -\\c alias.co=checkout co HEAD~1 -- .",
+                    "git -c alias.co=check\\out co HEAD~1 -- .", "git -c core.x=y log a\\b"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ('git -c user.name="$NAME" commit -m x', 'git -c user.email="$EMAIL" commit -m x',
+                    'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0="$X" git commit -m x',
+                    'GIT_CONFIG_VALUE_0="$X" git log', "git -C my\\ dir -c core.editor=vi commit -m x",
+                    "git -C my\\ dir commit -cn", "git -c core.editor=vi commit -m a\\ b"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
 
 
 
