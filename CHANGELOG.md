@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **A lint rule counts only on files of a language it runs on (HARN-033).** A markdown, JSON or CSS file (a non-JS
+  `language` in the ESLint config) no longer counts as coverage for a JS rule, so a rule off for all your code is not
+  read as enforced because a files-less block also reaches your README or package.json. A rule that declares its
+  languages (`json/*`, `css/*`) counts where it says; an undeclared rule of a language plugin (`markdown/*`, jsonc, yml)
+  still counts everywhere, as before. A core rule counts as on only for scripts (.js, .ts, .jsx, .vue, .svelte, …),
+  not for JSON or YAML a parser lints as JavaScript (eslint-plugin-jsonc's and -yml's presets).
+- **A `lint:` enforcer is read from ESLint's own resolved config, not the config's text (HARN-002).** The doctor asks
+  the project's installed ESLint (one `node` process, at most 60 s) for the config of every file it would lint: a rule
+  a spread preset enables now counts, a rule set only for some files (`files: [...]`) is its scope, and a rule turned
+  off for some files (by the config, by a `/* eslint rule: off */` comment, or by a nested config that never sets it)
+  is a warning that names those files. A rule on for no file is an error, and so is a config the doctor can't
+  resolve: without node or `node_modules/eslint`, or when the config throws, it says so instead of guessing, so run
+  it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
+  Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
+  warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in

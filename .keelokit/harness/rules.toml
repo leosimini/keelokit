@@ -7,7 +7,8 @@
 #   git-hook:<name>      a non-empty, executable hook where git runs it (core.hooksPath, else .git/hooks;
 #                        under husky v9's .husky/_ also a non-empty .husky/<name>)
 #   test:<path|glob>     test files that name the rule id and have at least one active test
-#   lint:<rule>          an ESLint rule configured as error/warn and never turned off
+#   lint:<rule>          an ESLint rule at error/warn in ESLint's own resolved config (a preset counts) for some
+#                        file it lints; files it is off for are a warning (needs node and the project's ESLint)
 #   script:<path>        a script that exits non-zero when the rule breaks
 #   file:<path>#<text>   a config file that must contain <text> (e.g. "strict": true)
 #   review:<agent>       judged by an agent — inferential, weaker; doctor warns when a MUST has only this

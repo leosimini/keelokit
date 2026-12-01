@@ -112,8 +112,6 @@ class DoctorTest(unittest.TestCase):
             self.rule("R-TEST", "test:a.test.ts"),
             self.rule("R-NOCITE", "test:b.test.ts"),
             self.rule("R-SKIP", "test:c.test.ts"),
-            self.rule("R-LINT", "lint:no-explicit-any"),
-            self.rule("R-OFF", "lint:no-console"),
             self.rule("R-CI", "ci:checks"),
             self.rule("R-SOFT", "ci:soft"),
             self.rule("R-EMPTY", "ci:empty"),
@@ -121,12 +119,11 @@ class DoctorTest(unittest.TestCase):
             self.rule("R-FILE", 'file:tsconfig.json#"strict": true'),
         )
         out = self.doctor()
-        for ok in ("R-TEST:", "R-LINT:", "R-CI:"):
+        for ok in ("R-TEST:", "R-CI:"):  # lint: enforcers ask ESLint itself: tests/test_doctor_lint.py (HARN-002)
             self.assertNotIn(f"rule {ok}", out)
         for bad, why in [
             ("R-NOCITE", "no active test that names R-NOCITE"),
             ("R-SKIP", "no active test that names R-SKIP"),
-            ("R-OFF", "turned off"),
             ("R-SOFT", "continue-on-error"),
             ("R-EMPTY", "no real step"),
             ("R-HOOK", "not installed"),
@@ -1259,6 +1256,10 @@ class DoctorTest(unittest.TestCase):
                                                or isinstance(n, ast.Constant) and isinstance(n.value, str))]
             self.assertGreater(len(texts), 100, copy)
             for text in texts:
+                # identifiers the lint program matches on, never printed: an ESLint plugin's meta.name and the file
+                # it lints (HARN-033)
+                for name in ("'eslint-plugin-pnpm'", "'pnpm-workspace.yaml'"):
+                    text = text.replace(name, "''")
                 with self.subTest(copy=str(copy.relative_to(repo)), text=text[:80]):
                     self.assertNotRegex(text, r"\b(pnpm|pnpx|npm|npx|yarn|bun|bunx)\b",
                                         "a package manager in a doctor message: an adopted repo may have none")
@@ -2724,7 +2725,7 @@ class DoctorInputContractTest(unittest.TestCase):
             (root / ".keelokit/bin/ledger.py").write_text(LEDGER.read_text())
         render = lambda rel, top=None, entries=None: self.render(rel, *(HEALTHY[rel] if top is None else (top, entries)))
         rules = {"rule": [{**HEALTHY[".keelokit/harness/rules.toml"][1]["rule"][0],
-                           "enforced_by": '["file:src/pay/a.ts#export", "test:apps/a/x.test.ts", "ci:checks", "lint:no-console"]'}]}
+                           "enforced_by": '["file:src/pay/a.ts#export", "test:apps/a/x.test.ts", "ci:checks"]'}]}  # lint: runs ESLint (test_doctor_lint.py)
         exceptions = {"exception": [{**HEALTHY[".keelokit/exceptions.toml"][1]["exception"][0], "rule": '"L-1"'}]}
         story = "backlog/stories/AUTH-001-a.md"
         files = {
@@ -2735,7 +2736,6 @@ class DoctorInputContractTest(unittest.TestCase):
             story: self.render("backlog/stories/*.md", *HEALTHY["backlog/stories/*.md"]),
             ".keelokit/answers.yml": "mode: project\n",
             ".github/workflows/ci.yml": CI,
-            "eslint.config.mjs": "rules: { 'no-console': 'error' }\n",
             "apps/a/x.test.ts": "// R-1\ntest('AUTH-001.S1 works', () => {})\n",
             "docs/escapes.md": "# Escapes\n",
         }
