@@ -60,6 +60,8 @@ docs/ledger.md, "The base's switches", is the reference; S-ids are this story's 
 | `.keelokit/state.toml` `[ledger]` as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, `id_from`) | `stories` pointing nowhere hid every done story from TRACE-1/INV-1 | `ledger.py --state-ref <base>` | S16, S23 |
 | a rule's `when` path | deleting it switched the rule off | applies when the base has it | S20 |
 | `.keelokit/verify-map.toml` itself, `scripts/verify.sh` | deleting either skipped CI-2 | the base's `jobs`; a deleted verify.sh the base has is an error | S18, S19 |
+| `.prettierrc` exists | deleting it skipped FMT-1 | runs when the base has it | S24 |
+| UX-3's changed files (rename detection) | a screen moved into an exempt path read as unchanged | `--no-renames` | S25 |
 | a trunk copy that can't be read | — | strictest, with a warning; unreadable trunk rules are an error | S13, S15, S21 |
 | no base commit at all (the judge on no merge) | — | an error, every switch at its strictest | S14 |
 | the project's own doctor in a pull-request job (`pnpm verify`) | — | reads the tree, as before: it is the pull request's code | S17 |
@@ -87,3 +89,13 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
     until the job's timeout. Held: base_text (fixed paths, links and gitlinks unreadable, no ref shadowing), no
     replace objects or attributes reach the reads, the combination rules, `--base` validated, unit suites under the
     pull-request environment. Probes: /tmp/breaker1-HARN-029/probes/.
+- Round 2 · head 169bea69bbf37c75ac56cd1383fa2c715802ff96 · 2 findings (1 MEDIUM, 1 LOW): ESC-806, ESC-807 · fixed in the commit that records this round
+  - MEDIUM, in scope (ESC-806): deleting `.prettierrc` skipped FMT-1 (the class of ESC-802); now on while the trunk has it.
+  - LOW, pre-existing (ESC-807): UX-3's diff followed renames into exempt paths; now `--no-renames`.
+  - Outside this story, to the coordinator's backlog (pre-existing content checks, not the doctor's switches): a done
+    story's scenarios and invariants are read from the pull request's copy of its story file (MEDIUM); CI-1 and
+    FLAKY-1 compare a job or config by name only (LOW); the base's judge checks no lint enforcer (LOW, HARN-002 by
+    design). Known limitation, fail-open, LOW: the trunk's critical areas match by path, and `touches` is
+    self-declared. Held: no way around the switch handling (rules, exceptions, traits, ux.toml, verify-map, snapshot,
+    `--state-ref`, siblings, base reads, being taken for the project's own copy). Probes: /tmp/breaker2-HARN-029/probes/.
+

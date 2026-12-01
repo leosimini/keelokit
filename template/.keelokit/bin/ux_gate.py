@@ -393,7 +393,8 @@ def check(switches: str | None = None) -> int:
     if not base:
         print("ux-gate: no main or origin/main to compare with; fetch it (CI: fetch-depth: 0)")
         return 2
-    changed = [f for f in git("diff", "-z", "--name-only", base, "HEAD").split("\0") if f]
+    # --no-renames: a file moved into an exempt path still counts as its interface path deleted (ESC-807)
+    changed = [f for f in git("diff", "-z", "--no-renames", "--name-only", base, "HEAD").split("\0") if f]
     tracked = [f for f in git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if f]
     if not any(matches(f, cfg["ui_paths"]) for f in tracked):
         print("ux-gate: no tracked file matches `ui_paths` in .keelokit/ux.toml, so nothing is ever treated as interface; "

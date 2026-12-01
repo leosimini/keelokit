@@ -379,6 +379,28 @@ class SwitchesTest(unittest.TestCase):
         self.assertEqual(ids(), ["APP-001"])
         self.assertEqual(ids("--state-ref", trunk), [], "the commit's [ledger] stories, not the tree's")
 
+    # --- breaker round 2 ----------------------------------------------------------------------------------------------
+    def test_HARN_029_S24_breaker2_deleting_prettierrc_keeps_fmt_1(self):
+        self.write("package.json", '{"scripts": {"format:check": "prettier --check ."}}\n')
+        self.write(".prettierrc", "{}\n")
+        self.write(".gitattributes", "* text=auto eol=lf\n")
+        self.pull_request()
+        self.write("package.json", '{"scripts": {}}\n')
+        (self.root / ".prettierrc").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "FMT-1:"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "FMT-1:"))
+
+    def test_HARN_029_S25_breaker2_moving_a_screen_into_an_exempt_path_is_an_interface_change(self):
+        self.write(".keelokit/ux.toml", CAPTURED_UX)
+        self.write("apps/web/src/screen.tsx", "".join(f"export const line{i} = {i}\n" for i in range(40)))
+        self.pull_request()
+        text = (self.root / "apps/web/src/screen.tsx").read_text()
+        (self.root / "apps/web/src/screen.tsx").unlink()
+        self.write("apps/web/src/i18n/screen.tsx", text + "export const more = 1\n")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "UX-3:"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -504,8 +504,9 @@ the pull request's own copy of each file is still checked as before (its shape, 
 
 | Switch | In a pull request |
 |---|---|
-| `.keelokit/ux.toml` (`[gate]`: `enabled`, `ui_paths`, `exempt_paths`, the captures, the critique) | the base's, whole; the tree's must still parse. UX-3 diffs against the base commit itself |
+| `.keelokit/ux.toml` (`[gate]`: `enabled`, `ui_paths`, `exempt_paths`, the captures, the critique) | the base's, whole; the tree's must still parse. UX-3 diffs against the base commit itself, renames off (ESC-807) |
 | whether `ux_gate.py`, `ledger.py` exist | next to the doctor (the base's copies), never in the tree |
+| whether `.prettierrc` exists (FMT-1 runs) | the tree's or the base's (ESC-806) |
 | `.keelokit/profile.toml` `traits` (a rule's `needs`, whether UX-3 applies) | a trait counts when either side lists it; every rule applies when either side has no profile |
 | `.keelokit/harness/rules.toml`, `.keelokit/rules.local.toml` | the base's rules as the base defines them (enforcers, `needs`, `when`), plus any rule only the pull request has; a `when` path the base has applies the rule (ESC-803) |
 | `.keelokit/exceptions.toml` | an exception counts only when the base holds an active one for that rule too |

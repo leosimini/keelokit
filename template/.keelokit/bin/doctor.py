@@ -2528,7 +2528,8 @@ def check_verify_map(ci_jobs: dict[str, str], excepted: set[str]) -> None:
 def check_formatting(excepted: set[str]) -> None:
     """FMT-1: local and CI formatting agree only when line endings are pinned and `format:check` exists."""
     pkg = ROOT / "package.json"
-    if not pkg.exists() or not (ROOT / ".prettierrc").exists():
+    # HARN-029: in a pull request a .prettierrc the trunk has keeps FMT-1 on, deleted or not (ESC-806)
+    if not pkg.exists() or not ((ROOT / ".prettierrc").exists() or at_base(".prettierrc")):
         return
     # No .gitattributes pins nothing: that is the warning below, not a file that can't be read (an
     # adopted repo without one could never get a green doctor).
