@@ -293,10 +293,10 @@ class SwitchesTest(unittest.TestCase):
     # --- breaker round 1 ----------------------------------------------------------------------------------------------
     def test_HARN_029_S16_breaker1_ledger_settings_of_the_pull_request_cannot_hide_a_done_story(self):
         self.write("backlog/stories/APP-001-a.md", STORY.format(sid="APP-001", touches='"apps/web/src/home.tsx"'))
-        self.write("tests/a.test.ts", "it('APP-001 S1 works', () => {})\n")
+        self.write("apps/web/src/a.test.ts", "it('APP-001.S1 works', () => {})\n")
         self.commit("feat: a\n\nStory: APP-001")
         self.pull_request()
-        (self.root / "tests/a.test.ts").unlink()
+        (self.root / "apps/web/src/a.test.ts").unlink()
         self.write(".keelokit/state.toml", '[ledger]\nstories = "nowhere/*.md"\n')
         self.merge()
         self.assertTrue(self.errors(self.judge(), "story APP-001 is done but no active test title cites APP-001.S1"))
@@ -499,6 +499,95 @@ class SwitchesTest(unittest.TestCase):
         self.ui_change()
         self.merge()
         self.assertTrue(self.errors(self.judge(), "UX-3:"), "applies, with the trunk's settings (none: the defaults)")
+
+    # --- breaker round 4 ----------------------------------------------------------------------------------------------
+    def done_story(self, invariant: bool = False) -> None:
+        """APP-001 done on the trunk, its scenarios S1 and S2 cited by tests (and INV-001 kept, with `invariant`)."""
+        story = STORY.format(sid="APP-001", touches='"apps/web/src/home.tsx"').replace(
+            "Scenario: [S1] works\n", "Scenario: [S1] works\nScenario: [S2] also works\n")
+        if invariant:
+            story = story.replace('dimensions = ["api"]', 'dimensions = ["integrity"]\ninvariants = ["INV-001"]')
+            self.write("docs/context/domain.md", "# domain\n- [INV-001] [MUST] once — class: once (S1)\n")
+            self.write("apps/web/src/inv.test.ts", "it('INV-001 holds', () => {})\n")
+        self.write("backlog/stories/APP-001-a.md", story)
+        self.write("apps/web/src/a.test.ts", "it('APP-001.S1 works', () => {})\n")
+        self.write("apps/web/src/b.test.ts", "it('APP-001.S2 works', () => {})\n")
+        self.commit("feat: a\n\nStory: APP-001")
+
+    def assert_trace(self, *missing: str) -> None:
+        out = self.judge()
+        for what in missing:
+            self.assertTrue([line for line in self.errors(out, "story APP-001 is done") if what in line], out)
+
+    def test_HARN_029_S34_breaker4_deleting_a_done_story_with_its_tests_is_caught(self):
+        self.done_story()
+        self.pull_request()
+        for f in ("backlog/stories/APP-001-a.md", "apps/web/src/a.test.ts"):
+            (self.root / f).unlink()
+        self.merge()
+        self.assert_trace("APP-001.S1")
+
+    def test_HARN_029_S35_breaker4_stripping_a_done_storys_front_matter_is_caught(self):
+        self.done_story()
+        self.pull_request()
+        self.write("backlog/stories/APP-001-a.md", "just notes\n")
+        (self.root / "apps/web/src/a.test.ts").unlink()
+        self.merge()
+        self.assert_trace("APP-001.S1")
+
+    def test_HARN_029_S36_breaker4_renaming_a_done_storys_file_is_caught(self):
+        self.done_story()
+        self.pull_request()
+        self.git("mv", "backlog/stories/APP-001-a.md", "backlog/stories/APP-001-a.md.txt")
+        (self.root / "apps/web/src/a.test.ts").unlink()
+        self.merge()
+        self.assert_trace("APP-001.S1")
+
+    def test_HARN_029_S37_breaker4_dropping_a_done_storys_scenario_is_caught(self):
+        self.done_story()
+        self.pull_request()
+        story = self.root / "backlog/stories/APP-001-a.md"
+        story.write_text(story.read_text().replace("Scenario: [S2] also works\n", "Scenario: [S3] new\n"))
+        (self.root / "apps/web/src/b.test.ts").unlink()
+        self.merge()
+        self.assert_trace("APP-001.S2", "APP-001.S3")
+
+    def test_HARN_029_S38_breaker4_dropping_a_done_storys_invariant_is_caught(self):
+        self.done_story(invariant=True)
+        self.pull_request()
+        story = self.root / "backlog/stories/APP-001-a.md"
+        story.write_text(story.read_text().replace('dimensions = ["integrity"]\ninvariants = ["INV-001"]',
+                                                   'dimensions = ["api"]'))
+        (self.root / "apps/web/src/inv.test.ts").unlink()
+        self.merge()
+        self.assert_trace("invariant INV-001")
+        self.assertFalse(self.errors(self.judge(pull_request=False), "story APP-001 is done"))
+
+    def test_HARN_029_S39_breaker4_a_when_path_with_a_leading_colon_is_the_path(self):
+        self.write(":api/x.ts", "export {}\n")
+        self.write(".keelokit/rules.local.toml", rule("LOC-1", "test:missing.test.ts") + 'when = ":api"\n')
+        self.pull_request()
+        (self.root / ":api/x.ts").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "rule LOC-1:"))
+
+    def test_HARN_029_S40_breaker4_emptying_the_escape_log_is_caught(self):
+        self.write("docs/escapes.md", "| Id | Date | Found by | What | Class | Check |\n|---|---|---|---|---|---|\n"
+                                      "| ESC-001 | 2026-12-01 | a | b | logic | c |\n")
+        self.pull_request()
+        self.write("docs/escapes.md", "")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: the trunk's ESC-001 left the log"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "docs/escapes.md"))
+
+    def test_HARN_029_S41_breaker4_emptying_the_debt_ledger_is_caught(self):
+        self.write("docs/prelaunch-debt-ledger.md", "# Debt\n\n| Id | Found | Finding | Status | Fix |\n|---|---|---|---|---|\n"
+                   "| D-001 | 2026-12-01 | a | fixed | abc1234 |\n\n## Needs the owner\n")
+        self.pull_request()
+        self.write("docs/prelaunch-debt-ledger.md", "# Debt\n\n## Needs the owner\n")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "docs/prelaunch-debt-ledger.md: the trunk's D-001 left the ledger"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "docs/prelaunch-debt-ledger.md"))
 
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,

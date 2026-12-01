@@ -41,6 +41,11 @@ Scenario: [S2] A pull request that deletes ux_gate.py is still gated
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `Story: HARN-029` on the completing
 commit, its breaker rounds recorded below.
 
+## Scope as built
+Grew with the breaker rounds and the coordinator's calls: the doctor's switches from the trunk (the original
+direction), the ledger's `[ledger]` as the doctor runs it, the union rule for every presence gate (ESC-812), and the
+stories done on the trunk judged by TRACE-1/INV-1 as the trunk has them (ESC-815, folded in after round 4).
+
 ## Audit — every switch the doctor reads in a pull request
 Both copies of doctor.py (the template's and this repo's; the repo's has no UX-3, CI-2 or ux_gate.py) and ux_gate.py,
 which the doctor runs. "Switch": a file or value that turns a check off, excuses it, or narrows what it looks at.
@@ -84,6 +89,9 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `ledger.py`, `ux_gate.py` | story states, corrections, UX-3: asked next to the doctor (the trunk's copies) | S2, S12 |
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
+| a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied) | every trunk id must remain (ESC-814) | S40, S41 |
+
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
 `answers.yml` (which gates are shown), `.gitattributes` (FMT-1's note reads it; missing is the same note), the lockfile
@@ -115,8 +123,7 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
 - Round 2 · head 169bea69bbf37c75ac56cd1383fa2c715802ff96 · 2 findings (1 MEDIUM, 1 LOW): ESC-806, ESC-807 · fixed in the commit that records this round
   - MEDIUM, in scope (ESC-806): deleting `.prettierrc` skipped FMT-1 (the class of ESC-802); now on while the trunk has it.
   - LOW, pre-existing (ESC-807): UX-3's diff followed renames into exempt paths; now `--no-renames`.
-  - Outside this story, to the coordinator's backlog (pre-existing content checks, not the doctor's switches): a done
-    story's scenarios and invariants are read from the pull request's copy of its story file (MEDIUM); CI-1 and
+  - Outside this story, to the coordinator's backlog (pre-existing content checks, not the doctor's switches): CI-1 and
     FLAKY-1 compare a job or config by name only (LOW); the base's judge checks no lint enforcer (LOW, HARN-002 by
     design). Known limitation, fail-open, LOW: the trunk's critical areas match by path, and `touches` is
     self-declared. Held: no way around the switch handling (rules, exceptions, traits, ux.toml, verify-map, snapshot,
@@ -132,4 +139,14 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
     Held: telling a judge run apart, the rules, exceptions, traits, areas, ci_only, snapshot and `[ledger]`
     (`--state-ref`) combinations, ux.toml, the siblings, base reads, no traceback, no red in this repo's pull-request
     CI, non-pull-request runs. Probes: /tmp/breaker3-HARN-029/probes/.
+- Round 4 · head 583009e462805228d3a080027c7982e8e1e65073 · 4 findings (1 HIGH, 3 LOW): ESC-813, ESC-814, ESC-815 · fixed in the commit that records this round
+  - Rounds past the cap: the coordinator's call (2026-12-01), not a person's Decision; scoped to the union rule,
+    at_base and ux_gate's diff.
+  - HIGH, in scope (ESC-815, folded in by the coordinator): TRACE-1/INV-1 read only the tree's story files; now a
+    story done on the trunk is judged with the trunk's copy, the pull request's on top.
+  - LOW, in scope (ESC-813): a leading `:` read as pathspec magic in the trunk lookups; now literal.
+  - LOW, in scope (ESC-814): emptying the escape log or debt ledger dodged ESC-812; now every trunk id must remain.
+  - LOW, pre-existing, to the coordinator's backlog: UX-3 takes a touched file of an old, complete evidence piece as
+    evidence for a new screen. Held: the other union gates, at_base's spellings and object types, ux_gate's diff
+    against attributes, .gitmodules and config. Probes: /tmp/breaker4-HARN-029/probes/.
 

@@ -525,6 +525,13 @@ base's); a missing profile on either side already applies every rule. The tools 
 `ux_gate.py`) are asked for next to the doctor: they are the base's copies. Files whose absence is itself an error
 (`docs/context/*`, the ledger's hooks in `.githooks/`, an enforcer's target) need no union.
 
+**Done stories as the trunk has them.** TRACE-1 and INV-1 judge a story done on the trunk with the trunk commit's own
+`backlog/stories/*.md` copy (its scenarios and invariants), the pull request's on top: deleting, stripping or renaming
+the file, or dropping a scenario or an invariant, takes nothing out of either check; a pull request may only add. A
+trunk folder that can't be listed is an error (ESC-815). The rows of the escape log and the debt ledger work the same
+way: every id the trunk's copy holds must still be in the pull request's (ESC-814). Every trunk lookup reads paths
+literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
+
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not
 UTF-8, git fails) that switch counts at its strictest and the doctor warns: no exception, no CI-only job, every rule
 applying, the snapshot checked, the UX gate on with its defaults. The base's rules can't be replaced by the pull

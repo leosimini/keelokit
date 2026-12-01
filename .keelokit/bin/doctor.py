@@ -362,6 +362,7 @@ def main_base() -> str | None:
 STRICT = "strict"  # a pull-request run whose base can't be found: every switch at its strictest
 SWITCH_BASE: list[str | None] = [None]  # None: not a pull-request run (the tree's switches, as always); a sha; STRICT
 PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
+LITERAL = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}  # a path is the path: no `:(glob)`, no leading `:` (ESC-813)
 
 
 def pull_request_base(ci: bool) -> str | None:
@@ -395,7 +396,8 @@ def base_text(path: str) -> tuple[str | None, bool]:
     base = SWITCH_BASE[0]
     if base is None or base == STRICT:
         return None, False
-    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True)
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True,
+                         env=LITERAL)
     if out.returncode != 0:
         return None, False
     if not out.stdout:
@@ -439,7 +441,7 @@ def at_base(path: str) -> bool:
     parts = [p for p in path.split("/") if p not in ("", ".")]
     for i in range(1, len(parts) + 1):
         out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "/".join(parts[:i])], cwd=ROOT,
-                             capture_output=True)
+                             capture_output=True, env=LITERAL)
         if out.returncode != 0:
             return True
         if not out.stdout:
@@ -2139,6 +2141,14 @@ def check_escapes() -> int:
     if not path.exists():  # HARN-029: the trunk keeps an escape log, the pull request deletes it
         errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
         return 0
+    if in_pull_request():  # HARN-029: no escape the trunk logged leaves the log (ESC-814)
+        trunk, ok = base_text("docs/escapes.md")
+        mine = {m.group(1) for line in (read(path) or "").splitlines() if (m := ESCAPE_ROW_RE.match(line))}
+        if not ok and SWITCH_BASE[0] != STRICT:
+            warnings.append("pull request: the trunk's docs/escapes.md can't be read, so its rows are not compared (HARN-029)")
+        if gone := sorted({m.group(1) for line in (trunk or "").splitlines() if (m := ESCAPE_ROW_RE.match(line))} - mine):
+            errors.append(f"docs/escapes.md: the trunk's {', '.join(gone[:5])}{' …' if len(gone) > 5 else ''} left the log "
+                          "(an escape stays logged; HARN-029)")
     rows = 0
     for line in (read(path) or "").splitlines():
         if not (m := ESCAPE_ROW_RE.match(line)):
@@ -2195,29 +2205,64 @@ def ledger_states() -> tuple[dict[str, dict] | None, str | None]:
     return records, None
 
 
-def read_story(path: Path) -> dict | None:
-    if (text := read(path)) is None:
+def read_story(path: Path, text: str | None = None) -> dict | None:
+    """A story file's front matter, with `_scenarios`; None when it is no story. With `text`, that text stands for
+    the file (the trunk's copy, HARN-029) and nothing is reported: the trunk's own run reports its problems."""
+    quiet = text is not None
+    if text is None and (text := read(path)) is None:
         return None
+    errs, warns = ([], []) if quiet else (errors, warnings)
     m = re.match(r"\+\+\+\n(.*?)\n\+\+\+(?:\n|$)", text, re.S)
     if not m:
         if not re.match(r"\ufeff?\+\+\+[ \t]*(?:\n|$)", text):
             # No `+++` first line: not a Keelokit story (an adopted repo's own tickets, a README).
             # The dashboard doesn't list it either (INT-202).
-            warnings.append(f"{path.relative_to(ROOT)}: not a Keelokit story (no +++ front matter), ignored")
+            warns.append(f"{rel(path)}: not a Keelokit story (no +++ front matter), ignored")
             return None
-        errors.append(f"{path.relative_to(ROOT)}: +++ front matter must be a '+++' line, TOML, then a '+++' line"
-                      " (no BOM, no spaces after +++)")
+        errs.append(f"{rel(path)}: +++ front matter must be a '+++' line, TOML, then a '+++' line"
+                    " (no BOM, no spaces after +++)")
         return None
     try:
         meta = tomllib.loads(m.group(1))
     except tomllib.TOMLDecodeError as e:
-        errors.append(f"{path.relative_to(ROOT)}: invalid front matter ({e})")
+        errs.append(f"{rel(path)}: invalid front matter ({e})")
         return None
     if bad := misshapen(meta, SHAPES["backlog/stories/*.md"][0]):
-        errors.append(f"{path.relative_to(ROOT)}: front matter {'; '.join(bad.values())}")
+        errs.append(f"{rel(path)}: front matter {'; '.join(bad.values())}")
         return None
     meta["_scenarios"] = SCENARIO_RE.findall(text[m.end():])
     return meta
+
+
+def trunk_stories() -> dict[str, dict]:
+    """In a pull request (HARN-029): the trunk commit's own backlog/stories/*.md, id -> front matter (with `_path` and
+    `_scenarios`), read from its tree: a story done on the trunk is judged by TRACE-1 and INV-1 as the trunk has it,
+    whatever the pull request does to its file (ESC-815). {} outside a pull request; an error when the trunk's
+    folder can't be listed."""
+    base = SWITCH_BASE[0]
+    if base is None:
+        return {}
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "backlog/stories/"], cwd=ROOT,
+                         capture_output=True, env=LITERAL) if base != STRICT else None
+    if out is None or out.returncode != 0:
+        errors.append("pull request: the trunk's backlog/stories can't be listed, so the stories done there can't be "
+                      "judged as the trunk has them (HARN-029)")
+        return {}
+    found: dict[str, dict] = {}
+    for entry in out.stdout.split(b"\0"):
+        meta_part, _, name = entry.partition(b"\t")
+        fields = meta_part.split()
+        try:
+            path = name.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if len(fields) != 3 or fields[1] != b"blob" or not re.fullmatch(r"backlog/stories/[^/]+\.md", path):
+            continue
+        text, ok = base_text(path)
+        meta = read_story(ROOT / path, text) if ok and text is not None else None
+        if meta and isinstance(meta.get("id"), str) and meta["id"] not in found:
+            found[meta["id"]] = {**meta, "_path": path}
+    return found
 
 
 def cited_titles() -> str:
@@ -2318,7 +2363,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             errors.append(f"{rel}: duplicate id {sid}")
         meta["_path"] = rel.as_posix()
         stories[sid] = meta
-    records, gap = ledger_states() if stories else ({}, None)
+    trunk = trunk_stories()  # HARN-029: a pull request's view of the trunk's own story files
+    records, gap = ledger_states() if stories or trunk else ({}, None)
     # The ledger decides which stories are upkeep stories (HARN-024, breaker: the label alone skips nothing)
     valid, refused = ledger_upkeep() if any("upkeep" in m for m in stories.values()) else ({}, {})
     if records is None:  # no trunk for the ledger, and no main: as before, nothing counts as done
@@ -2394,6 +2440,20 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     # skip both too, and are judged as risky changes by the ledger instead (a breaker round or a person's Decision).
     checked = {sid for sid in done if rec[sid].get("reconstructed") is not True
                and not upkeep_story(stories[sid], valid)}
+    # HARN-029 (ESC-815): in a pull request, a story done on the trunk is judged with the trunk's scenarios and
+    # invariants too, the pull request's on top: deleting, stripping or renaming its file, or dropping a scenario or an
+    # invariant from it, takes nothing out of TRACE-1 and INV-1
+    judged = {sid: (list(stories[sid]["_scenarios"]), list(stories[sid].get("invariants", []))) for sid in checked}
+    for sid, meta in trunk.items():
+        r = by_path.get(meta["_path"]) or records.get(sid)
+        if not r or r.get("state") not in ON_TRUNK or r.get("reconstructed") is True:
+            continue
+        if sid in stories and sid not in checked and sid in done:
+            continue  # the tree's copy is an upkeep story the ledger holds valid
+        scenarios, invs = judged.get(sid, ([], []))
+        judged[sid] = (scenarios + [s for s in meta["_scenarios"] if s not in scenarios],
+                       invs + [i for i in meta.get("invariants", []) if isinstance(i, str) and i not in invs])
+    checked = set(judged)
     corpus = cited_titles() if checked else ""
     # One pass over the titles, not one search per done story (NFR-1): every `<text>.S<n>` citation
     # (.S1 must not match .S10), keyed by the text's last characters at each length a done id has.
@@ -2402,13 +2462,13 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
              for m in re.finditer(r"\.([Ss]\d+)\b", corpus) for n in lengths}
     proven: dict[str, bool] = {}  # one search per invariant, not per story
     for sid in sorted(checked):
-        untested = [f"{sid}.{s}" for s in stories[sid]["_scenarios"] if (sid, s) not in cited]
+        untested = [f"{sid}.{s}" for s in judged[sid][0] if (sid, s) not in cited]
         if untested:
             errors.append(f"story {sid} is done but no active test title cites {', '.join(untested)} (TRACE-1)")
-        for i in stories[sid].get("invariants", []):
+        for i in judged[sid][1]:
             if i not in proven:
                 proven[i] = bool(re.search(rf"\b{re.escape(i)}\b", corpus))
-        unproven = [i for i in stories[sid].get("invariants", []) if not proven[i]]
+        unproven = [i for i in judged[sid][1] if not proven[i]]
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites invariant {', '.join(unproven)} (INV-1)")
     waves = {sid: m.get("wave", 99) for sid, m in stories.items()}

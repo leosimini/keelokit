@@ -133,6 +133,7 @@ def git(*args: str) -> str:
 
 
 STRICT = "strict"  # the doctor found no trunk commit for a pull request: the gate on, with the defaults
+LITERAL = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}  # a path is the path, never pathspec magic (ESC-813)
 
 
 def base_text(base: str, path: str) -> tuple[str | None, bool]:
@@ -140,7 +141,8 @@ def base_text(base: str, path: str) -> tuple[str | None, bool]:
     has none; (None, False) when it can't be read (STRICT, a link or a directory there, not UTF-8, git fails)."""
     if base == STRICT:
         return None, False
-    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True)
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True,
+                         env=LITERAL)
     if out.returncode != 0:
         return None, False
     if not out.stdout:
