@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
+# The test files: verify.sh discovers by it and a mutation run's tests/ may hold nothing else (tests/test_scripts.py).
+PATTERN = "test_*.py"
 
 
 # Seconds per module, measured 2026-11-24 on a 4-core machine, two modules at a time (test_breaker and
@@ -40,7 +42,7 @@ def weights(files: list[Path]) -> dict[str, float]:
 
 
 def shards(k: int) -> list[list[str]]:
-    files = list(TESTS.glob("test_*.py"))
+    files = list(TESTS.glob(PATTERN))
     weight = weights(files)
     bins: list[list[str]] = [[] for _ in range(k)]
     load = [0.0] * k

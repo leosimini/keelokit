@@ -32,7 +32,7 @@ else
 fi
 
 step 'Unit tests: guard, doctor, dashboard, workflows (QA-1)'
-python3 -m unittest discover -s tests -q
+python3 -m unittest discover -s tests -p 'test_*.py' -q
 
 if command -v claude >/dev/null; then
   step 'Plugin manifests'

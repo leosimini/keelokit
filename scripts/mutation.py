@@ -408,6 +408,9 @@ def verdict(returncode: int, c: dict[str, int]) -> tuple[int, int, float] | None
 # the area's own paths, the tests and the repo's tooling, reviewed like code (scripts/verify.sh and scripts/mutation.sh
 # are risky paths). A guard test runs the hooks with a relative PATH, and their shell looked commands up in the copy
 # before trusted.py cleaned the environment: a python3 at the root ran for every mutant (ESC-507, ESC-508).
+# The test files, as unit_shard.py's shards and verify.sh's discovery name them (tests/test_scripts.py keeps the three
+# one): the only files a mutation run's tests/ may hold.
+TEST_PATTERN = "test_*.py"
 TRUSTED_EXECUTABLE_DIRS = ("tests", ".githooks", "template/.githooks", "hooks", "scripts", "template/scripts")
 
 
@@ -470,6 +473,16 @@ def not_plain_files(tests: Path) -> list[str]:
     does not follow it (ESC-506). Tests are regular files directly in tests/."""
     return sorted(f"tests/{p.name}" + ("/" if p.is_dir() else "") for p in tests.iterdir()
                   if p.is_symlink() or not p.is_file()) if tests.is_dir() else []
+
+
+def not_test_modules(tests: Path) -> list[str]:
+    """The files in tests/ not named `test_*.py`, by allowlist: every test process starts in tests/, so any module there
+    can be imported in place of an optional one a library tries (the coordinator's final breaker, ESC-511: one named
+    after a private module the standard library imports inside a try, not one this platform has, ran in the baseline
+    and raised ImportError to keep it green). Data, helpers and anything else live outside tests/."""
+    import fnmatch
+    return sorted(f"tests/{p.name}" for p in tests.iterdir()
+                  if not fnmatch.fnmatchcase(p.name, TEST_PATTERN)) if tests.is_dir() else []
 
 
 def library_names(tests: Path) -> list[str]:
@@ -560,6 +573,9 @@ def run_area(root: Path, area: dict, args: argparse.Namespace) -> tuple[float | 
         if irregular := not_plain_files(work / "tests"):
             return None, (f"{', '.join(irregular[:5])} in tests/: a directory or a symlink there can be a package every "
                           "test process imports, namespace or not; tests/ holds regular files only")
+        if others := not_test_modules(work / "tests"):
+            return None, (f"{', '.join(others[:5])} in tests/: any module there can be imported by the test processes, "
+                          f"which start there; tests/ holds {TEST_PATTERN} files only")
         if library := library_names(work / "tests"):
             return None, (f"{', '.join(library)} in tests/ would be imported by every test process, which starts there, "
                           "in place of the library of that name; rename them")
