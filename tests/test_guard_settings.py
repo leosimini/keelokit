@@ -795,6 +795,19 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
 
+    def test_HARN_034_S1_every_guard_test_module_is_in_the_mutation_map(self):
+        """After the close: this story's tests moved to test_guard_settings.py, and the guard area of critical.toml (the
+        MUT-1 map from mutants to the tests that kill them) still named only the old files, so the moved tests ran
+        against no mutant. Every tests/test_guard*.py is in some area's tests."""
+        import tomllib
+        root = Path(__file__).resolve().parents[1]
+        areas = tomllib.loads((root / ".keelokit/critical.toml").read_text()).get("area", [])
+        listed = {t for a in areas for t in a.get("tests", [])}
+        for module in sorted((root / "tests").glob("test_guard*.py")):
+            with self.subTest(module=module.name):
+                self.assertIn(f"tests/{module.name}", listed)
+
+
 
 if __name__ == "__main__":
     unittest.main()

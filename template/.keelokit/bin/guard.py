@@ -2006,6 +2006,27 @@ def ansi_c_command(segment: str) -> bool:
     return False
 
 
+ALIAS_WRITERS = GIT_WRITES | {"checkout-index", "clean", "sparse-checkout", "read-tree", "switch"}
+
+
+def inline_alias_writes(word: str, before: list[str]) -> bool:
+    """A git alias set for this command that can write the work tree (round 6, narrowed after the merge with HARN-001,
+    whose tests let an alias of `commit` pass): through git's config environment or --config-env (its value isn't
+    on the line), or with `-c` to a shell command, an option, an expansion or a work-tree subcommand. `-c alias.c`
+    with no value, or one naming another subcommand, writes nothing here."""
+    if re.match(r"(?i)GIT_CONFIG_\w*=", word) or word.startswith("--config-env") or before == ["--config-env"]:
+        return True
+    if not (word.startswith("-c") or before == ["-c"]):
+        return False
+    setting = word[2:] if word.startswith("-c") else word
+    if "=" not in setting:
+        return False
+    value = setting.split("=", 1)[1].strip().strip("'\"").strip()
+    first = value.split()[0] if value.split() else ""
+    return value.startswith("!") or first.startswith("-") or any(c in value for c in "$`{") or \
+        fold(first) in ALIAS_WRITERS
+
+
 def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
@@ -2137,10 +2158,9 @@ def settings_replaced_as_written(cmd: str) -> bool:
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
         if any(name == "git" for _, name in positions) and any(
-                "alias." in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
-                                         w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w))
+                "alias." in fold(w) and inline_alias_writes(w, words[k - 1:k])
                 for k, w in enumerate(words)):
-            return True  # an alias set for the command (`-c`, git's config environment) hides its subcommand (round 6)
+            return True  # an alias set for the command that can write the work tree hides its subcommand (round 6)
         # Each word judged once; a position looks at the words after it (linear in the segment).
         n = len(words)
         after_bare, after_mention, after_removes = [False] * (n + 1), [False] * (n + 1), [False] * (n + 1)

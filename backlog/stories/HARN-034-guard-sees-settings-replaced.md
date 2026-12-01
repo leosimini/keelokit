@@ -172,6 +172,12 @@ Merged with main once HARN-001 (seven shards of at most six minutes each) and HA
 gives way to HARN-001's seven, with SECONDS re-measured for both stories (test_guard 307, test_guard_settings 70); this
 story's escape entries renumbered ESC-523 to ESC-568, past main's.
 
+Two follow-ups of the merge: HARN-001's guard tests let a git alias of a subcommand that writes no work tree pass
+(`-c alias.c=commit`), so the alias rule of round 6 now refuses only an alias that can write the work tree (a shell
+command, an option, an expansion, a work-tree subcommand, or any alias set through git's config environment), the
+coordinator's call; and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+still run against the guard's mutants (MUT-1), kept by a test.
+
 ## Breaker rounds
 - Round 1 · head 2f2b848129be0a56e02061945b8ded79d3c48067 · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-528 to ESC-534 · fixed in the commit that records this round
   - HIGH, in scope (a regression of this story's S5): the search path's own reference in an appended value was read
@@ -359,3 +365,10 @@ story's escape entries renumbered ESC-523 to ESC-568, past main's.
   - Held: every test file in exactly one shard at three, four and five, the workflow's matrix, count and name
     agreeing, the timeout and the rest of the workflow unchanged, no guard or hook change after round 14's fix, the
     two guard copies identical; CI shard times at five shards from 5m26s to 7m38s.
+- Round 16 · head da5bf75fac03302e24a3def0baa5bac2c853afeb · clean
+  - Narrow, required by the ledger (RISKY_AFTER_CLOSE) after the merge with main: the merge's resolution, the test
+    move and the shard balance. Held: the CI workflow exactly main's (seven shards), every main entry of SECONDS kept,
+    every test file in exactly one shard, none empty, each at most 360 seconds, HARN-001's sync tests green, the moved
+    tests line for line the same and the counts adding up, both guard copies identical with HARN-035's change intact,
+    235 guard tests passing, the escape entries renumbered with no clash. Out of its scope, noted: the guard area of
+    .keelokit/critical.toml didn't list the moved tests (fixed after it, see above).
