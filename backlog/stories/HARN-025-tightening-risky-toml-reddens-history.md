@@ -101,6 +101,8 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 - A risky.toml that was broken at some point can re-judge work by a wider fix made later (a fix on a branch forked
   under the broken file, a broken add's later widenings): fail-closed; fix a broken risky.toml in the next commit and
   never re-introduce the same broken bytes (the coordinator's rule, round 21).
+- When a git call fails inside a merge's own-resolution read, fail-closed covers the merges of the failing git call;
+  batching decides which (a merge asked earlier keeps its exact answer). The coordinator's call, round 25.
 - A revert counts only as the exact inverse of its target (ESC-335); under the union rule a revert can only put paths
   back, never free any.
 - Partial or blobless clones (CI reads a full clone), and `--rules-ref` targets on no ref the ledger reads beyond the
@@ -108,6 +110,24 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 - Pre-existing, outside the story: `check`'s closed-story codes honour a later `[ledger] since` past the rule's start
   (also an uncommitted one, locally) while RISKY_OPEN and the gate do not; `check`'s RISKY_NO_STORY ignores reverts
   (the gate drops a really reverted target).
+
+## Cost (the coordinator's final breaker on 49e9b70, rounds 23 to 25)
+Best of 3, origin/main's ledger and this one back to back on synthetic histories (scratchpad generators: N stories,
+C commits each, V risky.toml versions; gen3 adds sync merges and risky work, NARROW/EVIL narrowings and evil merges).
+Verdicts equal to 49e9b70's on every shape. Bar: 2× main on the named shapes, 3× on any.
+
+| Shape | check | --release --tip |
+|---|---|---|
+| 1000×1×0 | 0.91× | 1.11× |
+| 2000×1×0 | 0.99× | 1.26× |
+| 300×8×30 | 1.07× | 1.24× |
+| 300×8×300 | 0.50× | 1.59× |
+| gen3 300×8×30 | 1.13× | 1.26× |
+| gen3 300×8×300 | 1.05× | 1.71× |
+| gen3 NARROW+EVIL 200×20×50 | 1.24× | 1.37× |
+| gen3 NARROW+EVIL 300×8×300 | 1.46× | 1.93–2.10× (was 5.9× at a450c68) |
+
+`test_HARN_025_S49` counts git calls on two sizes of one shape, so the cost cannot turn quadratic silently.
 
 ## User story
 As the person who owns the product's risky paths, I want to add a path without turning the trunk red, so that the
