@@ -2178,7 +2178,26 @@ def git_could_run(cmd: str) -> bool:
     standard ones counts as unknown). A string handed to a program that runs it is read the same way, to a bounded
     depth (round 27)."""
     text = re.sub(r"['\"\\]", "", cmd)
-    return bool(re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text)) or hidden_command(cmd, 0)
+    return bool(re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text) or
+                re.search(r"(?i)(?:^|[^\w])PATH\+?=", text) or  # a search path set, exported or not (round 28)
+                re.search(r"(?:^|\s)(?:-I\S*|-i|--replace\S*)(?=\s|$)", text) and re.search(r"\bxargs\b", text) or
+                any(pattern_names_git(w) for w in re.split(r"[\s;&|()<>`,]+", text) if w)) or hidden_command(cmd, 0)
+
+
+def pattern_names_git(word: str) -> bool:
+    """Whether a word anywhere on the line is a pattern (a glob or a brace) whose last part can be git (round 28: a
+    pattern given to another program, find's -exec, make's eval or an interpreter's system call, is expanded by a
+    shell all the same)."""
+    if not re.search(r"[*?\[{]", word):
+        return False
+    base = word.rstrip("/").rsplit("/", 1)[-1]
+    for alt in brace_expanded(base) or [base]:
+        try:
+            if fnmatch.fnmatchcase("git", alt):
+                return True
+        except re.error:
+            return True
+    return False
 
 
 def hidden_command(cmd: str, depth: int) -> bool:
@@ -2262,7 +2281,7 @@ def written_plainly(cmd: str, key: str, value: str) -> bool:
     """Whether every `key=` of the line, as written, is followed by this value alone (bare or quoted whole), so the
     text with quotes and escapes removed didn't make a longer value look listed (round 27)."""
     k, v = re.escape(key), re.escape(value)
-    plain = rf"(?i)(?:^|[\s;&|(])(?:-c|--config-env=?)?{k}=(?:{v}|'{v}'|\"{v}\")(?=['\"]*(?:$|[\s;&|)]))"
+    plain = rf"(?i)(?:(?:^|[\s;&|(])(?:-c|--config-env=?)?{k}=(?:{v}|'{v}'|\"{v}\")|'{k}'='{v}')(?=['\"]*(?:$|[\s;&|)]))"
     return len(re.findall(plain, cmd)) == len(re.findall(rf"(?i){k}=", re.sub(r"['\"\\]", "", cmd)))
 
 

@@ -514,3 +514,19 @@ still run against the guard's mutants (MUT-1), kept by a test.
     building git's name stays a residual (that interpreter's code is not read).
   - Held: rounds 24 to 26's inputs; GIT_NAMED in every glued form probed; key variants; nested lines within the
     hook timeout; no crash. Probe: /tmp/review27/h/.
+- Round 28 · head 7fcca743b2554703e0339ad0ca212c8e4a7dc6bc · 3 findings (HIGH, 5 of the shapes regressions of round 27's trigger): fixed in the commit that records this round
+  - Narrow, on round 27's trigger and key pattern, with round 27's inputs re-run (one batch was stopped by a safety
+    classifier and re-run with harmless values).
+  - HIGH: once a known program was the command its arguments went unread, so a pattern naming git that a shell
+    expands for find's exec, make's eval, an interpreter's system call, uv or npx reached git; the trigger now also
+    fires on any pattern on the line (a glob or a brace) whose last part can be git.
+  - HIGH: a search path exported or declared in an earlier segment of the line made a known name git; any search
+    path set on the line now fires the trigger.
+  - HIGH: xargs' replacement string stood for a command word; a replacement on a line with xargs fires the trigger.
+  - A listed value in git's parameters variable was refused; it passes when written as git's own quoting.
+  - Over-blocks kept: a line where kubectl's or docker's words, read as a wrapper's, meet `-c` and an unlisted
+    dotted word.
+  - Held: quoting variants of listed values, `--config-env` (refused for run keys whatever the variable), mid-word
+    quotes, ANSI-C quoting, functions defined on the line, nested shells in find's exec and uv; the key pattern on
+    long dotted inputs (0.1 to 0.4 s); a 1 MB nested line in 27 s, under the hook's 60 s; no crash. Probe:
+    /tmp/review28/h/.
