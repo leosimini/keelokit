@@ -1,0 +1,392 @@
+"""HARN-036: the git pre-commit judges exactly the tree git commits. Run: python3 -m unittest discover -s tests
+
+The states below are built by category (file names git spells otherwise, an index whose cached tree or sparse
+entries disagree with its entries, a clean merge); fixtures are built by concatenation, so this file holds no
+secret or QA-4 pattern of its own."""
+import hashlib
+import os
+import shutil
+import struct
+import subprocess
+import tempfile
+import tomllib
+import unittest
+from pathlib import Path
+
+import test_guard
+from test_guard import sh
+
+REPO = Path(__file__).resolve().parents[1]
+AWS_KEY = test_guard.AWS_KEY
+SKIP = test_guard.SKIP
+CI_LINE = test_guard.CI_LINE
+LANDED_TEST = test_guard.LANDED_TEST
+MIGRATION = "apps/api/prisma/migrations/0001_init/migration.sql"
+ODD_NAMES = {
+    "C-quoted": "café/notes",
+    "newline": "line\nbreak",
+    "line separator": "sep arated",
+    "tab": "tab\tbed",
+    "quote and backslash": 'q"uo\\te',
+}
+NOT_UTF8 = b"caf\xe9"  # a name that is no UTF-8 (latin-1 bytes)
+
+
+def run_git(cwd: Path, *args: str, env: dict | None = None, check: bool = True) -> subprocess.CompletedProcess:
+    run = subprocess.run(["git", *args], cwd=cwd, capture_output=True, env=env)
+    if check and run.returncode:
+        raise AssertionError(f"git {' '.join(args)}: {run.stderr.decode(errors='replace')}")
+    return run
+
+
+def index_entries_end(data: bytes) -> int:
+    """Where a version 2 index's entries end (its extensions start)."""
+    assert data[:4] == b"DIRC" and struct.unpack(">I", data[4:8])[0] == 2, "a version 2 index"
+    count, i = struct.unpack(">I", data[8:12])[0], 12
+    for _ in range(count):
+        flags = struct.unpack(">H", data[i + 60:i + 62])[0]
+        name_len = flags & 0xFFF
+        entry = 62 + name_len
+        i += entry + (8 - entry % 8)  # 1 to 8 NULs pad each entry
+    return i
+
+
+def extensions(data: bytes) -> dict[bytes, bytes]:
+    out, i = {}, index_entries_end(data)
+    while i < len(data) - 20:
+        sig, size = data[i:i + 4], struct.unpack(">I", data[i + 4:i + 8])[0]
+        out[sig] = data[i:i + 8 + size]
+        i += 8 + size
+    return out
+
+
+def splice_tree(entries_from: bytes, tree_from: bytes) -> bytes:
+    """An index with the entries of one and the cached tree (TREE extension) of the other, checksummed."""
+    body = entries_from[:index_entries_end(entries_from)] + extensions(tree_from)[b"TREE"]
+    return body + hashlib.sha1(body).digest()
+
+
+class CommitTreeTest(unittest.TestCase):
+    """HARN-036: SEC-1, SEC-2, DB-1 and QA-4 judge what git commits, whatever its names, index or sparse state.
+    INV-002: the guard ends in 0 or 1, never a traceback."""
+
+    setUp = test_guard.GuardTest.setUp
+    tearDown = test_guard.GuardTest.tearDown
+    env = test_guard.GuardRegistryTest.env
+
+    def verdict(self, *extra: str, env: dict | None = None) -> int:
+        run = subprocess.run(["python3", "-I", ".keelokit/bin/guard.py", "git-pre-commit", *extra], cwd=self.repo,
+                             capture_output=True, text=True, env=env or self.env())
+        self.assertNotIn("Traceback", run.stderr)
+        self.assertIn(run.returncode, (0, 1), run.stderr)
+        self.last = run.stderr
+        return run.returncode
+
+    def write(self, rel: str | bytes, content: str | bytes) -> bytes:
+        name = rel if isinstance(rel, bytes) else rel.encode()
+        path = os.path.join(bytes(self.repo), name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(content if isinstance(content, bytes) else content.encode())
+        return name
+
+    def stage(self, rel: str | bytes, content: str | bytes) -> None:
+        name = self.write(rel, content)
+        subprocess.run([b"git", b"add", b"-f", b"--", name], cwd=self.repo, check=True, capture_output=True)
+
+    def blob(self, content: bytes) -> str:
+        return subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, input=content,
+                              capture_output=True, check=True).stdout.decode().strip()
+
+    def commit_all(self, msg: str = "x") -> None:
+        sh(self.repo, "git", "add", "-A", "-f")
+        sh(self.repo, "git", "commit", "-qm", msg, "--no-verify")
+
+    def install_hooks(self, *names: str) -> None:
+        """The hooks the template ships, where git runs them."""
+        for name in names or ("pre-commit", "pre-merge-commit"):
+            shutil.copy(REPO / "template/.githooks" / name, self.repo / ".git/hooks" / name)
+            (self.repo / ".git/hooks" / name).chmod(0o755)
+
+    # S1: every staged name reaches the per-file rules as git commits it
+
+    def test_HARN_036_S1_a_secret_in_a_file_git_spells_otherwise_is_refused(self):
+        for kind, name in ODD_NAMES.items():
+            for quote_path in ("true", "false"):
+                with self.subTest(kind, quotePath=quote_path):
+                    sh(self.repo, "git", "config", "core.quotePath", quote_path)
+                    self.stage(f"{name}.txt", f"key = {AWS_KEY}\n")
+                    self.assertEqual(self.verdict(), 1)
+                    self.assertIn("SEC-1", self.last)
+                    sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{name}.txt")
+
+    def test_HARN_036_S1_an_env_file_git_spells_otherwise_is_refused(self):
+        for kind, name in ODD_NAMES.items():
+            for quote_path in ("true", "false"):
+                with self.subTest(kind, quotePath=quote_path):
+                    sh(self.repo, "git", "config", "core.quotePath", quote_path)
+                    self.stage(f"{name}/.env", "A=1\n")
+                    self.assertEqual(self.verdict(), 1)
+                    self.assertIn("SEC-2", self.last)
+                    sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{name}/.env")
+
+    def test_HARN_036_S1_an_applied_migration_git_spells_otherwise_is_refused(self):
+        for kind, name in ODD_NAMES.items():
+            with self.subTest(kind):
+                rel = f"apps/api/prisma/migrations/0002_{name}/migration.sql"
+                self.stage(rel, "select 1;\n")
+                sh(self.repo, "git", "commit", "-qm", "landed", "--no-verify")
+                sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+                self.stage(rel, "select 2;\n")
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("DB-1", self.last)
+                sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", rel)
+                self.assertEqual(self.verdict(), 1, "a deletion is refused too")
+                sh(self.repo, "git", "reset", "-q", "--hard")
+
+    def test_HARN_036_S1_a_QA4_pattern_in_a_file_git_spells_otherwise_is_refused(self):
+        for kind, name in ODD_NAMES.items():
+            with self.subTest(kind):
+                self.stage(f"{name}.test.ts", SKIP)
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("QA-4", self.last)
+                sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{name}.test.ts")
+
+    def test_HARN_036_S1_a_name_that_is_no_utf8_is_judged_under_each_locale(self):
+        for locale in ("C", "C.UTF-8", "POSIX"):
+            with self.subTest(locale):
+                env = {**self.env(), "LC_ALL": locale, "LANG": locale}
+                self.stage(NOT_UTF8 + b".env", "A=1\n")
+                self.assertEqual(self.verdict(env=env), 1)
+                self.assertIn("SEC-2", self.last)
+                subprocess.run([b"git", b"rm", b"-q", b"--cached", b"-f", b"--", NOT_UTF8 + b".env"], cwd=self.repo)
+                self.stage(NOT_UTF8 + b".txt", f"key = {AWS_KEY}\n")
+                self.assertEqual(self.verdict(env=env), 1)
+                self.assertIn("SEC-1", self.last)
+                subprocess.run([b"git", b"rm", b"-q", b"--cached", b"-f", b"--", NOT_UTF8 + b".txt"], cwd=self.repo)
+
+    def test_HARN_036_S1_innocent_files_with_such_names_commit(self):
+        for name in [*ODD_NAMES.values(), "plain/file"]:
+            self.stage(f"{name}.txt", "hello\n")
+        self.stage(NOT_UTF8 + b".txt", "hello\n")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    # S2: a file is read by its object id, not by a `:path` spelling
+
+    def test_HARN_036_S2_a_file_named_like_an_index_stage_is_read_as_itself(self):
+        self.stage("x", "innocent\n")
+        for stage in "0123":
+            with self.subTest(stage=stage):
+                self.stage(f"{stage}:x", f"key = {AWS_KEY}\n")
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn(f"SEC-1: {stage}:x", self.last)
+                sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{stage}:x")
+                self.stage(f"{stage}:x.test.ts", SKIP)
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("QA-4", self.last)
+                sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{stage}:x.test.ts")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    # S3: what git commits is what is judged
+
+    def spliced_index(self, tree_content: dict[str, str], entry_content: dict[str, str]) -> None:
+        """The index git commits from: the entries of one state with the cached tree of another."""
+        def index_of(files: dict[str, str]) -> bytes:
+            tmp = Path(tempfile.mkdtemp())
+            env = {**os.environ, "GIT_INDEX_FILE": str(tmp / "index")}
+            run_git(self.repo, "read-tree", "HEAD", env=env)
+            for rel, content in files.items():
+                oid = self.blob(content.encode())
+                run_git(self.repo, "update-index", "--add", "--cacheinfo", f"100644,{oid},{rel}", env=env)
+            run_git(self.repo, "write-tree", env=env)  # primes the cached tree
+            data = (tmp / "index").read_bytes()
+            shutil.rmtree(tmp)
+            return data
+        (self.repo / ".git/index").write_bytes(splice_tree(index_of(entry_content), index_of(tree_content)))
+
+    def test_HARN_036_S3_a_cached_tree_naming_content_the_entries_do_not_is_refused(self):
+        cases = {
+            "secret": ({"notes.txt": f"key = {AWS_KEY}\n"}, {"notes.txt": "innocent\n"}),
+            "pattern": ({"a.test.ts": SKIP}, {"a.test.ts": "it('x', () => {})\n"}),
+            "migration": ({MIGRATION: "select 2;\n"}, {MIGRATION: "select 1;\n"}),
+            "entries carry what the tree lacks": ({"notes.txt": "innocent\n"}, {"notes.txt": f"key = {AWS_KEY}\n"}),
+        }
+        for kind, (tree, entries) in cases.items():
+            with self.subTest(kind):
+                self.spliced_index(tree, entries)
+                tree_oid = run_git(self.repo, "write-tree").stdout.decode().strip()
+                self.assertNotEqual(tree_oid, "", "git would commit the cached tree")
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("cached tree", self.last)
+                run_git(self.repo, "read-tree", "HEAD")
+
+    def test_HARN_036_S3_the_real_commit_of_a_spliced_index_is_refused_by_the_hook(self):
+        self.install_hooks("pre-commit")
+        self.spliced_index({"notes.txt": f"key = {AWS_KEY}\n"}, {"notes.txt": "innocent\n"})
+        head = run_git(self.repo, "rev-parse", "HEAD").stdout
+        run = subprocess.run(["git", "commit", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertEqual(run_git(self.repo, "rev-parse", "HEAD").stdout, head)
+
+    def test_HARN_036_S3_an_intent_to_add_entry_and_commits_with_paths_or_all_commit(self):
+        self.install_hooks("pre-commit")
+        self.write("later.txt", "not yet\n")
+        sh(self.repo, "git", "add", "-N", "later.txt")
+        self.stage("now.txt", "hello\n")
+        self.assertEqual(self.verdict(), 0, self.last)
+        run = subprocess.run(["git", "commit", "-qm", "with an intent-to-add entry"], cwd=self.repo,
+                             capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.stage("now.txt", "hello again\n")
+        self.write("now.txt", "hello, by path\n")
+        run = subprocess.run(["git", "commit", "-qm", "by path", "now.txt"], cwd=self.repo, capture_output=True,
+                             text=True, env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.write("now.txt", "hello, all\n")
+        run = subprocess.run(["git", "commit", "-qam", "all"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.write("now.txt", f"key = {AWS_KEY}\n")
+        for args in (["-qam", "all"], ["-qm", "by path", "now.txt"]):
+            with self.subTest(args=args):
+                run = subprocess.run(["git", "commit", *args], cwd=self.repo, capture_output=True, text=True,
+                                     env=self.env())
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn("SEC-1: now.txt", run.stderr)
+
+    # S4: sparse state hides nothing
+
+    def sparse(self, sparse_index: bool) -> None:
+        self.write("in/a.txt", "a\n")
+        self.write("out/b.txt", "b\n")
+        self.commit_all()
+        args = ["sparse-checkout", "set", "--cone", "in", ".keelokit"] + (["--sparse-index"] if sparse_index else [])
+        run_git(self.repo, *args)
+        self.assertFalse((self.repo / "out/b.txt").exists())
+
+    def test_HARN_036_S4_an_addition_outside_the_cone_is_judged(self):
+        cases = {"secret": ("out/notes.txt", f"key = {AWS_KEY}\n", "SEC-1"), "env": ("out/.env", "A=1\n", "SEC-2"),
+                 "pattern": ("out/a.test.ts", SKIP, "QA-4")}
+        for sparse_index in (False, True):
+            for kind, (rel, content, rule) in cases.items():
+                with self.subTest(kind, sparse_index=sparse_index):
+                    self.setUp_fresh()
+                    self.sparse(sparse_index)
+                    self.write(rel, content)
+                    run_git(self.repo, "add", "--sparse", "-f", "--", rel)
+                    self.assertEqual(self.verdict(), 1)
+                    self.assertIn(rule, self.last)
+
+    def setUp_fresh(self) -> None:
+        self.tearDown()
+        self.setUp()
+
+    def test_HARN_036_S4_an_index_whose_sparse_entries_disagree_with_its_tree_is_refused(self):
+        self.sparse(True)
+        oid = self.blob(b"innocent\n")
+        subprocess.run(["git", "update-index", "--index-info"], cwd=self.repo, check=True, capture_output=True,
+                       input=f"100644 {oid} 0\tout/c.txt\n".encode())
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("cached tree", self.last)
+
+    def test_HARN_036_S4_an_innocent_commit_in_a_sparse_checkout_commits(self):
+        for sparse_index in (False, True):
+            with self.subTest(sparse_index=sparse_index):
+                self.setUp_fresh()
+                self.sparse(sparse_index)
+                self.stage("in/a.txt", "a2\n")
+                self.assertEqual(self.verdict(), 0, self.last)
+
+    # S5: a clean merge is judged by the pre-merge-commit hook
+
+    def merge(self, *revs: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "merge", "--no-ff", "--no-edit", *revs], cwd=self.repo, capture_output=True,
+                              text=True, env=self.env())
+
+    def branch(self, name: str, rel: str, content: str, start: str = "main") -> None:
+        sh(self.repo, "git", "checkout", "-q", "-b", name, start)
+        self.write(rel, content)
+        self.commit_all(f"{name} adds {rel}")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+
+    def feature(self) -> None:
+        self.install_hooks()
+        sh(self.repo, "git", "checkout", "-q", "-b", "feature")
+        self.write("src/app.py", "x = 1\n")
+        self.commit_all("the branch's own work")
+
+    def test_HARN_036_S5_a_clean_merge_bringing_what_a_rule_refuses_is_refused(self):
+        self.feature()
+        cases = {"secret": ("notes.txt", f"key = {AWS_KEY}\n", "SEC-1"), "env": ("apps/api/.env", "A=1\n", "SEC-2"),
+                 "pattern": ("ci/check.yml", f"jobs:\n  unit:\n{CI_LINE}\n", "QA-4")}
+        for kind, (rel, content, rule) in cases.items():
+            with self.subTest(kind):
+                self.branch(f"side-{kind}", rel, content)
+                head = run_git(self.repo, "rev-parse", "HEAD").stdout
+                run = self.merge(f"side-{kind}")
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn(rule, run.stderr)
+                self.assertNotIn("Traceback", run.stderr)
+                self.assertEqual(run_git(self.repo, "rev-parse", "HEAD").stdout, head)
+                # git keeps the merge in progress; its `git commit` is the pre-commit's to judge, and refused too
+                run = subprocess.run(["git", "commit", "-qm", "merge"], cwd=self.repo, capture_output=True, text=True,
+                                     env=self.env())
+                self.assertEqual(run.returncode, 1, run.stderr)
+                self.assertIn(rule, run.stderr)
+                sh(self.repo, "git", "merge", "--abort")
+
+    def test_HARN_036_S5_a_clean_merge_of_origin_main_bringing_its_landed_strings_commits(self):
+        self.feature()
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.write("tests/test_ci_shape.py", LANDED_TEST)
+        self.commit_all("main lands a test with a CI fixture")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        run = self.merge("origin/main")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run_git(self.repo, "rev-parse", "HEAD^2").stdout,
+                         run_git(self.repo, "rev-parse", "origin/main").stdout)
+
+    def test_HARN_036_S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy(self):
+        self.feature()
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.write("tests/test_ci_shape.py", LANDED_TEST)
+        self.commit_all("main lands a test with a CI fixture")
+        landed = run_git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        self.write("docs/later.md", "later\n")
+        self.commit_all("main moves on")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.branch("side-copy", "tests/test_ci_shape.py", LANDED_TEST, start=f"{landed}^")
+        for rev in ("side-copy", landed):
+            with self.subTest(rev):
+                run = self.merge(rev)
+                self.assertNotEqual(run.returncode, 0, run.stdout)
+                self.assertIn("QA-4", run.stderr)
+                self.assertIn("`git commit`", run.stderr)
+                if rev == "side-copy":
+                    sh(self.repo, "git", "merge", "--abort")
+        # The remedy: git kept the merge of main's older commit in progress; its `git commit` is HARN-035's to judge.
+        run = subprocess.run(["git", "commit", "-qm", "merge"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run_git(self.repo, "rev-parse", "HEAD^2").stdout.decode().strip(), landed)
+
+    def test_HARN_036_S5_the_hook_ships_and_the_doctor_checks_it(self):
+        for root in (REPO, REPO / "template"):
+            hook = root / ".githooks/pre-merge-commit"
+            with self.subTest(str(root)):
+                self.assertTrue(os.access(hook, os.X_OK))
+                self.assertIn("guard.py git-pre-merge-commit", hook.read_text())
+                rules = tomllib.loads((root / ".keelokit/harness/rules.toml").read_text())
+                for rule in rules["rule"]:
+                    refs = rule.get("enforced_by", [])
+                    if "git-hook:pre-commit" in refs and rule["id"] in ("SEC-1", "SEC-2", "DB-1", "QA-4"):
+                        self.assertIn("git-hook:pre-merge-commit", refs, rule["id"])
+        self.assertEqual((REPO / ".githooks/pre-merge-commit").read_bytes(),
+                         (REPO / "template/.githooks/pre-merge-commit").read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

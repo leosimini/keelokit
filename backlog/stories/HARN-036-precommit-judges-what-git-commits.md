@@ -1,0 +1,109 @@
++++
+id = "HARN-036"
+epic = "HARN"
+title = "The git pre-commit judges exactly what git commits"
+wave = 38
+depends_on = ["HARN-035"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", ".githooks/pre-merge-commit", "template/.githooks/pre-merge-commit", ".keelokit/harness/rules.toml", "template/.keelokit/harness/rules.toml", ".keelokit/bin/doctor.py", "template/.keelokit/bin/doctor.py", "tests/test_guard_commit_tree.py", "scripts/unit_shard.py", "docs/design.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-036-precommit-judges-what-git-commits.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
++++
+## Context
+Found by the coordinator on 2026-12-01, pre-existing on main (fail-open): the git pre-commit judged its own reading of
+the index, not the commit git writes, and the readings could differ. In categories:
+
+1. The staged listing was read newline-separated and decoded as text, so some file names (C-quoted ones, names cut by
+   a line-separator character with path quoting off, names that decode differently under another locale) were not
+   the names the per-file rules (SEC-1, SEC-2, DB-1, QA-4) looked up.
+2. Per-file reads spelled the file as `:<path>`, which git reads as an index stage for some names.
+3. git commit writes the index's cached tree (its TREE extension), which can name content the index entries don't.
+4. A sparse checkout or sparse index could keep a staged addition outside the cone out of the listing.
+5. A merge with nothing to resolve runs only the pre-merge-commit hook, which neither the repo nor the template
+   shipped: the guard never saw clean merges.
+
+What changes. The pre-commit judges the tree git will commit, against HEAD: it runs `git write-tree` on a copy of the
+index the hook was given (`GIT_INDEX_FILE` as the hook sees it, cached tree and all, as git commit does), lists that
+tree and HEAD's NUL-separated as bytes (`ls-tree -r -z`), and computes each path's status itself (A, M, T, D). Every
+rule reads the blob by the object id of that listing (one `cat-file --batch`, each object checked against its name),
+added lines come from git's diff of the two blobs by id, and an applied migration is looked up in origin/main's tree
+through hashed objects; no path is spelled back to git for a read. Names are decoded only as UTF-8 with
+surrogateescape, so a name is the same bytes everywhere. The listing does not depend on sparse state: the tree git
+writes holds every path. Before judging, the index entries (`ls-files -s -z`, which expands a sparse index) must be
+that tree's entries exactly, intent-to-add entries aside (empty, and never committed); otherwise the commit is refused
+with a message saying the index's cached tree or sparse entries disagree with its entries.
+
+The pre-merge-commit hook ships in the repo and the template and runs `guard.py git-pre-merge-commit`, with the same
+rules. git writes no MERGE_HEAD before that hook (checked on git 2.43), so HARN-035's exemption has no merged parent to
+read there. The only candidate is origin/main's tip, and only when the tree git will commit is exactly
+`git merge-tree --write-tree HEAD <tip>` and the tip is new to HEAD (HARN-035's checks, unchanged); then the merge is
+judged as the same merge committed with `git commit` would be. Otherwise no file is exempt. A refused merge stays in
+progress (git writes MERGE_HEAD once the hook fails), so the refusal says to run `git commit`, which the pre-commit
+judges knowing what is merged. The doctor checks the hook through the
+rules: SEC-1, SEC-2, DB-1 and QA-4 are enforced by `git-hook:pre-merge-commit` too.
+
+Does NOT do: change the Claude PreToolUse hook (HARN-034 owns its command rules); handle `--git-dir`/`--work-tree`
+routing; re-scan pull requests in CI; change gitleaks (it still reads the staged diff; the guard's own SEC-1 reads
+every committed blob); judge commits git makes without the pre-commit (rebase, cherry-pick, am: the accepted
+hookless-commit residual).
+
+Known limitation (fail-closed): a merge committed straight by `git merge` that is not exactly a clean merge of
+origin/main's tip (another branch, an older main, `-X` options, a strategy) gets no HARN-035 exemption, so main's own
+landed QA-4 strings in it are refused by that hook. Remedy: `git commit`, as the refusal says (git keeps the merge in
+progress), or `git merge --no-commit …` then `git commit`.
+
+Known limitation (fail-closed): an index whose entries disagree with the tree git would write (a hand-made cached
+tree, a sparse index with an entry under a sparse directory) is refused. Remedy: `git reset` (keeps the files) and
+stage again.
+
+## User story
+As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
+it, so that no file name, index extension or sparse state lets a file past the per-file rules; and I want clean merges
+judged too.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] Every staged name reaches the per-file rules as git commits it
+  Given a staged file whose name git C-quotes, holds a line-separator character (path quoting on or off), or is no
+    UTF-8 (under the C, POSIX and C.UTF-8 locales)
+  When it holds a secret, is an .env file, changes an applied migration or adds a QA-4 pattern
+  Then the pre-commit refuses it, naming the rule
+
+Scenario: [S2] A file is read by its object id, not by a `:path` spelling
+  Given a staged file named like an index stage (`0:x` … `3:x`) holding a secret or a QA-4 pattern, next to an
+    innocent `x`
+  Then the pre-commit refuses it
+
+Scenario: [S3] What git commits is what is judged
+  Given an index whose cached tree names content its entries don't (a secret, a pattern, an applied migration
+    changed), or whose entries name content the cached tree doesn't
+  Then the pre-commit refuses it, saying the index disagrees with the tree git would write
+  And an intent-to-add entry, a commit with paths (`git commit <path>`) and `git commit -a` commit as before
+
+Scenario: [S4] Sparse state hides nothing
+  Given a sparse checkout, with and without a sparse index, and a staged addition outside the cone holding a secret,
+    an .env file or a QA-4 pattern
+  Then the pre-commit refuses it
+  And an index whose sparse entries disagree with the tree it writes is refused
+
+Scenario: [S5] A clean merge is judged by the pre-merge-commit hook
+  Given the shipped pre-merge-commit hook
+  When `git merge` commits a clean merge of a branch adding a secret, an .env file or a QA-4 pattern
+  Then the merge is refused
+  And a clean merge of origin/main's tip that brings main's own landed QA-4 strings commits (HARN-035)
+  And a clean merge of anything else bringing them is refused, and the `git commit` it suggests is judged by the
+    pre-commit (HARN-035)
+```
+The guard still only blocks or lets a commit through (INV-002).
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| the committed-tree listing, reads by object id, the index check, sparse states, the pre-merge-commit hook | real git | tests/test_guard_commit_tree.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+the pre-commit's cost on this repo within twice main's, `Story: HARN-036` on the completing commit, its breaker rounds
+recorded below.
+
+## Breaker rounds
