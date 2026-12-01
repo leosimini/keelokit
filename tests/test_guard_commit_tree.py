@@ -73,7 +73,13 @@ class CommitTreeTest(unittest.TestCase):
 
     setUp = test_guard.GuardTest.setUp
     tearDown = test_guard.GuardTest.tearDown
-    env = test_guard.GuardRegistryTest.env
+    def env(self) -> dict:
+        """The environment with no real gitleaks, and without the replace-object variables a test that runs the guard
+        in this process (test_guard's guard.main) leaves in os.environ: a test sets them itself when it means to."""
+        env = test_guard.GuardRegistryTest.env(self)
+        for key in ("GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE"):
+            env.pop(key, None)
+        return env
 
     def verdict(self, *extra: str, env: dict | None = None) -> int:
         run = subprocess.run(["python3", "-I", ".keelokit/bin/guard.py", "git-pre-commit", *extra], cwd=self.repo,
