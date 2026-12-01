@@ -177,7 +177,8 @@ Two follow-ups of the merge: HARN-001's guard tests let a git alias of a subcomm
 short allowlist instead: an inline alias passes only when its value, as the shell hands it to git, is one lowercase word
 in {commit} (what HARN-001's tests set), or it has no value; any other value, and any alias set through git's config
 environment or --config-env, is refused. A deliberate, minimal loosening to meet main's contract, the coordinator's
-call after round 17 found a denylist reading git's quoting wrong. help.autocorrect is refused among git's own options; and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+call after round 17 found a denylist reading git's quoting wrong. help.autocorrect set for the command is refused; inline config is read from every word of
+the segment (a subcommand's `-c` naming such config, as grep's count or a message, is an intended over-block); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
 still run against the guard's mutants (MUT-1), kept by a test.
 
 ## Breaker rounds
@@ -387,4 +388,13 @@ still run against the guard's mutants (MUT-1), kept by a test.
     autocorrect refusal in every spelling tried, no regression, no crash. Noted (over-blocks, fixed after it with the
     allowlist): a quote in a harmless alias, and a subcommand's `-c` (grep's count, a message) read as git's.
     Older, Residuals: config set in another segment or for a wrapper of git, and config files.
-  - After it, by the coordinator's call: the alias allowlist above, and the autocorrect check among git's own options.
+  - After it, by the coordinator's call: the alias allowlist above.
+- Round 19 · head 3bae14b89013d67ed878a3716f6afd5470b8e3ae · 1 finding (HIGH): fixed in the commit that records this round
+  - Narrow, on the alias allowlist and inline config.
+  - HIGH, a regression of reading inline config from git's own options only: the walk stopped at a redirection or an
+    empty expansion before `-c`, so an alias or help.autocorrect after it was never read, and a restore through it
+    reverted the settings. Inline config is read from every word of the segment again, the allowlist kept. Probe:
+    /tmp/breaker19-HARN-034/probe.sh.
+  - Held: the allowlist's values (escapes, braces, doubled `=`, empty, an override after an allowed value), wrappers
+    and spellings of git, global options before `-c`, braces and continuations, git's config environment, builtin
+    shadowing, the allowed `commit` alias reaching no work-tree write, HARN-001's cases, no crash.

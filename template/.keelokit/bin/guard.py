@@ -2025,19 +2025,6 @@ def inline_alias_writes(word: str, before: list[str]) -> bool:
     return not (re.fullmatch(r"[a-z][a-z-]*", value, re.ASCII) and value in ALIAS_SAFE)
 
 
-def git_config_words(words: list[str], k: int) -> list[tuple[str, list[str]]]:
-    """(word, the word before it) for git's own options before its subcommand, from the git at index k: where `-c` and
-    --config-env set config (not a subcommand's `-c`, as grep's count or a message)."""
-    out, i = [], k + 1
-    while i < len(words) and words[i].startswith("-"):
-        out.append((words[i], words[i - 1:i]))
-        if words[i] in GIT_OPTION_TAKES and i + 1 < len(words):
-            out.append((words[i + 1], words[i:i + 1]))
-            i += 1
-        i += 1
-    return out
-
-
 def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
@@ -2168,10 +2155,11 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
-        config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)]  # git's config environment
-        for k, name in positions:
-            if name == "git":
-                config += git_config_words(words, k)
+        # Every word of the segment, as before round 18 (round 19: reading git's options only stopped at a redirection
+        # or an empty expansion before `-c`); a subcommand's `-c` naming such config is an intended over-block.
+        config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \
+            [(w, words[k - 1:k]) for k, w in enumerate(words) if words[k - 1:k] in (["-c"], ["--config-env"]) or
+             w.startswith(("-c", "--config-env"))]
         if any(("alias." in fold(w) and inline_alias_writes(w, before)) or
                ("help.autocorrect" in fold(w) and (before in (["-c"], ["--config-env"]) or before == [w] or
                                                    w.startswith(("-c", "--config-env"))))
