@@ -10,6 +10,7 @@
   `origin/main` nothing changes. A file main brings with such strings that both sides changed, or that you edit in
   the merge, is still refused: take main's version in the merge and re-apply your change in a plain commit after it.
   Merging an older commit of main whose files main has changed since is judged as before: merge the latest main.
+  A file whose name is not plain printable ASCII is always judged as before during a merge.
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
   (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass

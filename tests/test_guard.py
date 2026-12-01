@@ -3167,16 +3167,6 @@ class MergeCommitTest(unittest.TestCase):
         self.merge("origin/main")
         self.assertEqual(self.verdict(), 0, self.last)
 
-    def test_HARN_035_S1_mains_file_with_a_name_that_is_no_utf8_merges(self):
-        """Breaker round 3 (ESC-518): a landed file whose name is no UTF-8 crashed the pre-commit."""
-        name = os.fsdecode(b"tests/t\xff.test.js")
-        sh(self.repo, "git", "checkout", "-q", "main")
-        self.commit(name, SKIP)
-        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
-        sh(self.repo, "git", "checkout", "-q", "feature")
-        self.merge("origin/main")
-        self.assertEqual(self.verdict(), 0, self.last)
-
     # S2: what the merge resolution itself adds is judged
 
     def test_HARN_035_S2_the_pattern_added_by_the_resolution_is_refused(self):
@@ -3328,6 +3318,38 @@ class MergeCommitTest(unittest.TestCase):
         sh(self.repo, "git", "merge", "--abort")
         self.merge("origin/main")
         self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_035_S4_a_path_outside_the_ascii_gate_is_never_exempt(self):
+        """Breaker rounds 4 to 6 (ESC-519, ESC-520, ESC-522), the coordinator's ASCII gate: only a path of printable
+        ASCII without a backslash or a double quote can be main's. A main-only change of any other name is judged as
+        on main (the known limitation); a name that is no UTF-8 is judged, with no crash (ESC-518)."""
+        for name in ("tests/caf\u00e9.test.js", os.fsdecode(b"tests/t\xff.test.js"), 'tests/a\\b.test.js',
+                     'tests/a"b.test.js'):
+            with self.subTest(name=name):
+                sh(self.repo, "git", "checkout", "-q", "-f", "main")
+                self.commit(name, SKIP)
+                sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+                sh(self.repo, "git", "checkout", "-q", "-f", "feature")
+                self.merge("origin/main")
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("QA-4", self.last)
+                sh(self.repo, "git", "merge", "--abort")
+
+    def test_HARN_035_S4_a_deletion_outside_the_ascii_gate_is_never_exempt(self):
+        """Breaker round 6 (ESC-522): under a non-UTF-8 locale a name main has decoded to the same text as a file the
+        branch deletes, and the deletion was exempt on the other file's facts. A deletion of a branch-only file that
+        main lacks, exempt when its name is ASCII, is not when it isn't."""
+        guard = self.module()
+        for name, exempt in (("docs/cafe.txt", True), ("docs/caf\u00e9.txt", False)):
+            with self.subTest(name=name):
+                self.commit(name, "x\n", "the branch's own file")
+                self.merge("origin/main")
+                sh(self.repo, "git", "rm", "-q", "--cached", name)
+                for cached in (guard.landed_parents, guard.staged_listing, guard.tip_tree):
+                    cached.cache_clear()
+                self.assertEqual(guard.landed_same(name, "D"), exempt)
+                sh(self.repo, "git", "merge", "--abort")
+                sh(self.repo, "git", "reset", "-q", "--hard")
 
     # S5: an octopus merge: each landed parent counts, an unlanded one doesn't
 

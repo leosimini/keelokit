@@ -2121,6 +2121,10 @@ def visible_aliases() -> list[tuple[str, str]]:
 # ref, graft, commit-graph or rewritten object makes one). No MERGE_HEAD, no origin/main, a parent not reached: judged
 # as before.
 OID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# The coordinator's ASCII gate (after breaker rounds 4 to 6, ESC-519, ESC-520, ESC-522): only a path of printable ASCII
+# with no backslash or double quote can be main's. Every listing, locale and encoding spells such a path with the same
+# bytes, so each lookup sees the same file; any other path is judged as on main, whatever its status.
+ASCII_PATH = re.compile(r"[\x20\x21\x23-\x5b\x5d-\x7e]+")
 
 
 def verified(oids: list[str]) -> dict[str, tuple[str, bytes]]:
@@ -2269,13 +2273,13 @@ def landed_same(path: str, status: str = "M") -> bool:
     """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it, and as
     origin/main's tip has it, so whatever it holds is main's now. How a listing entry maps to the index and the trees
     (the coordinator's rules after breaker rounds 4 and 5, ESC-519 to ESC-521): only a spelling git's NUL-separated
-    listing holds, with that status, and never one git quotes; a change needs an index entry under that very spelling
+    listing holds, with that status, and only through the ASCII gate (ASCII_PATH); a change needs an index entry under that very spelling
     equal to the landed parent's entry and the tip's; a deletion (`D`) counts only when HEAD has the path and the
     landed parent, the tip and the index lack it. Absence on both sides alone proves nothing; a copy main has since
     changed (a stale landed side commit, an older main commit) is judged whole."""
     landed = landed_parents()
     tip = tip_tree() if landed else ""
-    if not tip or path.startswith('"') or staged_listing().get(path) != status:
+    if not tip or not ASCII_PATH.fullmatch(path) or staged_listing().get(path) != status:
         return False
     staged = index_entry(path)
     if status != "D":

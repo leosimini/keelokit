@@ -21,7 +21,8 @@ exempt from the pre-commit's per-file rules only when its whole blob is identica
 path's blob in a merged parent that is already on origin/main, and to origin/main tip's blob for that path (after
 round 5: a copy main has since changed is not main's now). A deletion counts only when HEAD has the path and the landed
 parent, the tip and the index lack it. Only a spelling git's NUL-separated listing holds, with its status, is ever
-exempt, and never one git quotes (after rounds 4 and 5). No line
+exempt, and only a path of printable ASCII with no backslash or double quote (the coordinator's ASCII gate, after
+rounds 4 to 6, which found three ways a non-ASCII name could alias another file). No line
 or match is ever main's on its own: rounds 1 to 3 found three ways to steer a line-level exemption, and the
 coordinator replaced it with this rule after round 3. Every other file is judged exactly as before, against the first
 parent. Content identical only to an unlanded parent gets nothing; with no origin/main, or a parent it does not reach, nothing changes (fail closed). "Landed" rests on nothing
@@ -34,6 +35,10 @@ the landed parent is read through hashed objects too (HARN-003's way).
 
 Does NOT do: change the Claude PreToolUse hook (Edit, Write, Bash); exempt anything in a commit that is no merge
 (cherry-pick, revert, rebase); run gitleaks differently (it still sees the whole staged diff; it passed on main).
+
+Known limitation (fail-closed, the ASCII gate): a path main changed whose name is not printable ASCII (or holds a
+backslash or a double quote) is judged as on main during a merge. Remedy: take main's file in the merge and re-apply
+the change in a follow-up commit. On 2026-12-01 none of main's 350 paths is outside the gate, so merging main works.
 
 Known limitation (fail-closed, the tip rule): merging a commit of main older than its tip, where main has changed a
 file since, judges that file whole. Remedy: merge the latest main.
@@ -165,3 +170,14 @@ The guard still only blocks or lets a call through (INV-002).
     read, reported to the coordinator for the guard backlog.
   - Past the cap: round 6 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
     to the NUL-separated mapping and the tip rule.
+- Round 6 · head 1aecdeba51c257ed3f71ae9e38be1e034a84333a · 1 finding (LOW, fail-open, in scope): ESC-522 · fixed in the commit that records this round
+  - LOW, in scope, fail-open: the deletion branch looked one name up through lookups that encode it differently;
+    under a non-UTF-8 locale two files met under one name and a refused deletion was exempt on the other's facts.
+    On the coordinator's call, the whole class (rounds 4 to 6) is closed by the ASCII gate. ESC-522. Probe:
+    breaker6/p1_latin1_deletion_db1.sh.
+  - Held: NUL-separated parsing, quoted spellings, the exact-name check for changes, the tip tree's hashed read and
+    entry equality, deletion edges, INV-002.
+  - Noted, accepted by the coordinator as defined: deleting a file the branch itself added that main never had is
+    exempt (the result equals main).
+  - Past the cap: round 7 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
+    to the ASCII gate.
