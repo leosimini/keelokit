@@ -841,11 +841,29 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git -c 'alias.x=\\commit' x", "git -c help.autocorrect=never status"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c",
-                    "git grep -c help.autocorrect", "git grep -c help.autocorrect -- docs",
-                    "git commit -m '-c help.autocorrect explained'"):
+        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c", "git -c alias.c c 2>/dev/null"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
+        # Intended over-blocks since round 19: inline config is read from every word of the segment, so a subcommand's
+        # `-c` naming help.autocorrect or an alias is refused too.
+        for cmd in ("git grep -c help.autocorrect", "git commit -m '-c help.autocorrect explained'"):
+            with self.subTest(cmd=cmd, over_block=True):
+                self.assertEqual(self.bash(cmd), 2)
+
+
+    def test_HARN_034_S1_inline_config_is_read_from_every_word(self):
+        """Round 19: reading inline config only from git's options before its subcommand stopped at the first word that
+        isn't one, so a redirection or an empty expansion before `-c` hid an alias or help.autocorrect."""
+        for cmd in ("git 2>/dev/null -c alias.co=checkout co HEAD~1 -- .", "git $X -c alias.co=checkout co HEAD~1 -- .",
+                    "git 2>/dev/null -c help.autocorrect=1 chekcout HEAD~1 -- .",
+                    "git -c core.x=1>/dev/null -c alias.co=restore co -s HEAD~1 .", "git 2>/dev/null -c alias.x=stash x",
+                    "git 2>/dev/null -c alias.x=clean x -fdx", "git 2>/dev/null --config-env=alias.co=V co HEAD~1 -- .",
+                    "git 2>&1 -c alias.co=checkout co HEAD~1 -- .", "git </dev/null -c alias.co=checkout co HEAD~1 -- .",
+                    "git <<<x -c alias.co=checkout co HEAD~1 -- .", "git>/dev/null -c alias.co=checkout co HEAD~1 -- .",
+                    "git --git-dir=.git>/dev/null -c alias.co=checkout co HEAD~1 -- .",
+                    "git --no-pager>/dev/null -c alias.co=checkout co HEAD~1 -- ."):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
 
 
 
