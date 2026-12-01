@@ -46,8 +46,8 @@ Scenario: [S2] An accepted correction lands green
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| the upgrade's story and its close | integration (real git) | tests/test_breaker.py |
-| the accepted correction's commit | integration (real git) | tests/test_breaker.py |
+| the upgrade's story and its close | integration (real git) | tests/test_breaker_stories.py |
+| the accepted correction's commit | integration (real git) | tests/test_breaker_stories.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,

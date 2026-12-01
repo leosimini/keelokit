@@ -112,9 +112,9 @@ Scenario: [S8] scripts/release.sh asks the gate first
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| RISKY_OPEN on the trunk, in a pull request, in the summary, show and --json | integration (real git) | tests/test_breaker.py |
-| the release gate (`--release`, `--tip`) | integration (real git) | tests/test_breaker.py |
-| scripts/release.sh asks the gate first | unit (the script's text) | tests/test_breaker.py |
+| RISKY_OPEN on the trunk, in a pull request, in the summary, show and --json | integration (real git) | tests/test_breaker_stories.py |
+| the release gate (`--release`, `--tip`) | integration (real git) | tests/test_breaker_stories.py |
+| scripts/release.sh asks the gate first | unit (the script's text) | tests/test_breaker_stories.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,

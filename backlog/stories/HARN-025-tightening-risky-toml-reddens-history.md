@@ -373,9 +373,9 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| a tightened rule and the history before it | integration (real git) | tests/test_breaker.py |
-| a narrowed rule, a pull request, RISKY_OPEN and the gate | integration (real git) | tests/test_breaker.py |
-| check's closed-story holes and `--release`'s list | integration (real git) | tests/test_breaker.py |
+| a tightened rule and the history before it | integration (real git) | tests/test_breaker_stories.py |
+| a narrowed rule, a pull request, RISKY_OPEN and the gate | integration (real git) | tests/test_breaker_stories.py |
+| check's closed-story holes and `--release`'s list | integration (real git) | tests/test_breaker_stories.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two ledger.py copies identical,
