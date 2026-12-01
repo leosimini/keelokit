@@ -2148,7 +2148,8 @@ def landed_parents() -> tuple[tuple[str, str], ...]:
     # git decides the commit's parents on the graph it sees (replace refs, grafts): a parent HEAD has there is reduced,
     # and no merge is written (ESC-517).
     return tuple((c, t) for c, t in landed.items() if c not in in_head and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True, env=GIT_ENV).returncode == 1)
+        ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True,
+        env={**GIT_ENV, **pinned_config(GIT_ENV)}).returncode == 1)
 
 
 def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
@@ -2638,6 +2639,24 @@ def committed_rows() -> bool:
 
 
 GIT_ENV: dict[str, str] = {}  # the environment git itself runs the commit with, replace refs and all
+# Settings that make a git call run a program the repository names, or read the work tree: off for every git call of
+# the git-hook paths.
+HOOK_PINS = {"core.fsmonitor": "false", "core.untrackedCache": "false"}
+
+
+def pinned_config(env: dict[str, str]) -> dict[str, str]:
+    """The GIT_CONFIG_COUNT/KEY/VALUE variables that add HOOK_PINS after whatever `env` already sets (git reads them
+    as `-c`, after every config file)."""
+    try:
+        n = max(int(env.get("GIT_CONFIG_COUNT") or 0), 0)
+    except ValueError:
+        n = 0
+    out = {}
+    for key, value in HOOK_PINS.items():
+        out[f"GIT_CONFIG_KEY_{n}"], out[f"GIT_CONFIG_VALUE_{n}"] = key, value
+        n += 1
+    out["GIT_CONFIG_COUNT"] = str(n)
+    return out
 
 
 def main(argv: list[str]) -> int:
@@ -2654,6 +2673,11 @@ def main(argv: list[str]) -> int:
         return claude()
     if mode in ("git-pre-commit", "git-pre-merge-commit"):
         MERGE_HOOK.append(mode == "git-pre-merge-commit")
+        # The guard's own git calls run no program the repository names and read config from every source (the
+        # coordinator's final breaker): no fsmonitor or untracked cache, and no GIT_CONFIG narrowing what `git config`
+        # reads. GIT_ENV keeps the environment git itself commits with, for replaced() to judge.
+        os.environ.pop("GIT_CONFIG", None)
+        os.environ.update(pinned_config(os.environ))
         return git_pre_commit()
     print(f"Keelokit guard: unknown mode {mode or '(none)'} (use --claude or git-pre-commit; git-pre-merge-commit in "
           "that hook)", file=sys.stderr)

@@ -100,6 +100,8 @@ doesn't resolve. Every read, as audited:
 | a migration under origin/main's tree | a tree that doesn't hash counts as landed | `S1_an_applied_migration_git_spells_otherwise_is_refused` |
 | the merge exemption (MERGE_HEAD, the landed walk, merge-tree) | no exemption: everything judged whole | HARN-035 S4, S7; `S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy` |
 | the blob diff | a failed diff refuses (round 1); `--` after the ids (round 4) | `S2_a_file_named_like_an_object_id_doesnt_break_the_diff` |
+| programs the repository names (the coordinator's final breaker) | every git call of the hook paths pins core.fsmonitor and core.untrackedCache off | `S2_the_guards_git_calls_run_no_fsmonitor_program` |
+| GIT_CONFIG narrowing `git config` (the coordinator's final breaker) | removed from the guard's own environment: its config reads see every source | `S2_config_reads_see_every_source_whatever_git_config_names` |
 | config from any source (the coordinator's rule after round 5) | the guard's git reads are plumbing by object id (`write-tree`, `ls-files -s -z`, `cat-file --batch`), and the one porcelain diff pins every setting that changes its output (`-c`, `--no-ext-diff --no-textconv --no-renames --no-color`, `-O/dev/null`) | `S2_config_from_the_environment_changes_nothing_the_guard_reads` |
 
 The hooks' environment (the coordinator's allowlist after round 5). git 2.43 gives a pre-commit or pre-merge-commit
@@ -130,6 +132,11 @@ brings main's landed QA-4, SEC or DB content is refused by the merge hook. Remed
 Likewise an index entry written by hand with mode 100664 is refused as disagreeing with its tree (`git reset`).
 GIT_SSH and GIT_SSH_COMMAND are allowed; in a partial clone the guard's reads may lazy-fetch through the program
 they name (fetched objects are hashed), which joins the residual of the environment choosing the hooks' programs.
+
+Residual (pre-existing, the coordinator's final breaker, for a story of its own: the guard judging the commit object
+in a reference-transaction hook): the window after the pre-commit, where something that runs later in the commit (an
+editor or status run, a process in the background) can change the index git builds the commit from; and a deletion
+judged against the first parent alone, joined with a later addition.
 
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
@@ -305,3 +312,9 @@ hooks' programs; a sparse cone without the hooks.
     in HEAD for each rule and for the person's files, the merge exemption's equality checks, the template copy.
   - Under the coordinator's stopping rule (LOW-only, nothing gets through) the story closes. The last round is not
     clean, so it waits on a person's Decision line (risky.toml's deciders) to clear the ledger's warning.
+- The coordinator's final cold breaker on the pull request (head 33a3432): no regression and no gap in this story's
+  new code; two small items in scope, both fixed toward stricter reads (the coordinator's call, under Leo's standing
+  authorization): a repository-configured fsmonitor program ran during the guard's own index reads (now pinned off,
+  with the untracked cache, on every git call of the hook paths), and GIT_CONFIG could narrow the guard's config
+  reads (now removed from its environment). Out of this story, recorded as residuals above: the window after the
+  pre-commit, and a deletion joined with a later addition. Round 8 checks these two fixes.

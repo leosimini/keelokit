@@ -462,6 +462,36 @@ class CommitTreeTest(unittest.TestCase):
         self.assertEqual(self.verdict(), 1)
         self.assertIn("DB-1", self.last)
 
+    def test_HARN_036_S2_the_guards_git_calls_run_no_fsmonitor_program(self):
+        """The coordinator's final breaker: an fsmonitor program the repository configures ran during the guard's own
+        index reads, and could act after them. The guard's calls pin core.fsmonitor and core.untrackedCache off."""
+        log = self.repo / ".git/fsmonitor.log"
+        hook = self.repo / ".git/fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\necho run >> '{log}'\nexit 1\n")
+        hook.chmod(0o755)
+        sh(self.repo, "git", "config", "core.fsmonitor", str(hook))
+        sh(self.repo, "git", "config", "core.untrackedCache", "true")
+        self.stage("hello.txt", "hello\n")
+        if log.exists():
+            log.unlink()
+        self.assertEqual(self.verdict(), 0, self.last)
+        self.assertFalse(log.exists(), "the guard's own git calls ran the repository's fsmonitor program")
+        self.stage("notes.txt", f"key = {AWS_KEY}\n")  # the test's own git add may run it: only the guard's run counts
+        if log.exists():
+            log.unlink()
+        self.assertEqual(self.verdict(), 1)
+        self.assertFalse(log.exists())
+
+    def test_HARN_036_S2_config_reads_see_every_source_whatever_git_config_names(self):
+        """The coordinator's final breaker: GIT_CONFIG narrows what `git config` reads to one file, so the guard's own
+        config reads (core.useReplaceRefs among them) could miss the repository's setting."""
+        self.stage("hello.txt", "hello\n")
+        sh(self.repo, "git", "config", "core.useReplaceRefs", "true")
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_CONFIG": os.devnull}), 1)
+        self.assertIn("core.useReplaceRefs", self.last)
+        sh(self.repo, "git", "config", "--unset", "core.useReplaceRefs")
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_CONFIG": os.devnull}), 0, self.last)
+
     def test_HARN_036_S2_a_file_named_like_an_object_id_doesnt_break_the_diff(self):
         """Breaker round 4 (fail-closed): the blob diff named its two objects with no `--`, and a file at the top named
         like one made git read it as a path."""
