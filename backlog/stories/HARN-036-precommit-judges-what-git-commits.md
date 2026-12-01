@@ -328,12 +328,12 @@ hooks' programs; a sparse cone without the hooks.
     in HEAD for each rule and for the person's files, the merge exemption's equality checks, the template copy.
   - Under the coordinator's stopping rule (LOW-only, nothing gets through) the story closes. The last round is not
     clean, so it waits on a person's Decision line (risky.toml's deciders) to clear the ledger's warning.
-- The coordinator's final cold breaker on the pull request (head 33a3432): no regression and no gap in this story's
-  new code; two small items in scope, both fixed toward stricter reads (the coordinator's call, under Leo's standing
-  authorization): a repository-configured fsmonitor program ran during the guard's own index reads (now pinned off,
-  with the untracked cache, on every git call of the hook paths), and GIT_CONFIG could narrow the guard's config
-  reads (now removed from its environment). Out of this story, recorded as residuals above: the window after the
-  pre-commit, and a deletion joined with a later addition.
+  - After this round, the coordinator's final cold breaker on the pull request (head 33a3432): no regression and no gap in this story's
+    new code; two small items in scope, both fixed toward stricter reads (the coordinator's call, under Leo's standing
+    authorization): a repository-configured fsmonitor program ran during the guard's own index reads (now pinned off,
+    with the untracked cache, on every git call of the hook paths), and GIT_CONFIG could narrow the guard's config
+    reads (now removed from its environment). Out of this story, recorded as residuals above: the window after the
+    pre-commit, and a deletion joined with a later addition.
 - Round 8 · head f8982d75b6d3605137bd4cc5b36bf511406427eb · 3 LOW (a program the repository names could still run; no verdict changed, no regression) · fixed in the commit after this record, on the coordinator's call · past the cap, scoped to the final breaker's two fixes
   - LOW, new code: GIT_CONFIG_PARAMETERS (a person's or an alias's `-c`) applies after GIT_CONFIG_COUNT, so the pins
     could be overridden. They are on each git call's command line now. Probes: breaker8/p01_precedence.sh,
