@@ -2167,6 +2167,8 @@ def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
             space, nul = raw.find(b" ", i), raw.find(b"\0", i)
             if space < 0 or nul < space or nul + 1 + width > len(raw):
                 return FORGED
+            if raw[i:space].decode("ascii", "replace") not in TREE_MODES:
+                return FORGED  # a mode git never writes: the tree is read otherwise by git (breaker round 5)
             if raw[space + 1:nul] == want:
                 entry = (raw[i:space].decode("ascii", "replace"), raw[nul + 1:nul + 1 + width].hex())
                 break
@@ -2197,8 +2199,8 @@ BAD_COMPONENT = ("a path in the index has an empty, `.`, `..` or `.git` componen
 TIP_UNREADABLE = ("refs/remotes/origin/main can't be read as a commit whose objects hash to their names, so what has "
                   "landed (DB-1, the merge exemption) is unknown: fetch origin again")
 REPLACED = ("git would read replace refs or grafts for this commit ({what}), so what it builds on can differ from what "
-            "the guard reads: remove them (`git replace -d <oid>`, the grafts file) or commit with "
-            "GIT_NO_REPLACE_OBJECTS=1 (grafts must go)")
+            "the guard reads: remove them (`git replace -d <oid>`, the grafts file, `git config --unset "
+            "core.useReplaceRefs`) or commit with GIT_NO_REPLACE_OBJECTS=1 (replace refs only)")
 HEAD_UNREADABLE = "HEAD's tree can't be listed (an object is missing or doesn't hash to its name), so nothing is judged"
 TREE_UNREADABLE = ("the tree git would commit can't be read whole (an object is missing or doesn't hash to its name, "
                    "one name twice, or a name git never writes; a sparse entry can cause it), so nothing is judged")
@@ -2212,6 +2214,11 @@ class Listing(dict):
     new: dict[bytes, tuple[str, str]]
     tree: str = ""
     problem: str | None = None
+
+
+# The only modes git writes (breaker round 5: git reads a mode by its type bits, so another spelling of a directory,
+# such as a zero-padded one, read as a file to the guard and as a directory to git).
+TREE_MODES = {"40000", "100644", "100755", "120000", "160000"}
 
 
 def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
@@ -2236,7 +2243,8 @@ def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
                 mode, name = raw[at:space].decode("ascii", "replace"), raw[space + 1:nul]
                 child = raw[nul + 1:nul + 1 + width].hex()
                 at = nul + 1 + width
-                if name in names or name in (b"", b".", b"..") or name.lower() == b".git" or b"/" in name:
+                if name in names or name in (b"", b".", b"..") or name.lower() == b".git" or b"/" in name \
+                        or mode not in TREE_MODES:
                     return None
                 names.add(name)
                 if mode == "40000":
@@ -2254,10 +2262,22 @@ def commit_tree(ref: str) -> str | None:
     git reads it, and with no replace ref."""
     oid = plain_git("rev-parse", "--verify", "-q", ref).stdout.decode("ascii", "replace").strip()
     if not oid:
-        return ""
+        return None if ref != "HEAD" and ref_exists(ref) else ""
     body = hashed_objects({oid}, "commit").get(oid, b"") if OID.fullmatch(oid) else b""
     tree = body.split(b"\n", 1)[0].decode("ascii", "replace")
     return tree[5:] if tree.startswith("tree ") and OID.fullmatch(tree[5:]) else None
+
+
+def ref_exists(ref: str) -> bool:
+    """Whether `ref` is there in some form though it doesn't resolve (breaker round 5): a loose ref file, broken or a
+    dangling symref, or a packed-refs line naming it. Only a ref that isn't there at all is absent."""
+    loose = plain_git("rev-parse", "--git-path", ref).stdout.decode("utf-8", "surrogateescape").strip()
+    packed = plain_git("rev-parse", "--git-path", "packed-refs").stdout.decode("utf-8", "surrogateescape").strip()
+    try:
+        lines = (ROOT / packed).read_bytes().split(b"\n") if packed and (ROOT / packed).exists() else []
+    except OSError:
+        return True
+    return bool(loose and os.path.lexists(ROOT / loose)) or any(line.endswith(b" " + ref.encode()) for line in lines)
 
 
 def head_tree() -> str | None:
@@ -2457,29 +2477,52 @@ def landed_same(path: str, status: str = "M") -> bool:
     return any(tree_path(t, path) is None for _, t in landed)
 
 
+# What git gives a pre-commit or pre-merge-commit hook (measured on git 2.43 for commit, -a, paths, --amend, -c, a
+# merge, a worktree commit and a resolved merge: the story lists it), and settings that git and the guard read alike.
+# Any other GIT_* variable can make git read objects, refs or files the guard doesn't, so it refuses (the coordinator's
+# rule after breaker round 5).
+GIT_ENV_ALLOWED = {"GIT_INDEX_FILE", "GIT_DIR", "GIT_PREFIX", "GIT_EDITOR", "GIT_REFLOG_ACTION", "GIT_EXEC_PATH",
+                   "GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_AUTHOR_DATE", "GIT_COMMITTER_NAME",
+                   "GIT_COMMITTER_EMAIL", "GIT_COMMITTER_DATE", "GIT_NO_REPLACE_OBJECTS", "GIT_CONFIG_PARAMETERS",
+                   "GIT_CONFIG_COUNT", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ASKPASS",
+                   "GIT_TERMINAL_PROMPT", "GIT_SSL_CAINFO", "GIT_PAGER",
+                   # read by `git config` alone, and how pathspecs are matched: they choose paths, which reach the
+                   # index the guard judges (HARN-032 and HARN-003 keep them working)
+                   "GIT_CONFIG", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
+                   "GIT_ICASE_PATHSPECS"}
+GIT_ENV_ALLOWED_RE = re.compile(r"GIT_CONFIG_(?:KEY|VALUE)_\d+")
+ENV_REFUSED = ("git runs this commit with {names} set, which can make it read objects, refs or files the guard "
+               "doesn't: unset {them} and commit again")
+
+
 def replaced() -> str | None:
-    """What replace refs or grafts git would honour for this commit, in the environment it runs the commit with
-    (breaker round 4: an amend takes its parents as git parses them); None when there are none."""
+    """Why git, in the environment it runs the commit with, may read objects or refs the guard doesn't, or None:
+    a GIT_* variable outside GIT_ENV_ALLOWED, core.useReplaceRefs set anywhere, a replace ref unless
+    GIT_NO_REPLACE_OBJECTS is there (any value, as git reads it), a grafts file (breaker rounds 4 and 5)."""
+    odd = sorted(k for k in GIT_ENV if k.startswith("GIT_") and k not in GIT_ENV_ALLOWED
+                 and not GIT_ENV_ALLOWED_RE.fullmatch(k))
+    if odd:
+        return ENV_REFUSED.format(names=", ".join(odd), them="it" if len(odd) == 1 else "them")
     found = []
-    if not GIT_ENV.get("GIT_NO_REPLACE_OBJECTS"):
-        for base in {"refs/replace/", GIT_ENV.get("GIT_REPLACE_REF_BASE") or "refs/replace/"}:
-            out = plain_git("for-each-ref", "--format=%(refname)", base)
-            if out.returncode != 0 or out.stdout.strip():
-                found.append(f"replace refs under {base}")
-    grafts = GIT_ENV.get("GIT_GRAFT_FILE") or \
-        plain_git("rev-parse", "--git-path", "info/grafts").stdout.decode("utf-8", "surrogateescape").strip()
-    if grafts and os.path.lexists(ROOT / grafts):
+    if plain_git("config", "--get-all", "core.useReplaceRefs").returncode != 1:
+        found.append("core.useReplaceRefs is set")
+    if "GIT_NO_REPLACE_OBJECTS" not in GIT_ENV:
+        out = plain_git("for-each-ref", "--format=%(refname)", "refs/replace/")
+        if out.returncode != 0 or out.stdout.strip():
+            found.append("replace refs under refs/replace/")
+    grafts = plain_git("rev-parse", "--git-path", "info/grafts").stdout.decode("utf-8", "surrogateescape").strip()
+    if not grafts or os.path.lexists(ROOT / grafts):
         found.append("a grafts file")
-    return ", ".join(found) or None
+    return REPLACED.format(what=", ".join(found)) if found else None
 
 
 def git_pre_commit() -> int:
     """The git pre-commit (and, as git-pre-merge-commit, the pre-merge-commit hook): SEC-1, SEC-2, QA-4 and DB-1 on
     the tree git will commit, against HEAD (HARN-036). Nothing missing or unreadable reads as empty: a ref that
     resolves names a commit read through hashed objects, or nothing is judged."""
-    what = replaced()
-    listing = staged_listing()
-    problem = REPLACED.format(what=what) if what else listing.problem or (TIP_UNREADABLE if tip_tree() is None else None)
+    problem = replaced()
+    listing = staged_listing() if not problem else None
+    problem = problem or listing.problem or (TIP_UNREADABLE if tip_tree() is None else None)
     if problem:
         print(f"✖ {problem}", file=sys.stderr)
         return 1

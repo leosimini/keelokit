@@ -301,6 +301,99 @@ class CommitTreeTest(unittest.TestCase):
         (self.repo / ".git/info/grafts").unlink()
         self.assertEqual(self.verdict(), 0, self.last)
 
+    def test_HARN_036_S2_git_variables_outside_the_hooks_own_refuse(self):
+        """Breaker round 5, the coordinator's allowlist: a GIT_* variable can make git read objects, refs or files the
+        guard doesn't (a replace-ref base spelled as a raw prefix among them); only what git gives a hook, and settings
+        read alike, pass."""
+        self.stage("hello.txt", "hello\n")
+        for var, value in (("GIT_REPLACE_REF_BASE", "refs/rep"), ("GIT_REPLACE_REF_BASE", ""),
+                           ("GIT_REPLACE_REF_BASE", "refs/replace/"), ("GIT_OBJECT_DIRECTORY", ".git/objects"),
+                           ("GIT_ALTERNATE_OBJECT_DIRECTORIES", "/tmp"), ("GIT_GRAFT_FILE", "/tmp/g"),
+                           ("GIT_NAMESPACE", "ns"), ("GIT_SHALLOW_FILE", "/tmp/s"), ("GIT_COMMON_DIR", ".git"),
+                           ("GIT_TRACE", "1")):
+            with self.subTest(var, value=value):
+                self.assertEqual(self.verdict(env={**self.env(), var: value}), 1)
+                self.assertIn(var, self.last)
+                self.assertIn("unset", self.last)
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_AUTHOR_NAME": "A", "GIT_CONFIG_PARAMETERS": "'a.b'='c'",
+                                           "GIT_NO_REPLACE_OBJECTS": ""}), 0, self.last)
+
+    def test_HARN_036_S2_core_use_replace_refs_and_an_empty_no_replace_variable(self):
+        """Breaker round 5: core.useReplaceRefs set either way refuses (the guard reads no replace ref, git reads what it
+        says); GIT_NO_REPLACE_OBJECTS present with any value, as git reads it, lets replace refs be."""
+        self.stage("hello.txt", "hello\n")
+        for value in ("true", "false"):
+            with self.subTest(value):
+                sh(self.repo, "git", "config", "core.useReplaceRefs", value)
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("core.useReplaceRefs", self.last)
+                sh(self.repo, "git", "config", "--unset", "core.useReplaceRefs")
+        head = run_git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        sh(self.repo, "git", "update-ref", "refs/replace/" + head, head)
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_NO_REPLACE_OBJECTS": ""}), 0, self.last)
+
+    def padded(self, commit: str) -> str:
+        """A commit with `commit`'s tree, every directory entry's mode spelled with a leading zero (old tools wrote
+        such trees; git reads them by their type bits)."""
+        def rewrite(tree: str) -> str:
+            raw, out, at = self.tree_body(tree), b"", 0
+            while at < len(raw):
+                space, nul = raw.find(b" ", at), raw.find(b"\0", at)
+                mode, name, oid = raw[at:space], raw[space + 1:nul], raw[nul + 1:nul + 21]
+                if mode == b"40000":
+                    mode, oid = b"040000", bytes.fromhex(rewrite(oid.hex()))
+                out += mode + b" " + name + b"\0" + oid
+                at = nul + 21
+            return subprocess.run(["git", "hash-object", "-w", "-t", "tree", "--literally", "--stdin"], cwd=self.repo,
+                                  input=out, capture_output=True, check=True).stdout.decode().strip()
+        tree = rewrite(run_git(self.repo, "rev-parse", f"{commit}^{{tree}}").stdout.decode().strip())
+        return run_git(self.repo, "commit-tree", tree, "-m", "padded").stdout.decode().strip()
+
+    def test_HARN_036_S2_a_tree_mode_git_never_writes_refuses_on_either_side(self):
+        """Breaker round 5: the walk read a directory only under the mode git writes; a zero-padded one read as a file
+        on HEAD's side and as absent on origin/main's, and DB-1 went unseen."""
+        padded = self.padded("HEAD")
+        with self.subTest("HEAD's side"):
+            sh(self.repo, "git", "reset", "-q", "--soft", padded)
+            self.stage(MIGRATION, "select 2;\n")
+            self.assertEqual(self.verdict(), 1)
+            self.assertIn("HEAD's tree", self.last)
+        with self.subTest("origin/main's side"):
+            self.setUp_fresh()
+            sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", self.padded("HEAD"))
+            self.stage(MIGRATION, "select 2;\n")
+            self.assertEqual(self.verdict(), 1)
+            self.assertIn("DB-1", self.last)
+
+    def test_HARN_036_S2_an_origin_main_ref_that_is_there_but_broken_refuses(self):
+        """Breaker round 5: a broken loose ref over a packed one, or a dangling symref, read as no origin/main."""
+        self.stage("hello.txt", "hello\n")
+        sh(self.repo, "git", "pack-refs", "--all")
+        loose = self.repo / ".git/refs/remotes/origin/main"
+        for content in ("not an object id\n", "ref: refs/remotes/origin/gone\n"):
+            with self.subTest(content):
+                loose.parent.mkdir(parents=True, exist_ok=True)
+                loose.write_text(content)
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("refs/remotes/origin/main", self.last)
+        loose.unlink()
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_036_S2_everyday_commits_pass_with_the_hooks_environment(self):
+        """The coordinator's check: an amend and a commit in a linked worktree, through the real hooks, pass."""
+        self.install_hooks()
+        self.stage("a.txt", "a\n")
+        for args in (["commit", "-qm", "a"], ["commit", "-q", "--amend", "-m", "a2"]):
+            run = subprocess.run(["git", *args], cwd=self.repo, capture_output=True, text=True, env=self.env())
+            self.assertEqual(run.returncode, 0, run.stderr)
+        wt = Path(tempfile.mkdtemp()) / "wt"
+        run_git(self.repo, "worktree", "add", "-q", str(wt), "-b", "wt")
+        (wt / "w.txt").write_text("w\n")
+        run_git(wt, "add", "w.txt")
+        run = subprocess.run(["git", "commit", "-qm", "w"], cwd=wt, capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        shutil.rmtree(wt.parent)
+
     def test_HARN_036_S2_a_file_named_like_an_object_id_doesnt_break_the_diff(self):
         """Breaker round 4 (fail-closed): the blob diff named its two objects with no `--`, and a file at the top named
         like one made git read it as a path."""

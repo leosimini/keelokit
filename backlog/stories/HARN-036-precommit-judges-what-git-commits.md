@@ -88,6 +88,9 @@ doesn't resolve. Every read, as audited:
 | HEAD (unpeeled ref → hashed commit → hashed trees) | refuses; only an unresolvable HEAD is a first commit (was: read as a first commit, round 4) | `S2_a_head_that_resolves_is_read_or_nothing_is_judged` |
 | origin/main (unpeeled ref → hashed commit) | refuses; no ref is "nothing landed" (was: DB-1 off, round 4) | `S2_an_origin_main_that_resolves_is_read_or_nothing_is_judged` |
 | replace refs, grafts git would honour | refuse while any exists (GIT_NO_REPLACE_OBJECTS lifts replace refs only) | `S2_replace_refs_or_grafts_git_would_honour_refuse` |
+| the environment git commits with | a GIT_* variable outside the hooks' own, or core.useReplaceRefs, refuses (round 5) | `S2_git_variables_outside_the_hooks_own_refuse`, `S2_core_use_replace_refs_and_an_empty_no_replace_variable` |
+| a tree entry's mode | anything but the five modes git writes refuses, on both sides (round 5) | `S2_a_tree_mode_git_never_writes_refuses_on_either_side` |
+| an origin/main ref that is there but broken | refuses (round 5) | `S2_an_origin_main_ref_that_is_there_but_broken_refuses` |
 | the written tree and its subtrees | refuses (round 3) | `S3_every_tree_on_both_sides_is_read_through_objects_that_hash_to_their_names` |
 | the index entries | refuses when unlistable or unmerged | `S3_a_cached_tree_naming_content_the_entries_do_not_is_refused` |
 | a committed blob (SEC-1, QA-4) | refuses as unreadable (round 2) | `S2_a_copy_that_cant_be_read_counts_as_changed_never_as_absent` |
@@ -97,6 +100,19 @@ doesn't resolve. Every read, as audited:
 | a migration under origin/main's tree | a tree that doesn't hash counts as landed | `S1_an_applied_migration_git_spells_otherwise_is_refused` |
 | the merge exemption (MERGE_HEAD, the landed walk, merge-tree) | no exemption: everything judged whole | HARN-035 S4, S7; `S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy` |
 | the blob diff | a failed diff refuses (round 1); `--` after the ids (round 4) | `S2_a_file_named_like_an_object_id_doesnt_break_the_diff` |
+
+The hooks' environment (the coordinator's allowlist after round 5). git 2.43 gives a pre-commit or pre-merge-commit
+hook, measured here for commit, `-a`, paths, `--amend`, `-c`, a merge, a linked worktree's commit and a resolved merge:
+GIT_INDEX_FILE, GIT_PREFIX, GIT_EDITOR, GIT_EXEC_PATH, GIT_AUTHOR_NAME/EMAIL/DATE, GIT_REFLOG_ACTION (merge),
+GIT_DIR (a linked worktree), GIT_CONFIG_PARAMETERS (`-c`, the person's yes). This container adds GIT_CONFIG_COUNT,
+GIT_CONFIG_KEY_n/VALUE_n, GIT_ASKPASS, GIT_TERMINAL_PROMPT and GIT_SSL_CAINFO. Also allowed, read alike by git and the
+guard or choosing only paths: GIT_COMMITTER_*, GIT_NO_REPLACE_OBJECTS, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
+GIT_CONFIG_NOSYSTEM, GIT_CONFIG (read by `git config` alone), GIT_PAGER, GIT_*_PATHSPECS. Any other GIT_* variable
+refuses (GIT_REPLACE_REF_BASE, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_GRAFT_FILE, GIT_NAMESPACE,
+GIT_SHALLOW_FILE, GIT_COMMON_DIR, GIT_TRACE …), as does core.useReplaceRefs set anywhere. Config variables stay
+allowed against the coordinator's first list: this container sets GIT_CONFIG_COUNT for every git call and `-c` is
+the person's yes, and git and the guard read config alike; the one setting that makes them read differently,
+core.useReplaceRefs, refuses from any source.
 
 Not an object read: an index file that doesn't exist is written as the empty tree by git commit too, so the guard
 judges the same empty tree; a gitlink's commit is not in the repository and holds no committed content.
@@ -220,7 +236,7 @@ recorded below.
   - Held: the committed tree is the judged tree (commit as is, -a, -i, -o, --amend, merge); tree parsing; packed and
     loose duplicates; alternates; merge-tree as a gate; symbolic refs and worktrees.
   - Past the cap: round 5 run by the coordinator's call, scoped to the no-fallback rule and replace/graft handling.
-- Round 5 (past the cap, the coordinator's call) · head 9448d34 · 2 MEDIUM fail-open in scope (one a regression against main), 1 LOW fail-open, 2 fail-closed nits · reported to the coordinator, not yet fixed
+- Round 5 (past the cap, the coordinator's call) · head 9448d34 · 2 MEDIUM fail-open in scope (one a regression against main), 1 LOW fail-open, 2 fail-closed nits · fixed in the commit after this record, on the coordinator's call (the environment allowlist, the five tree modes, a broken origin/main ref)
   - MEDIUM, in scope, fail-open: replace refs under a base the guard's listing didn't match (git matches the base as
     a raw prefix) were honoured by git and unseen by the guard. Probe: breaker5/p01_replace_base_noslash.sh.
   - MEDIUM, in scope, fail-open, a regression against main: the tree walk read a directory only under one spelling of
@@ -232,3 +248,6 @@ recorded below.
   - Fail-closed nits: replace refs refused while git is told to read none in two spellings (p03_honest.sh).
   - Held: commit-graph disagreeing with objects, HEAD and origin/main forms, relative graft file, namespaces and
     per-worktree refs, partial clones, shallow clones (honest commits and amends pass), size bounds, error exits.
+  - Past the cap: round 6 run by the coordinator's call. Its stopping rule: fail-open issues that exist on main too
+    (local repository or object tampering, no regression) become residuals for the CI re-scan story and the story
+    closes; a regression or anything in this story's new code that gets through is fixed and reported.
