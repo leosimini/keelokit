@@ -210,3 +210,5 @@ What was built differs from the text above in these points:
 - Round 29 · head a2dc07793237b030b9102a194e455bb559d8f5d6 · 1 finding: ESC-511 · fixed in e49dab1 (the coordinator's final cold breaker, after the close)
   - Past the cap: round 30 run by the coordinator's call (2026-12-01)
 - Round 30 · head e49dab183a2618e09d8f311cc7e65c5d67c6a4c6 · 1 finding: ESC-512 · fixed in d5403f2; a module beside the area's file, which the area's tests run, is round 24's known limitation
+  - Past the cap: round 31 run by the coordinator's call (2026-12-01)
+- Round 31 · head d5403f2f2051c1419b13385e6f81cc7d1559e438 · clean
