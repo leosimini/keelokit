@@ -90,7 +90,7 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
 | a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
-| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | rows as they render: the escape log append-only (every trunk row the same line), every trunk debt id still a row; unreadable trunk copy an error (ESC-814, ESC-816) | S40–S46 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only after a row; unreadable trunk copy an error (ESC-814, ESC-816, ESC-817) | S40–S52 |
 
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
@@ -160,4 +160,13 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
     cells can be blanked (LOW, DEBT-1 judges what is left). Held: the done stories as the trunk has them (subfolder,
     case, link, upkeep label, id change, the folder replaced by a file), literal pathspecs on every trunk lookup.
     Probes: /tmp/breaker5-HARN-029/probes/.
+- Round 6 · head 65e005587f0c74bb6f710c27565c993cbef45a08 · 9 findings (5 HIGH, 2 MEDIUM, 2 LOW): ESC-817 · fixed in the commit that records this round
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the escape-log and debt-ledger rows.
+  - HIGH ×5, MEDIUM ×2, in scope: the judge's own Markdown reading differed from GitHub's (HTML blocks, header width,
+    fence closers, comments before fences, Python-only line breaks, a narrowed header hiding cells, a `<!--` in a
+    cell); LOW: odd trunk layouts unprotected, duplicate ids. The second round in a row in this spot: the coordinator
+    approved a structural rule with no Markdown read (ESC-817): the trunk's copy kept line by line.
+  - Known limitations, fail-closed (a person merges them): a typo fix in an old escape row, re-indenting a table, a
+    row without its leading `|`, any edit of a line above the last row. LOW: a debt row's cells can be blanked.
+    Probes: /tmp/breaker6-HARN-029/probes/.
 

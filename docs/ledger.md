@@ -574,11 +574,15 @@ base's); a missing profile on either side already applies every rule. The tools 
 `backlog/stories/*.md` copy (its scenarios and invariants), the pull request's on top: deleting, stripping or renaming
 the file, or dropping a scenario or an invariant, takes nothing out of either check; a pull request may only add. A
 trunk folder that can't be listed is an error (ESC-815). The rows of the escape log and the debt ledger work the same
-way, row by row as they render (a table row outside HTML comments and code fences): the escape log is append-only,
-so every trunk row must still be there as the same line; every trunk debt-ledger id must still be a row, whose cells
-may change (a row moves from open to fixed or decided). A trunk copy that can't be read is an error (ESC-814,
-ESC-816). Known limitations: a pull request that fixes a typo in an old escape row is red until a person merges it
-(fail-closed); a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit (LOW). Every trunk lookup
+way, line by line and with no Markdown read (lines split where GitHub splits them, on `\r\n`, `\r` and `\n`): every
+trunk line that is no id row stays the same, in order; every trunk id row (`ESC-`, `D-`, `N-` and three digits or more,
+first cell) stays in its place with its id and its number of cells (split on unescaped `|`), the same line in the
+escape log, which is append-only, while a debt row may change its cells; before the trunk's last line the only new
+lines are rows of a new id right after a row, a delimiter or another new row, with as many cells as the line above;
+after it, anything; no id twice; a trunk line with a control character other than a tab is never a row. A trunk copy
+that can't be read is an error (ESC-814, ESC-816, ESC-817). Known limitations, fail-closed (a person merges them): a
+typo fix in an old escape row, re-indenting a table, a row added without its leading `|`, any edit of a line above the
+last row. LOW: a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit. Every trunk lookup
 reads paths literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
 
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not

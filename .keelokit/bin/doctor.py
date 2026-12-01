@@ -465,55 +465,76 @@ def ledger_cmd() -> list[str]:
     return [*sibling("ledger.py"), *(["--state-ref", base] if base and base != STRICT else [])]
 
 
-def table_rows(text: str) -> list[str]:
-    """The rows of the Markdown tables of `text` as they render, each line stripped: a run of lines starting with `|`
-    whose second line is a delimiter row (`|---|`), outside HTML comments and code fences; the header and delimiter
-    rows left out. A row inside a comment or a fence, or a lone `|` line, is no row (ESC-816)."""
-    text = re.sub(r"(?s)<!--.*?(?:-->|\Z)", "", text)
-    rows, block, fence = [], [], None
+LINE_BREAK = re.compile(r"\r\n|\r|\n")  # where GitHub breaks a line: no other separator Python knows (ESC-817)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # a line with one is never a row: it must stay as it is
+DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$")
 
-    def close() -> None:
-        if len(block) > 2 and re.match(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$", block[1]):
-            rows.extend(block[2:])
-        block.clear()
 
-    for line in text.splitlines():
-        if m := re.match(r"^ {0,3}(`{3,}|~{3,})", line):
-            close()
-            if fence is None:
-                fence = m.group(1)
-            elif m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
-                fence = None
-            continue
-        if fence is None and line.startswith("|"):
-            block.append(line.strip())
-        else:
-            close()
-    if fence is None:
-        close()
-    return rows
+def cell_count(line: str) -> int:
+    return len(re.split(r"(?<!\\)\|", line))
 
 
 def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole: bool) -> None:
-    """In a pull request (HARN-029): every row of the trunk's `path` is still a row of `text` (the tree's copy): the
-    same line when `whole` (the escape log is append-only), else the same id (a debt row changes its status). A trunk
-    copy that can't be read is an error (ESC-816)."""
+    """In a pull request (HARN-029, ESC-817): the tree's `text` keeps the trunk's `path` line by line, no Markdown read.
+    Every trunk line that is no id row stays the same, in order; every trunk id row stays in its place with its id and
+    its number of cells (the same line when `whole`: the escape log is append-only; a debt row may change its cells);
+    before the trunk's last line the only new lines are rows of a new id, right after a row, a delimiter or another new
+    row, with as many cells as the line above; after it, anything. No id twice. A trunk copy that can't be read is an
+    error."""
     trunk, ok = base_text(path)
     if not ok:
         errors.append(f"pull request: the trunk's {path} can't be read, so its {kind} can't be compared (HARN-029)")
         return
     if trunk is None:
         return
-    mine = table_rows(text)
-    if whole:
-        mine_set = set(mine)
-        gone = [m.group(1) for line in table_rows(trunk) if (m := row_id.match(line)) and line not in mine_set]
-    else:
-        ids = {m.group(1) for line in mine if (m := row_id.match(line))}
-        gone = [m.group(1) for line in table_rows(trunk) if (m := row_id.match(line)) and m.group(1) not in ids]
-    if gone:
-        errors.append(f"{path}: the trunk's {', '.join(sorted(set(gone))[:5])}{' …' if len(set(gone)) > 5 else ''} "
-                      f"{'changed or ' if whole else ''}left the {kind} ({'an escape stays as logged' if whole else 'a row stays, fixed or decided'}; HARN-029)")
+
+    def id_of(line: str) -> str | None:
+        m = None if CONTROL.search(line) else row_id.match(line)
+        return m.group(1) if m else None
+
+    old, mine = LINE_BREAK.split(trunk), LINE_BREAK.split(text)
+    if old and old[-1] == "":
+        old.pop()  # the last line's own line break: what follows it is appended
+    known = {i for line in old if (i := id_of(line))}
+    added: set[str] = set()
+    j, prev = 0, "other"
+    why = None
+    for n, line in enumerate(old, 1):
+        tid = id_of(line)
+        while j < len(mine) and prev in ("row", "delimiter", "new") and (pid := id_of(mine[j])) and pid not in known:
+            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]):
+                why = f"its new row {pid} at line {j + 1} repeats an id or has not the cells of the line above it"
+                break
+            added.add(pid)
+            j, prev = j + 1, "new"
+        if why:
+            break
+        if j >= len(mine):
+            why = f"its line {n} is gone"
+            break
+        if tid is None:
+            if mine[j] != line:
+                why = f"its line {n} changed (only rows of a new id may be added before its last line)"
+                break
+            prev = "delimiter" if DELIMITER.match(line) else "other"
+        else:
+            same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line))
+            if not same:
+                why = f"its row {tid} at line {n} {'changed' if whole else 'changed its id or its number of cells'}"
+                break
+            prev = "row"
+        j += 1
+    if why is None:
+        for k in range(j, len(mine)):
+            if (pid := id_of(mine[k])) and (pid in known or pid in added):
+                why = f"the row {pid} at line {k + 1} repeats an id"
+                break
+            if pid:
+                added.add(pid)
+    if why:
+        rule = ("an escape row stays as logged; new rows go after the last one" if whole
+                else "a row stays where it is, its cells may change; new rows go after a row")
+        errors.append(f"{path}: the trunk's copy is not kept: {why} ({rule}; HARN-029)")
 
 
 def own_tool(name: str) -> Path:

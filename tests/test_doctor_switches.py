@@ -577,7 +577,7 @@ class SwitchesTest(unittest.TestCase):
         self.pull_request()
         self.write("docs/escapes.md", "")
         self.merge()
-        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: the trunk's ESC-001 changed or left the log"))
+        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: the trunk's copy is not kept"))
         self.assertFalse(self.errors(self.judge(pull_request=False), "docs/escapes.md"))
 
     def test_HARN_029_S41_breaker4_emptying_the_debt_ledger_is_caught(self):
@@ -586,7 +586,7 @@ class SwitchesTest(unittest.TestCase):
         self.pull_request()
         self.write("docs/prelaunch-debt-ledger.md", "# Debt\n\n## Needs the owner\n")
         self.merge()
-        self.assertTrue(self.errors(self.judge(), "docs/prelaunch-debt-ledger.md: the trunk's D-001 left the ledger"))
+        self.assertTrue(self.errors(self.judge(), "docs/prelaunch-debt-ledger.md: the trunk's copy is not kept"))
         self.assertFalse(self.errors(self.judge(pull_request=False), "docs/prelaunch-debt-ledger.md"))
 
     # --- breaker round 5: rows as they render, the escape log append-only ------------------------------------------------
@@ -618,20 +618,20 @@ class SwitchesTest(unittest.TestCase):
             with self.subTest(wrap=wrap):
                 self.fresh()
                 out = self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + wrap.format(self.ESC_ROW))
-                self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's ESC-001"), out)
+                self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's copy is not kept"), out)
                 self.fresh()
                 out = self.debt_pr(self.DEBT_HEAD + self.DEBT_ROW, self.DEBT_HEAD + wrap.format(self.DEBT_ROW))
-                self.assertTrue(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's D-001"), out)
+                self.assertTrue(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's copy is not kept"), out)
 
     def test_HARN_029_S43_breaker5_a_four_digit_id_is_kept_too(self):
         row = self.ESC_ROW.replace("ESC-001", "ESC-1000")
         out = self.escape_pr(self.ESC_HEAD + row, self.ESC_HEAD)
-        self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's ESC-1000"), out)
+        self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's copy is not kept"), out)
 
     def test_HARN_029_S44_breaker5_the_escape_log_is_append_only(self):
         gutted = "| ESC-001 | . | . | . | . | . |\n"
         self.assertTrue(self.errors(self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + gutted),
-                                    "docs/escapes.md: the trunk's ESC-001 changed"))
+                                    "docs/escapes.md: the trunk's copy is not kept"))
         self.fresh()
         added = self.ESC_ROW.replace("ESC-001", "ESC-002")
         out = self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + self.ESC_ROW + added)
@@ -640,7 +640,7 @@ class SwitchesTest(unittest.TestCase):
     def test_HARN_029_S45_breaker5_a_debt_row_may_change_its_status(self):
         fixed = self.DEBT_ROW.replace("| open | |", "| fixed | abc1234 |")
         out = self.debt_pr(self.DEBT_HEAD + self.DEBT_ROW, self.DEBT_HEAD + fixed)
-        self.assertFalse(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's"), out)
+        self.assertFalse(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's copy is not kept"), out)
 
     def test_HARN_029_S46_breaker5_an_unreadable_trunk_log_or_ledger_is_an_error(self):
         self.write("legal/esc.md", self.ESC_HEAD + self.ESC_ROW)
@@ -663,6 +663,61 @@ class SwitchesTest(unittest.TestCase):
         self.write(":api/migrations/001_a/m.sql", "select 1;\n")
         self.merge()
         self.assertTrue(self.errors(self.judge(), "MIG-1:"))
+
+    # --- breaker round 6: the trunk's copy kept line by line, no Markdown read -----------------------------------------
+    def assert_kept(self, out: str, kept: bool, path: str = "docs/escapes.md") -> None:
+        found = self.errors(out, f"{path}: the trunk's copy is not kept")
+        self.assertEqual(not found, kept, out)
+
+    def test_HARN_029_S48_breaker6_nothing_may_be_inserted_above_or_between_the_trunks_rows(self):
+        trunk = "# Escapes\n\n" + self.ESC_HEAD + self.ESC_ROW
+        hides = {
+            "an HTML block above the table": "# Escapes\n<details>\n" + self.ESC_HEAD + self.ESC_ROW,
+            "a narrower header": "# Escapes\n\n| Id | Date |\n|---|---|\n" + self.ESC_ROW,
+            "a fence around it": "# Escapes\n\n```\n" + self.ESC_HEAD + self.ESC_ROW + "``` x\n",
+            "lines joined by U+2028": "# Escapes\n\n" + self.ESC_HEAD.replace("\n", "\u2028", 1) + self.ESC_ROW,
+            "a cell-count mismatch": "# Escapes\n\n| Id | Date | Found by | What | Class |\n|---|---|---|---|---|---|\n"
+                                     + self.ESC_ROW,
+        }
+        for what, pr in hides.items():
+            with self.subTest(what):
+                self.fresh()
+                self.assert_kept(self.escape_pr(trunk, pr), kept=False)
+
+    def test_HARN_029_S49_breaker6_new_rows_go_after_a_row_with_as_many_cells(self):
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        two = self.ESC_ROW.replace("ESC-001", "ESC-002")
+        cases = {
+            "a new row between": (self.ESC_HEAD + self.ESC_ROW + self.ESC_ROW.replace("ESC-001", "ESC-003") + two, True),
+            "appended at the end": (trunk + two, True),
+            "a duplicate id": (trunk + self.ESC_ROW.replace("| b |", "| other |"), False),
+            "a new row between with fewer cells": (self.ESC_HEAD + self.ESC_ROW + "| ESC-003 | x |\n" + two, False),
+            "prose appended after the last line": (trunk + "\nSee also the bug bash.\n", True),
+        }
+        for what, (pr, kept) in cases.items():
+            with self.subTest(what):
+                self.fresh()
+                base = trunk + two if "between" in what else trunk
+                self.assert_kept(self.escape_pr(base, pr), kept)
+
+    def test_HARN_029_S50_breaker6_a_debt_row_may_change_its_cells_but_not_its_place(self):
+        trunk = self.DEBT_HEAD + self.DEBT_ROW + "| D-002 | 2026-12-01 | b | open | |\n"
+        moved = self.DEBT_HEAD + "| D-002 | 2026-12-01 | b | open | |\n" + self.DEBT_ROW
+        inserted = self.DEBT_HEAD + self.DEBT_ROW + "| D-003 | 2026-12-01 | c | open | |\n" + \
+            "| D-002 | 2026-12-01 | b | fixed | abc1234 |\n"
+        for what, pr, kept in (("moved", moved, False), ("a new row between, a status changed", inserted, True)):
+            with self.subTest(what):
+                self.fresh()
+                self.assert_kept(self.debt_pr(trunk, pr), kept, "docs/prelaunch-debt-ledger.md")
+
+    def test_HARN_029_S51_breaker6_a_trunk_row_holding_a_comment_opener_stays_protected(self):
+        row = "| ESC-001 | 2026-12-01 | a | `<!--` in a cell | logic | c |\n"
+        two = self.ESC_ROW.replace("ESC-001", "ESC-002")
+        self.assert_kept(self.escape_pr(self.ESC_HEAD + row + two, self.ESC_HEAD + row), kept=False)
+
+    def test_HARN_029_S52_breaker6_a_trunk_line_with_a_control_character_stays_as_it_is(self):
+        row = self.ESC_ROW.replace("| c |", "| c\x01 |")
+        self.assert_kept(self.escape_pr(self.ESC_HEAD + row, self.ESC_HEAD + row.replace("\x01", "")), kept=False)
 
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
