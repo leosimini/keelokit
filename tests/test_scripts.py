@@ -523,7 +523,7 @@ class UnitShardTest(unittest.TestCase):
             with self.subTest(file=rel):
                 name = rel.removeprefix("tests/")
                 self.assertNotIn("/", name, "tests/ holds files only")
-                self.assertTrue(fnmatch.fnmatch(name, unit_shard.PATTERN), f"{rel} matches no shard")
+                self.assertTrue(fnmatch.fnmatchcase(name, unit_shard.PATTERN), f"{rel} matches no shard")
 
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
