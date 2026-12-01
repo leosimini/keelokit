@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard sees Claude Code's settings replaced, not only edited"
 wave = 37
 depends_on = ["HARN-032"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "scripts/unit_shard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "scripts/unit_shard.py", ".github/workflows/ci.yml", "tests/test_scripts.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -334,3 +334,7 @@ shell-reading gaps move to the guard lexer story, which starts next.
   grew test_guard from 294 to 418 measured seconds and unbalanced the four-shard split). test_guard and
   test_guard_corrections were re-measured and the table updated (four shards of about 472 seconds each); the timeout
   is unchanged, by Keelokit's rule.
+- The rebalanced head's CI passed, but the shard holding test_doctor and test_ledger ran 9m50s (both run slower on CI
+  than on the measuring machine). The unit suite now runs in five shards (test_doctor, test_hooks and
+  test_first_commit re-measured too); the 10-minute timeout is unchanged. test_guard alone now outweighs a fair
+  share, so the balance test lets a shard that holds one module alone be the heaviest by that module only.

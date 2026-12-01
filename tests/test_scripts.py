@@ -388,8 +388,10 @@ class UnitShardTest(unittest.TestCase):
     def test_LEDGER_010_the_shards_ci_runs_balance_by_measured_seconds_not_file_size(self):
         """The size split left one of three shards at twice the others (test_verify_operativo is mid-sized and the
         slowest) and pushed a 10-minute job over its timeout; by SECONDS the heaviest shard is within 10% of the
-        lightest, for the split CI runs (HARN-032 round 10: the count comes from the workflow, which runs four since a
-        shard of three hit the timeout), and for three. Reads the table, never a clock."""
+        lightest, for the split CI runs (HARN-032 round 10: the count comes from the workflow, which runs five since
+        HARN-034, a shard of four having hit the timeout), and for three. A shard that holds one module alone, heavier
+        than the others' fair share, can't be split further: it is the heaviest by that module's weight only (HARN-034:
+        test_guard alone, at five). Reads the table, never a clock."""
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
             import unit_shard
@@ -400,8 +402,13 @@ class UnitShardTest(unittest.TestCase):
         self.assertIsNotNone(call, "the unit job runs no unit_shard.py")
         for k in sorted({3, int(call.group(1))}):
             with self.subTest(shards=k):
-                loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
-                self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
+                split = unit_shard.shards(k)
+                loads = [sum(weight[m] for m in shard) for shard in split]
+                alone = [load for shard, load in zip(split, loads) if len(shard) == 1]
+                rest = [load for shard, load in zip(split, loads) if len(shard) > 1]
+                self.assertLessEqual(max(rest), 1.1 * min(rest), loads)
+                for load in alone:  # one module heavier than a fair share is its shard's whole load
+                    self.assertGreater(load, max(rest), loads)
 
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
