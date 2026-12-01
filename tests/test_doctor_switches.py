@@ -73,15 +73,20 @@ class SwitchesTest(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-qm", message, "--allow-empty")
 
-    def pull_request(self) -> None:
+    def pull_request(self, add: bool = True) -> None:
         """The trunk is committed; the next writes are the pull request's, made by `merge()`."""
-        self.commit("trunk")
+        if add:
+            self.git("add", "-A")
+        self.git("commit", "-qm", "trunk", "--allow-empty")
         self.git("update-ref", "refs/remotes/origin/main", "HEAD")
         self.git("checkout", "-qb", "feature")
 
-    def merge(self) -> None:
-        """Commit the pull request, check out GitHub's merge of it and lay out the base's judge."""
-        self.commit("the pull request")
+    def merge(self, add: bool = True) -> None:
+        """Commit the pull request, check out GitHub's merge of it and lay out the base's judge. `add`: stage the work
+        tree first (off for a gitlink, which has no folder to stage)."""
+        if add:
+            self.git("add", "-A")
+        self.git("commit", "-qm", "the pull request", "--allow-empty")
         self.git("checkout", "-q", "--detach", "main")
         self.git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature")
         judge = self.root / ".git/keelokit-judge"
@@ -400,6 +405,70 @@ class SwitchesTest(unittest.TestCase):
         self.write("apps/web/src/i18n/screen.tsx", text + "export const more = 1\n")
         self.merge()
         self.assertTrue(self.errors(self.judge(), "UX-3:"))
+
+    # --- breaker round 3 ----------------------------------------------------------------------------------------------
+    def test_HARN_029_S26_breaker3_a_gitmodules_ignore_hides_no_interface_gitlink(self):
+        self.write(".keelokit/ux.toml", CAPTURED_UX)
+        self.pull_request()
+        sha = self.git("rev-parse", "HEAD")
+        self.write(".gitmodules", '[submodule "lib"]\n\tpath = apps/web/src/lib\n\turl = ./lib\n\tignore = all\n')
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{sha},apps/web/src/lib")
+        self.merge(add=False)
+        self.assertTrue(self.errors(self.judge(), "UX-3:"))
+
+    def when_rule_kept(self, when: str, trunk_extra=None, pr_change=None, add: bool = True) -> None:
+        self.write(".keelokit/rules.local.toml", rule("LOC-1", "test:missing.test.ts") + f'when = "{when}"\n')
+        if trunk_extra:
+            trunk_extra()
+        self.pull_request(add=add)
+        pr_change()
+        self.merge(add=False)
+        self.assertTrue(self.errors(self.judge(), "rule LOC-1:"), f"when = {when}")
+
+    def test_HARN_029_S27_breaker3_a_when_path_the_trunk_has_in_another_spelling_keeps_the_rule(self):
+        self.write("apps/web/e2e.config.ts", "export {}\n")
+        self.when_rule_kept("apps/./web//e2e.config.ts",
+                            pr_change=lambda: self.git("rm", "-q", "apps/web/e2e.config.ts"))
+
+    def test_HARN_029_S27_breaker3_a_when_path_through_a_trunk_link_keeps_the_rule(self):
+        self.write("apps/web/e2e.config.ts", "export {}\n")
+        self.when_rule_kept("linked/e2e.config.ts", trunk_extra=lambda: (self.root / "linked").symlink_to("apps/web"),
+                            pr_change=lambda: self.git("rm", "-q", "linked"))
+
+    def test_HARN_029_S27_breaker3_a_when_path_in_a_trunk_submodule_keeps_the_rule(self):
+        def submodule():
+            self.commit("first")
+            self.git("update-index", "--add", "--cacheinfo", f"160000,{self.git('rev-parse', 'HEAD')},vendored")
+            self.git("commit", "-qm", "a submodule")
+        self.when_rule_kept("vendored/x", trunk_extra=submodule,
+                            pr_change=lambda: self.git("rm", "-q", "--cached", "vendored"), add=False)
+
+    def test_HARN_029_S28_breaker3_an_empty_or_partial_step_name_maps_no_job(self):
+        self.write("scripts/verify.sh", "step 'Unit tests' true\n")
+        self.write(".github/workflows/ci.yml", "on: [push, pull_request]\njobs:\n  unit:\n    runs-on: x\n"
+                                               "    steps:\n      - run: pnpm test\n")
+        self.write(".keelokit/verify-map.toml", '[jobs.unit]\nstep = "Unit"\nwhen = "always"\n')
+        self.commit("trunk")
+        self.assertFalse(self.errors(self.judge_own(), "CI-2:"), "whole words of a title map a job")
+        for step in ("", "n", "nit"):
+            with self.subTest(step=step):
+                self.write(".keelokit/verify-map.toml", f'[jobs.unit]\nstep = "{step}"\nwhen = "always"\n')
+                self.assertTrue(self.errors(self.judge_own(), "CI-2:"))
+
+    def test_HARN_029_S29_breaker3_deleting_package_json_keeps_fmt_1(self):
+        self.write("package.json", '{"scripts": {"format:check": "prettier --check ."}}\n')
+        self.write(".prettierrc", "{}\n")
+        self.write(".gitattributes", "* text=auto eol=lf\n")
+        self.pull_request()
+        (self.root / "package.json").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "FMT-1:"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "FMT-1:"))
+
+    def judge_own(self) -> str:
+        return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, timeout=120).stdout
 
 
 if __name__ == "__main__":

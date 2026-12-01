@@ -446,12 +446,24 @@ def base_toml(path: str) -> tuple[dict | None, bool]:
 
 def at_base(path: str) -> bool:
     """In a pull request (HARN-029): the trunk commit has `path` (a rule's `when` there still applies the rule, so a
-    pull request can't switch a rule off by deleting the path it hangs on). False otherwise."""
+    pull request can't switch a rule off by deleting the path it hangs on). Each folder on the way is looked up in the
+    trunk's tree itself: a link or a submodule there, or a lookup git refuses, counts as having it (ESC-809). False
+    otherwise, and outside a pull request."""
     base = SWITCH_BASE[0]
     if base is None or base == STRICT:
         return base == STRICT
-    return subprocess.run(["git", "cat-file", "-e", f"{base}:{path.strip('/')}"], cwd=ROOT,
-                          capture_output=True).returncode == 0
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    for i in range(1, len(parts) + 1):
+        out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "/".join(parts[:i])], cwd=ROOT,
+                             capture_output=True)
+        if out.returncode != 0:
+            return True
+        if not out.stdout:
+            return False
+        mode = out.stdout.split(b" ", 1)[0]
+        if mode in (b"120000", b"160000"):  # a link or a submodule: what lies behind it is the trunk's, so it is there
+            return True
+    return bool(parts)
 
 
 def ledger_cmd() -> list[str]:
@@ -2520,7 +2532,9 @@ def check_verify_map(ci_jobs: dict[str, str], excepted: set[str]) -> None:
         if not isinstance(entry, dict) or not isinstance(entry.get("step"), str) or not isinstance(entry.get("when"), str):
             warnings.append(f".keelokit/verify-map.toml: jobs.{job} needs `step` (text) and `when` (text); it counts as unmapped")
             continue
-        if not any(entry["step"] in s for s in steps):
+        # whole words of a step's title, never an empty name or a few letters inside a word (ESC-810)
+        name = entry["step"].strip()
+        if not name or not any(re.search(rf"(?<!\w){re.escape(name)}(?!\w)", s) for s in steps):
             flag("CI-2", excepted, f"verify-map says CI job '{job}' runs locally as the verify step '{entry['step']}', "
                                    "but scripts/verify.sh has no such step")
 
@@ -2529,7 +2543,8 @@ def check_formatting(excepted: set[str]) -> None:
     """FMT-1: local and CI formatting agree only when line endings are pinned and `format:check` exists."""
     pkg = ROOT / "package.json"
     # HARN-029: in a pull request a .prettierrc the trunk has keeps FMT-1 on, deleted or not (ESC-806)
-    if not pkg.exists() or not ((ROOT / ".prettierrc").exists() or at_base(".prettierrc")):
+    # and a package.json the trunk has too (ESC-811)
+    if not (pkg.exists() or at_base("package.json")) or not ((ROOT / ".prettierrc").exists() or at_base(".prettierrc")):
         return
     # No .gitattributes pins nothing: that is the warning below, not a file that can't be read (an
     # adopted repo without one could never get a green doctor).
@@ -2538,7 +2553,7 @@ def check_formatting(excepted: set[str]) -> None:
     if not re.search(r"(?m)^\*\s.*\beol=lf\b", attrs):
         warnings.append("FMT-1: no `* text=auto eol=lf` in .gitattributes — a checkout with other line endings makes the "
                         "formatter rewrite files locally and in CI differently (one commit reformatted 56 files)")
-    if '"format:check"' not in (read(pkg) or ""):
+    if '"format:check"' not in ((read(pkg) if pkg.exists() else "") or ""):
         flag("FMT-1", excepted, "package.json has no `format:check` script, so nothing fails when `format` would leave a diff")
 
 

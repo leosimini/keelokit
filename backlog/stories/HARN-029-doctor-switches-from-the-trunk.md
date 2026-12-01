@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The doctor's own switches come from the trunk in a pull request"
 wave = 33
 depends_on = ["HARN-026"]
-touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/bin/ux_gate.py", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_doctor.py", "tests/test_doctor_switches.py", "scripts/unit_shard.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/bin/ux_gate.py", "template/.keelokit/verify-map.toml", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_doctor.py", "tests/test_doctor_switches.py", "scripts/unit_shard.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
 dimensions = ["security", "logic", "integrity"]
 invariants = ["INV-006"]
 risky = true
@@ -58,10 +58,11 @@ docs/ledger.md, "The base's switches", is the reference; S-ids are this story's 
 | `.keelokit/state.toml` `[ledger] snapshot` | `""` skipped LEDGER-1's snapshot jobs | checked unless both switch it off | S11 |
 | `.keelokit/bin/ledger.py` exists | deleting it skipped CORRECTION_* and story states | asked next to the doctor | S12 |
 | `.keelokit/state.toml` `[ledger]` as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, `id_from`) | `stories` pointing nowhere hid every done story from TRACE-1/INV-1 | `ledger.py --state-ref <base>` | S16, S23 |
-| a rule's `when` path | deleting it switched the rule off | applies when the base has it | S20 |
+| a rule's `when` path | deleting it switched the rule off | applies when the base has it (any spelling, through a link or a submodule) | S20, S27 |
 | `.keelokit/verify-map.toml` itself, `scripts/verify.sh` | deleting either skipped CI-2 | the base's `jobs`; a deleted verify.sh the base has is an error | S18, S19 |
-| `.prettierrc` exists | deleting it skipped FMT-1 | runs when the base has it | S24 |
-| UX-3's changed files (rename detection) | a screen moved into an exempt path read as unchanged | `--no-renames` | S25 |
+| `.prettierrc`, `package.json` exist | deleting either skipped FMT-1 | runs when the base has them | S24, S29 |
+| UX-3's changed files (rename detection, `.gitmodules` `ignore`) | a screen moved into an exempt path, or an interface gitlink, read as unchanged | `--no-renames --ignore-submodules=none` | S25, S26 |
+| a verify-map `step` name | `""` or a few letters mapped any job, the CI-only list's way round | whole words of a step's title | S28 |
 | a trunk copy that can't be read | — | strictest, with a warning; unreadable trunk rules are an error | S13, S15, S21 |
 | no base commit at all (the judge on no merge) | — | an error, every switch at its strictest | S14 |
 | the project's own doctor in a pull-request job (`pnpm verify`) | — | reads the tree, as before: it is the pull request's code | S17 |
@@ -98,4 +99,15 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
     design). Known limitation, fail-open, LOW: the trunk's critical areas match by path, and `touches` is
     self-declared. Held: no way around the switch handling (rules, exceptions, traits, ux.toml, verify-map, snapshot,
     `--state-ref`, siblings, base reads, being taken for the project's own copy). Probes: /tmp/breaker2-HARN-029/probes/.
+- Round 3 · head 4a9a25d2508e2bb21dbb1e5aca61d3e9a98d0674 · 4 findings (1 MEDIUM, 3 LOW): ESC-808, ESC-809, ESC-810, ESC-811 · fixed in the commit that records this round
+  - MEDIUM, pre-existing, in a tool the judge runs (ESC-808): UX-3's diff honoured the pull request's `.gitmodules`
+    `ignore`; now `--ignore-submodules=none`.
+  - LOW, in scope (ESC-809): whether the trunk has a `when` path missed submodules, links and other spellings; now
+    looked up folder by folder, failing closed.
+  - LOW, pre-existing (ESC-810): an empty or partial verify-map `step` mapped any job; now whole words of a title.
+  - LOW, in scope (ESC-811): deleting package.json skipped FMT-1; now on while the trunk has it.
+  - The cap is reached with these fixes not yet attacked (all tighten); the coordinator decides on a round past it.
+    Held: telling a judge run apart, the rules, exceptions, traits, areas, ci_only, snapshot and `[ledger]`
+    (`--state-ref`) combinations, ux.toml, the siblings, base reads, no traceback, no red in this repo's pull-request
+    CI, non-pull-request runs. Probes: /tmp/breaker3-HARN-029/probes/.
 

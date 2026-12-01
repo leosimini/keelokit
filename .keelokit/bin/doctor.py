@@ -430,12 +430,24 @@ def base_toml(path: str) -> tuple[dict | None, bool]:
 
 def at_base(path: str) -> bool:
     """In a pull request (HARN-029): the trunk commit has `path` (a rule's `when` there still applies the rule, so a
-    pull request can't switch a rule off by deleting the path it hangs on). False otherwise."""
+    pull request can't switch a rule off by deleting the path it hangs on). Each folder on the way is looked up in the
+    trunk's tree itself: a link or a submodule there, or a lookup git refuses, counts as having it (ESC-809). False
+    otherwise, and outside a pull request."""
     base = SWITCH_BASE[0]
     if base is None or base == STRICT:
         return base == STRICT
-    return subprocess.run(["git", "cat-file", "-e", f"{base}:{path.strip('/')}"], cwd=ROOT,
-                          capture_output=True).returncode == 0
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    for i in range(1, len(parts) + 1):
+        out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "/".join(parts[:i])], cwd=ROOT,
+                             capture_output=True)
+        if out.returncode != 0:
+            return True
+        if not out.stdout:
+            return False
+        mode = out.stdout.split(b" ", 1)[0]
+        if mode in (b"120000", b"160000"):  # a link or a submodule: what lies behind it is the trunk's, so it is there
+            return True
+    return bool(parts)
 
 
 def ledger_cmd() -> list[str]:
