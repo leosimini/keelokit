@@ -808,6 +808,27 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertIn(f"tests/{module.name}", listed)
 
 
+    def test_HARN_034_S1_an_inline_alias_is_read_as_git_splits_it(self):
+        """Round 17: the narrowed alias rule read the value with its outer quotes stripped, but git splits an alias with
+        its own quoting and escapes, so a work-tree subcommand spelled with them passed; and help.autocorrect set for the
+        command turns a misspelled subcommand into one."""
+        for cmd in ("git -c 'alias.x=\\checkout' x HEAD~1 -- .claude/settings.json",
+                    "git -c 'alias.x=che\"ck\"out' x HEAD~1 -- .claude/settings.json",
+                    "git -c \"alias.x=che'ck'out\" x HEAD~1 -- .claude/settings.json",
+                    "git -c 'alias.x=checkou\\t' x HEAD~1 -- .claude/settings.json",
+                    "git -c \"alias.x='checkout' HEAD~1\" x -- .claude/settings.json",
+                    "git -c 'alias.x=re\\store' x -s HEAD~1 .claude/settings.json",
+                    "git -c 'alias.x=\"re\"store' x -s HEAD~1 .claude", "git -c 'alias.x=\\rm' x -f .claude/settings.json",
+                    "git -c 'alias.x=st\"a\"sh' x push -- .claude", "git -c 'alias.x=c\\lean -fdx' x",
+                    "git -c help.autocorrect=immediate chekcout HEAD~1 -- .claude/settings.json",
+                    "git -c help.autoCorrect=1 resotre -s HEAD~1 .claude/settings.json"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -c alias.c='commit' c", "git -c alias.lg='log --oneline' lg", "git -c alias.c c"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+
 
 if __name__ == "__main__":
     unittest.main()
