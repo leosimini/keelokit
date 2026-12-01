@@ -1,0 +1,5 @@
+#!/usr/bin/env sh
+# A merge git commits by itself (nothing to resolve) runs this hook, not pre-commit: the same guard judges it
+# (HARN-036). Without python3 the merge stops: it mustn't skip the guard silently.
+command -v python3 >/dev/null 2>&1 || { echo 'Keelokit: python3 not found, so the guard cannot check this merge. Install Python 3.11+.' >&2; exit 1; }
+exec python3 -I .keelokit/bin/guard.py git-pre-merge-commit
