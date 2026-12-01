@@ -480,3 +480,16 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: openers glued to git that bash reads otherwise (redirections, assignments) refused or harmless; sudo's shell
     options harmless; no false refusals of ordinary lines probed; no regression against round 24's head over 610
     earlier inputs; no crash. Probe: /tmp/review25/h/.
+- Round 26 · head 091abc8560910e3360abdf5e354ce7ede26285ea · 3 findings (HIGH): fixed in the commit that records this round
+  - Narrow, on round 25's reading of command strings, with rounds 24's and 25's inputs re-run.
+  - HIGH: reading each string by recursion from each git it names missed git's name spelled with quotes, escapes or
+    an expansion, and nesting past its depth.
+  - HIGH (pre-existing): git named through a variable, a glob or xargs, and config exported in an earlier segment of
+    the same line, were not tied to the git that reads them.
+  - HIGH: the recursion's cost grew with the nesting (minutes on one long line), past the hook's own timeout.
+  - In place of the recursion: any segment whose text, quotes and escapes removed, sets config anywhere has every
+    `section.key=value` in that text checked against the list, and a key built by an expansion, a glob or a brace
+    refused, in one pass at any depth. A message or another program's string naming an unlisted key there is an
+    intended over-block; a quoted command in a message that names only listed keys now passes.
+  - Held: arrays and positional parameters, piping into a shell, here-documents and here-strings, `--` forms, other
+    carriers (python, perl, awk, make, tmux, ssh strings); no regression; no crash. Probe: /tmp/review26/h/.

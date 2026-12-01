@@ -2168,27 +2168,47 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
             return None
 
 
-def inline_config_refused(segment: str, words: list[str], git_head: bool = False, depth: int = 0) -> bool:
-    """A segment that runs git with inline config not plain or not of listed keys; and, read the same way, every word
-    of it holding a blank, from the word itself and from each git it names (round 25: a wrapper can hand a command
-    string to a shell in more ways than any list of them; bounded depth)."""
+CONFIG_TEXT = re.compile(r"(?i)(?:^|\s)-c|--config-env|GIT_CONFIG_")
+DOTTED_KEY = re.compile(r"(?<![\w.-])([A-Za-z0-9-]+(?:\.[^\s=]+)*\.[A-Za-z][A-Za-z0-9-]*)=(\S*)")
+
+
+def config_text_refused(segment: str) -> bool:
+    """Round 26: a segment whose text, quotes and escapes removed, sets config (`-c`, `--config-env`, git's config
+    environment) anywhere, a command string at any depth included, has every `section.key=value` in that text checked
+    against the list, and a key built by an expansion, a glob or a brace refused. One pass over the text: it reads
+    git's name however it is spelled (or not named at all: a variable, a glob, xargs), and a string however deep.
+    Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
+    text = re.sub(r"['\"\\]", "", segment)
+    if not CONFIG_TEXT.search(text):
+        return False
+    for word in text.split():
+        head = word.split("=", 1)[0]
+        if "=" in word and "." in head and re.search(r"[$`*?\[{]", head):
+            return True
+    for m in re.finditer(r"(?i)GIT_CONFIG_KEY_\d+=(\S+)", text):
+        name = config_key(m.group(1))
+        if name is not None and name not in SAFE_KEYS:
+            return True  # its value comes from the environment: only a key that takes any value
+    for m in DOTTED_KEY.finditer(text):
+        key, value = m.group(1), m.group(2)
+        name = config_key(key)
+        if name is None:
+            continue  # git refuses it and runs nothing
+        if name.startswith("alias.") and len(name.split(".")) == 2:
+            if value not in ALIAS_SAFE:
+                return True
+        elif not config_key_allowed(key, value, False):
+            return True
+    return False
+
+
+def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
+    """A segment that runs git with inline config not plain or not of listed keys (rounds 20 to 25), or whose text
+    sets config of an unlisted key at any depth (round 26, in place of reading each string by recursion)."""
     if (git_head or any(is_git_word(w) for w in raw_tokens(segment) or [])) and \
             (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
         return True
-    if depth >= 3:
-        return False
-    for w in words:
-        if not re.search(r"[ \t\n]", w):
-            continue
-        for text in ([w] + [w[m.start():] for m in re.finditer(r"git\b", w) if m.start()])[:9]:  # bounded
-            for inner in segments(text):
-                try:
-                    inner_words = shlex.split(inner, posix=True)
-                except ValueError:
-                    inner_words = inner.split()
-                if inner_words and inline_config_refused(inner, inner_words, False, depth + 1):
-                    return True
-    return False
+    return config_text_refused(segment)
 
 
 def is_git_word(word: str) -> bool:
