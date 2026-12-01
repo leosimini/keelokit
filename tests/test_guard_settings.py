@@ -1186,6 +1186,30 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_config_text_reads_git_reached_through_another_programs_arguments(self):
+        """Round 28: once a known program was the command its arguments went unread, so a pattern naming git that a
+        shell or that program expands (find's -exec, make's eval, an interpreter's system call, uv, npx), a search
+        path exported for a later command, and xargs' replacement string standing for a command word all reached git;
+        a listed value in git's parameters variable was refused."""
+        f = "core.fsmonitor=x status"
+        for cmd in (f"find /usr/bin -maxdepth 1 -name 'gi?' -exec {{}} -c {f} \\;",
+                    f"find /usr/bin -maxdepth 1 -name gi? -exec env {{}} -c {f} \\;",
+                    f"make --eval='x: ; /usr/bin/g?t -c {f}' x",
+                    f"python3 -c 'import os; os.system(\"/usr/bin/g?t -c {f}\")'",
+                    f"awk 'BEGIN{{system(\"/usr/bin/g?t -c {f}\")}}'", f"perl -e 'system \"/usr/bin/g?t -c {f}\"'",
+                    f"uv run --no-project /usr/bin/g?t -c {f}", f"npx -c '/usr/bin/g?t -c {f}'",
+                    f"echo fhs | tr f-s g-t | xargs -Icat env cat -c {f}",
+                    f"echo fhs | tr f-s g-t | xargs --replace=cat env cat -c {f}",
+                    f"echo x | xargs -i env {{}} -c {f}", f"cp x /tmp/b/cat; export PATH=/tmp/b:/usr/bin; cat -c {f}",
+                    f"declare -x PATH=/tmp/b; cat -c {f}", f"PATH+=:/tmp/b cat -c {f}", f"/usr/bin/g{{i,}}t -c {f}"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("GIT_CONFIG_PARAMETERS=\"'core.pager'='cat'\" git log",
+                    "for f in *.py; do python3 -c 'a.b=1' $f; done",
+                    "python3 -c 'import a.b; a.b.c=1' *.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
