@@ -121,9 +121,11 @@ Stack differences from the house stack: one `docs/decisions/0001-existing-stack.
 explicit. Don't propose migrations unless the user asks.
 
 Also propose (don't impose): calling `python3 .keelokit/bin/guard.py git-pre-commit` from the
-repo's pre-commit hook, and a `doctor` step in CI. Each is a code change → ask first. Until the
-git hook exists, rules enforced by `git-hook:pre-commit` show as not enforced for humans — that
-is accurate, not a bug: map them to what the repo has, or except them with a date.
+repo's pre-commit hook and `python3 .keelokit/bin/guard.py git-pre-merge-commit` from its
+pre-merge-commit hook (a merge git commits by itself runs only that one), and a `doctor` step in CI.
+Each is a code change → ask first. Until the git hooks exist, rules enforced by `git-hook:pre-commit`
+and `git-hook:pre-merge-commit` show as not enforced for humans — that is accurate, not a bug: map
+them to what the repo has, or except them with a date.
 
 If the guard rejects files the repo legitimately has (a public key like `google-services.json`, `.env`
 templates with placeholders), don't propose renaming them: offer `.keelokit/guard-allow.toml` (SEC-1 or
