@@ -117,6 +117,18 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-035` on the completing commit, its breaker rounds recorded below.
 
+## Result (2026-12-01)
+While a merge is in progress, the git pre-commit treats a staged file as main's, and exempts it from the per-file
+rules, only when its whole blob equals that path's blob in a merged parent already on origin/main and in origin/main's
+tip, the path is printable ASCII and listed with that status in git's NUL-separated listing; a deletion only when
+HEAD has the path and the parent, the tip and the index lack it. A parent counts when it is new to HEAD (by the
+hashed walk and by git's own view) and reached from origin/main through objects that hash to their names, read as git
+reads them. Anything else is judged as before. The coordinator's repro (a branch from db69815^1 merging db69815) commits;
+the base guard refused it. Seven breaker rounds, four past the cap by the coordinator's call: rounds 1 to 6 each found
+something (ESC-513 to ESC-522), and each fix narrowed the exemption, from per line to whole files, the tip, the
+NUL-separated listing and the ASCII gate; round 7 is clean. Known limitations (fail-closed) and the forged-origin/main
+residual are in the Context.
+
 ## Breaker rounds
 - Round 1 · head 817abb2f5f005190f8a9f4d773655330735f8352 · 1 finding (HIGH): ESC-513 · fixed in the commit that records this round
   - HIGH, in scope: a MERGE_HEAD written by hand naming a commit of origin/main that HEAD already has got the
@@ -181,3 +193,7 @@ The guard still only blocks or lets a call through (INV-002).
     exempt (the result equals main).
   - Past the cap: round 7 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
     to the ASCII gate.
+- Round 7 · head ef0dc760137c6164fcf99c63f2f4c29e35e6c806 · clean
+  - Held: no path outside the ASCII gate reaches an exemption (any status, any caller, newline vs NUL-separated
+    spellings, locale and encoding, line separators); a qualifying path is the same bytes in the listing, the index
+    (literal pathspecs, one stage-0 entry) and the trees (pathspec magic and glob characters, case folding); INV-002.
