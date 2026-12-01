@@ -635,7 +635,8 @@ def hook_remedy(hooks_dir: str, target: str) -> str:
 
 def add_hook(what: str, target: str) -> str:
     """The fix-it tail when the hook itself has to be written: what it runs, or the way out."""
-    guard = " that runs `python3 .keelokit/bin/guard.py git-pre-commit`" if target == "pre-commit" else ""
+    guard = {"pre-commit": " that runs `python3 .keelokit/bin/guard.py git-pre-commit`",
+             "pre-merge-commit": " that runs `python3 .keelokit/bin/guard.py git-pre-merge-commit`"}.get(target, "")
     return f"{what}{guard}, or map or except the rule with /keelokit:check-health"
 
 

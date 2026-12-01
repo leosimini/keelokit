@@ -12,6 +12,21 @@
   done on the trunk is judged by TRACE-1/INV-1 with the trunk's copy of its file (a pull request may add scenarios,
   never drop one), and the escape log and debt ledger keep every row the trunk has. Local runs, `pnpm verify` in a
   pull-request job, and the trunk's own check read the tree as before.
+- **The git pre-commit judges exactly what git commits, and clean merges are judged too (HARN-036).** The guard now
+  reads the tree git will write from the index (its cached tree included), NUL-separated and by object id, so no file
+  name (quoted, holding a line separator or tab, not UTF-8, or spelled like an index stage such as `0:x`) and no
+  sparse checkout keeps a file from SEC-1, SEC-2, DB-1 or QA-4. An index whose entries disagree with the tree git
+  would commit is refused: run `git reset` (your files stay) and stage again. New hook: `.githooks/pre-merge-commit`
+  runs the same checks on a merge `git merge` commits by itself (before, such merges were never checked), and the
+  doctor now expects it wherever it expects the pre-commit (`/keelokit:harness-upgrade` brings it; an adopted repo
+  with its own hooks calls `guard.py git-pre-merge-commit` from its pre-merge-commit hook). A clean merge of
+  `origin/main`'s tip still counts main's landed files as main's; any other merge that brings them is refused there
+  and left in progress, and the `git commit` the message suggests judges it knowing what it merges.
+  While git would honour a replace ref or a grafts file, the pre-commit refuses (remove them, or commit with
+  `GIT_NO_REPLACE_OBJECTS=1`); a HEAD, an `origin/main` or any object it reads that can't be read whole stops the
+  commit instead of reading as empty. So does a `GIT_*` variable other than those git gives its hooks and the few
+  read alike (such as `GIT_OBJECT_DIRECTORY`, `GIT_NAMESPACE` or `GIT_TRACE`), and `core.useReplaceRefs` set
+  anywhere: unset it and commit again.
 - **Changing risky.toml never turns landed history red, nor clears it (HARN-025).** `ledger.py check`, `RISKY_OPEN`,
   the summary and the release gate judged every commit by the current `.keelokit/risky.toml`, so adding a path turned
   commits that had already landed into errors with no remedy (`RISKY_NO_STORY` on old `No-story:` commits,

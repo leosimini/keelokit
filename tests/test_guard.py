@@ -3268,6 +3268,7 @@ class MergeCommitTest(unittest.TestCase):
         self.assertFalse(guard.landed_same('"t\\303\\251.py"', "D"), "a quoted spelling")
         self.assertFalse(guard.landed_same('"t\\303\\251.py"', "A"), "a quoted spelling")
         sh(self.repo, "git", "add", "-f", "tests/test_ci_shape.py")
+        guard.staged_listing.cache_clear()  # one run reads the index once (HARN-036): a new run, a new listing
         self.assertFalse(guard.landed_same("tests/test_ci_shape.py", "D"), "the index still has it")
 
     def test_HARN_035_S4_a_spelling_cut_short_in_the_listing_maps_to_no_other_file(self):
