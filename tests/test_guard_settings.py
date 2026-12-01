@@ -924,7 +924,7 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 2)
         for cmd in ("git -c alias.c=commit c -m msg", "git -c alias.c c", "git -c core.editor=vim commit",
                     "git -c user.name=x commit -m y", 'git -c user.name=x commit -m "a message"',
-                    "git -c core.pager=cat log --oneline", "git -c color.ui=never status", "git log >/dev/null",
+                    "git -c core.pager=cat log --oneline", "git log >/dev/null",
                     "git commit -m x 2>&1"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
@@ -969,6 +969,69 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+
+    def test_HARN_034_S1_inline_config_passes_only_for_listed_keys(self):
+        """Round 22, the coordinator's call: a key set inline can run a command (a pager, an editor, a monitor, a
+        driver), so git is given inline only the keys HARN-001's, HARN-032's and LOG-4's tests set; every other key is
+        refused whatever its value, in any spelling git reads as the same key."""
+        for cmd in ("git -c core.pager='rm -rf .claude' log", 'git -c core.pager="rm -r .claude" log',
+                    "git -c core.fsmonitor='git checkout HEAD~1 -- .claude/settings.json' status",
+                    "git -c core.fsmonitor='git restore -s HEAD~1 .claude' status",
+                    "git -c core.fsmonitor='git stash push .claude' status", "git -c core.fsmonitor='mv .claude x' status",
+                    "git -c diff.external='rm -rf .claude' diff", "git -c core.editor='rm -rf .claude' commit",
+                    "git -c core.sshCommand='rm -rf .claude' fetch", "git -c core.pager=sh log --format=x",
+                    "git -c core.pager=less log", "git -c core.editor=nano commit", "git -ccore.hooksPath=h commit -m x",
+                    "git -cCORE.PAGER=sh log", "git -c Core.Pager=sh log", "git -c CORE.EDITOR=sh commit",
+                    "git -c core.fsmonitor=true status", "git -c diff.x.command=sh diff", "git -c include.path=x log",
+                    "git -c credential.helper=x fetch", "git -c core.pager log", "git -c 1a.b=c -c core.pager=sh log",
+                    "git --config-env=core.pager=P log", "git --config-env core.editor=E commit",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0=sh git log",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x git status",
+                    "git --no-pager -C . -c core.pager=sh log", "env git -c core.pager=sh log",
+                    "command git -c core.fsmonitor=x status"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -c core.editor=vim commit", "git -c core.editor=vi commit -m x", "git -c core.pager=cat log",
+                    "git -c core.pager='cat' log", "git -c user.name=x -c user.email=y commit -m z",
+                    "git -c User.Name=x commit -m z", "git -c alias.c=commit c -m x", "git -c alias.c c",
+                    "git commit -cn", "git commit -c HEAD", "git -C . commit -c HEAD", "git -c a=b log",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=x git commit -m y"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_git_config_parameters_are_read_by_the_same_list(self):
+        """Round 22, the coordinator's call: git's config environment read as git reads it, by the same list; what
+        git couldn't parse is refused."""
+        for cmd in ("GIT_CONFIG_PARAMETERS=\"'core.pager'='rm -rf .claude'\" git log",
+                    "GIT_CONFIG_PARAMETERS=\"'core.fsmonitor=git stash'\" git status",
+                    "GIT_CONFIG_PARAMETERS=\"'color.ui'='auto' 'Core.Pager'='sh'\" git log",
+                    "env \"GIT_CONFIG_PARAMETERS='core.pager'='sh'\" git log",
+                    "GIT_CONFIG_PARAMETERS=\"'alias.co'='checkout'\" git co HEAD~1 -- .",
+                    "GIT_CONFIG_PARAMETERS=\"'help.autocorrect'='1'\" git chekcout HEAD~1 -- .",
+                    "GIT_CONFIG_PARAMETERS=\"'alias.c'='commit'\" git c -m x",  # an alias through the environment
+                    "GIT_CONFIG_PARAMETERS=\"'core.pager'='cat'x\" git log",
+                    "GIT_CONFIG_PARAMETERS=\"'color.ui'='auto\" git log",
+                    "GIT_CONFIG_PARAMETERS=\"color.ui=auto\" git log",
+                    "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.co GIT_CONFIG_VALUE_0=checkout git co HEAD~1 -- .",
+                    "env \"GIT_CONFIG_KEY_0=core.pager\" GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=sh git log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("GIT_CONFIG_PARAMETERS=\"'color.ui'='auto' 'user.name'='x'\" git log",
+                    "GIT_CONFIG_PARAMETERS=\"'user.email=a@b'\" git commit -m x",
+                    "git -c color.ui=never status",
+                    "GIT_CONFIG_GLOBAL=/dev/null git log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_a_key_git_refuses_is_left_to_the_later_rules(self):
+        """Round 22: git dies on a key outside its grammar before running anything, so the list leaves it to the
+        rules after it (QA-4's corrections file here)."""
+        event = json.dumps({"tool_name": "Bash",
+                            "tool_input": {"command": "git -c a=b restore backlog/ledger-corrections.toml"}})
+        run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                             input=event, capture_output=True, text=True)
+        self.assertEqual(run.returncode, 2, run.stderr)
+        self.assertIn("ledger-corrections.toml holds", run.stderr)
 
 
 if __name__ == "__main__":
