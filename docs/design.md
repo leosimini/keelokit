@@ -27,6 +27,10 @@ The template owns infrastructure; the product owns its code. `copier.yml` lists 
 - `bin/guard.py` — one guard, two callers: Claude Code's PreToolUse hook and git's pre-commit.
   Without python3 every Claude hook turns off and says so, and pre-commit stops the commit
   with the reason (`tests/test_hooks.py` runs each hook without it).
+  While a merge is in progress (HARN-035), the pre-commit judges what the merge itself adds: a staged path, or a
+  line of it, identical to a merged parent already on origin/main is main's, judged there. "Landed" is read from no
+  setting: MERGE_HEAD's plain object names, reached from `refs/remotes/origin/main` through commit and tree objects
+  that hash to their names; no origin/main or no such parent, judged as before.
 - Which copy the plugin's hooks run (HARN-004): always the plugin's. `hooks/hooks.json` runs `hooks/trusted.py`
   (with `python3 -I`, after a `cd` into the plugin), which runs the plugin's guard, ledger and doctor with
   `--root <project>` against the project's data (rules, `rules.local.toml`, state, backlog); the project's

@@ -3084,5 +3084,231 @@ class EnvironmentConfigTest(unittest.TestCase):
         self.assertEqual(self.bash('! grep -q x f; git commit -m x'), 0)
 
 
+
+CI_LINE = "    continue-on-" + "error: true"  # QA-4's CI pattern, in a test's YAML fixture
+LANDED_TEST = f'FIXTURE = """\njobs:\n  unit:\n{CI_LINE}\n"""\n'
+
+
+class MergeCommitTest(unittest.TestCase):
+    """HARN-035: while a merge is in progress the pre-commit judges what the merge itself adds. Content identical to a
+    merged parent already on origin/main (reached from it through objects that hash to their names) is not the
+    branch's own; anything else is judged as before."""
+    setUp_ = GuardTest.setUp
+    tearDown = GuardTest.tearDown
+    env = GuardRegistryTest.env
+    install_hook = GuardRegistryTest.install_hook
+    forge_object = QA4AllowTest.forge_object
+
+    def setUp(self):
+        self.setUp_()
+        self.base = self.rev("HEAD")
+        self.commit("tests/test_ci_shape.py", LANDED_TEST, "main lands a test with a CI fixture")  # judged on main
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "-b", "feature", self.base)
+        self.commit("src/app.py", "x = 1\n", "the branch's own work")
+
+    def rev(self, rev: str) -> str:
+        return sh(self.repo, "git", "rev-parse", rev).stdout.strip()
+
+    def commit(self, rel: str, content: str, msg: str = "x") -> None:
+        """A commit made without the hooks (a person's, or one judged elsewhere)."""
+        path = self.repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+        sh(self.repo, "git", "add", "-f", rel)
+        sh(self.repo, "git", "commit", "-qm", msg, "--no-verify")
+
+    def side(self, name: str, rel: str, content: str, start: str | None = None) -> str:
+        """A branch `name` from `start` (the base) with one commit; back on feature afterwards."""
+        sh(self.repo, "git", "checkout", "-q", "-b", name, start or self.base)
+        self.commit(rel, content)
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        return self.rev(name)
+
+    def merge(self, *revs: str) -> None:
+        run = sh(self.repo, "git", "merge", "--no-ff", "--no-commit", *revs)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertTrue((self.repo / ".git/MERGE_HEAD").is_file())
+
+    def stage(self, rel: str, content: str) -> None:
+        (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / rel).write_text(content)
+        sh(self.repo, "git", "add", "-f", rel)
+
+    def verdict(self) -> int:
+        run = subprocess.run(["python3", "-I", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
+                             capture_output=True, text=True, env=self.env())
+        self.assertNotIn("Traceback", run.stderr)
+        self.last = run.stderr
+        return run.returncode
+
+    # S1: what main already landed is not the branch's addition
+
+    def test_HARN_035_S1_merging_a_main_that_landed_a_QA4_pattern_commits(self):
+        """The coordinator's repro: main landed a test whose fixture holds QA-4's CI pattern; the branch merges it."""
+        self.merge("origin/main")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_035_S1_the_real_commit_of_the_merge_goes_through_the_hook(self):
+        self.install_hook()
+        self.merge("origin/main")
+        run = subprocess.run(["git", "commit", "-qm", "merge main"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(self.rev("HEAD^2"), self.rev("origin/main"))
+
+    def test_HARN_035_S1_a_landed_registry_change_merges(self):
+        """Path rules too: main's own change to the registry (a person's, landed) is no change of the branch's."""
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit(REGISTRY, allow(rule='"SEC-2"', path='".env.ci2"'))
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    # S2: what the merge resolution itself adds is judged
+
+    def test_HARN_035_S2_the_pattern_added_by_the_resolution_is_refused(self):
+        self.merge("origin/main")
+        self.stage("ci/check.yml", f"jobs:\n  unit:\n{CI_LINE}\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/check.yml", self.last)
+
+    def test_HARN_035_S2_a_registry_change_in_the_resolution_is_refused(self):
+        self.merge("origin/main")
+        self.stage(REGISTRY, allow(rule='"SEC-2"', path='".env.ci2"'))
+        self.assertEqual(self.verdict(), 1)
+
+    # S3: content identical only to a parent not on origin/main gets no exemption
+
+    def test_HARN_035_S3_merging_an_unlanded_side_branch_with_the_pattern_is_refused(self):
+        self.merge(self.side("side", "ci/side.yml", f"jobs:\n  unit:\n{CI_LINE}\n"))
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/side.yml", self.last)
+
+    def test_HARN_035_S3_main_not_yet_on_origin_main_gets_no_exemption(self):
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("ci/later.yml", f"jobs:\n  unit:\n{CI_LINE}\n")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("main")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/later.yml", self.last)
+
+    def test_HARN_035_S3_an_unlanded_registry_change_is_refused(self):
+        self.merge(self.side("side", REGISTRY, allow(rule='"SEC-2"', path='".env.ci2"')))
+        self.assertEqual(self.verdict(), 1)
+
+    # S4: without origin/main, judged as before
+
+    def test_HARN_035_S4_no_origin_main_fails_closed(self):
+        sh(self.repo, "git", "update-ref", "-d", "refs/remotes/origin/main")
+        self.merge("main")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: tests/test_ci_shape.py", self.last)
+
+    def test_HARN_035_S4_a_merge_head_that_is_no_object_name_fails_closed(self):
+        self.merge("origin/main")
+        (self.repo / ".git/MERGE_HEAD").write_text("origin/main\n")
+        self.assertEqual(self.verdict(), 1)
+
+    # S5: an octopus merge: each landed parent counts, an unlanded one doesn't
+
+    def test_HARN_035_S5_octopus_with_a_clean_side_branch_commits(self):
+        self.merge("origin/main", self.side("side", "docs/x.txt", "x\n"))
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_035_S5_octopus_with_an_unlanded_side_branch_carrying_the_pattern_is_refused(self):
+        self.merge("origin/main", self.side("side", "ci/side.yml", f"jobs:\n  unit:\n{CI_LINE}\n"))
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/side.yml", self.last)
+
+    def test_HARN_035_S5_octopus_where_the_side_branch_carries_mains_own_text_is_refused(self):
+        """The same file and text as main's, but from the side branch only: identical to no landed parent's file
+        once the resolution holds both."""
+        side = self.side("side", "tests/test_ci_shape.py", LANDED_TEST + LANDED_TEST.replace("FIXTURE", "OTHER"))
+        run = sh(self.repo, "git", "merge", "--no-ff", "--no-commit", "origin/main", side)
+        if run.returncode != 0:  # git refuses to octopus a conflict: resolve with the side branch's file
+            sh(self.repo, "git", "merge", "--abort")
+            self.merge("origin/main")
+            (self.repo / ".git/MERGE_HEAD").write_text(f"{self.rev('origin/main')}\n{side}\n")
+            sh(self.repo, "git", "checkout", side, "--", "tests/test_ci_shape.py")
+        self.assertEqual(self.verdict(), 1)
+
+    # S6: main's file further edited in the resolution: the edited lines are judged
+
+    def test_HARN_035_S6_a_new_pattern_line_in_mains_file_is_refused(self):
+        self.merge("origin/main")
+        self.stage("tests/test_ci_shape.py", LANDED_TEST + f'MORE = """\n{CI_LINE.strip()}\n"""\n')
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: tests/test_ci_shape.py", self.last)
+
+    def test_HARN_035_S6_mains_line_copied_again_in_its_file_is_refused(self):
+        self.merge("origin/main")
+        self.stage("tests/test_ci_shape.py", LANDED_TEST.replace(CI_LINE, CI_LINE + "\n" + CI_LINE))
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S6_mains_line_moved_elsewhere_in_its_file_is_refused(self):
+        self.merge("origin/main")
+        self.stage("tests/test_ci_shape.py", LANDED_TEST.replace(CI_LINE + "\n", "") + CI_LINE + "\n")
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S6_a_pattern_split_over_mains_line_and_a_new_one_is_refused(self):
+        """A match that spans a landed line and one the resolution adds is the resolution's."""
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("ci/flow.yml", "jobs:\n  unit:\n    timeout: 5\n      true\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        self.stage("ci/flow.yml", "jobs:\n  unit:\n    continue-on-" "error:\n      true\n")
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S6_an_innocent_edit_of_mains_file_commits(self):
+        self.merge("origin/main")
+        self.stage("tests/test_ci_shape.py", "# shape of the CI\n" + LANDED_TEST + "X = 1\n")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    # S7: what "landed" rests on can't be steered by rewritten objects, replace refs or grafts
+
+    def unlanded_on_main(self) -> str:
+        """A side commit with the pattern, not on origin/main; the branch merges it."""
+        side = self.side("side", "ci/side.yml", f"jobs:\n  unit:\n{CI_LINE}\n")
+        self.merge(side)
+        return side
+
+    def test_HARN_035_S7_a_rewritten_origin_main_commit_object_lands_nothing(self):
+        """An ancestor of origin/main rewritten in place to name the side commit as its parent (git itself checks the
+        tip's hash when it peels the ref, not the ancestors')."""
+        side = self.unlanded_on_main()
+        old = self.rev("origin/main^")
+        body = sh(self.repo, "git", "cat-file", "commit", old).stdout
+        self.forge_object(old, "commit", body.replace("author ", f"parent {side}\nauthor ", 1).encode())
+        self.assertIn(side, sh(self.repo, "git", "cat-file", "commit", old).stdout)
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S7_a_replace_ref_or_a_graft_lands_nothing(self):
+        side = self.unlanded_on_main()
+        tip = self.rev("origin/main")
+        graft = self.rev("origin/main^")
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/grafts").write_text(f"{tip} {graft} {side}\n")
+        self.assertEqual(self.verdict(), 1)
+        (self.repo / ".git/info/grafts").unlink()
+        body = sh(self.repo, "git", "cat-file", "commit", tip).stdout.replace("author ", f"parent {side}\nauthor ", 1)
+        fake = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.repo, input=body,
+                              capture_output=True, text=True).stdout.strip()
+        sh(self.repo, "git", "replace", tip, fake)
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S7_a_rewritten_tree_of_the_landed_parent_lands_nothing(self):
+        """origin/main's tree rewritten in place to hold the resolution's file: its blob is not what main landed."""
+        self.merge("origin/main")
+        self.stage("ci/check.yml", f"jobs:\n  unit:\n{CI_LINE}\n")
+        tree = sh(self.repo, "git", "write-tree").stdout.strip()
+        raw = subprocess.run(["git", "cat-file", "tree", tree], cwd=self.repo, capture_output=True).stdout
+        tip_tree = self.rev("origin/main^{tree}")
+        self.forge_object(tip_tree, "tree", raw)
+        self.assertEqual(self.verdict(), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
