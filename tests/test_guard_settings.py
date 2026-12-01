@@ -1149,6 +1149,11 @@ class SettingsReplacedTest(unittest.TestCase):
         limit = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
         pad = " ".join(["a"] * 40000)
         command = "su -c 'sh -c \"eval \\\"" + pad + "; git -c core.fsmonitor=x status\\\"\"'"
+        many = "git " + " ".join(f"-c alias.a{n}=commit" for n in range(12000)) + " -c core.fsmonitor=x status"
+        run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {"command": many}}),
+                             capture_output=True, text=True, timeout=limit)  # round 29: one search per key
+        self.assertEqual(run.returncode, 2, run.stderr)
         run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
                              input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
                              capture_output=True, text=True, timeout=limit)
