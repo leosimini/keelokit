@@ -51,6 +51,17 @@ person's review of `.claude/` and `.keelokit/` before they reach the trunk, CODE
   10; the coordinator moved this class, which the whole guard shares, to its own story on shell-faithful lexing).
 - A settings file Claude Code reads in a subdirectory the session was started in, reached by a path that names
   neither `.claude` nor a link to it.
+- Inline git config (rounds 20 to 31; the guard's command-line reading is a best-effort layer, the pre-commit hook and
+  the CI re-scan are the backstop): git or its config reached through another program's own reading of its
+  arguments (an interpreter's code, a program's own pattern matching, xargs' or find's substitution, a search path or
+  a copy of git set up for a later command) where main allows the same line; config files named through git's config
+  environment or written by git config (HARN-032's, the coordinator's backlog).
+
+Known limitations and follow-ups:
+- LOW, fail-closed (round 32): the inline-config key list is strict, so keys main let through that can't run a
+  program (advice.*, commit.gpgsign, rebase.autosquash, merge.ff, fetch.prune, diff.noprefix, core.editor naming an
+  editor other than vi or vim) are refused, as are echo or printf strings that mention an unlisted inline setting
+  (the documented over-block). A later story may widen the list with keys that cannot run programs.
 
 The shell rule (since round 5, the coordinator's call: every round found an option spelling that defeated a parser
 of cp's, git's or a wrapper's options, so the guard no longer parses them):
@@ -564,3 +575,16 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: escaped quotes, partly quoted values, nested strings that close properly, two settings in one stretch,
     ANSI-C quoting and assignment prefixes; everyday lines pass; 20000 inline aliases in 9.6 s and an 80 KB nested
     line in 3.6 s, against the hook's 60 s; the guard suites pass; no crash. Probe: /tmp/review31/h/.
+- Round 32 — coordinator's final cold breaker (past the cap, coordinator's call) · head 2089566af91bff8d74d8c201b6f9fbb8e433497f · clean
+  - On the head merged onto main 348124f: a differential harness over main, round 29's head and this head, about 700
+    crafted inputs and 480 mined from the tests, with real git runs in a throwaway repository.
+  - No regression against main; no fail-open in this story's code: the check of each setting where it is written held
+    against adjacent, partial, whole, empty and trailing quotes; glued and spaced hook-path settings, settings hidden
+    by redirections, nested sh, su and sg strings, git's parameters variable in every quoting, and `--config-env`
+    were refused.
+  - The only allows found: git reached through a shell variable the guard can't resolve, where main allows the same
+    line (the accepted residual class).
+  - No crash (every exit 0 or 2; an exception refuses); the worst case about 11 s on a 100 KB pipeline, near linear,
+    under the hook's 60 s.
+  - LOW, a known limitation (fail-closed): the strict key list refuses harmless keys main allowed (under Known
+    limitations and follow-ups above).
