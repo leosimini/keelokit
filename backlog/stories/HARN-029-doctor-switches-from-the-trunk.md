@@ -5,8 +5,8 @@ title = "The doctor's own switches come from the trunk in a pull request"
 wave = 33
 depends_on = ["HARN-026"]
 touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_doctor.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
-dimensions = ["security", "logic"]
-invariants = []
+dimensions = ["security", "logic", "integrity"]
+invariants = ["INV-006"]
 risky = true
 +++
 ## Context
