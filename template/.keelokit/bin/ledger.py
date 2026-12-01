@@ -647,9 +647,10 @@ def git_read(args: list[str], data: bytes | None = None, ok: tuple = (0,), env: 
         raise LedgerError(f"cannot run git ({e})") from e
     if r.returncode not in ok:
         i = 0  # the subcommand, past the global options (`-c key=value`, `--attr-source=...`, ESC-514)
-        while i < len(args) - 1 and args[i].startswith("-"):
+        while i < len(args) and args[i].startswith("-"):
             i += 2 if args[i] == "-c" else 1
-        raise LedgerError(f"git {args[i]} failed: {last_error(r.stderr.decode(errors='replace'))}")
+        word = args[i] if i < len(args) else args[0] if args else "(no command)"
+        raise LedgerError(f"git {word} failed: {last_error(r.stderr.decode(errors='replace'))}")
     return r.stdout
 
 

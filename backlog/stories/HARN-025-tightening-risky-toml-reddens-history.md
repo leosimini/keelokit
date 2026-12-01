@@ -111,10 +111,12 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
   (also an uncommitted one, locally) while RISKY_OPEN and the gate do not; `check`'s RISKY_NO_STORY ignores reverts
   (the gate drops a really reverted target).
 
-## Cost (the coordinator's final breaker on 49e9b70, rounds 23 to 25)
-Best of 3, origin/main's ledger and this one back to back on synthetic histories (scratchpad generators: N stories,
-C commits each, V risky.toml versions; gen3 adds sync merges and risky work, NARROW/EVIL narrowings and evil merges).
-Verdicts equal to 49e9b70's on every shape. Bar: 2× main on the named shapes, 3× on any.
+## Cost (found by the coordinator's final breaker on 49e9b70; fixed and timed in rounds 23 to 25)
+Best of 3, origin/main's ledger and this one (the branch after round 25) back to back on synthetic histories
+(scratchpad generators: N stories, C commits each, V risky.toml versions; gen3 adds sync merges and risky work,
+NARROW/EVIL narrowings and evil merges). The verdicts match 49e9b70's on every benchmarked shape (ESC-509 and ESC-512
+change it on purpose elsewhere). Bar: 2× main on the coordinator's four shapes (the plain 1000×1×0, 2000×1×0,
+300×8×30 and 300×8×300), 3× on any; the NARROW+EVIL 300×8×300 gate at about 2× is accepted (the coordinator's call).
 
 | Shape | check | --release --tip |
 |---|---|---|

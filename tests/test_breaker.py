@@ -7288,3 +7288,6 @@ class Harn025UpkeepNarrowingTest(BreakerCase):
         with self.assertRaises(module.LedgerError) as raised:
             module.git_read(["-c", "core.quotePath=false", "diff-tree", "--no-such-option"])
         self.assertIn("git diff-tree failed", str(raised.exception))
+        for only_options in (["-c", "k=v"], ["--attr-source=x", "-c", "k=v"]):  # never a traceback
+            with self.assertRaises(module.LedgerError):
+                module.git_read(only_options)
