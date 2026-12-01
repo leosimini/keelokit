@@ -413,6 +413,17 @@ It is slower than a per-test runner, but it works with Vitest and Jest of any ve
 Vitest plugin (10.0) runs no tests per mutant under Vitest 5 and reports every mutant as
 survived. So critical areas are kept small and their rules pure.
 
+Keelokit's own critical code, the guard and the doctor, is Python: `scripts/mutation.sh` at the repo's root
+(not the template's) runs mutmut 2 on the copy the unit tests run (`mutate` in `.keelokit/critical.toml`), the
+weekly workflow `mutation.yml` one job per area. Its suites take minutes and run those files as copies in
+temporary repos, so mutmut's own runner would take days: the script maps once, under coverage (subprocesses
+included), which tests reach which line, runs only those per mutant, fail-fast, and tests a stable sample of
+the mutants (each area's `sample` in critical.toml, or `--sample`; by a hash of each mutant's code, its index
+and how many identical lines precede it, so the same code gives the same score on the one Python the script
+runs, 3.12, the weekly job's, and a repeated line's copies are picked one by one), the score an estimate of the
+whole one, printed with its 95% (Wilson) interval. The guard's sample runs as three weekly jobs
+(`--shard i/3`, by the same hash), each scored on its own against the break, so each fits GitHub's timeout.
+
 Not done yet, on purpose: native E2E on a device or emulator (Maestro). The mobile journeys run
 on Expo web, which covers the app's logic and screens but not native modules, permissions or
 the OS lifecycle. A Maestro job needs a native build and an emulator in CI (about 20–40 minutes
