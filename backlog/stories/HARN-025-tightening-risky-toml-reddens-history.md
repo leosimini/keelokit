@@ -114,9 +114,9 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 ## Cost (found by the coordinator's final breaker on 49e9b70; fixed and timed in rounds 23 to 25)
 Best of 3, origin/main's ledger and this one (the branch after round 25) back to back on synthetic histories
 (scratchpad generators: N stories, C commits each, V risky.toml versions; gen3 adds sync merges and risky work,
-NARROW/EVIL narrowings and evil merges). The verdicts match 49e9b70's on every benchmarked shape (ESC-509 and ESC-512
-change it on purpose elsewhere). Bar: 2× main on the coordinator's four shapes (the plain 1000×1×0, 2000×1×0,
-300×8×30 and 300×8×300), 3× on any; the NARROW+EVIL 300×8×300 gate at about 2× is accepted (the coordinator's call).
+NARROW/EVIL narrowings and evil merges). The verdicts match 49e9b70's on every benchmarked shape (ESC-509 changes them on purpose
+elsewhere). Bar: 2× main on the coordinator's four shapes (the plain 1000×1×0, 2000×1×0, 300×8×30 and 300×8×300), 3× on
+any other.
 
 | Shape | check | --release --tip |
 |---|---|---|
@@ -127,7 +127,7 @@ change it on purpose elsewhere). Bar: 2× main on the coordinator's four shapes 
 | gen3 300×8×30 | 1.13× | 1.26× |
 | gen3 300×8×300 | 1.05× | 1.71× |
 | gen3 NARROW+EVIL 200×20×50 | 1.24× | 1.37× |
-| gen3 NARROW+EVIL 300×8×300 | 1.46× | 1.93–2.10× (was 5.9× at a450c68) |
+| gen3 NARROW+EVIL 300×8×300 | 1.46× | 1.93–2.10× (5.9× at a450c68, timed in round 24) |
 
 `test_HARN_025_S49` counts git calls on two sizes of one shape, so the cost cannot turn quadratic silently.
 
@@ -628,3 +628,24 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     `check` for the story; the fix walk is quadratic in a contrived graph (3,000 fixes off one broken run); a
     directory at the path that loses one of its files reads as no file (no wrong verdict: the floor covers it).
   - Clean, so HARN-025 closes again.
+- Round 23 · head a450c68c5a21ca27107058f5ce92723c688e8dc3 · 2 findings: ESC-511, ESC-512 · fixed in 33dacf9
+  - Before it, after round 22's close, the coordinator's final breaker on 49e9b70 found no fail-open in the union
+    rule, but a blocking cost regression (3.5× to 9× main, ESC-510) and an upkeep Decision freeing a narrowing after
+    its first close (ESC-509, masked): both fixed in a450c68, the cost by batching git's answers with no verdict change.
+  - Round 23 (differential fuzzers against 49e9b70, the cost shapes): ESC-511 (cost, 2 to 5.6× main with sync merges
+    and risky work on every branch) and ESC-512 (a spurious MERGE_* note from the union ask, warning only).
+- Round 24 · head 33dacf9237a6413368936028d1cecb317a7d9507 · 2 findings: ESC-513, ESC-511 · fixed in 9f32297
+  - No verdict change over 1,380 seeds. ESC-513 (run caches not keyed by repository, only by reassigning ROOT);
+    ESC-511 still over 2× on narrowing histories with evil merges (per-call hash-object, per-merge merge-base).
+- Round 25 · head 9f32297f9fb5b85c846c829ae8376e86e7a55358 · 1 finding: ESC-514 · fixed in 7c06904
+  - No verdict change in normal use over 483 seeds (merge-tree and merge-base failures injected, partial clones).
+    ESC-514: a failing git read named "-c". Note, the coordinator's call (option A): under an injected failure inside
+    a merge's own-resolution read, fail-closed covers the merges of the failing call (a known limitation now).
+- Round 26 · head a242033e932cf8309e46a3024ee1657eb79a7cec · 1 finding: ESC-514 · fixed in 52e7b87
+  - ESC-514's message loop raised IndexError for an argument list of options only (no caller passes one); and two
+    wording notes on the cost section. 360 tests OK, 50 seeds equal.
+- Round 27 · head 52e7b87a629b0223b5524d418b160f1137553fcf · clean
+  - No code finding: 360 tests OK, 30 seeds equal to a242033, every call shape names its subcommand. Notes: an
+    options-only read with no stderr reads "git fetch failed" from last_error's older fallback (no caller passes one);
+    the cost section's wording (ESC-512 is no verdict change, the bar) is fixed in the close.
+  - Clean, so HARN-025 closes again; main is merged after HARN-035 lands (the coordinator's order).
