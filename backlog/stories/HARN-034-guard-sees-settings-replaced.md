@@ -489,7 +489,11 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - HIGH: the recursion's cost grew with the nesting (minutes on one long line), past the hook's own timeout.
   - In place of the recursion: any segment whose text, quotes and escapes removed, sets config anywhere has every
     `section.key=value` in that text checked against the list, and a key built by an expansion, a glob or a brace
-    refused, in one pass at any depth. A message or another program's string naming an unlisted key there is an
-    intended over-block; a quoted command in a message that names only listed keys now passes.
+    refused, in one pass at any depth, over the whole line (a pipe or an earlier segment feeding git included). By
+    the coordinator's call it fires where that text names git, sets git's config environment, or holds a command
+    word built by an expansion, a glob or a brace, or a program neither an exec-style wrapper nor known not to be
+    git; everyday inline code naming no git passes. A message or string naming an unlisted key on such a line is an
+    intended over-block; a quoted command in a message that names only listed keys passes. A long nested line
+    decides within the hook's own timeout.
   - Held: arrays and positional parameters, piping into a shell, here-documents and here-strings, `--` forms, other
     carriers (python, perl, awk, make, tmux, ssh strings); no regression; no crash. Probe: /tmp/review26/h/.

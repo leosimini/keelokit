@@ -2169,17 +2169,62 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
 
 
 CONFIG_TEXT = re.compile(r"(?i)(?:^|\s)-c|--config-env|GIT_CONFIG_")
-DOTTED_KEY = re.compile(r"(?<![\w.-])([A-Za-z0-9-]+(?:\.[^\s=]+)*\.[A-Za-z][A-Za-z0-9-]*)=(\S*)")
+GIT_NAMED = re.compile(r"(?:^|[\s;&|(){}!=`])(?:\S*/)?git(?=$|[\s;&|(){}`])")
+# Programs after which the next command word is again a command (exec-style wrappers and shells), and programs known
+# not to be git: a command word that is neither, or is built by an expansion, a glob or a brace, may be git.
+EXEC_WRAPPERS = {"env", "sudo", "doas", "su", "runuser", "sg", "newgrp", "capsh", "flock", "watch", "xargs", "eval",
+                 "nice", "ionice", "chrt", "taskset", "timeout", "command", "builtin", "exec", "nohup", "setsid",
+                 "stdbuf", "unbuffer", "chronic", "chroot", "unshare", "nsenter", "script", "time", "busybox", "strace",
+                 "pkexec", "setpriv", "firejail", "systemd-run", "parallel", "then", "do", "else", "if", "while",
+                 "until", "coproc"} | SHELLS | {"ash", "mksh", "fish", "tcsh", "csh"}
+NOT_GIT = {"python", "python3", "node", "deno", "perl", "ruby", "php", "lua", "awk", "gawk", "sed", "grep",
+           "egrep", "rg", "jq", "yq", "echo", "printf", "cat", "head", "tail", "make", "npx",
+           "uv", "uvx", "pip", "pip3", "pytest", "cargo", "go", "java", "gh", "curl", "wget", "docker", "kubectl",
+           "psql", "sqlite3", "mysql", "true", "false", "test", "[", "ls", "find", "cd", "mkdir", "touch", "cp", "mv",
+           "rm", "chmod", "tar", "zip", "unzip", "diff", "sort", "uniq", "wc", "cut", "tr", "tee", "xxd", "base64",
+           "openssl", "ssh", "scp", "rsync", "tmux", "code", "claude", "ruff", "mypy", "black", "eslint", "prettier",
+           "tsc", "vitest", "jest", "playwright", "copier", "mutmut", "export", "declare", "local", "readonly", "set",
+           "unset", "source", ".", "read", "exit", "return", "shift", "trap", "wait", "kill", "sleep", "date", "pwd"}
 
 
-def config_text_refused(segment: str) -> bool:
-    """Round 26: a segment whose text, quotes and escapes removed, sets config (`-c`, `--config-env`, git's config
+def git_could_run(text: str) -> bool:
+    """The coordinator's trigger for config_text_refused: the text names git, sets git's config environment, or holds
+    a command word that is built by an expansion, a glob or a brace, or is a program neither a wrapper nor known not
+    to be git."""
+    if re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text):
+        return True
+    command = True
+    for tok in re.findall(r"[^\s;&|(){}!`]+|[;&|(){}!`]", text):
+        if tok in ";&|(){}!`":
+            command = True
+            continue
+        if not command:
+            continue
+        if re.search(r"[$*?\[{]", tok):
+            return True
+        name = Path(tok).name
+        if re.fullmatch(r"\w+=.*", tok) or re.fullmatch(r"-.*|\d[\w.]*", tok):
+            continue  # an assignment, or a wrapper's option or number
+        if name in EXEC_WRAPPERS:
+            continue
+        if name in NOT_GIT or re.fullmatch(r"python[\d.]*|pip[\d.]*|node\d*", name):
+            command = False
+            continue
+        return True
+    return False
+DOTTED_KEY = re.compile(r"(?<![\w.-])(?:-c|--config-env=?)?([A-Za-z0-9][A-Za-z0-9-]*(?:\.[^\s=]+)*\.[A-Za-z][A-Za-z0-9-]*)"
+                        r"=(\S*)")
+
+
+def config_text_refused(cmd: str) -> bool:
+    """Round 26: a line whose text, quotes and escapes removed, sets config (`-c`, `--config-env`, git's config
     environment) anywhere, a command string at any depth included, has every `section.key=value` in that text checked
-    against the list, and a key built by an expansion, a glob or a brace refused. One pass over the text: it reads
-    git's name however it is spelled (or not named at all: a variable, a glob, xargs), and a string however deep.
+    against the list, and a key built by an expansion, a glob or a brace refused, where git_could_run says git may
+    read it. One pass over the text: git's name however spelled (or not named: a variable, a glob, xargs), a string
+    however deep.
     Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
-    text = re.sub(r"['\"\\]", "", segment)
-    if not CONFIG_TEXT.search(text):
+    text = re.sub(r"['\"\\]", "", cmd)
+    if not CONFIG_TEXT.search(text) or not git_could_run(text):
         return False
     for word in text.split():
         head = word.split("=", 1)[0]
@@ -2203,12 +2248,10 @@ def config_text_refused(segment: str) -> bool:
 
 
 def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
-    """A segment that runs git with inline config not plain or not of listed keys (rounds 20 to 25), or whose text
-    sets config of an unlisted key at any depth (round 26, in place of reading each string by recursion)."""
-    if (git_head or any(is_git_word(w) for w in raw_tokens(segment) or [])) and \
-            (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
-        return True
-    return config_text_refused(segment)
+    """A segment that runs git with inline config not plain or not of listed keys (rounds 20 to 25); the line's text
+    at any depth is config_text_refused's (round 26)."""
+    return (git_head or any(is_git_word(w) for w in raw_tokens(segment) or [])) and \
+        (inline_config_unplain(segment, words) or inline_config_key_refused(segment))
 
 
 def is_git_word(word: str) -> bool:
@@ -2368,6 +2411,8 @@ def settings_replaced_as_written(cmd: str) -> bool:
     bare = unquoted(cmd)
     moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
         any(moves_shell(w) for seg in segments(cmd) for w in shell_words(seg))  # rounds 10, 13 and 14
+    if config_text_refused(cmd):
+        return True  # the whole line, so a pipe or an earlier segment feeding git is read with it (round 26)
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
     for segment in segments(cmd):
         try:
