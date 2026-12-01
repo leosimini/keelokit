@@ -1075,6 +1075,27 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_inline_config_is_read_in_any_command_string(self):
+        """Round 25: a wrapper can hand a quoted command string to a shell in more ways than the guard listed (su's and
+        runuser's long and glued options, sg after `-`, capsh, flock, watch, env's grouped -S, eval behind a prefix,
+        a here-string, a shell off the list), so every word holding a blank is read as a command line too, from
+        each git it names."""
+        f = "git -c core.fsmonitor=x status"
+        for cmd in (f"sg - root '{f}'", "sg - grp 'git -c core.pager=less log'", f"runuser --command='{f}'",
+                    f"runuser --command '{f}'", f"runuser root -c'{f}'", f"su --command='{f}'", f"su --command '{f}'",
+                    f"su root --command='{f}'", f"su --session-command='{f}'", f"su -c'{f}'", f"su -c'{f}' root",
+                    f"capsh -- -c '{f}'", f"bash -c -- '{f}'", f"flock /tmp/lk -c '{f}'", f"watch -n1 -g '{f}'",
+                    f"watch '{f}'", f"newgrp root <<< '{f}'", f"env -iS '{f}'", f"env -vS '{f}'", f"A=1 eval '{f}'",
+                    f"builtin eval '{f}'", f"command eval '{f}'", f"time eval '{f}'", f"ash -c '{f}'",
+                    f"busybox ash -c '{f}'", f"mksh -c '{f}'", f"fish -c '{f}'", f"tcsh -c '{f}'",
+                    f"x '{f}; true'", "su -c \"sh -c 'git -c core.pager=less log'\"", f"su -c git\\ -c\\ core.pager=less\\ log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("su -c 'git -c core.pager=cat log'", "watch 'git status'", "flock /tmp/lk -c 'git log'",
+                    "git commit -m 'fix the git -c parsing'", "echo 'a b c'", "env -iS 'git status'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
