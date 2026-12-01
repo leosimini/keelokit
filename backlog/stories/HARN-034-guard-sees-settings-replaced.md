@@ -339,3 +339,16 @@ share, so the balance test lets a shard that holds one module alone be the heavi
     crash or timeout on about 260 fuzzed and pathological lines.
   - Round 14 is the last round (coordinator's call): remaining shell-reading gaps move to the guard lexer story, which
     starts next.
+- Round 15 · head 82bea1255027ab273c529ed4d89074ae8195bb87 · 4 findings (1 HIGH, 1 MEDIUM, 1 LOW, 1 expected): fixed in the commit that records this round
+  - Required by the ledger (RISKY_AFTER_CLOSE): the five-shard change touched the CI workflow after the close; scoped
+    to it.
+  - HIGH: the head's CI failed, a timing test of this story (sixty thousand operands in 30 seconds) ran past its
+    bound on CI's slower runner in two of three runs; twenty thousand operands now, still far from a quadratic
+    reading. Probe: /tmp/breaker15-HARN-034/shard1.log.
+  - MEDIUM: the balance test's lone-module rule had no upper bound; a lone module must now weigh at most eight of
+    the job's ten minutes.
+  - LOW: no test caught an empty shard (which runs the whole suite), nor checked the count CI runs; both are checked.
+  - Expected: the doctor's RISKY_AFTER_CLOSE on that head, which this round answers.
+  - Held: every test file in exactly one shard at three, four and five, the workflow's matrix, count and name
+    agreeing, the timeout and the rest of the workflow unchanged, no guard or hook change after round 14's fix, the
+    two guard copies identical; CI shard times at five shards from 5m26s to 7m38s.

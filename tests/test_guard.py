@@ -3441,10 +3441,11 @@ class SettingsReplacedTest(unittest.TestCase):
 
     def test_HARN_034_S1_many_operands_after_options_are_read_in_linear_time(self):
         """Round 3: with every operand after an option each one was a possible destination, and the sources were
-        rebuilt for each (quadratic); the known settings were resolved again on every name."""
+        rebuilt for each (quadratic); the known settings were resolved again on every name. Twenty thousand
+        operands: a quadratic reading would take far longer, a linear one fits CI's slower runner (round 15)."""
         code = ("import sys; sys.argv = ['g']\n"
                 f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
-                "guard.settings_replaced('cp ' + ' '.join(f'src/f{i} -v' for i in range(60_000)))\n")
+                "guard.settings_replaced('cp ' + ' '.join(f'src/f{i} -v' for i in range(20_000)))\n")
         r = subprocess.run([sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=30, env=self.env(),
                            cwd=self.repo)
         self.assertEqual(r.returncode, 0, r.stderr)
