@@ -28,7 +28,8 @@ The template owns infrastructure; the product owns its code. `copier.yml` lists 
   Without python3 every Claude hook turns off and says so, and pre-commit stops the commit
   with the reason (`tests/test_hooks.py` runs each hook without it).
   While a merge is in progress (HARN-035), the pre-commit judges what the merge itself adds: a staged file whose
-  whole blob is identical to a merged parent's already on origin/main (and new to HEAD) is main's, judged there; no
+  whole blob is identical to a merged parent's already on origin/main (and new to HEAD) and to origin/main tip's is
+  main's, judged there; no
   line is main's on its own. "Landed" is read from no
   setting: MERGE_HEAD's plain object names, reached from `refs/remotes/origin/main` through commit and tree objects
   that hash to their names; no origin/main or no such parent, judged as before.

@@ -6,9 +6,10 @@
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in
   progress, a file whose whole content is identical to a merged parent's already on `origin/main` (reached from it
-  through objects that hash to their names) is now main's; every other file is judged as before, and without
+  through objects that hash to their names) and to `origin/main`'s current copy is now main's; every other file is judged as before, and without
   `origin/main` nothing changes. A file main brings with such strings that both sides changed, or that you edit in
   the merge, is still refused: take main's version in the merge and re-apply your change in a plain commit after it.
+  Merging an older commit of main whose files main has changed since is judged as before: merge the latest main.
 - **The guard reads no config the environment names, and its hooks run what the project ships (HARN-032).** The
   person's yes is `git -c keelokit.allowTamper=true commit` only: a `keelokit.allowTamper` set in any git config file
   (local `.git/config`, global, system, included) no longer counts, so anyone who kept it in `.git/config` must pass

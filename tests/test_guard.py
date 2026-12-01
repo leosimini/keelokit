@@ -3280,6 +3280,55 @@ class MergeCommitTest(unittest.TestCase):
         sh(self.repo, "git", "add", "-f", "tests/test_ci_shape.py")
         self.assertFalse(guard.landed_same("tests/test_ci_shape.py", "D"), "the index still has it")
 
+    def test_HARN_035_S4_a_spelling_cut_short_in_the_listing_maps_to_no_other_file(self):
+        """Breaker round 5 (ESC-520): with path quoting off, a name holding a line separator was cut short in the
+        newline-split listing and named another file, identical to main's, whose identity dropped the edited file's
+        DB-1. Only a spelling the NUL-separated listing holds, with its status, is exempt."""
+        mig = "apps/api/prisma/migrations/0001_init/migration.sql"
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit(mig + "\u2028b", "select 2;\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        sh(self.repo, "git", "commit", "-qm", "merge main", "--no-verify")  # the branch has both migrations now
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("docs/later.txt", "x\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        sh(self.repo, "git", "config", "core.quotePath", "false")
+        self.stage(mig + "\u2028b", "select 3;\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("DB-1", self.last)
+
+    def test_HARN_035_S4_a_stale_copy_from_a_landed_side_commit_is_judged(self):
+        """Breaker round 5 (ESC-521): a side commit merged into main earlier still holds the copy main later fixed;
+        merging it by name brought the stale copy back, exempt. A file is main's only when it is also as origin/main's
+        tip has it."""
+        side = self.side("side", "ci/side.yml", f"jobs:\n  unit:\n{CI_LINE}\n")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "merge", "-q", "--no-ff", "--no-verify", "-m", "main merges side", side)
+        self.commit("ci/side.yml", "jobs:\n  unit:\n    timeout: 5\n", "a person removes the line")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge(side)
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/side.yml", self.last)
+
+    def test_HARN_035_S4_a_file_main_moved_on_since_the_merged_parent_fails_closed(self):
+        """The tip rule's known limitation: merging an older main commit whose copy main has since changed is judged
+        whole (remedy: merge the latest main), while merging the latest main passes."""
+        old = self.rev("origin/main")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("tests/test_ci_shape.py", LANDED_TEST + "MORE = 1\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge(old)
+        self.assertEqual(self.verdict(), 1)
+        sh(self.repo, "git", "merge", "--abort")
+        self.merge("origin/main")
+        self.assertEqual(self.verdict(), 0, self.last)
+
     # S5: an octopus merge: each landed parent counts, an unlanded one doesn't
 
     def test_HARN_035_S5_octopus_with_a_clean_side_branch_commits(self):

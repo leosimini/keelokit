@@ -18,8 +18,10 @@ brings reads as the branch's addition. Every open pull request must merge main, 
 
 This loosens the guard, so it stays narrow. While a merge is in progress (MERGE_HEAD exists), a staged file is
 exempt from the pre-commit's per-file rules only when its whole blob is identical, byte for byte (mode too), to that
-path's blob in a merged parent that is already on origin/main. A deletion counts only when HEAD has the path and the
-landed parent and the index lack it; a listing spelling git quotes is never exempt (after round 4). No line
+path's blob in a merged parent that is already on origin/main, and to origin/main tip's blob for that path (after
+round 5: a copy main has since changed is not main's now). A deletion counts only when HEAD has the path and the landed
+parent, the tip and the index lack it. Only a spelling git's NUL-separated listing holds, with its status, is ever
+exempt, and never one git quotes (after rounds 4 and 5). No line
 or match is ever main's on its own: rounds 1 to 3 found three ways to steer a line-level exemption, and the
 coordinator replaced it with this rule after round 3. Every other file is judged exactly as before, against the first
 parent. Content identical only to an unlanded parent gets nothing; with no origin/main, or a parent it does not reach, nothing changes (fail closed). "Landed" rests on nothing
@@ -32,6 +34,9 @@ the landed parent is read through hashed objects too (HARN-003's way).
 
 Does NOT do: change the Claude PreToolUse hook (Edit, Write, Bash); exempt anything in a commit that is no merge
 (cherry-pick, revert, rebase); run gitleaks differently (it still sees the whole staged diff; it passed on main).
+
+Known limitation (fail-closed, the tip rule): merging a commit of main older than its tip, where main has changed a
+file since, judges that file whole. Remedy: merge the latest main.
 
 Known limitation (fail-closed): a file main brings with QA-4's strings (or another rule's) that both sides changed,
 or that the resolution edits, is identical to no landed parent's copy, so it is judged whole against the first
@@ -72,8 +77,9 @@ Scenario: [S3] Content identical only to an unlanded parent gets no exemption
   When a branch merges a side branch carrying the pattern or a registry change, or a local main not yet on origin/main
   Then the pre-commit refuses it
 
-Scenario: [S4] Without origin/main, with a MERGE_HEAD that is no object name or names a commit HEAD has, or for a
-  listing spelling the index doesn't hold, judged as before
+Scenario: [S4] Without origin/main, with a MERGE_HEAD that is no object name or names a commit HEAD has, for a
+  listing spelling the index or the NUL-separated listing doesn't hold, or for a copy that is not as origin/main's tip
+  has it (a stale landed side commit, an older main commit), judged as before
   Then the merge of main's content is refused
   And a MERGE_HEAD naming a commit of origin/main already in HEAD (git writes no merge for it) exempts nothing
 
@@ -147,3 +153,15 @@ The guard still only blocks or lets a call through (INV-002).
     check; the forged-origin/main argument (no capability beyond the hookless-commit residual).
   - Past the cap: round 5 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
     to how the exemption maps a listing entry to the index and landed-tree entries.
+- Round 5 · head d3dca5a4a01fedef1cd7e074656dc6bf744586b9 · 2 findings (1 LOW fail-open in scope, 1 out of the brief's scope): ESC-520, ESC-521 · fixed in the commit that records this round
+  - LOW, in scope, fail-open: exempt paths were mapped from the newline-split listing; with path quoting off a name
+    was cut short into another file's spelling, whose identity dropped the edited file's path rule. Now only a
+    spelling the NUL-separated listing holds, with its status. ESC-520. Probe: breaker5/p4_u2028_split.sh.
+  - Out of the brief's scope, a regression against main: a side commit landed earlier brought its stale copy of a
+    protected file back, exempt. On the coordinator's call, the tip rule: a file is exempt only when it is also as
+    origin/main's tip has it. ESC-521. Probe: breaker5/x1_stale_side_revert.sh.
+  - Held: intent-to-add entries, directory/file/gitlink/symlink swaps, case folding, conflict and multi-entry index.
+  - Out of scope, pre-existing on the base (with or without a merge): one sparse-checkout gap in QA-4's added-line
+    read, reported to the coordinator for the guard backlog.
+  - Past the cap: round 6 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
+    to the NUL-separated mapping and the tip rule.

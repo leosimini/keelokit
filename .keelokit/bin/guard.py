@@ -2246,22 +2246,46 @@ def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
     return entry
 
 
+@functools.cache
+def staged_listing() -> dict[str, str]:
+    """Each staged path → its status, from git's NUL-separated listing: the only spellings the merge exemption maps
+    (breaker round 5, ESC-520: a newline-split listing can cut a name short into another file's)."""
+    out = plain_git("diff", "--cached", "--name-status", "-z", "--no-renames").stdout.decode("utf-8", "surrogateescape")
+    fields = out.split("\0")
+    return {fields[k + 1]: fields[k] for k in range(0, len(fields) - 1, 2) if fields[k]}
+
+
+@functools.cache
+def tip_tree() -> str:
+    """origin/main's tip tree, read through its hashed commit object; "" when there is none."""
+    tip = plain_git("rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}").stdout.decode(
+        "ascii", "replace").strip()
+    kind, body = verified([tip]).get(tip, ("", b""))
+    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
+    return tree if OID.fullmatch(tree) else ""
+
+
 def landed_same(path: str, status: str = "M") -> bool:
-    """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it, so whatever
-    it holds is main's. How a listing entry maps to the index and the trees (the coordinator's rule after breaker round
-    4, ESC-519): a spelling git quotes is never exempt; a change needs an index entry under that very spelling equal
-    to the landed parent's entry; a deletion (`D`) counts only when HEAD has the path, the landed parent lacks it and
-    the index lacks it. Absence on both sides alone proves nothing."""
+    """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it, and as
+    origin/main's tip has it, so whatever it holds is main's now. How a listing entry maps to the index and the trees
+    (the coordinator's rules after breaker rounds 4 and 5, ESC-519 to ESC-521): only a spelling git's NUL-separated
+    listing holds, with that status, and never one git quotes; a change needs an index entry under that very spelling
+    equal to the landed parent's entry and the tip's; a deletion (`D`) counts only when HEAD has the path and the
+    landed parent, the tip and the index lack it. Absence on both sides alone proves nothing; a copy main has since
+    changed (a stale landed side commit, an older main commit) is judged whole."""
     landed = landed_parents()
-    if not landed or path.startswith('"'):
+    tip = tip_tree() if landed else ""
+    if not tip or path.startswith('"') or staged_listing().get(path) != status:
         return False
     staged = index_entry(path)
     if status != "D":
-        return isinstance(staged, tuple) and any(tree_path(tree, path) == staged for _, tree in landed)
+        return isinstance(staged, tuple) and tree_path(tip, path) == staged and \
+            any(tree_path(tree, path) == staged for _, tree in landed)
     head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
     kind, body = verified([head]).get(head, ("", b""))
     tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
-    if staged is not None or not OID.fullmatch(tree) or not isinstance(tree_path(tree, path), tuple):
+    if staged is not None or not OID.fullmatch(tree) or not isinstance(tree_path(tree, path), tuple) \
+            or tree_path(tip, path) is not None:
         return False
     return any(tree_path(t, path) is None for _, t in landed)
 
@@ -2311,7 +2335,7 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-1: {path} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
     tampered = [(f, lbl) for f, lines in added.items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f) and not landed_same(f)]
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f) and not landed_same(f, staged_listing().get(f, ""))]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
