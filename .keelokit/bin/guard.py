@@ -2168,6 +2168,29 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
             return None
 
 
+def inline_config_refused(segment: str, words: list[str], git_head: bool = False, depth: int = 0) -> bool:
+    """A segment that runs git with inline config not plain or not of listed keys; and, read the same way, every word
+    of it holding a blank, from the word itself and from each git it names (round 25: a wrapper can hand a command
+    string to a shell in more ways than any list of them; bounded depth)."""
+    if (git_head or any(is_git_word(w) for w in raw_tokens(segment) or [])) and \
+            (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
+        return True
+    if depth >= 3:
+        return False
+    for w in words:
+        if not re.search(r"[ \t\n]", w):
+            continue
+        for text in ([w] + [w[m.start():] for m in re.finditer(r"git\b", w) if m.start()])[:9]:  # bounded
+            for inner in segments(text):
+                try:
+                    inner_words = shlex.split(inner, posix=True)
+                except ValueError:
+                    inner_words = inner.split()
+                if inner_words and inline_config_refused(inner, inner_words, False, depth + 1):
+                    return True
+    return False
+
+
 def is_git_word(word: str) -> bool:
     """Whether a word as written runs git: its last piece after a glued opener or operator (a subshell's `(`, `!(`, a
     background `&`, which segments() doesn't split at), quotes removed, names git (rounds 23 and 24)."""
@@ -2361,9 +2384,8 @@ def settings_replaced_as_written(cmd: str) -> bool:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
         if re.search(r"\$['\"]", segment) and ansi_c_command(segment):
             return True  # `$'…'` where a command is named: what runs can't be read (round 10)
-        gits = any(head == "git" for _, head in positions) or any(is_git_word(w) for w in raw_tokens(segment) or [])
-        if gits and (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
-            return True  # rounds 20 to 23, the coordinator's call: inline config on a plain line, of listed keys only
+        if inline_config_refused(segment, words, any(head == "git" for _, head in positions)):
+            return True  # rounds 20 to 25, the coordinator's call: inline config on a plain line, of listed keys only
         if not positions:
             continue
         gits = [k for k, head in positions if head == "git"][:8]  # bounded: `git git git …` stays linear

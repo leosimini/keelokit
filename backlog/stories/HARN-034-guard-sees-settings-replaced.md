@@ -469,3 +469,14 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: glued `((`, groups, substitutions, arithmetic; every wrapper probed (timeout, nohup, nice, xargs, find's
     exec and others); separators and CR/LF line endings; padded keys git refuses; two parameters words; no
     regression against round 23's head; no crash over about 560 inputs and a fuzz set. Probe: /tmp/review24/h/.
+- Round 25 · head a2ce1867584d021fbc50ba3dbaf7e2e72d2c8194 · 2 findings (HIGH): fixed in the commit that records this round
+  - Narrow, on round 24's changes.
+  - HIGH, in round 24's own code: sg's command was taken from the wrong word when its login dash came first.
+  - HIGH, the class round 24 met (pre-existing): a wrapper can hand a quoted command string to a shell in more ways
+    than the guard listed (long and glued options of su and runuser, capsh, flock, watch, env's grouped split option,
+    eval behind a prefix, a here-string, shells off the list). In place of a longer list, every word holding a blank
+    is read as a command line too, from the word itself and from each git it names, to a bounded depth, by the same
+    inline-config rule.
+  - Held: openers glued to git that bash reads otherwise (redirections, assignments) refused or harmless; sudo's shell
+    options harmless; no false refusals of ordinary lines probed; no regression against round 24's head over 610
+    earlier inputs; no crash. Probe: /tmp/review25/h/.
