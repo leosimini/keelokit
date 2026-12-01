@@ -24,14 +24,14 @@ id = "SEC-1"
 level = "MUST NOT"
 rule = "Commit a secret (API key, token, password, private key) anywhere in the repo."
 why = "A token was found written into a git remote URL; secrets in git are permanent."
-enforced_by = ["ci:secrets", "claude-hook:guard.py", "git-hook:pre-commit", "script:scripts/verify.sh"]
+enforced_by = ["ci:secrets", "claude-hook:guard.py", "git-hook:pre-commit", "git-hook:pre-merge-commit", "script:scripts/verify.sh"]
 
 [[rule]]
 id = "SEC-2"
 level = "MUST NOT"
 rule = "Create, edit or commit .env files other than .env.example / .env.ci."
 why = "Real values belong in the secret store (Fly secrets, EAS secrets), never in the tree."
-enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit"]
+enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit", "git-hook:pre-merge-commit"]
 
 [[rule]]
 id = "SEC-3"
@@ -82,7 +82,7 @@ id = "DB-1"
 level = "MUST NOT"
 rule = "Edit or delete a migration that already exists on origin/main; add a new one."
 why = "Applied migrations are history; editing them desynchronises every database."
-enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit"]
+enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit", "git-hook:pre-merge-commit"]
 when = "apps/api"
 needs = ["database"]
 
@@ -226,7 +226,7 @@ id = "QA-4"
 level = "MUST NOT"
 rule = "Skip, focus or silence a test or check (.skip, .only, xit, eslint-disable, @ts-ignore, continue-on-error) without the human's yes."
 why = "Going green by disabling the test that caught the bug is the cheapest way to lie."
-enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit"]
+enforced_by = ["claude-hook:guard.py", "git-hook:pre-commit", "git-hook:pre-merge-commit"]
 
 
 # ── Bugs come in classes: invariants, critical areas, adversarial review, tests that bite ──────

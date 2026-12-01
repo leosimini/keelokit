@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **The git pre-commit judges exactly what git commits, and clean merges are judged too (HARN-036).** The guard now
+  reads the tree git will write from the index (its cached tree included), NUL-separated and by object id, so no file
+  name (quoted, holding a line separator or tab, not UTF-8, or spelled like an index stage such as `0:x`) and no
+  sparse checkout keeps a file from SEC-1, SEC-2, DB-1 or QA-4. An index whose entries disagree with the tree git
+  would commit is refused: run `git reset` (your files stay) and stage again. New hook: `.githooks/pre-merge-commit`
+  runs the same checks on a merge `git merge` commits by itself (before, such merges were never checked), and the
+  doctor now expects it wherever it expects the pre-commit (`/keelokit:harness-upgrade` brings it; an adopted repo
+  with its own hooks calls `guard.py git-pre-merge-commit` from its pre-merge-commit hook). A clean merge of
+  `origin/main`'s tip still counts main's landed files as main's; any other merge that brings them is refused there
+  and left in progress, and the `git commit` the message suggests judges it knowing what it merges.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in

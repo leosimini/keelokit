@@ -454,35 +454,6 @@ def tree_entry(tree: bytes, name: str, width: int) -> str | None:
     return None
 
 
-def staged_blob(path: str) -> bytes | None:
-    """The staged file at `path` (the pre-commit's read), only when its blob hashes to the name the index gives it
-    (HARN-003: an agent could rewrite a staged loose object in place for the commit and put it back after). None when
-    it is not staged; FORGED when the object doesn't match, isn't a regular file's blob, or passes MAX_DATA."""
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
-    env["GIT_LITERAL_PATHSPECS"] = "1"
-    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
-    entries = [e for e in listed.stdout.split(b"\0") if e]
-    if listed.returncode != 0 or not entries:
-        return None
-    meta, _, name = entries[0].partition(b"\t")
-    fields = meta.decode("ascii", "replace").split(" ")
-    if len(entries) != 1 or name != path.encode("utf-8", "surrogateescape") or len(fields) != 3 or fields[2] != "0" \
-            or fields[0] not in ("100644", "100755"):
-        return FORGED  # a conflict, a link or a submodule: nothing honest to read
-    oid = fields[1]
-    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
-    batch = plain_git("cat-file", "--batch", stdin=f"{oid}\n".encode())
-    head, nl, body = batch.stdout.partition(b"\n")
-    kind = head.decode("ascii", "replace").split(" ")
-    if batch.returncode != 0 or not nl or len(kind) != 3 or kind[:2] != [oid, "blob"] or not kind[2].isdigit() \
-            or int(kind[2]) > MAX_DATA or algo not in ("sha1", "sha256"):
-        return FORGED
-    body = body[:int(kind[2])]
-    if len(body) != int(kind[2]) or hashlib.new(algo, f"blob {len(body)}\0".encode() + body).hexdigest() != oid:
-        return FORGED
-    return body
-
-
 def lexical_rel(path: str) -> str | None:
     """The repo-relative POSIX path as typed, no symlink inside the repository resolved (HARN-032), or None when one of
     its components there is a symlink or it leaves the repository. An absolute path is read from where it first enters
@@ -1906,49 +1877,14 @@ def gitleaks(allow: list[dict]) -> int:
         os.unlink(name)
 
 
-def staged_additions() -> dict[str, list[str]]:
-    """Each staged file (its index path) → its added lines. One diff per file, so no header is parsed: an added line
-    that looks like one (`++ b/<path>` shows as `+++ b/<path>`) can't move the lines after it to another file, and no
-    path is spelled by git's quoting, prefixes or colour. No rename detection: a file moved out of a QA-4 path adds its
-    patterns where it lands (HARN-003). No external diff or textconv: git's own diff of the blobs. Every file is read
-    as text (HARN-032): no size threshold, attributes file, `-diff` attribute or NUL byte makes git call it binary and
-    show none of its lines."""
-    names = subprocess.run(["git", "diff", "--cached", "--name-only", "-z", "--no-renames"], cwd=ROOT,
-                           capture_output=True).stdout.decode("utf-8", "surrogateescape").split("\0")
-    # Each path is a literal pathspec, whatever the session's GIT_*_PATHSPECS say (with GIT_LITERAL_PATHSPECS=1, a
-    # `:(literal)` prefix reads as part of the name, and every diff would come back empty).
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
-    env["GIT_LITERAL_PATHSPECS"] = "1"
-    added: dict[str, list[str]] = {}
-    for path in filter(None, names):
-        diff = subprocess.run(["git", "-c", "diff.noprefix=false", "diff", "--cached", "-U0", "--no-renames",
-                               "--no-ext-diff", "--no-textconv", "--no-color", "--text", "--", path],
-                              cwd=ROOT, capture_output=True, env=env).stdout.decode("utf-8", "replace")
-        lines = diff.split("\n")
-        start = next((i for i, line in enumerate(lines) if line.startswith("@@")), len(lines))
-        plus = [line[1:] for line in lines[start:] if line.startswith("+")]
-        if plus:
-            added[path] = plus
-    return added
-
-
-def staged_rows(path: str) -> bool:
-    """True unless the staged file is TOML with no [[row]] (an unreadable one counts as having rows)."""
-    blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
-    try:
-        return bool(tomllib.loads(blob.decode("utf-8")).get("row"))
-    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-        return True
-
-
 def delegated_append() -> bool:
     """True when the staged corrections file is a delegated review's append: HEAD's state.toml delegates (and the
     staged table is the same), the staged file is HEAD's plus rows, and every new row has approver
     `delegated:<run>` with the staged review file of that run showing it approved."""
     head_table = approval_of(git_bytes("show", f"HEAD:{STATE}"))
-    if not delegates(head_table) or approval_of(git_bytes("show", f":{STATE}")) != head_table:
+    if not delegates(head_table) or approval_of(committed_file(STATE)) != head_table:
         return False
-    head, staged = git_bytes("show", f"HEAD:{CORRECTIONS}") or b"", git_bytes("show", f":{CORRECTIONS}")
+    head, staged = git_bytes("show", f"HEAD:{CORRECTIONS}") or b"", committed_file(CORRECTIONS)
     if staged is None or not staged.startswith(head):
         return False
     try:
@@ -1965,7 +1901,7 @@ def delegated_append() -> bool:
         run = approver.strip()[len("delegated:"):].strip()
         if not RUN_ID.fullmatch(run) or row.get("kind") not in ("backfill", "late"):
             return False
-        review = review_data(git_bytes("show", f":{REVIEWS}/{run}.json"), run)
+        review = review_data(committed_file(f"{REVIEWS}/{run}.json"), run)
         if not review or review.get("mode") != head_table.get("mode") or not approved_in(row, review["rows"]) \
                 or not any(redecided(r, review) for r in review["rows"] if isinstance(r, dict) and
                            (r.get("story"), r.get("commit"), r.get("kind")) ==
@@ -2186,14 +2122,21 @@ def reached(tip: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
 def landed_parents() -> tuple[tuple[str, str], ...]:
     """(commit, its tree) of each commit a merge in progress brings in (MERGE_HEAD) that is on origin/main and not
     already in HEAD: git reduces a MERGE_HEAD parent HEAD has and writes no merge (breaker round 1, ESC-513). When
-    the walk from HEAD can't be read whole, nothing is proved new: none."""
-    where = plain_git("rev-parse", "--git-path", "MERGE_HEAD").stdout.decode("utf-8", "surrogateescape").strip()
-    try:
-        heads = set(read_data(ROOT / where).decode("ascii").split()) if where else set()
-    except (OSError, GuardLimit, UnicodeDecodeError):
-        return ()
+    the walk from HEAD can't be read whole, nothing is proved new: none.
+    In the pre-merge-commit hook git has written no MERGE_HEAD (HARN-036): the only candidate is origin/main's tip, and
+    only when the tree git will commit is exactly git's clean merge of HEAD and that tip."""
     tip, head = (plain_git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}").stdout.decode("ascii", "replace").strip()
                  for ref in ("refs/remotes/origin/main", "HEAD"))
+    if MERGE_HOOK and MERGE_HOOK[0]:
+        heads = {tip} if OID.fullmatch(tip) and OID.fullmatch(head) and staged_listing().tree and \
+            plain_git("merge-tree", "--write-tree", head, tip).stdout.split(b"\n", 1)[0].decode("ascii", "replace") \
+            == staged_listing().tree else set()
+    else:
+        where = plain_git("rev-parse", "--git-path", "MERGE_HEAD").stdout.decode("utf-8", "surrogateescape").strip()
+        try:
+            heads = set(read_data(ROOT / where).decode("ascii").split()) if where else set()
+        except (OSError, GuardLimit, UnicodeDecodeError):
+            return ()
     if not heads or not all(OID.fullmatch(h) for h in (*heads, tip, head)):
         return ()
     landed, _ = reached(tip, heads)
@@ -2206,23 +2149,6 @@ def landed_parents() -> tuple[tuple[str, str], ...]:
     # and no merge is written (ESC-517).
     return tuple((c, t) for c, t in landed.items() if c not in in_head and subprocess.run(
         ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True, env=GIT_ENV).returncode == 1)
-
-
-def index_entry(path: str) -> tuple[str, str] | None | bytes:
-    """(mode, oid) the index gives `path`; None when it has none (a deletion), FORGED when it has more (a conflict)."""
-    env = {k: v for k, v in os.environ.items() if not k.endswith("_PATHSPECS")}
-    env["GIT_LITERAL_PATHSPECS"] = "1"
-    listed = subprocess.run(["git", "ls-files", "-s", "-z", "--", path], cwd=ROOT, capture_output=True, env=env)
-    entries = [e for e in listed.stdout.split(b"\0") if e]
-    if listed.returncode != 0:
-        return FORGED
-    if not entries:
-        return None
-    meta, _, name = entries[0].partition(b"\t")
-    fields = meta.decode("ascii", "replace").split(" ")
-    if len(entries) != 1 or name != path.encode("utf-8", "surrogateescape") or len(fields) != 3 or fields[2] != "0":
-        return FORGED
-    return fields[0], fields[1]
 
 
 def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
@@ -2250,13 +2176,183 @@ def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
     return entry
 
 
+# --- HARN-036: the pre-commit judges the tree git commits ---------------------------------------------------------
+# git commit writes the index's cached tree (its TREE extension), whatever the entries say, and a sparse index can
+# hold a directory where the entries are files; so the guard lists the tree git will write, not its own reading of
+# the index. Every name is the bytes git gives (NUL-separated), decoded only as UTF-8 with surrogateescape and
+# encoded back the same way, so no locale, quoting or line separator makes one name read as another; every file is
+# read by the object id the listing gives it, never by a `:<path>` spelling git may read as an index stage.
+EMPTY_BLOBS = {"e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+               "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"}
+MERGE_HOOK: list[bool] = []  # [True] when run as the pre-merge-commit hook (git-pre-merge-commit)
+INDEX_DISAGREES = ("the index's entries disagree with the tree git would commit (its cached tree, or a sparse "
+                   "entry), so the guard can't tell what this commit holds. Run `git reset` (your files stay) and "
+                   "stage again")
+
+
+class Listing(dict):
+    """Each path of the commit that differs from HEAD → its status (A, M, T, D), as text; `.head` and `.new` map each
+    path's bytes to its (mode, oid) in HEAD and in the tree git will commit; `.tree` is that tree; `.problem` says why
+    the guard can't judge the commit (it is then refused)."""
+    head: dict[bytes, tuple[str, str]]
+    new: dict[bytes, tuple[str, str]]
+    tree: str = ""
+    problem: str | None = None
+
+
+def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
+    """Every file of `tree` (path bytes → (mode, oid)), recursively, NUL-separated; None when git can't list it or it
+    names one path twice."""
+    out = plain_git("ls-tree", "-r", "-z", "--full-tree", tree)
+    if out.returncode != 0:
+        return None
+    entries: dict[bytes, tuple[str, str]] = {}
+    for record in filter(None, out.stdout.split(b"\0")):
+        meta, tab, name = record.partition(b"\t")
+        fields = meta.decode("ascii", "replace").split(" ")
+        if not tab or len(fields) != 3 or not OID.fullmatch(fields[2]) or name in entries:
+            return None
+        entries[name] = (fields[0], fields[2])
+    return entries
+
+
+def index_listing() -> dict[bytes, tuple[str, str]] | None:
+    """Every entry of the index the hook was given (GIT_INDEX_FILE as git set it), expanded from a sparse index;
+    None when git can't list it, an entry is unmerged or one path shows twice."""
+    out = plain_git("ls-files", "-s", "-z", "--full-name")
+    if out.returncode != 0:
+        return None
+    entries: dict[bytes, tuple[str, str]] = {}
+    for record in filter(None, out.stdout.split(b"\0")):
+        meta, tab, name = record.partition(b"\t")
+        fields = meta.decode("ascii", "replace").split(" ")
+        if not tab or len(fields) != 3 or fields[2] != "0" or not OID.fullmatch(fields[1]) or name in entries:
+            return None
+        entries[name] = (fields[0], fields[1])
+    return entries
+
+
+def written_tree() -> tuple[str, str | None]:
+    """(the tree git commits from this index, why there is none): `git write-tree` on a copy of the hook's index, so
+    the cached tree counts as it does for git commit and the hook's index is left as it was."""
+    index = os.environ.get("GIT_INDEX_FILE") or \
+        plain_git("rev-parse", "--git-path", "index").stdout.decode("utf-8", "surrogateescape").strip()
+    source = ROOT / index if index else None
+    with tempfile.TemporaryDirectory(prefix="keelokit-index-") as tmp:
+        copy = Path(tmp) / "index"
+        try:
+            if source and source.exists():
+                shutil.copyfile(source, copy)
+        except OSError as e:
+            return "", f"the index can't be read ({e})"
+        out = subprocess.run(["git", "write-tree"], cwd=ROOT, capture_output=True,
+                             env={**os.environ, "GIT_INDEX_FILE": str(copy)})
+    tree = out.stdout.decode("ascii", "replace").strip()
+    if out.returncode != 0 or not OID.fullmatch(tree):
+        return "", f"git can't write the index's tree ({out.stderr.decode('utf-8', 'replace').strip()})"
+    return tree, None
+
+
+def kind_of(mode: str) -> str:
+    return {"120000": "link", "160000": "gitlink"}.get(mode, "file")
+
+
 @functools.cache
-def staged_listing() -> dict[str, str]:
-    """Each staged path → its status, from git's NUL-separated listing: the only spellings the merge exemption maps
-    (breaker round 5, ESC-520: a newline-split listing can cut a name short into another file's)."""
-    out = plain_git("diff", "--cached", "--name-status", "-z", "--no-renames").stdout.decode("utf-8", "surrogateescape")
-    fields = out.split("\0")
-    return {fields[k + 1]: fields[k] for k in range(0, len(fields) - 1, 2) if fields[k]}
+def staged_listing() -> Listing:
+    """What this commit changes against HEAD, from the tree git will write (HARN-036): the only listing the rules and
+    the merge exemption read (breaker round 5, ESC-520: never a newline-split one). The index entries must be that
+    tree's entries exactly, intent-to-add entries aside (empty, never committed), or nothing is judged."""
+    listing = Listing()
+    listing.head, listing.new = {}, {}
+    tree, why = written_tree()
+    new = tree_listing(tree) if tree else None
+    entries = index_listing() if new is not None else None
+    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
+    old = tree_listing(head) if OID.fullmatch(head) else {}
+    if why or new is None or entries is None or old is None:
+        listing.problem = why or INDEX_DISAGREES
+        return listing
+    if any(new.get(p) != e for p, e in entries.items() if not (p not in new and e[1] in EMPTY_BLOBS)) or \
+            any(p not in entries for p in new):
+        listing.problem = INDEX_DISAGREES
+        return listing
+    listing.head, listing.new, listing.tree = old, new, tree
+    for raw in sorted(old.keys() | new.keys()):
+        before, after = old.get(raw), new.get(raw)
+        if before == after:
+            continue
+        status = "A" if before is None else "D" if after is None else \
+            "T" if kind_of(before[0]) != kind_of(after[0]) else "M"
+        listing[raw.decode("utf-8", "surrogateescape")] = status
+    return listing
+
+
+def blobs(oids: set[str]) -> dict[str, bytes]:
+    """oid → content of each blob named, from one `cat-file --batch`, when it hashes to its name (no size bound: a
+    person is at the terminal); a missing, forged or non-blob object is left out, and reads as unreadable."""
+    oids = {o for o in oids if OID.fullmatch(o)}
+    algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
+    if not oids or algo not in ("sha1", "sha256"):
+        return {}
+    order = sorted(oids)
+    data = plain_git("cat-file", "--batch", stdin="".join(f"{o}\n" for o in order).encode()).stdout
+    found, at = {}, 0
+    for oid in order:
+        nl = data.find(b"\n", at)
+        fields = data[at:nl].decode("ascii", "replace").split(" ") if nl >= 0 else []
+        if not fields or fields[0] != oid:
+            break  # the stream is not what was asked for: nothing more from it
+        if len(fields) != 3 or not fields[2].isdigit():
+            at = nl + 1  # `<oid> missing`
+            continue
+        size = int(fields[2])
+        body, at = data[nl + 1:nl + 1 + size], nl + 2 + size
+        if fields[1] == "blob" and len(body) == size and \
+                hashlib.new(algo, f"blob {size}\0".encode() + body).hexdigest() == oid:
+            found[oid] = body
+    return found
+
+
+def committed_file(path: str) -> bytes | None:
+    """The file at `path` in the tree git commits; None when it has none, FORGED when it is no regular file, its blob
+    doesn't hash to its name or passes MAX_DATA (HARN-003: it proves nothing)."""
+    entry = staged_listing().new.get(path.encode("utf-8", "surrogateescape"))
+    if entry is None:
+        return None
+    body = blobs({entry[1]}).get(entry[1]) if entry[0] in ("100644", "100755") else None
+    return body if body is not None and len(body) <= MAX_DATA else FORGED
+
+
+def landed_migration(path: str) -> bool:
+    """DB-1: a migration under prisma/migrations/ that origin/main's tree has (read through hashed objects; a tree
+    that doesn't hash counts as having it)."""
+    if "prisma/migrations/" not in path or posixpath.basename(path) == "migration_lock.toml":
+        return False
+    tip = tip_tree()
+    return bool(tip) and tree_path(tip, path) is not None
+
+
+def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str]]:
+    """Each changed file → its added lines: git's own diff of the two blobs by object id (no path, so no attribute,
+    textconv or external diff; read as text, HARN-032), every line of a file that is new or changed kind. No rename
+    detection: a file moved out of a QA-4 path adds its patterns where it lands (HARN-003)."""
+    added: dict[str, list[str]] = {}
+    for path in listing:
+        raw = path.encode("utf-8", "surrogateescape")
+        before, after = listing.head.get(raw), listing.new.get(raw)
+        if after is None or after[0] == "160000":
+            continue
+        if before is None or kind_of(before[0]) != kind_of(after[0]):
+            lines = contents.get(after[1], b"").decode("utf-8", "replace").split("\n")
+        else:
+            diff = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
+                             "--no-color", "--text", before[1], after[1]).stdout.decode("utf-8", "replace")
+            out = diff.split("\n")
+            start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
+            lines = [line[1:] for line in out[start:] if line.startswith("+")]
+        if any(lines):
+            added[path] = lines
+    return added
 
 
 @functools.cache
@@ -2281,7 +2377,7 @@ def landed_same(path: str, status: str = "M") -> bool:
     tip = tip_tree() if landed else ""
     if not tip or not ASCII_PATH.fullmatch(path) or staged_listing().get(path) != status:
         return False
-    staged = index_entry(path)
+    staged = staged_listing().new.get(path.encode("utf-8", "surrogateescape"))
     if status != "D":
         return isinstance(staged, tuple) and tree_path(tip, path) == staged and \
             any(tree_path(tree, path) == staged for _, tree in landed)
@@ -2295,15 +2391,17 @@ def landed_same(path: str, status: str = "M") -> bool:
 
 
 def git_pre_commit() -> int:
-    staged = subprocess.run(
-        ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
-    ).stdout.splitlines()
+    """The git pre-commit (and, as git-pre-merge-commit, the pre-merge-commit hook): SEC-1, SEC-2, QA-4 and DB-1 on
+    the tree git will commit, against HEAD (HARN-036)."""
+    listing = staged_listing()
+    if listing.problem:
+        print(f"✖ {listing.problem}", file=sys.stderr)
+        return 1
     problems = []
-    staged_allow = staged_blob(REGISTRY)
+    staged_allow = committed_file(REGISTRY)
     allow = active_allowed(staged_allow)
     allow_tamper = allow_tamper_set()
-    for line in staged:
-        status, _, path = line.partition("\t")
+    for path, status in listing.items():
         found = len(problems)
         # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
         # one whose staged blob doesn't hash to its name proves nothing (HARN-003).
@@ -2311,38 +2409,43 @@ def git_pre_commit() -> int:
             problems.append(f"QA-4: {path} is changed. If a human decided this, commit with "
                             "`git -c keelokit.allowTamper=true commit …` and say why in the message.")
         # The template's corrections file (comments only, no [[row]]) may be added; any other change is the human's.
-        if path == CORRECTIONS and not allow_tamper and not (status == "A" and not staged_rows(path)) \
+        if path == CORRECTIONS and not allow_tamper and not (status == "A" and not committed_rows()) \
                 and not delegated_append():
             problems.append(f"QA-4: {path} (the ledger's approved corrections) is changed. If a person accepted "
                             "these rows, they commit with `git -c keelokit.allowTamper=true commit …`.")
         if path == STATE and not allow_tamper and \
-                approval_of(None if status == "D" else git_bytes("show", f":{STATE}")) != \
-                approval_of(git_bytes("show", f"HEAD:{STATE}")):
+                approval_of(committed_file(STATE)) != approval_of(git_bytes("show", f"HEAD:{STATE}")):
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):
-            problems.append(f"SEC-2: {path} must not be committed")
-        if status in ("M", "D") and applied_migration(path):
-            problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
+            problems.append(f"SEC-2: {shown(path)} must not be committed")
+        if status in ("M", "T", "D") and landed_migration(path):
+            problems.append(f"DB-1: {shown(path)} is already on origin/main; add a new migration instead")
         if len(problems) > found and landed_same(path, status):  # HARN-035: main's own change, merged
             del problems[found:]
-    added = staged_additions()
-    # Secrets: the whole staged file, not only its added lines, so one split over two edits or two
-    # commits is still whole here.
-    for line in staged:
-        status, _, path = line.partition("\t")
+    # Secrets: the whole committed file, not only its added lines, so one split over two edits or two commits is
+    # still whole here. Every blob is read by its object id, at once.
+    wanted = {listing.new[p.encode("utf-8", "surrogateescape")][1] for p, st in listing.items() if st != "D"}
+    contents = blobs(wanted)
+    for path, status in listing.items():
         if status == "D" or allowed(allow, "SEC-1", path):
             continue
-        blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
-        if (label := secret_in(blob.decode("utf-8", "replace"))) and not landed_same(path, status):
-            problems.append(f"SEC-1: {path} contains a {label}")
+        mode, oid = listing.new[path.encode("utf-8", "surrogateescape")]
+        if mode == "160000":
+            continue  # a submodule's commit holds no text here
+        if oid not in contents:
+            problems.append(f"SEC-1: {shown(path)} can't be read as git commits it (its object is missing or doesn't "
+                            "hash to its name)")
+        elif (label := secret_in(contents[oid].decode("utf-8", "replace"))) and not landed_same(path, status):
+            problems.append(f"SEC-1: {shown(path)} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
-    tampered = [(f, lbl) for f, lines in added.items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f) and not landed_same(f, staged_listing().get(f, ""))]
+    tampered = [(f, lbl) for f, lines in committed_additions(listing, contents).items()
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
+                and not landed_same(f, listing.get(f, ""))]
     if tampered and not allow_tamper:
         problems.append(
-            f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
+            f"QA-4: {shown(tampered[0][0])} adds {tampered[0][1]}. If a human decided this, commit with "
             "`git -c keelokit.allowTamper=true commit …` and say why in the message."
         )
     if shutil.which("gitleaks"):
@@ -2354,7 +2457,27 @@ def git_pre_commit() -> int:
         print(f"  keelokit.allowTamper on the command line counts for nothing while {', '.join(YES_VOIDED_BY)} can set "
               "git config before its subcommand (it could have given that yes): remove it and commit again (HARN-032).",
               file=sys.stderr)
+    if problems and MERGE_HOOK and MERGE_HOOK[0]:
+        print("  `git merge` committing by itself tells the hook nothing of what is merged, so only a clean merge of "
+              "origin/main's tip counts main's landed files as main's (HARN-035). git keeps this merge in progress: "
+              "`git commit` judges it knowing what it merges (or `git merge --abort`).", file=sys.stderr)
     return 1 if problems else 0
+
+
+def shown(path: str) -> str:
+    """A path as a message shows it: as is when it is printable, else as Python spells it (no control character or
+    stray byte reaches the terminal)."""
+    return path if path.isprintable() and path.encode("utf-8", "surrogateescape") == path.encode("utf-8", "replace") \
+        else repr(path)[1:-1]
+
+
+def committed_rows() -> bool:
+    """True unless the committed corrections file is TOML with no [[row]] (an unreadable one counts as having rows)."""
+    blob = committed_file(CORRECTIONS)
+    try:
+        return bool(tomllib.loads((blob or b"").decode("utf-8")).get("row")) if blob is not FORGED else True
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return True
 
 
 GIT_ENV: dict[str, str] = {}  # the environment git itself runs the commit with, replace refs and all
@@ -2372,9 +2495,11 @@ def main(argv: list[str]) -> int:
         return 2
     if mode == "--claude":
         return claude()
-    if mode == "git-pre-commit":
+    if mode in ("git-pre-commit", "git-pre-merge-commit"):
+        MERGE_HOOK.append(mode == "git-pre-merge-commit")
         return git_pre_commit()
-    print(f"Keelokit guard: unknown mode {mode or '(none)'} (use --claude or git-pre-commit)", file=sys.stderr)
+    print(f"Keelokit guard: unknown mode {mode or '(none)'} (use --claude or git-pre-commit; git-pre-merge-commit in "
+          "that hook)", file=sys.stderr)
     return 2
 
 
