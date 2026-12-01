@@ -401,8 +401,16 @@ class UnitShardTest(unittest.TestCase):
         self.assertIsNotNone(call, "the unit job runs no unit_shard.py")
         for k in sorted({3, int(call.group(1))}):
             with self.subTest(shards=k):
-                loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
-                self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
+                split = unit_shard.shards(k)
+                loads = [sum(weight[m] for m in shard) for shard in split]
+                # HARN-037: at eight shards test_breaker alone (322 s) outweighs the rest; one module is the floor no
+                # split goes under, so a shard of one module may weigh more. Every shard of two or more modules
+                # still weighs within 10% of the lightest.
+                floor = min(loads)
+                for shard, load in zip(split, loads):
+                    if len(shard) > 1:
+                        self.assertLessEqual(load, 1.1 * floor, loads)
+                self.assertTrue(any(len(s) > 1 for s in split), split)
 
     def load_yaml(self, text: str):
         """PyYAML's reading of `text`, through uv like test_copier's copier: the unit job's Python has no PyYAML. CI
@@ -456,23 +464,23 @@ class UnitShardTest(unittest.TestCase):
     def test_HARN_001_a_shard_left_out_of_the_run_fails_the_sync_check(self):
         """Rounds 26 and 27's shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
         text = (ROOT / ".github/workflows/ci.yml").read_text()
-        matrix = "        shard: [1, 2, 3, 4, 5, 6, 7]\n"
+        matrix = "        shard: [1, 2, 3, 4, 5, 6, 7, 8]\n"
         run = ("      - run: cd tests && python3 -m unittest -v"
-               " $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 7)\n")
-        name = "    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/7\n"
+               " $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 8)\n")
+        name = "    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/8\n"
         lines = text.splitlines(keepends=True)
         for line in (matrix, run, name):
             self.assertEqual(lines.count(line), 1, line)
         edits = {
             "exclude": text.replace(matrix, matrix + "        exclude:\n          - shard: 3\n"),
-            "commented matrix": text.replace(matrix, "        # was shard: [1, 2, 3, 4, 5, 6, 7]\n        shard:\n"
-                                             + "".join(f"          - {n}\n" for n in range(1, 7))),
-            "step if": text.replace(run, run.replace("      - run:", "      - if: matrix.shard != 7\n        run:")),
+            "commented matrix": text.replace(matrix, "        # was shard: [1, 2, 3, 4, 5, 6, 7, 8]\n        shard:\n"
+                                             + "".join(f"          - {n}\n" for n in range(1, 8))),
+            "step if": text.replace(run, run.replace("      - run:", "      - if: matrix.shard != 8\n        run:")),
             "step shell": text.replace(run, run + "        shell: echo {0}\n"),
             "job defaults": text.replace(name, name + "    defaults:\n      run:\n        shell: echo {0}\n"),
             "workflow defaults": text.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: echo {0}\njobs:\n", 1),
             "step env": text.replace(run, run + "        env:\n          PYTHONPATH: /tmp\n"),
-            "true for 1": text.replace(matrix, "        shard: [true, 2, 3, 4, 5, 6, 7]\n"),
+            "true for 1": text.replace(matrix, "        shard: [true, 2, 3, 4, 5, 6, 7, 8]\n"),
         }
         for label, edited in edits.items():
             with self.subTest(label):
@@ -489,6 +497,33 @@ class UnitShardTest(unittest.TestCase):
         self.assertEqual(sorted(flat), files)
         self.assertEqual(len(flat), len(set(flat)))
         self.assertTrue(all(got), "no shard runs nothing")
+
+    def test_HARN_037_S1_ci_runs_eight_unit_shards_named_1_to_8(self):
+        """Seven shards no longer fit 360 s once HARN-033's lint-test weights land (~376 s): the unit job runs eight,
+        its name, matrix and unit_shard.py's count agreeing, so the checks read 1/8 to 8/8."""
+        name, matrix, k = self.ci_shards()
+        self.assertEqual(k, 8)
+        self.assertEqual(matrix, [1, 2, 3, 4, 5, 6, 7, 8])
+        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/8")
+
+    def test_HARN_037_S2_the_eight_shards_run_every_test_file_once_each_within_six_minutes(self):
+        """Every tests/test_*.py in exactly one of the eight shards, none empty, each at most 360 s by SECONDS."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
+        got = [self.shard(str(n), "8").stdout.split() for n in range(1, 9)]
+        self.assertEqual(got, unit_shard.shards(8))
+        flat = [m for s in got for m in s]
+        self.assertEqual(sorted(flat), files)
+        self.assertEqual(len(flat), len(set(flat)))
+        self.assertTrue(all(got), "no shard runs nothing")
+        weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
+        loads = [sum(weight[m] for m in shard) for shard in got]
+        self.assertLessEqual(max(loads), 360, [round(x) for x in loads])
+        self.assertNotEqual(self.shard("9", "8").returncode, 0, "no ninth shard to fall into")
 
     def test_HARN_001_each_shard_ci_runs_weighs_at_most_six_minutes(self):
         """The four-shard split weighed 580 s a shard and its CI runs took up to 9m44s of the 10-minute timeout
