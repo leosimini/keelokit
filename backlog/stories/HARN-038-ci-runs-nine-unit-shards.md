@@ -60,3 +60,8 @@ in CI, `Story: HARN-038` trailer on the completing commit.
     `'1'`/`1.0`, include, working-directory, job `if: false`, `|| true` all fail the sync check and HARN-038 S1; a
     consistent revert to eight passes HARN-037's generalized S1 but fails HARN-038 S1; no live reference to eight
     shards left.
+- Round 2 · head 4d35ccbd7fed4873a47dc006b4ca42df2e96e8c8 · clean
+  - Held: `unit_shard.py n 9` for 1..9 covers every tests/test_*.py once, none empty, `10 9` and `0 9` refused; ci.yml
+    parses (PyYAML) with only the shard count changed (name, matrix, unit_shard.py's argument); each mutation of the
+    HARN-001 table fails for its reason at k = 9; HARN-038 S1/S2 pin nine, so the generalized HARN-037 S1/S2 lose
+    no strength; no live reference to eight shards.
