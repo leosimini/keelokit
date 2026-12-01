@@ -215,10 +215,11 @@ names kept as bytes. An index whose entries disagree with that tree, a ref that 
 GIT_* variable outside the hooks' own, core.useReplaceRefs, replace refs or grafts, or a tree mode git never writes
 refuse the commit; nothing missing reads as empty (the audit above). Clean merges are judged; HARN-035's exemption
 holds there only for a clean merge of origin/main's tip. Cost on this repository about 0.25 s against main's 0.18 s.
-Seven breaker rounds, four past the cap by the coordinator's call: rounds 1 to 5 found ESC-600 to ESC-610, each
-fixed toward stricter reads; round 6 found nothing getting through and two fail-closed regressions, fixed (ESC-611,
-ESC-612); round 7, on that fix, found nothing getting through and two LOW fail-closed edges, left as known
-limitations under the coordinator's stopping rule. Residuals for the CI re-scan story: hooks and guard run from the working tree; the environment chooses the
+Ten breaker rounds, seven past the cap by the coordinator's call: rounds 1 to 5 found ESC-600 to ESC-610, each fixed
+toward stricter reads; round 6 found nothing getting through and two fail-closed regressions, fixed (ESC-611,
+ESC-612); round 7 found two LOW fail-closed edges, left as known limitations; the coordinator's final breaker and
+rounds 8 and 9 closed the programs the repository names in the guard's own calls and one more fail-closed regression
+(ESC-613); round 10 is clean. Residuals for the CI re-scan story: hooks and guard run from the working tree; the environment chooses the
 hooks' programs; a sparse cone without the hooks.
 
 ## Breaker rounds
@@ -355,4 +356,9 @@ hooks' programs; a sparse cone without the hooks.
     breaker9/p08_person_no_lazy_fetch.sh.
   - LOW, pre-existing: gitleaks' own git call (a residual above). Probe: breaker9/p03_gitleaks_child_git.sh.
   - Info: older gits ignore GIT_NO_LAZY_FETCH (a known limitation above). Probe: breaker9/p05_lazy_fetch_env_support.sh.
-  - Round 10 checks that one line.
+- Round 10 · head 5138c69bc30ba63d928057b506e6aa757b6be31c · clean
+  - Scoped to the one line round 9's fix adds (GIT_NO_LAZY_FETCH allowed). Held, at every value git parses (unset, 0,
+    empty, 1, true, garbage): partial clones with staged blobs only the promisor has, the merge hook in a partial
+    clone (merge-tree and merge-base), a cache-tree written over missing blobs, and honest commits and merges in a full
+    clone, all as on main or stricter. Probes: breaker10/p01_value_parsing.sh to p05_honest_full_clone.sh.
+  - The story closes again on this round: every change since the first close is reached by its head.
