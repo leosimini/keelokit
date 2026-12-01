@@ -2517,7 +2517,9 @@ GIT_ENV_ALLOWED = {"GIT_INDEX_FILE", "GIT_DIR", "GIT_PREFIX", "GIT_EDITOR", "GIT
                    # set by git for a commit from `rebase --exec` (breaker round 6), and transport or merge-message
                    # settings: none changes an object or ref git reads
                    "GIT_CHERRY_PICK_HELP", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
-                   "GIT_MERGE_AUTOEDIT", "GIT_MERGE_VERBOSITY"}
+                   "GIT_MERGE_AUTOEDIT", "GIT_MERGE_VERBOSITY",
+                   # the guard runs every call with it too, so git and the guard read alike (breaker round 9)
+                   "GIT_NO_LAZY_FETCH"}
 GIT_ENV_ALLOWED_RE = re.compile(r"GIT_CONFIG_(?:KEY|VALUE)_\d+")
 ENV_REFUSED = ("git runs this commit with {names} set, which can make it read objects, refs or files the guard "
                "doesn't: unset {them} and commit again")

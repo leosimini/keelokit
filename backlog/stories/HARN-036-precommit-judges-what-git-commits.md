@@ -112,7 +112,8 @@ GIT_CONFIG_KEY_n/VALUE_n, GIT_ASKPASS, GIT_TERMINAL_PROMPT and GIT_SSL_CAINFO. A
 guard or choosing only paths: GIT_COMMITTER_*, GIT_NO_REPLACE_OBJECTS, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
 GIT_CONFIG_NOSYSTEM, GIT_CONFIG (read by `git config` alone), GIT_PAGER, GIT_*_PATHSPECS; after round 6,
 GIT_CHERRY_PICK_HELP and GIT_SEQUENCE_EDITOR (git sets them for a commit from `rebase --exec`), GIT_SSH,
-GIT_SSH_COMMAND, GIT_SSH_VARIANT, GIT_MERGE_AUTOEDIT and GIT_MERGE_VERBOSITY. Any other GIT_* variable
+GIT_SSH_COMMAND, GIT_SSH_VARIANT, GIT_MERGE_AUTOEDIT and GIT_MERGE_VERBOSITY; after round 9, GIT_NO_LAZY_FETCH (the
+guard sets it for its own calls). Any other GIT_* variable
 refuses (GIT_REPLACE_REF_BASE, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_GRAFT_FILE, GIT_NAMESPACE,
 GIT_SHALLOW_FILE, GIT_COMMON_DIR, GIT_TRACE …), as does core.useReplaceRefs set anywhere. Config variables stay
 allowed against the coordinator's first list: this container sets GIT_CONFIG_COUNT for every git call and `-c` is
@@ -144,6 +145,14 @@ fetch it. Remedy: fetch the missing objects (`git fetch --refetch origin`, or co
 
 Residual (round 8, git merge runs the same first): the merge hook's `git merge-tree` runs the merge drivers and clean
 filters the repository configures; their names are arbitrary, so no pin covers them.
+
+Known limitation (round 9): GIT_NO_LAZY_FETCH is read by git 2.44 and later (and the security releases 2.39.4 to
+2.43.4); an older git ignores it, and the guard's reads in a partial clone lazy-fetch as main's did. A command-line
+`--no-lazy-fetch` would refuse every commit on those gits, so it is not used.
+
+Residual (pre-existing, round 9, for the CI re-scan story): with gitleaks installed, the guard runs it, and gitleaks
+runs its own git diff, which the guard's pins and `--no-textconv` don't reach: a fsmonitor or textconv program the
+repository names runs there (main's guard runs more).
 
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
@@ -335,3 +344,15 @@ hooks' programs; a sparse cone without the hooks.
     filters. Probes: breaker8/p07_merge_driver_in_merge_tree.sh, p08_renormalize_filter_merge_tree.sh.
   - Held: the pins reach every git call; GIT_CONFIG_COUNT forms; dropping GIT_CONFIG changes no verdict for the
     worse; no honest commit or merge regressed against main.
+- Round 9 · head 059b7faaa47cd8d0e4f49eb08e313e4bd70ea8f6 · the change clean; next to it 1 LOW fail-closed regression against main (fixed), 1 LOW pre-existing (a residual), 1 limitation of the mechanism (a known limitation) · past the cap, scoped to round 8's fix
+  - The change held: the command-line pins against every earlier config source (repository config, include files,
+    GIT_CONFIG_COUNT, a person's or an alias's `-c`, --config-env); merge paths; no lazy fetch through a transport the
+    repository names; an honest differential against main on five setups; INV-002. Probes:
+    breaker9/p01_pins_precedence.sh, p02_merge_paths.sh, p04_partial_clone_transport.sh, p06_honest_differential.sh,
+    p07_inv002_env_edges.sh.
+  - LOW, fail-closed, a regression against main (round 5's allowlist): a person exporting GIT_NO_LAZY_FETCH had every
+    commit refused, though the guard reads with it too. It is allowed (the coordinator's call). ESC-613. Probe:
+    breaker9/p08_person_no_lazy_fetch.sh.
+  - LOW, pre-existing: gitleaks' own git call (a residual above). Probe: breaker9/p03_gitleaks_child_git.sh.
+  - Info: older gits ignore GIT_NO_LAZY_FETCH (a known limitation above). Probe: breaker9/p05_lazy_fetch_env_support.sh.
+  - Round 10 checks that one line.

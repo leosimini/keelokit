@@ -521,6 +521,15 @@ class CommitTreeTest(unittest.TestCase):
                                     check=False).returncode, 0, "the guard fetched the missing blob")
         shutil.rmtree(clone.parent)
 
+    def test_HARN_036_S2_a_person_who_turns_lazy_fetch_off_commits(self):
+        """Breaker round 9 (a fail-closed regression): GIT_NO_LAZY_FETCH, which the guard sets for its own calls, was
+        refused when the person set it for git."""
+        self.stage("hello.txt", "hello\n")
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_NO_LAZY_FETCH": "1"}), 0, self.last)
+        self.stage("notes.txt", f"key = {AWS_KEY}\n")
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_NO_LAZY_FETCH": "1"}), 1)
+        self.assertIn("SEC-1", self.last)
+
     def test_HARN_036_S2_config_reads_see_every_source_whatever_git_config_names(self):
         """The coordinator's final breaker: GIT_CONFIG narrows what `git config` reads to one file, so the guard's own
         config reads (core.useReplaceRefs among them) could miss the repository's setting."""
