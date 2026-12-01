@@ -226,6 +226,39 @@ class CommitTreeTest(unittest.TestCase):
 
     # S3: what git commits is what is judged
 
+    def tree_body(self, oid: str) -> bytes:
+        return run_git(self.repo, "cat-file", "tree", oid).stdout
+
+    def test_HARN_036_S3_every_tree_on_both_sides_is_read_through_objects_that_hash_to_their_names(self):
+        """Breaker round 3: the listings checked only the root tree against its name; a subtree rewritten in place, on
+        HEAD's side or under the cached tree git commits, listed what the guard was meant to see."""
+        forge = test_guard.QA4AllowTest.forge_object
+        with self.subTest("HEAD's side"):
+            self.stage("src/a.txt", "a\n")
+            sh(self.repo, "git", "commit", "-qm", "src", "--no-verify")
+            self.stage("src/k.txt", f"key = {AWS_KEY}\n")
+            new_src = run_git(self.repo, "rev-parse", run_git(self.repo, "write-tree").stdout.decode().strip() +
+                              ":src").stdout.decode().strip()
+            forge(self, run_git(self.repo, "rev-parse", "HEAD:src").stdout.decode().strip(), "tree",
+                  self.tree_body(new_src))
+            self.assertEqual(self.verdict(), 1)
+            self.assertIn("HEAD's tree", self.last)
+        with self.subTest("the cached tree's side"):
+            self.setUp_fresh()
+            self.spliced_index({"src/k.txt": f"key = {AWS_KEY}\n"}, {"src/k.txt": "innocent\n"})
+            payload = run_git(self.repo, "rev-parse", run_git(self.repo, "write-tree").stdout.decode().strip() +
+                              ":src").stdout.decode().strip()
+            tmp = Path(tempfile.mkdtemp())
+            env = {**os.environ, "GIT_INDEX_FILE": str(tmp / "index")}
+            run_git(self.repo, "read-tree", "--empty", env=env)
+            run_git(self.repo, "update-index", "--add", "--cacheinfo",
+                    f"100644,{self.blob(b'innocent' + bytes([10]))},k.txt", env=env)
+            innocent = run_git(self.repo, "write-tree", env=env).stdout.decode().strip()
+            shutil.rmtree(tmp)
+            forge(self, payload, "tree", self.tree_body(innocent))
+            self.assertEqual(self.verdict(), 1)
+            self.assertIn("can't be read whole", self.last)
+
     def test_HARN_036_S3_a_path_component_git_never_writes_is_refused(self):
         """Breaker round 1: an index entry whose name holds an empty, `.`, `..` or `.git` component (written by hand;
         git's own commands refuse such names) is committed as is, and a path rule that normalizes names read it as a
@@ -243,7 +276,7 @@ class CommitTreeTest(unittest.TestCase):
                 index.write_bytes(data + hashlib.sha1(data).digest())
                 self.assertIn(name, run_git(self.repo, "ls-files").stdout.decode())
                 self.assertEqual(self.verdict(), 1)
-                self.assertRegex(self.last, "component|disagree")  # either way, the commit is not judged
+                self.assertRegex(self.last, "component|disagree|name git never writes")  # any way, nothing is judged
         run_git(self.repo, "read-tree", "HEAD")
 
     def spliced_index(self, tree_content: dict[str, str], entry_content: dict[str, str]) -> None:
@@ -345,7 +378,7 @@ class CommitTreeTest(unittest.TestCase):
         subprocess.run(["git", "update-index", "--index-info"], cwd=self.repo, check=True, capture_output=True,
                        input=f"100644 {oid} 0\tout/c.txt\n".encode())
         self.assertEqual(self.verdict(), 1)
-        self.assertIn("cached tree", self.last)
+        self.assertRegex(self.last, "cached tree|sparse entry")
 
     def test_HARN_036_S4_an_innocent_commit_in_a_sparse_checkout_commits(self):
         for sparse_index in (False, True):

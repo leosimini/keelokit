@@ -28,8 +28,8 @@ The template owns infrastructure; the product owns its code. `copier.yml` lists 
   Without python3 every Claude hook turns off and says so, and pre-commit stops the commit
   with the reason (`tests/test_hooks.py` runs each hook without it).
   The pre-commit judges the tree git will commit (HARN-036): `git write-tree` on a copy of the hook's index (its
-  cached tree counts, as for git commit), listed NUL-separated as bytes against HEAD's, each file read by its object
-  id; an index whose entries disagree with that tree (a cached tree or sparse entry) is refused. A merge git commits
+  cached tree counts, as for git commit), walked through tree objects that hash to their names against HEAD's, as
+  bytes, each file read by its object id and checked against it; an index whose entries disagree with that tree (a cached tree or sparse entry) is refused. A merge git commits
   by itself runs only `.githooks/pre-merge-commit`, which runs the same checks (`git-pre-merge-commit`); git has
   written no MERGE_HEAD then, so HARN-035's exemption counts only origin/main's tip, and only when the tree is exactly
   `git merge-tree --write-tree HEAD <tip>`. A refused merge stays in progress, and its `git commit` is the

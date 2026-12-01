@@ -64,8 +64,9 @@ says.
 Known limitation (fail-closed): with git older than 2.38 (no `merge-tree --write-tree`) the pre-merge-commit hook
 counts no landed parent; the refused merge stays in progress and `git commit` judges it.
 
-Known limitation (fail-closed, cost): the listing reads every path of the index and of both trees, so the pre-commit
-grows with the repository (about 0.2 s here, as main's; about 0.8 s on a 100,000-file repository, against 0.14 s).
+Known limitation (fail-closed, cost): the listing reads every path of the index and every tree object of both trees,
+hashing each, so the pre-commit grows with the repository (about 0.25 s here, against main's 0.18 s; about 0.8 s on a
+100,000-file repository before round 3's tree hashing, against 0.14 s).
 
 Residual (out of this story, pre-existing, reported to the coordinator): git runs the hooks and the guard from the
 working tree, so a merge, or a checkout, brings the code that judges it; a branch that changes `.githooks/` or the
@@ -102,6 +103,7 @@ Scenario: [S3] What git commits is what is judged
     changed), or whose entries name content the cached tree doesn't
   Then the pre-commit refuses it, saying the index disagrees with the tree git would write
   And a path with an empty, `.`, `..` or `.git` component, which only a hand-written index holds, is refused
+  And a tree object on either side, HEAD's or the one git writes, that doesn't hash to its name is refused
   And an intent-to-add entry, a commit with paths (`git commit <path>`) and `git commit -a` commit as before
 
 Scenario: [S4] Sparse state hides nothing
@@ -162,7 +164,7 @@ recorded below.
     the registry, a replace ref swapping origin/main's tip, origin/main with and without `-X theirs`), worktrees with
     a split index, mode-only changes, renames, `merge --continue`, a state.toml symlink (ledger.py reads no symlink).
   - Two rounds in a row with findings: reported to the coordinator before round 3.
-- Round 3 · head a444425 · 2 findings (MEDIUM, fail-open, in scope, one cause) · reported to the coordinator, not yet fixed
+- Round 3 · head a444425 · 2 findings (MEDIUM, fail-open, in scope, one cause) · fixed in the commit after this record, on the coordinator's call
   - MEDIUM, in scope, fail-open (main too): the tree listings read subtrees through `ls-tree -r`, which checks only
     the root tree against its name; a subtree rewritten in place made HEAD's side, or the written tree in the index
     check, list what the guard was meant to see. Probes: breaker3/p01_forged_head_subtree.sh,
@@ -174,3 +176,9 @@ recorded below.
     gitlink transitions for each rule; the corrections append; the merge exemption bounded to the tip's hashed
     copies; a 70-state differential against main (no regression; two stricter verdicts).
   - Cap of 3 reached with findings: round 4 is the coordinator's call.
+  - The fix (the coordinator's call, under Leo's standing authorization): both trees are walked through tree objects
+    that hash to their names (HEAD's from its hashed commit object), one batch per level; a missing or forged object,
+    a name twice or a name git never writes refuses. Every object the pre-commit reads is now checked against its
+    name; `merge-tree` alone reads unchecked, and it only gates the merge hook's candidate, whose files are then
+    checked through hashed objects. ESC-604. Past the cap: round 4, scoped to whether any object the guard reads, or
+    any object git commits, can differ from what the guard judged.

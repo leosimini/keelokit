@@ -2195,6 +2195,8 @@ INDEX_DISAGREES = ("the index's entries disagree with the tree git would commit 
 BAD_COMPONENT = ("a path in the index has an empty, `.`, `..` or `.git` component, which git's own commands never "
                  "write: run `git reset` (your files stay) and stage again")
 HEAD_UNREADABLE = "HEAD's tree can't be listed (an object is missing or doesn't hash to its name), so nothing is judged"
+TREE_UNREADABLE = ("the tree git would commit can't be read whole (an object is missing or doesn't hash to its name, "
+                   "one name twice, or a name git never writes; a sparse entry can cause it), so nothing is judged")
 
 
 class Listing(dict):
@@ -2208,19 +2210,47 @@ class Listing(dict):
 
 
 def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
-    """Every file of `tree` (path bytes → (mode, oid)), recursively, NUL-separated; None when git can't list it or it
-    names one path twice."""
-    out = plain_git("ls-tree", "-r", "-z", "--full-tree", tree)
-    if out.returncode != 0:
-        return None
+    """Every file of `tree` (path bytes → (mode, oid)), walked through tree objects that hash to their names, one
+    `cat-file --batch` per level (breaker round 3: `ls-tree -r` checks the root tree only, and a subtree rewritten in
+    place listed what it pleased). None when an object on the way is missing, forged or no tree, or a tree names one
+    entry twice or holds a name git never writes (empty, `.`, `..`, `.git`, a slash)."""
     entries: dict[bytes, tuple[str, str]] = {}
-    for record in filter(None, out.stdout.split(b"\0")):
-        meta, tab, name = record.partition(b"\t")
-        fields = meta.decode("ascii", "replace").split(" ")
-        if not tab or len(fields) != 3 or not OID.fullmatch(fields[2]) or name in entries:
-            return None
-        entries[name] = (fields[0], fields[2])
+    level = [(b"", tree)]
+    while level:
+        bodies = hashed_objects({oid for _, oid in level}, "tree")
+        below = []
+        for prefix, oid in level:
+            raw = bodies.get(oid)
+            if raw is None:
+                return None
+            width, at, names = len(oid) // 2, 0, set()
+            while at < len(raw):
+                space, nul = raw.find(b" ", at), raw.find(b"\0", at)
+                if space < 0 or nul < space or nul + 1 + width > len(raw):
+                    return None
+                mode, name = raw[at:space].decode("ascii", "replace"), raw[space + 1:nul]
+                child = raw[nul + 1:nul + 1 + width].hex()
+                at = nul + 1 + width
+                if name in names or name in (b"", b".", b"..") or name.lower() == b".git" or b"/" in name:
+                    return None
+                names.add(name)
+                if mode == "40000":
+                    below.append((prefix + name + b"/", child))
+                else:
+                    entries[prefix + name] = (mode, child)
+        level = below
     return entries
+
+
+def head_tree() -> str | None:
+    """HEAD's tree, read from its commit object checked against its name; "" when there is no HEAD, None when its
+    commit can't be read so."""
+    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
+    if not OID.fullmatch(head):
+        return ""
+    body = hashed_objects({head}, "commit").get(head, b"")
+    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")
+    return tree[5:] if tree.startswith("tree ") and OID.fullmatch(tree[5:]) else None
 
 
 def index_listing() -> dict[bytes, tuple[str, str]] | None:
@@ -2274,10 +2304,11 @@ def staged_listing() -> Listing:
     tree, why = written_tree()
     new = tree_listing(tree) if tree else None
     entries = index_listing() if new is not None else None
-    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
-    old = tree_listing(head) if OID.fullmatch(head) else {}
+    head = head_tree()
+    old = None if head is None else tree_listing(head) if head else {}
     if why or new is None or entries is None or old is None:
-        listing.problem = why or (HEAD_UNREADABLE if old is None else INDEX_DISAGREES)
+        listing.problem = why or (HEAD_UNREADABLE if old is None else TREE_UNREADABLE if new is None else
+                                  INDEX_DISAGREES)
         return listing
     if any(new.get(p) != e for p, e in entries.items() if not (p not in new and e[1] in EMPTY_BLOBS)) or \
             any(p not in entries for p in new):
@@ -2297,9 +2328,9 @@ def staged_listing() -> Listing:
     return listing
 
 
-def blobs(oids: set[str]) -> dict[str, bytes]:
-    """oid → content of each blob named, from one `cat-file --batch`, when it hashes to its name (no size bound: a
-    person is at the terminal); a missing, forged or non-blob object is left out, and reads as unreadable."""
+def hashed_objects(oids: set[str], kind: str) -> dict[str, bytes]:
+    """oid → body of each object named that is of `kind` and hashes to its name, from one `cat-file --batch` (no size
+    bound: a person is at the terminal); a missing, forged or other object is left out, and reads as unreadable."""
     oids = {o for o in oids if OID.fullmatch(o)}
     algo = plain_git("rev-parse", "--show-object-format").stdout.decode("ascii", "replace").strip() or "sha1"
     if not oids or algo not in ("sha1", "sha256"):
@@ -2317,10 +2348,14 @@ def blobs(oids: set[str]) -> dict[str, bytes]:
             continue
         size = int(fields[2])
         body, at = data[nl + 1:nl + 1 + size], nl + 2 + size
-        if fields[1] == "blob" and len(body) == size and \
-                hashlib.new(algo, f"blob {size}\0".encode() + body).hexdigest() == oid:
+        if fields[1] == kind and len(body) == size and \
+                hashlib.new(algo, f"{kind} {size}\0".encode() + body).hexdigest() == oid:
             found[oid] = body
     return found
+
+
+def blobs(oids: set[str]) -> dict[str, bytes]:
+    return hashed_objects(oids, "blob")
 
 
 def committed_file(path: str, side: str = "new") -> bytes | None:
