@@ -164,8 +164,8 @@ def settings(base: str | None = None) -> tuple[dict, str | None]:
     path = ROOT / ".keelokit/ux.toml"
     if path.exists():
         try:
-            own = tomllib.loads(path.read_text()).get("gate", {})
-        except (tomllib.TOMLDecodeError, OSError) as e:
+            own = tomllib.loads(path.read_text(encoding="utf-8")).get("gate", {})
+        except (tomllib.TOMLDecodeError, OSError, ValueError) as e:  # ValueError: not UTF-8
             return cfg, f".keelokit/ux.toml: {e}"
         if base is None:
             cfg.update(own)
@@ -185,11 +185,15 @@ def settings(base: str | None = None) -> tuple[dict, str | None]:
     return cfg, None
 
 
-def has_ui_trait() -> bool:
+def has_ui_trait(unreadable: bool = False) -> bool:
+    """The tree's profile lists the `ui` trait; `unreadable` when it is there but can't be read (not UTF-8, not TOML)."""
+    path = ROOT / ".keelokit/profile.toml"
     try:
-        return "ui" in tomllib.loads((ROOT / ".keelokit/profile.toml").read_text()).get("traits", [])
-    except (OSError, tomllib.TOMLDecodeError, TypeError):
+        return "ui" in tomllib.loads(path.read_text(encoding="utf-8")).get("traits", [])
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError, TypeError):  # ValueError: not UTF-8, invalid TOML
+        return unreadable
 
 
 def applies(base: str | None) -> bool:
@@ -199,7 +203,7 @@ def applies(base: str | None) -> bool:
         return (ROOT / ".keelokit/ux.toml").exists() or has_ui_trait()
     ux, ok_ux = base_text(base, ".keelokit/ux.toml")
     profile, ok_profile = base_text(base, ".keelokit/profile.toml")
-    if not (ok_ux and ok_profile) or ux is not None or has_ui_trait():
+    if not (ok_ux and ok_profile) or ux is not None or has_ui_trait(unreadable=True):
         return True
     try:
         traits = tomllib.loads(profile).get("traits", []) if profile is not None else []

@@ -494,10 +494,12 @@ What follows from it:
 ### The base's switches (HARN-029)
 
 The base's doctor also reads, from the base, the files that switch one of its checks off or loosen it: a pull
-request can't turn off the checks that judge it. The doctor is in a pull request when it runs with `--ci` and
-`GITHUB_EVENT_NAME` is `pull_request` (or `pull_request_target`); the base is then HEAD's first parent, as the step
-above takes it (HEAD a merge, that parent on `refs/remotes/origin/main`). Every other run (local, a push to main, the
-plugin's hooks) reads the tree as before. A switch the pull request's tree holds counts only where the base agrees;
+request can't turn off the checks that judge it. The doctor is the base's judge when it runs with `--ci`,
+`GITHUB_EVENT_NAME` is `pull_request` (or `pull_request_target`), and it is not the project's own
+`.keelokit/bin/doctor.py` (the step runs `.git/keelokit-judge/doctor.py`); the base is then HEAD's first parent, as the
+step above takes it (HEAD a merge, that parent on `refs/remotes/origin/main`). Every other run reads the tree as
+before: local, a push to main, the plugin's hooks, and the project's own copy in any pull-request job (`pnpm verify`
+there is the pull request's own code, ESC-801). A switch the pull request's tree holds counts only where the base agrees;
 the pull request's own copy of each file is still checked as before (its shape, its paths).
 
 | Switch | In a pull request |
@@ -505,16 +507,19 @@ the pull request's own copy of each file is still checked as before (its shape, 
 | `.keelokit/ux.toml` (`[gate]`: `enabled`, `ui_paths`, `exempt_paths`, the captures, the critique) | the base's, whole; the tree's must still parse. UX-3 diffs against the base commit itself |
 | whether `ux_gate.py`, `ledger.py` exist | next to the doctor (the base's copies), never in the tree |
 | `.keelokit/profile.toml` `traits` (a rule's `needs`, whether UX-3 applies) | a trait counts when either side lists it; every rule applies when either side has no profile |
-| `.keelokit/harness/rules.toml`, `.keelokit/rules.local.toml` | the base's rules as the base defines them (enforcers, `needs`, `when`), plus any rule only the pull request has |
+| `.keelokit/harness/rules.toml`, `.keelokit/rules.local.toml` | the base's rules as the base defines them (enforcers, `needs`, `when`), plus any rule only the pull request has; a `when` path the base has applies the rule (ESC-803) |
 | `.keelokit/exceptions.toml` | an exception counts only when the base holds an active one for that rule too |
 | `.keelokit/critical.toml` areas | the base's areas join the pull request's |
-| `.keelokit/verify-map.toml` `ci_only` | a job is CI-only only when both list it |
+| `.keelokit/verify-map.toml` `ci_only` | a job is CI-only only when both list it; a deleted verify-map is the base's `jobs`, a deleted `scripts/verify.sh` the base has is a CI-2 error (ESC-802) |
 | `.keelokit/state.toml` `[ledger] snapshot` | the snapshot jobs are checked unless both switch it off |
+| `.keelokit/state.toml` `[ledger]`, as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, …: story states, corrections, upkeep) | the base's: the doctor runs `ledger.py --state-ref <base>` (ESC-800) |
 
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not
 UTF-8, git fails) that switch counts at its strictest and the doctor warns: no exception, no CI-only job, every rule
-applying, the snapshot checked, the UX gate on with its defaults. With no base at all (HEAD is no merge, or its first
-parent is not on `refs/remotes/origin/main`) every switch counts at its strictest. A base with no such file is the
+applying, the snapshot checked, the UX gate on with its defaults. The base's rules can't be replaced by the pull
+request's own, so unreadable ones are an error, and so is no base at all (HEAD is no merge, or its first parent is not
+on `refs/remotes/origin/main`; the step refuses that before the doctor runs) (ESC-804). Known limitation, fail-closed:
+a trunk whose rules file is broken keeps every pull request red, the one fixing it too, until a person merges the fix. A base with no such file is the
 base's setting (no ux.toml and no `ui` trait: UX-3 does not apply).
 
 What follows from it: a pull request that adds an exception, a `ci_only` job, or remaps a rule's enforcer is judged
@@ -525,9 +530,9 @@ enforces with keeps the base's mapping: point the rule at the new file first, th
 Not switches, read from the pull request's tree as the content the checks judge: `[gates]` and `answers.yml` (shown,
 never a failure), `[landing]` and `[verify]` (shape only; `verify_tools.py` reads `[verify]` from origin/main),
 `guard-allow.toml` (the guard's, never excepts a doctor rule), `critical.toml` `mutation_break` (read by
-`scripts/mutation.sh`, not the doctor), a rule's `when` path and enforcer targets, `verify-map.toml` `jobs` (each
-checked against `scripts/verify.sh`), `[ledger]` `enforce`/`since` (the step's own `ledger.py check --ci` reads the
-base's `[ledger]`, ESC-317), and a commit line `ux-gate: n/a — <reason>` (a declaration the doctor reports for the
+`scripts/mutation.sh`, not the doctor), a rule's enforcer targets, `verify-map.toml` `jobs` (each checked against
+`scripts/verify.sh`), `[ledger]` `enforce`/`since` as the doctor shows them (the ledger it runs takes the base's), and a
+commit line `ux-gate: n/a — <reason>` (a declaration the doctor reports for the
 reviewer, as designed).
 
 ### Performance and trust

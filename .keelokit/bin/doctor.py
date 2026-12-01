@@ -365,11 +365,18 @@ PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
 
 
 def pull_request_base(ci: bool) -> str | None:
-    """None unless this is a `--ci` run of a GitHub pull request (GITHUB_EVENT_NAME). Then the trunk commit the
-    pull request is judged on: the first parent of HEAD (GitHub's merge, refs/pull/N/merge) when HEAD is a merge and
-    that parent is on refs/remotes/origin/main, as CI's step "The base's judge" requires; else STRICT."""
+    """None unless this is the base's judge: a `--ci` run of a GitHub pull request (GITHUB_EVENT_NAME) by a copy that
+    is not the project's own .keelokit/bin/doctor.py (CI's step runs .git/keelokit-judge/doctor.py; the project's own
+    copy, which `pnpm verify` runs in any job, is the pull request's code and reads the tree as always). Then the trunk
+    commit the pull request is judged on: the first parent of HEAD (GitHub's merge, refs/pull/N/merge) when HEAD is a
+    merge and that parent is on refs/remotes/origin/main, as the step requires; else STRICT."""
     if not ci or os.environ.get("GITHUB_EVENT_NAME", "") not in PULL_REQUEST_EVENTS:
         return None
+    try:
+        if HERE == (ROOT / ".keelokit/bin").resolve():
+            return None
+    except (OSError, RuntimeError):  # a link loop: not this copy's folder
+        pass
     parents = git("rev-list", "--parents", "-n", "1", "HEAD^{commit}", "--").split()[1:]
     trunk = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}").strip()
     if len(parents) >= 2 and trunk and subprocess.run(["git", "merge-base", "--is-ancestor", parents[0], trunk],
@@ -419,6 +426,22 @@ def base_toml(path: str) -> tuple[dict | None, bool]:
                             "(HARN-029)")
         _base_tomls[path] = (data, ok)
     return _base_tomls[path]
+
+
+def at_base(path: str) -> bool:
+    """In a pull request (HARN-029): the trunk commit has `path` (a rule's `when` there still applies the rule, so a
+    pull request can't switch a rule off by deleting the path it hangs on). False otherwise."""
+    base = SWITCH_BASE[0]
+    if base is None or base == STRICT:
+        return base == STRICT
+    return subprocess.run(["git", "cat-file", "-e", f"{base}:{path.strip('/')}"], cwd=ROOT,
+                          capture_output=True).returncode == 0
+
+
+def ledger_cmd() -> list[str]:
+    """How to run the ledger next to this file: in a pull request, with the trunk commit's [ledger] (HARN-029)."""
+    base = SWITCH_BASE[0]
+    return [*sibling("ledger.py"), *(["--state-ref", base] if base and base != STRICT else [])]
 
 
 def own_tool(name: str) -> Path:
@@ -1279,7 +1302,10 @@ def load_rules() -> dict[str, dict]:
     if in_pull_request():
         (base_house, ok_house), (base_local, ok_local) = (base_toml(name) for name in RULE_FILES)
         base = combine_rules((base_house or {}).get("rule", []), (base_local or {}).get("rule", []), [])
-        rules = {**rules, **base}  # unreadable: the pull request's own, which is all there is (and a warning)
+        rules = {**rules, **base}
+        if not (ok_house and ok_local):  # the pull request's own rules can't stand in for the trunk's
+            errors.append("pull request: the trunk's rules can't be read, so the rules the pull request drops can't be "
+                          "checked (HARN-029)")
     return rules
 
 
@@ -1445,7 +1471,7 @@ def ledger_json(*args: str) -> tuple[dict | None, str]:
     if args not in _ledger_runs:
         why, data = "", None
         try:
-            out = subprocess.run([*sibling("ledger.py"), *args, "--json"], cwd=ROOT,
+            out = subprocess.run([*ledger_cmd(), *args, "--json"], cwd=ROOT,
                                  capture_output=True, text=True, timeout=60)
             why = (out.stderr.strip().splitlines() or [""])[-1]
             data = json.loads(out.stdout) if out.returncode in (0, 1) else None
@@ -1964,7 +1990,7 @@ def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None
         whens = [when] if isinstance(when, str) else when or []
         if bad := [f"'{w}' {why}" for w in whens if (why := outside(w))]:
             errors.append(f"rule {rid}: when {', '.join(bad)}")
-        if when and not any((ROOT / w).exists() for w in whens if not outside(w)):
+        if when and not any((ROOT / w).exists() or at_base(w) for w in whens if not outside(w)):
             continue
         if profile is not None and not set(r.get("needs", [])) <= profile["traits"]:
             not_applicable.append(rid)
@@ -2118,7 +2144,7 @@ def ledger_states() -> tuple[dict[str, dict] | None, str | None]:
     if not ledger.is_file():
         return {}, "no .keelokit/bin/ledger.py to read story states from (`/keelokit:harness-upgrade` brings it)"
     try:
-        out = subprocess.run([*sibling("ledger.py"), "--json"], cwd=ROOT, capture_output=True, text=True,
+        out = subprocess.run([*ledger_cmd(), "--json"], cwd=ROOT, capture_output=True, text=True,
                              timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {}, f"ledger.py could not answer ({e.__class__.__name__})"
@@ -2233,7 +2259,7 @@ def ledger_upkeep() -> tuple[dict[str, str | None], dict[str, str]]:
     upkeep story is (HARN-024: id prefix, a label every version carries, commits only in the kind's footprint), over
     HEAD's history. Anything the ledger cannot answer counts as no upkeep story: the doctor fails closed."""
     try:
-        out = subprocess.run([*sibling("ledger.py"), "upkeep", "--json"], cwd=ROOT, capture_output=True, text=True,
+        out = subprocess.run([*ledger_cmd(), "upkeep", "--json"], cwd=ROOT, capture_output=True, text=True,
                              timeout=120)
         data = json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -2485,8 +2511,8 @@ def main() -> int:
         return 0
     SWITCH_BASE[0] = pull_request_base(mode == "--ci")
     if SWITCH_BASE[0] == STRICT:
-        warnings.append("pull request: no trunk commit to read the doctor's switches from (HEAD is no merge whose first "
-                        "parent is on refs/remotes/origin/main), so each counts at its strictest (HARN-029)")
+        errors.append("pull request: no trunk commit to read the doctor's switches from (HEAD is no merge whose first "
+                      "parent is on refs/remotes/origin/main), so each counts at its strictest (HARN-029)")
     rules = load_rules()
     profile = load_profile()
     excepted = check_exceptions(set(rules))

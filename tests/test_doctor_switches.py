@@ -4,6 +4,7 @@ of it (a detached HEAD whose first parent is refs/remotes/origin/main) and the j
 makes it (`git archive <base>:.keelokit/bin` into .git/keelokit-judge/), then runs that judge as a pull request and, as
 the control, the same merge as a local run (which reads the tree, as before).
 Run: python3 -m unittest discover -s tests"""
+import json
 import os
 import shutil
 import subprocess
@@ -269,7 +270,7 @@ class SwitchesTest(unittest.TestCase):
         self.merge()
         self.git("reset", "-q", "--hard", "feature")  # HEAD is no merge: nothing says which trunk commit to read
         out = self.judge()
-        self.assertIn("no trunk commit to read the doctor's switches from", out)
+        self.assertTrue(self.errors(out, "pull request: no trunk commit to read the doctor's switches from"), out)
         self.assertTrue(self.errors(out, "rule LOC-1:"), out)
         self.assertTrue(self.errors(out, "UX-3:"), out)
 
@@ -283,6 +284,100 @@ class SwitchesTest(unittest.TestCase):
         out = self.judge()
         self.assertTrue(self.errors(out, "rule LOC-1:"), out)
         self.assertIn("the trunk's .keelokit/exceptions.toml can't be read", out)
+
+    # --- breaker round 1 ----------------------------------------------------------------------------------------------
+    def test_HARN_029_S16_breaker1_ledger_settings_of_the_pull_request_cannot_hide_a_done_story(self):
+        self.write("backlog/stories/APP-001-a.md", STORY.format(sid="APP-001", touches='"apps/web/src/home.tsx"'))
+        self.write("tests/a.test.ts", "it('APP-001 S1 works', () => {})\n")
+        self.commit("feat: a\n\nStory: APP-001")
+        self.pull_request()
+        (self.root / "tests/a.test.ts").unlink()
+        self.write(".keelokit/state.toml", '[ledger]\nstories = "nowhere/*.md"\n')
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "story APP-001 is done but no active test title cites APP-001.S1"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "story APP-001 is done"),
+                         "a local run reads the tree's [ledger], as before")
+
+    def test_HARN_029_S17_breaker1_the_projects_own_doctor_in_a_pull_request_job_reads_the_tree(self):
+        self.write(".keelokit/rules.local.toml", rule("LOC-1", "test:missing.test.ts"))
+        self.write(".keelokit/exceptions.toml", exception("LOC-1"))
+        self.commit("trunk")  # `pnpm verify` in any pull-request job: the project's own copy, on no merge
+        out = subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env={**self.env, **PR_ENV},
+                             capture_output=True, text=True, timeout=120).stdout
+        self.assertNotIn("pull request:", out)
+        self.assertFalse(self.errors(out, "rule LOC-1:"), out)
+
+    def test_HARN_029_S18_breaker1_deleting_the_verify_map_keeps_ci_2_an_error(self):
+        self.write("scripts/verify.sh", "step 'Unit' true\n")
+        self.write(".github/workflows/ci.yml", "on: [push, pull_request]\njobs:\n  unit:\n    runs-on: x\n"
+                                               "    steps:\n      - run: pnpm test\n")
+        self.write(".keelokit/verify-map.toml", '[jobs.unit]\nstep = "Unit"\nwhen = "always"\n')
+        self.pull_request()
+        self.write(".github/workflows/ci.yml", (self.root / ".github/workflows/ci.yml").read_text()
+                   + "  deploy:\n    runs-on: x\n    steps:\n      - run: pnpm deploy\n")
+        (self.root / ".keelokit/verify-map.toml").unlink()
+        self.merge()
+        self.assertTrue(any("CI job 'deploy'" in line for line in self.errors(self.judge(), "CI-2:")))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "CI-2:"))
+
+    def test_HARN_029_S19_breaker1_deleting_verify_sh_keeps_ci_2(self):
+        self.write("scripts/verify.sh", "step 'Unit' true\n")
+        self.write(".github/workflows/ci.yml", "on: [push, pull_request]\njobs:\n  unit:\n    runs-on: x\n"
+                                               "    steps:\n      - run: pnpm test\n")
+        self.write(".keelokit/verify-map.toml", '[jobs.unit]\nstep = "Unit"\nwhen = "always"\n')
+        self.pull_request()
+        (self.root / "scripts/verify.sh").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "CI-2: scripts/verify.sh is gone"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "CI-2:"))
+
+    def test_HARN_029_S20_breaker1_deleting_a_rules_when_path_keeps_the_rule(self):
+        self.write("apps/web/e2e.config.ts", "export {}\n")
+        self.write("e2e/a.spec.ts", "// LOC-1\nit('a', () => {})\n")
+        self.write(".keelokit/rules.local.toml", rule("LOC-1", "test:e2e/a.spec.ts")
+                   + 'when = "apps/web/e2e.config.ts"\n')
+        self.pull_request()
+        (self.root / "apps/web/e2e.config.ts").unlink()
+        (self.root / "e2e/a.spec.ts").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "rule LOC-1:"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "rule LOC-1:"))
+
+    def test_HARN_029_S21_breaker1_unreadable_trunk_rules_fail_closed(self):
+        self.write(".keelokit/rules.local.toml", "[[rule]\n")
+        self.pull_request()
+        self.write(".keelokit/rules.local.toml", "")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "pull request: the trunk's rules can't be read"))
+
+    def test_HARN_029_S22_breaker1_a_ux_toml_that_is_not_utf8_is_no_traceback(self):
+        self.write(".keelokit/ux.toml", CAPTURED_UX)
+        self.pull_request()
+        (self.root / ".keelokit/ux.toml").write_bytes(b"[gate]\nenabled = \xff\n")
+        (self.root / ".keelokit/profile.toml").write_bytes(b"traits = [\"\xff\"]\n")
+        self.ui_change()
+        self.merge()
+        out = self.judge()
+        self.assertNotIn("Traceback", out)
+        self.assertTrue(self.errors(out, "UX-3:"), out)
+
+
+    def test_HARN_029_S23_breaker1_the_ledgers_state_ref_takes_a_commit_or_exits_2(self):
+        self.write(".keelokit/state.toml", '[ledger]\nstories = "nowhere/*.md"\n')
+        self.commit("trunk")
+        ledger = ["python3", ".keelokit/bin/ledger.py"]
+        bad = subprocess.run([*ledger, "--state-ref", "no-such-rev", "--json"], cwd=self.root, env=self.env,
+                             capture_output=True, text=True)
+        self.assertEqual(bad.returncode, 2, bad.stderr)
+        self.write("backlog/stories/APP-001-a.md", STORY.format(sid="APP-001", touches='"x"'))
+        self.write(".keelokit/state.toml", "")
+        self.commit("tree")
+        trunk = self.git("rev-parse", "HEAD~1")
+        ids = lambda *a: [s["id"] for s in json.loads(subprocess.run([*ledger, *a, "--json"], cwd=self.root,
+                                                                     env=self.env, capture_output=True,
+                                                                     text=True).stdout)["stories"]]
+        self.assertEqual(ids(), ["APP-001"])
+        self.assertEqual(ids("--state-ref", trunk), [], "the commit's [ledger] stories, not the tree's")
 
 
 if __name__ == "__main__":

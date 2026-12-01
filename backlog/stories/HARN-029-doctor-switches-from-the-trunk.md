@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The doctor's own switches come from the trunk in a pull request"
 wave = 33
 depends_on = ["HARN-026"]
-touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/bin/ux_gate.py", "tests/test_doctor.py", "tests/test_doctor_switches.py", "scripts/unit_shard.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/bin/ux_gate.py", "template/.keelokit/bin/ledger.py", ".keelokit/bin/ledger.py", "tests/test_doctor.py", "tests/test_doctor_switches.py", "scripts/unit_shard.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
 dimensions = ["security", "logic", "integrity"]
 invariants = ["INV-006"]
 risky = true
@@ -57,16 +57,33 @@ docs/ledger.md, "The base's switches", is the reference; S-ids are this story's 
 | `.keelokit/verify-map.toml` `ci_only` | listing a job skipped CI-2 | CI-only only when both list it | S10 |
 | `.keelokit/state.toml` `[ledger] snapshot` | `""` skipped LEDGER-1's snapshot jobs | checked unless both switch it off | S11 |
 | `.keelokit/bin/ledger.py` exists | deleting it skipped CORRECTION_* and story states | asked next to the doctor | S12 |
-| a trunk copy that can't be read; no base commit at all | — | strictest, with a warning | S13, S14, S15 |
+| `.keelokit/state.toml` `[ledger]` as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, `id_from`) | `stories` pointing nowhere hid every done story from TRACE-1/INV-1 | `ledger.py --state-ref <base>` | S16, S23 |
+| a rule's `when` path | deleting it switched the rule off | applies when the base has it | S20 |
+| `.keelokit/verify-map.toml` itself, `scripts/verify.sh` | deleting either skipped CI-2 | the base's `jobs`; a deleted verify.sh the base has is an error | S18, S19 |
+| a trunk copy that can't be read | — | strictest, with a warning; unreadable trunk rules are an error | S13, S15, S21 |
+| no base commit at all (the judge on no merge) | — | an error, every switch at its strictest | S14 |
+| the project's own doctor in a pull-request job (`pnpm verify`) | — | reads the tree, as before: it is the pull request's code | S17 |
 
 Read from the tree and not switches (they can't weaken a check the pull request is judged by): `[gates]` and
 `answers.yml` (shown only); `[landing]` (a warning only); `[verify]` (shape only; verify_tools.py reads it from
 origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `critical.toml` `mutation_break`
 (scripts/mutation.sh's, unused by the doctor's verdicts); `[ledger]` `enforce`/`since` (shown; the step's own
-`ledger.py check --ci` reads the base's `[ledger]`, ESC-317); `verify-map.toml` `jobs`, a rule's enforcer targets and
-`when` paths (the content the checks judge); `run-local.sh` exists (RUN-1, a warning only). The commit line
+`ledger.py check --ci` reads the base's `[ledger]`, ESC-317); `verify-map.toml` `jobs` and a rule's enforcer targets
+(the content the checks judge); `run-local.sh` exists (RUN-1, a warning only). The commit line
 `ux-gate: n/a — <reason>` is a per-change declaration the doctor reports as a warning for the reviewer, by design
 (docs/ux-quality.md); unchanged. Local runs, a push to main and the plugin's hooks read the tree as before.
 
 ## Breaker rounds
-
+- Round 1 · head a0979c30162e95ed3e4044328edf34d88e95049e · 6 findings (2 HIGH, 4 LOW): ESC-800, ESC-801, ESC-802, ESC-803, ESC-804, ESC-805 · fixed in the commit that records this round
+  - HIGH, in scope (ESC-800): the doctor's ledger calls read the pull request's `[ledger]` (`stories`), hiding done
+    stories from TRACE-1/INV-1; now `ledger.py --state-ref <base>`.
+  - HIGH, fail-closed, in scope (ESC-801): any `doctor --ci` in a pull-request job (the template job's `pnpm verify`)
+    went strict; now only the base's judge (not the project's own copy) reads the trunk's switches.
+  - LOW, in scope (ESC-802, ESC-803): deleting verify-map.toml or verify.sh softened CI-2; deleting a rule's `when`
+    path skipped it (pre-existing, called content). Now the trunk's.
+  - LOW, in scope (ESC-804): unreadable trunk rules fell back to the pull request's; now an error.
+  - LOW, fail-closed (ESC-805): a non-UTF-8 ux.toml/profile.toml crashed ux_gate.py; now a UX-3 error.
+  - Known limitation, fail-closed, pre-existing: a ux.toml that is a link to an endless file (/dev/zero) hangs ux_gate
+    until the job's timeout. Held: base_text (fixed paths, links and gitlinks unreadable, no ref shadowing), no
+    replace objects or attributes reach the reads, the combination rules, `--base` validated, unit suites under the
+    pull-request environment. Probes: /tmp/breaker1-HARN-029/probes/.
