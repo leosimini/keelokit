@@ -3,6 +3,7 @@
 
     python3 .keelokit/bin/ux_gate.py            check this branch against main
     python3 .keelokit/bin/ux_gate.py --config   print the settings in force
+    python3 .keelokit/bin/ux_gate.py --base SHA the doctor, in a pull request: the switches are SHA's (HARN-029)
 
 Reads `.keelokit/ux.toml` (product-owned; without it the defaults below apply to a project whose
 profile lists the `ui` trait, and nothing applies to one without). The doctor runs it, so `pnpm
@@ -131,14 +132,54 @@ def git(*args: str) -> str:
     return out.stdout if out.returncode == 0 else ""
 
 
-def settings() -> tuple[dict, str | None]:
+STRICT = "strict"  # the doctor found no trunk commit for a pull request: the gate on, with the defaults
+LITERAL = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}  # a path is the path, never pathspec magic (ESC-813)
+
+
+def base_text(base: str, path: str) -> tuple[str | None, bool]:
+    """`path` in commit `base` (the trunk a pull request is judged on, HARN-029): (text, True); (None, True) when it
+    has none; (None, False) when it can't be read (STRICT, a link or a directory there, not UTF-8, git fails)."""
+    if base == STRICT:
+        return None, False
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True,
+                         env=LITERAL)
+    if out.returncode != 0:
+        return None, False
+    if not out.stdout:
+        return None, True
+    meta, _, name = out.stdout.rstrip(b"\0").partition(b"\t")
+    fields = meta.split()
+    if name != path.encode() or len(fields) != 3 or fields[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"]):
+        return None, False
+    blob = subprocess.run(["git", "cat-file", "blob", fields[2].decode()], cwd=ROOT, capture_output=True)
+    try:
+        return (blob.stdout.decode("utf-8"), True) if blob.returncode == 0 else (None, False)
+    except UnicodeDecodeError:
+        return None, False
+
+
+def settings(base: str | None = None) -> tuple[dict, str | None]:
+    """The gate's settings: .keelokit/ux.toml's [gate] over DEFAULTS. With `base` (a pull request, HARN-029) the
+    trunk's ux.toml decides, the tree's must still parse; a trunk copy that can't be read counts as the defaults with
+    the gate on (STRICT too)."""
     cfg = dict(DEFAULTS)
     path = ROOT / ".keelokit/ux.toml"
     if path.exists():
         try:
-            cfg.update(tomllib.loads(path.read_text()).get("gate", {}))
-        except (tomllib.TOMLDecodeError, OSError) as e:
+            own = tomllib.loads(path.read_text(encoding="utf-8")).get("gate", {})
+        except (tomllib.TOMLDecodeError, OSError, ValueError) as e:  # ValueError: not UTF-8
             return cfg, f".keelokit/ux.toml: {e}"
+        if base is None:
+            cfg.update(own)
+    if base is not None:
+        text, ok = base_text(base, ".keelokit/ux.toml")
+        try:
+            trunk = tomllib.loads(text).get("gate", {}) if text is not None else {}
+        except tomllib.TOMLDecodeError:
+            trunk, ok = {}, False
+        if ok and isinstance(trunk, dict):
+            cfg.update(trunk)
+        cfg["enabled"] = cfg.get("enabled", True) if ok else True
     skills = cfg["critique_skills"]
     if not isinstance(skills, list) or not all(isinstance(s, str) and s.strip() for s in skills):
         return cfg, (".keelokit/ux.toml: critique_skills must be a list of skill ids, like "
@@ -146,11 +187,32 @@ def settings() -> tuple[dict, str | None]:
     return cfg, None
 
 
-def has_ui_trait() -> bool:
+def has_ui_trait(unreadable: bool = False) -> bool:
+    """The tree's profile lists the `ui` trait; `unreadable` when it is there but can't be read (not UTF-8, not TOML)."""
+    path = ROOT / ".keelokit/profile.toml"
     try:
-        return "ui" in tomllib.loads((ROOT / ".keelokit/profile.toml").read_text()).get("traits", [])
-    except (OSError, tomllib.TOMLDecodeError):
+        return "ui" in tomllib.loads(path.read_text(encoding="utf-8")).get("traits", [])
+    except FileNotFoundError:
         return False
+    except (OSError, ValueError, TypeError):  # ValueError: not UTF-8, invalid TOML
+        return unreadable
+
+
+def applies(base: str | None) -> bool:
+    """Whether the gate applies: a ux.toml, or the `ui` trait. With `base` (HARN-029): a ux.toml in the trunk or the
+    tree, or the `ui` trait in the trunk's profile or the tree's; when either trunk file can't be read, it applies."""
+    if base is None:
+        return (ROOT / ".keelokit/ux.toml").exists() or has_ui_trait()
+    ux, ok_ux = base_text(base, ".keelokit/ux.toml")
+    profile, ok_profile = base_text(base, ".keelokit/profile.toml")
+    if not (ok_ux and ok_profile) or ux is not None or (ROOT / ".keelokit/ux.toml").exists() \
+            or has_ui_trait(unreadable=True):  # the union rule: a ux.toml or `ui` trait on either side
+        return True
+    try:
+        traits = tomllib.loads(profile).get("traits", []) if profile is not None else []
+        return "ui" in traits
+    except (tomllib.TOMLDecodeError, TypeError):
+        return True
 
 
 def expected_captures(cfg: dict) -> list[str]:
@@ -312,23 +374,32 @@ def piece_problems(piece: str, files: list[str], cfg: dict) -> list[str]:
     return problems
 
 
-def check() -> int:
-    cfg, err = settings()
+def check(switches: str | None = None) -> int:
+    """`switches`: None, the tree's settings (as always); a trunk sha or STRICT from the doctor in a pull request."""
+    cfg, err = settings(switches)
     if err:
         print(f"ux-gate: {err}")
         return 1
-    if not (ROOT / ".keelokit/ux.toml").exists() and not has_ui_trait():
+    if not applies(switches):
         print("ux-gate: not applicable (no ux.toml, no `ui` trait)")
         return 0
     if cfg.get("enabled", True) is False:
-        print("ux-gate: switched off in .keelokit/ux.toml")
+        print("ux-gate: switched off in .keelokit/ux.toml" + (" (the trunk's)" if switches else ""))
         return 0
-    ref = next((r for r in ("origin/main", "main") if git("rev-parse", "--verify", "--quiet", r).strip()), None)
-    base = ref and git("merge-base", ref, "HEAD").strip()
+    if switches and switches != STRICT:
+        base = switches  # the pull request's changes are what it brings to that trunk commit
+    else:
+        # spelled in full: a tag `origin/main` shadows the short name (HARN-028)
+        ref = next((r for r in ("refs/remotes/origin/main", "refs/heads/main")
+                    if git("rev-parse", "--verify", "--quiet", r).strip()), None)
+        base = ref and git("merge-base", ref, "HEAD").strip()
     if not base:
         print("ux-gate: no main or origin/main to compare with; fetch it (CI: fetch-depth: 0)")
         return 2
-    changed = [f for f in git("diff", "-z", "--name-only", base, "HEAD").split("\0") if f]
+    # --no-renames: a file moved into an exempt path still counts as its interface path deleted (ESC-807)
+    # --ignore-submodules=none: no .gitmodules `ignore` hides a gitlink change (HARN-028, ESC-808)
+    changed = [f for f in git("diff", "-z", "--no-renames", "--ignore-submodules=none", "--name-only", base, "HEAD")
+               .split("\0") if f]
     tracked = [f for f in git("ls-tree", "-r", "-z", "--name-only", "HEAD").split("\0") if f]
     if not any(matches(f, cfg["ui_paths"]) for f in tracked):
         print("ux-gate: no tracked file matches `ui_paths` in .keelokit/ux.toml, so nothing is ever treated as interface; "
@@ -365,13 +436,17 @@ def main() -> int:
         cfg, err = settings()
         print(err or "\n".join(f"{k} = {v}" for k, v in cfg.items()))
         return 1 if err else 0
+    switches = None
+    if len(sys.argv) == 3 and sys.argv[1] == "--base" and re.fullmatch(r"[0-9a-f]{40}([0-9a-f]{24})?|strict", sys.argv[2]):
+        switches = sys.argv.pop()
+        sys.argv.pop()
     if sys.argv[1:]:
         print(__doc__.split("\n\n")[0], file=sys.stderr)
         return 2
     if PLUGIN_MODE and (why := git_dir_problem()):  # ESC-280
         print(f"{why}.")
         return 2
-    return check()
+    return check(switches)
 
 
 if __name__ == "__main__":

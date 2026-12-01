@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **A pull request can't switch off the doctor checks that judge it (HARN-029).** In a pull request CI's base doctor
+  now reads its own switches from the trunk commit: `.keelokit/ux.toml` (the UX gate, whole), the rules and their
+  enforcers, exceptions, the traits a rule needs, critical areas, `ci_only` jobs and `[ledger] snapshot`; where the
+  pull request's file also counts, the stricter side wins, and whether `ux_gate.py` or `ledger.py` exists is asked next
+  to the doctor, not in the pull request. A trunk copy it can't read counts at its strictest. So an exception, a
+  `ci_only` job or a remapped enforcer counts in pull requests once it is on main: land it in its own pull request
+  first. Deleting a file never switches a check off in a pull request (a file the trunk has counts as there), a story
+  done on the trunk is judged by TRACE-1/INV-1 with the trunk's copy of its file (a pull request may add scenarios,
+  never drop one), and the escape log and debt ledger keep every row the trunk has. Local runs, `pnpm verify` in a
+  pull-request job, and the trunk's own check read the tree as before.
 - **The git pre-commit judges exactly what git commits, and clean merges are judged too (HARN-036).** The guard now
   reads the tree git will write from the index (its cached tree included), NUL-separated and by object id, so no file
   name (quoted, holding a line separator or tab, not UTF-8, or spelled like an index stage such as `0:x`) and no

@@ -28,7 +28,10 @@ done-contract. Every scenario of a done story must have a test whose title cites
 `<ID>.S<n>` — `pnpm run doctor` checks it (TRACE-1) — and every invariant it keeps must have a test
 whose title cites `INV-nnn` (INV-1). Stories in the same wave must not share `touches` or a
 critical area (`.keelokit/critical.toml`), and a story that touches a critical area declares
-`integrity`; doctor checks all of that too.
+`integrity`; doctor checks all of that too. In a pull request a story done on `main` is judged with
+`main`'s copy of its file: a pull request may add scenarios or invariants to it, never drop or rename one.
+Rows of `docs/escapes.md` and the pre-launch debt ledger are plain text (no `<`, `>`, `&` or control characters:
+write "less than", "→", "and") and are added, never moved or removed: CI refuses it in a pull request.
 
 No status field: a story is done when a commit on `main` carries the trailer
 `Story: AUTH-001` (the last line of the commit message). `pnpm run doctor --brief` lists what is

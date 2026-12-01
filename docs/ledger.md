@@ -491,8 +491,8 @@ there (no merge to take a base from):
    levels under the repository root, as `.keelokit/bin` is, so each script finds the project where it always does
    (every version, v0.16.0's included, reads its root from its own path); `.git` keeps it out of the work tree. The
    doctor runs its siblings (`ledger.py`, `ux_gate.py`) from that copy too, with `--root` (HARN-004). What it reads
-   is still the pull request's tree: some of its own switches too (`.keelokit/ux.toml`, whether `ux_gate.py` exists
-   there), which HARN-029 moves to the trunk.
+   is still the pull request's tree, but not its own switches: those come from the base too ("The base's switches"
+   below, HARN-029).
 3. It runs `python3 .git/keelokit-judge/ledger.py check --ci`, then `python3 .git/keelokit-judge/doctor.py --ci`,
    from the root, both, and fails if either does. **No code of the pull request runs in the step**: anything that
    did could rewrite the judge, or the step's own script as bash reads it, and choose its exit. A doctor with
@@ -525,8 +525,8 @@ What follows from it:
 - A base whose **doctor predates this change** (v0.16.0 and older) runs `<root>/.keelokit/bin/ledger.py` for story
   states and `ux_gate.py` for UX-3; with the swap above those are the base's copies. So that doctor cannot see a pull
   request delete or change those two files (the base's ledger still judges their commits, and the trunk's doctor
-  after the merge); everything else in the tree it reads as the pull request has it, as every doctor does (HARN-029
-  for its own switches). `scripts/test-template.sh --update-from v0.16.0` runs the generated
+  after the merge); everything else in the tree it reads as the pull request has it, its own switches included (only
+  a doctor with HARN-029 reads those from the base). `scripts/test-template.sh --update-from v0.16.0` runs the generated
   step on the update's pull request, judged by v0.16.0.
 - **Accepted residual: the workflow itself.** A `pull_request` run uses the pull request's own copy of the workflow,
   so a pull request that edits `ci.yml` can drop this step; CI cannot judge the file it runs from. It is a risky path
@@ -535,6 +535,83 @@ What follows from it:
   request brings can report a check of that name. What closes it is outside CI: branch protection that requires a
   person's review, and a CODEOWNERS entry for `.github/workflows/` and `.keelokit/`. Nothing here uses
   `pull_request_target`.
+
+### The base's switches (HARN-029)
+
+The base's doctor also reads, from the base, the files that switch one of its checks off or loosen it: a pull
+request can't turn off the checks that judge it. The doctor is the base's judge when it runs with `--ci`,
+`GITHUB_EVENT_NAME` is `pull_request` (or `pull_request_target`), and it is not the project's own
+`.keelokit/bin/doctor.py` (the step runs `.git/keelokit-judge/doctor.py`); the base is then HEAD's first parent, as the
+step above takes it (HEAD a merge, that parent on `refs/remotes/origin/main`). Every other run reads the tree as
+before: local, a push to main, the plugin's hooks, and the project's own copy in any pull-request job (`pnpm verify`
+there is the pull request's own code, ESC-801). A switch the pull request's tree holds counts only where the base agrees;
+the pull request's own copy of each file is still checked as before (its shape, its paths).
+
+| Switch | In a pull request |
+|---|---|
+| `.keelokit/ux.toml` (`[gate]`: `enabled`, `ui_paths`, `exempt_paths`, the captures, the critique) | the base's, whole; the tree's must still parse. UX-3 diffs against the base commit itself, renames off, no submodule hidden (ESC-807, ESC-808) |
+| whether `ux_gate.py`, `ledger.py` exist | next to the doctor (the base's copies), never in the tree |
+| whether `.prettierrc` and `package.json` exist (FMT-1 runs) | the tree's or the base's (ESC-806, ESC-811) |
+| `.keelokit/profile.toml` `traits` (a rule's `needs`, whether UX-3 applies) | a trait counts when either side lists it; every rule applies when either side has no profile |
+| `.keelokit/harness/rules.toml`, `.keelokit/rules.local.toml` | the base's rules as the base defines them (enforcers, `needs`, `when`), plus any rule only the pull request has; a `when` path the base has applies the rule, looked up folder by folder in the base's tree (a link or a submodule on the way counts as having it; ESC-803, ESC-809) |
+| `.keelokit/exceptions.toml` | an exception counts only when the base holds an active one for that rule too |
+| `.keelokit/critical.toml` areas | the base's areas join the pull request's |
+| `.keelokit/verify-map.toml` `ci_only` | a job is CI-only only when both list it; a deleted verify-map is the base's `jobs`, a deleted `scripts/verify.sh` the base has is a CI-2 error (ESC-802) |
+| `.keelokit/state.toml` `[ledger] snapshot` | the snapshot jobs are checked unless both switch it off |
+| `.keelokit/state.toml` `[ledger]`, as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, …: story states, corrections, upkeep) | the base's: the doctor runs `ledger.py --state-ref <base>` (ESC-800) |
+
+**The union rule.** Every gate that decides whether a check runs by whether a file or path exists is true in a pull
+request when the tree has it OR the base has it: deleting the file switches no check off (ESC-812). The base side is
+looked up folder by folder in the base's tree, the path normalised; a link or a submodule on the way, or a lookup git
+refuses, counts as there. The gates: a rule's `when`, `.keelokit/verify-map.toml` and `scripts/verify.sh` (CI-2),
+`package.json` and `.prettierrc` (FMT-1), `docs/escapes.md` and `docs/prelaunch-debt-ledger.md` (a deleted one the
+base has is an error), `.keelokit/bin/run-local.sh` (RUN-1), `.keelokit/ux.toml` (UX-3 applies; its settings stay the
+base's); a missing profile on either side already applies every rule. The tools the doctor runs (`ledger.py`,
+`ux_gate.py`) are asked for next to the doctor: they are the base's copies. Files whose absence is itself an error
+(`docs/context/*`, the ledger's hooks in `.githooks/`, an enforcer's target) need no union.
+
+**Done stories as the trunk has them.** TRACE-1 and INV-1 judge a story done on the trunk with the trunk commit's own
+`backlog/stories/*.md` copy (its scenarios and invariants), the pull request's on top: deleting, stripping or renaming
+the file, or dropping a scenario or an invariant, takes nothing out of either check; a pull request may only add. A
+trunk folder that can't be listed is an error (ESC-815). The rows of the escape log and the debt ledger work the same
+way, line by line and with no Markdown read (lines split where GitHub splits them, on `\r\n`, `\r` and `\n`): every
+trunk line that is no id row stays the same, in order; every trunk id row (`ESC-`, `D-`, `N-` and three digits or more,
+first cell) stays in its place with its id and its number of cells (split on unescaped `|`), the same line in the
+escape log, which is append-only, while a debt row may change its cells; before the trunk's last line the only new
+lines are rows of a new id right after a row under a delimiter, the delimiter or another new row, with as many cells
+as the line above; after it, only blank lines and plain rows of a new id; no id twice; a trunk line with a control
+character other than a tab is never a row (ids take ASCII digits). A line the pull request adds or changes holds no
+`<`, `>`, `&` or control character (C0, DEL, C1; a tab is fine) beyond those of the trunk row it replaces: it adds no
+markup, and a debt cell holding one stays byte-identical; a blank line is spaces and tabs only; either file that
+is a link, or under one, is an error (ESC-819); both are read as git stores them in the merge commit, never from the
+checkout (ESC-820). Residual, its own story: every other check reads the checkout, which a pull request's attributes
+can make differ from the stored blobs. A trunk copy that can't be read is an error (ESC-814,
+ESC-816 to ESC-818). The guarantee is text-level: no trunk row leaves, moves or changes as the judge reads the text,
+and the pull request adds no markup; how GitHub or a browser renders the trunk's own content is outside it. Known
+limitations, fail-closed (a person merges them): a typo fix in an old escape row, re-indenting a table, a row added
+without its leading or trailing `|`, any edit of a line above the last row, prose or a `<`/`&` in what is added. LOW: a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit. Every trunk lookup
+reads paths literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
+
+**Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not
+UTF-8, git fails) that switch counts at its strictest and the doctor warns: no exception, no CI-only job, every rule
+applying, the snapshot checked, the UX gate on with its defaults. The base's rules can't be replaced by the pull
+request's own, so unreadable ones are an error, and so is no base at all (HEAD is no merge, or its first parent is not
+on `refs/remotes/origin/main`; the step refuses that before the doctor runs) (ESC-804). Known limitation, fail-closed:
+a trunk whose rules file is broken keeps every pull request red, the one fixing it too, until a person merges the fix. A base with no such file is the
+base's setting (no ux.toml and no `ui` trait: UX-3 does not apply).
+
+What follows from it: a pull request that adds an exception, a `ci_only` job, or remaps a rule's enforcer is judged
+without it until the change is on the trunk, so land such a switch in its own pull request first (it changes nothing
+the base's doctor fails on), and the code that needs it after. A pull request that renames a file a base rule
+enforces with keeps the base's mapping: point the rule at the new file first, then move the old one.
+
+Not switches, read from the pull request's tree as the content the checks judge: `[gates]` and `answers.yml` (shown,
+never a failure), `[landing]` and `[verify]` (shape only; `verify_tools.py` reads `[verify]` from origin/main),
+`guard-allow.toml` (the guard's, never excepts a doctor rule), `critical.toml` `mutation_break` (read by
+`scripts/mutation.sh`, not the doctor), a rule's enforcer targets, `verify-map.toml` `jobs` (each checked against
+`scripts/verify.sh`), `[ledger]` `enforce`/`since` as the doctor shows them (the ledger it runs takes the base's), and a
+commit line `ux-gate: n/a — <reason>` (a declaration the doctor reports for the
+reviewer, as designed).
 
 ### Performance and trust
 

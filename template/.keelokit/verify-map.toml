@@ -2,7 +2,7 @@
 # job is missing here or names a step scripts/verify.sh doesn't have, so the local gate and the CI
 # can't drift apart. The local gate decides; CI is the audit (nightly and by hand, docs/ci.md).
 #
-# `step`  a substring of a `step '…'` title in scripts/verify.sh
+# `step`  whole words of a `step '…'` title in scripts/verify.sh
 # `when`  what makes verify run it: always · changed packages (and their dependents, since
 #         origin/main) · the API or its app changed · pnpm verify --all
 # A docs-only change reaches only the `always` steps: seconds, not minutes.
