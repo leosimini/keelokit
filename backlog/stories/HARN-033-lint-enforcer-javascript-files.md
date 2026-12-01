@@ -2,7 +2,7 @@
 id = "HARN-033"
 epic = "HARN"
 title = "The lint enforcer counts a rule only on files of a language it runs on"
-wave = 36
+wave = 37
 depends_on = ["HARN-002"]
 touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_doctor_lint.py", "CHANGELOG.md", "backlog/stories/HARN-033-lint-enforcer-javascript-files.md"]
 dimensions = ["logic", "security", "integrity"]
