@@ -430,6 +430,31 @@ class CommitTreeTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run_git(self.repo, "rev-parse", "HEAD^2").stdout.decode().strip(), landed)
 
+    def test_HARN_036_S5_a_person_approved_change_merges_from_main_and_needs_the_yes_from_elsewhere(self):
+        """The coordinator's check: a registry change a person landed on main merges through `git merge` (the tip
+        candidate); the same change on a teammate's branch is refused there, and `git -c keelokit.allowTamper=true
+        merge` takes it."""
+        self.feature()
+        registry = test_guard.allow(rule='"SEC-2"', path='".env.ci2"')
+        self.branch("teammate", test_guard.REGISTRY, registry)
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.write(test_guard.REGISTRY, registry)
+        self.write("docs/landed.md", "main has more than the teammate's branch\n")
+        self.commit_all("the person's registry change, landed")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        run = self.merge("teammate")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("QA-4", run.stderr)
+        self.assertIn("allowTamper=true merge", run.stderr)
+        sh(self.repo, "git", "merge", "--abort")
+        run = self.merge("origin/main")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        sh(self.repo, "git", "reset", "-q", "--hard", "HEAD^")
+        run = subprocess.run(["git", "-c", "keelokit.allowTamper=true", "merge", "--no-ff", "--no-edit", "teammate"],
+                             cwd=self.repo, capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+
     def test_HARN_036_S5_the_hook_ships_and_the_doctor_checks_it(self):
         for root in (REPO, REPO / "template"):
             hook = root / ".githooks/pre-merge-commit"
