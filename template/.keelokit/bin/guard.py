@@ -2179,41 +2179,74 @@ EXEC_WRAPPERS = {"env", "sudo", "doas", "su", "runuser", "sg", "newgrp", "capsh"
                  "until", "coproc"} | SHELLS | {"ash", "mksh", "fish", "tcsh", "csh"}
 NOT_GIT = {"python", "python3", "node", "deno", "perl", "ruby", "php", "lua", "awk", "gawk", "sed", "grep",
            "egrep", "rg", "jq", "yq", "echo", "printf", "cat", "head", "tail", "make", "npx",
-           "uv", "uvx", "pip", "pip3", "pytest", "cargo", "go", "java", "gh", "curl", "wget", "docker", "kubectl",
-           "psql", "sqlite3", "mysql", "true", "false", "test", "[", "ls", "find", "cd", "mkdir", "touch", "cp", "mv",
+           "uv", "uvx", "pip", "pip3", "pytest", "cargo", "go", "java", "gh", "curl", "wget",            "psql", "sqlite3", "mysql", "true", "false", "test", "[", "ls", "find", "cd", "mkdir", "touch", "cp", "mv",
            "rm", "chmod", "tar", "zip", "unzip", "diff", "sort", "uniq", "wc", "cut", "tr", "tee", "xxd", "base64",
-           "openssl", "ssh", "scp", "rsync", "tmux", "code", "claude", "ruff", "mypy", "black", "eslint", "prettier",
+           "openssl", "scp", "rsync", "code", "claude", "ruff", "mypy", "black", "eslint", "prettier",
            "tsc", "vitest", "jest", "playwright", "copier", "mutmut", "export", "declare", "local", "readonly", "set",
            "unset", "source", ".", "read", "exit", "return", "shift", "trap", "wait", "kill", "sleep", "date", "pwd"}
 
 
-def git_could_run(text: str) -> bool:
-    """The coordinator's trigger for config_text_refused: the text names git, sets git's config environment, or holds
-    a command word that is built by an expansion, a glob or a brace, or is a program neither a wrapper nor known not
-    to be git."""
-    if re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text):
+STRING_RUNNERS = SHELLS | {"ash", "mksh", "fish", "tcsh", "csh", "su", "runuser", "sg", "newgrp", "eval", "capsh",
+                            "flock", "watch", "script", "tmux", "screen", "ssh", "env", "sudo", "doas", "pkexec",
+                            "xargs", "parallel", "busybox", "nsenter", "unshare", "chroot", "systemd-run", "docker",
+                            "kubectl", "machinectl", "setpriv", "firejail"}
+SHELL_KEYWORDS = {"for", "select", "case", "in", "done", "fi", "esac", "{", "}", "function"}
+STANDARD_BINS = {"/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin"}
+
+
+def git_could_run(cmd: str) -> bool:
+    """The coordinator's trigger for config_text_refused: the text (quotes and escapes removed) names git or sets git's
+    config environment, or a command word, read as bash splits the line, may be git: built by an expansion, a glob or
+    a brace, a PATH set for it, or a program neither a wrapper nor known not to be git (a known name at a path off the
+    standard ones counts as unknown). A string handed to a program that runs it is read the same way, to a bounded
+    depth (round 27)."""
+    text = re.sub(r"['\"\\]", "", cmd)
+    return bool(re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text)) or hidden_command(cmd, 0)
+
+
+def hidden_command(cmd: str, depth: int) -> bool:
+    if depth > 3:
         return True
-    command = True
-    for tok in re.findall(r"[^\s;&|(){}!`]+|[;&|(){}!`]", text):
-        if tok in ";&|(){}!`":
-            command = True
-            continue
-        if not command:
-            continue
-        if re.search(r"[$*?\[{]", tok):
+    for segment in segments(cmd):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = segment.split()
+        if words and Path(words[0]).name in {"for", "select", "case"}:
+            continue  # a loop or case header: its words aren't run
+        command, wrapped = True, False
+        for w in words:
+            if not command:
+                break
+            if re.search(r"[$`*?\[{]", w) and w not in ("{", "[", "[["):
+                return True
+            if m := re.fullmatch(r"(\w+)=.*", w, re.S):
+                if m.group(1).upper() == "PATH":
+                    return True  # a search path set for the command: a known name may be git
+                continue
+            if wrapped and re.search(r"[ \t\n]", w):
+                if hidden_command(w, depth + 1):
+                    return True
+                continue
+            if re.fullmatch(r"-.*|\d[\w.]*", w, re.S) or w in SHELL_KEYWORDS or "=" in w:
+                continue  # an option, a number, a keyword, or a word bash can't find as a program
+            if w in {"then", "do", "else", "if", "while", "until", "time", "!", "coproc"}:
+                continue  # a keyword before a command, not a wrapper with options
+            name = Path(w).name
+            if name in STRING_RUNNERS or name in EXEC_WRAPPERS:
+                wrapped = True
+                continue
+            if "/" in w and str(Path(w).parent) not in STANDARD_BINS:
+                return True  # a known name at another path may be a copy of git
+            if name in NOT_GIT or re.fullmatch(r"python[\d.]*|pip[\d.]*|node\d*", name):
+                command = wrapped  # after a wrapper, it may be an option's argument: keep reading
+                continue
             return True
-        name = Path(tok).name
-        if re.fullmatch(r"\w+=.*", tok) or re.fullmatch(r"-.*|\d[\w.]*", tok):
-            continue  # an assignment, or a wrapper's option or number
-        if name in EXEC_WRAPPERS:
-            continue
-        if name in NOT_GIT or re.fullmatch(r"python[\d.]*|pip[\d.]*|node\d*", name):
-            command = False
-            continue
-        return True
     return False
-DOTTED_KEY = re.compile(r"(?<![\w.-])(?:-c|--config-env=?)?([A-Za-z0-9][A-Za-z0-9-]*(?:\.[^\s=]+)*\.[A-Za-z][A-Za-z0-9-]*)"
-                        r"=(\S*)")
+
+
+DOTTED_KEY = re.compile(r"(?<![\w.-])(?:-c|--config-env=?)?([A-Za-z0-9][A-Za-z0-9-]*(?:\.[^\s=.]+)*\.[A-Za-z][A-Za-z0-9-]*)"
+                        r"=(\S*)")  # subsections never hold a dot here: no backtracking blowup (round 27)
 
 
 def config_text_refused(cmd: str) -> bool:
@@ -2223,8 +2256,9 @@ def config_text_refused(cmd: str) -> bool:
     read it. One pass over the text: git's name however spelled (or not named: a variable, a glob, xargs), a string
     however deep.
     Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
+    cmd = re.sub(r"\\\r?\n", "", cmd)  # bash joins a continued line (round 27)
     text = re.sub(r"['\"\\]", "", cmd)
-    if not CONFIG_TEXT.search(text) or not git_could_run(text):
+    if not CONFIG_TEXT.search(text) or not git_could_run(cmd):
         return False
     for word in text.split():
         head = word.split("=", 1)[0]
@@ -2240,11 +2274,19 @@ def config_text_refused(cmd: str) -> bool:
         if name is None:
             continue  # git refuses it and runs nothing
         if name.startswith("alias.") and len(name.split(".")) == 2:
-            if value not in ALIAS_SAFE:
+            if value not in ALIAS_SAFE or not written_plainly(cmd, key, value):
                 return True
-        elif not config_key_allowed(key, value, False):
+        elif not config_key_allowed(key, value, False) or (name in RUN_KEYS and not written_plainly(cmd, key, value)):
             return True
     return False
+
+
+def written_plainly(cmd: str, key: str, value: str) -> bool:
+    """Whether every `key=` of the line, as written, is followed by this value alone (bare or quoted whole), so the
+    text with quotes and escapes removed didn't make a longer value look listed (round 27)."""
+    k, v = re.escape(key), re.escape(value)
+    plain = rf"(?i)(?:^|[\s;&|(])(?:-c|--config-env=?)?{k}=(?:{v}|'{v}'|\"{v}\")(?=['\"]*(?:$|[\s;&|)]))"
+    return len(re.findall(plain, cmd)) == len(re.findall(rf"(?i){k}=", re.sub(r"['\"\\]", "", cmd)))
 
 
 def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
@@ -2656,6 +2698,7 @@ def strip_message_heredocs(cmd: str) -> str:
 
 
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
+    written = cmd  # as written, for config_text_refused, which joins continuations as bash does (HARN-034 round 27)
     cmd = re.sub(r"\\\r?\n", " ", cmd)  # a line continuation is a blank to the shell (ESC-293)
     cmd = strip_message_heredocs(cmd)
     allow = committed_registry() if allow is None else allow
@@ -2687,7 +2730,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                     return why
     if harness_removal(cmd) or interpreter_removal(cmd):
         return HARNESS_WHY
-    if settings_replaced(cmd):
+    if settings_replaced(cmd) or config_text_refused(written):
         return SETTINGS_WHY
     if names_marker(cmd):
         return MARKER_WHY

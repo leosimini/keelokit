@@ -497,3 +497,20 @@ still run against the guard's mutants (MUT-1), kept by a test.
     decides within the hook's own timeout.
   - Held: arrays and positional parameters, piping into a shell, here-documents and here-strings, `--` forms, other
     carriers (python, perl, awk, make, tmux, ssh strings); no regression; no crash. Probe: /tmp/review26/h/.
+- Round 27 · head a4a1fd89f772a62355733b53809041aa4c9ef691 · 7 findings (1 a regression, HIGH): fixed in the commit that records this round
+  - Narrow, on the coordinator's trigger for the one-pass key rule, with rounds 24 to 26's inputs re-run.
+  - HIGH, a regression: the key pattern backtracked exponentially on dotted words, so a short line took longer than
+    the hook's timeout; subsections no longer overlap the dots around them.
+  - HIGH: the trigger's own split of the line missed a newline, took a wrapper option's argument as the command,
+    trusted programs that run a command they're given, and a known name at another path or through a search path
+    set for it; command words are now read as bash splits the line, strings given to programs that run them are read
+    the same way to a bounded depth, and a known name off the standard paths or under a set search path counts as
+    unknown.
+  - HIGH: removing quotes and escapes made a longer value of a key that runs something look listed; such a value
+    must now be written alone, bare or quoted whole.
+  - HIGH: one class of the lexing residual (how bash joins lines) split a key inside an inline-config line; the text
+    pass now reads the line joined as bash does. Named here by category only, per the story's security note.
+  - False refusals of inline code split at its own separators and of loop headers fixed; another interpreter's code
+    building git's name stays a residual (that interpreter's code is not read).
+  - Held: rounds 24 to 26's inputs; GIT_NAMED in every glued form probed; key variants; nested lines within the
+    hook timeout; no crash. Probe: /tmp/review27/h/.
