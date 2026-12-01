@@ -3,10 +3,14 @@ checked by `ledger.py check` (BREAKER_MISSING, BREAKER_UNRESOLVED, BREAKER_CONFI
 Run: python3 -m unittest tests.test_breaker  (from the repo root, or `discover -s tests`)
 
 Everything runs against real git with local remotes, as tests/test_ledger.py does (its GitRepo)."""
+import contextlib
+import importlib.util
+import io
 import os
 import shutil
 import json
 import re
+import sys
 import tomllib
 import unittest
 from pathlib import Path
@@ -7236,3 +7240,38 @@ class Harn025UpkeepNarrowingTest(BreakerCase):
                 codes = [d["code"] for d in self.check(repo)[1]]
                 self.assertNotIn("MERGE_ATTRIBUTES", codes)
                 self.assertNotIn("MERGE_CONFIG", codes)
+
+    def test_HARN_025_S52_the_run_caches_hold_one_repository_each(self):  # ESC-513
+        repo = self.project({}, risky='paths = ["docs/a/**"]\n')
+        repo.git("checkout", "-q", "-b", "side")
+        repo.commit("docs: a\n\nNo-story: docs", {"docs/a/x.md": "a\n"})
+        repo.git("checkout", "-q", "main")
+        repo.commit("docs: w\n\nNo-story: docs", {"w.txt": "w\n"})
+        repo.merge("side", "Merge side\n\nNo-story: docs")
+        repo.publish()
+        other = self.tmp / "copy-without-attributes"
+        shutil.copytree(repo.path, other, symlinks=True)
+        (repo.path / ".git/info").mkdir(exist_ok=True)
+        (repo.path / ".git/info/attributes").write_text("* -text\n")
+
+        def load():
+            spec = importlib.util.spec_from_file_location(f"keelokit_ledger_s52_{id(object())}", LEDGER)
+            module = importlib.util.module_from_spec(spec)
+            argv, sys.argv = sys.argv, ["ledger.py"]
+            try:
+                spec.loader.exec_module(module)
+            finally:
+                sys.argv = argv
+            return module
+
+        def verdicts(module, root: Path) -> list:
+            module.ROOT = root
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                module.main(["check", "--json"])
+            return sorted((d["level"], d["code"], d["detail"]) for d in json.loads(out.getvalue())["diffs"])
+
+        fresh = verdicts(load(), other)
+        module = load()
+        verdicts(module, repo.path)
+        self.assertEqual(verdicts(module, other), fresh)

@@ -3517,22 +3517,23 @@ def origin_branches(refs: dict, trunk: str) -> dict[str, str]:
             if name.startswith("refs/remotes/origin/") and name not in skip}
 
 
-TREES: dict = {}  # object id -> its tree id, or None when it has none here: an object's tree never changes
+TREES: dict = {}  # ROOT -> object id -> its tree id, or None when it has none there (an object's tree never changes)
 
 
 def trees_of(shas: list[str]) -> dict[str, str]:
     """commit -> its tree, one `cat-file --batch-check` for those not asked before; a commit that cannot be read is
     left out."""
     unique = sorted(set(shas))
-    todo = [x for x in unique if x not in TREES]
+    trees = TREES.setdefault(str(ROOT), {})
+    todo = [x for x in unique if x not in trees]
     if todo:
         out = git_read(["cat-file", "--batch-check=%(objectname) %(objecttype)"],
                        "".join(f"{s}^{{tree}}\n" for s in todo).encode()).decode(errors="replace")
         out = git_lines(out)
         if len(out) != len(todo):
             raise LedgerError("git cat-file gave an unexpected answer")
-        TREES.update({s: line.split()[0] if line.split()[1:2] == ["tree"] else None for s, line in zip(todo, out)})
-    return {s: TREES[s] for s in unique if TREES.get(s)}
+        trees.update({s: line.split()[0] if line.split()[1:2] == ["tree"] else None for s, line in zip(todo, out)})
+    return {s: trees[s] for s in unique if trees.get(s)}
 
 
 def patch_ids(diff: bytes) -> dict[str, str]:
@@ -4430,14 +4431,14 @@ def ask_once(kind: str, tip: str, paths, shas: set) -> set[str]:
     """Of `shas`, those `kind` finds by `paths`: "touching" (a commit changing a path), "own" (a merge's own
     resolution, merge_own_hits, its notes kept), "own-silent" (the same with no note: what every set of paths asked
     together finds is only a bound, never a fact to report). Each commit is asked of git once per set of paths."""
-    key = (kind, "" if kind == "touching" else tip, tuple(sorted(set(paths))))  # a commit's change has no tip
+    key = (str(ROOT), kind, "" if kind == "touching" else tip, tuple(sorted(set(paths))))  # a change has no tip
     asked, found = ASKS.setdefault(key, (set(), set()))
     todo = set(shas) - asked
     if todo:
         if kind == "touching":
-            found |= touching(sorted(todo), [f":(glob){p}" for p in key[2]])
+            found |= touching(sorted(todo), [f":(glob){p}" for p in key[3]])
         else:
-            found |= merge_own_hits({"paths": list(key[2])}, tip, [], among=todo, notes=kind == "own")
+            found |= merge_own_hits({"paths": list(key[3])}, tip, [], among=todo, notes=kind == "own")
         asked |= todo
     return found & set(shas)
 
@@ -4463,7 +4464,8 @@ def by_groups(groups: list, kind: str, tip: str) -> list[set]:
         found = (shas & always) | (ask_once(kind, tip, paths, (shas & some) - always) if (shas & some) - always
                                    else set())
         # exact for this set of paths: a later ask of these commits by it costs no git call
-        asked, known = ASKS.setdefault((kind, "" if kind == "touching" else tip, tuple(paths)), (set(), set()))
+        asked, known = ASKS.setdefault((str(ROOT), kind, "" if kind == "touching" else tip, tuple(paths)),
+                                       (set(), set()))
         asked |= shas
         known |= found
         results.append(found)
@@ -4904,7 +4906,9 @@ def raw_pair_states(diff: bytes, keys: list) -> dict:
 def risky_states(commit: str, spec: list[str]) -> dict[bytes, tuple[str, str]]:
     """raw path -> (mode, object id) at `commit` for every path the risky pathspec matches: one `git diff-tree` from
     the empty tree (ls-tree takes no glob pathspec), so no path is looked up by a decoded name (ESC-390)."""
-    empty = git_read(["hash-object", "-t", "tree", "--stdin"], b"").decode().strip()
+    if "empty" not in ATTR_FREE:
+        ATTR_FREE["empty"] = git_read(["hash-object", "-t", "tree", "--stdin"], b"").decode().strip()
+    empty = ATTR_FREE["empty"]
     tree = trees_of([commit]).get(commit)
     if not tree:
         raise LedgerError("a tree cannot be read here")
@@ -4912,6 +4916,33 @@ def risky_states(commit: str, spec: list[str]) -> dict[bytes, tuple[str, str]]:
     out = git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", "--", *spec],
                    f"{pair}\n".encode())
     return {path: new for path, (_, new) in raw_pair_states(out, [("base", pair)]).get("base", {}).items()}
+
+
+MERGE_BASES: dict = {}  # (ROOT, parents) -> their merge bases: a pair's bases never change
+
+
+def merge_bases(parents: list[str]) -> list[str]:
+    """`git merge-base --all` of these parents, once per repository and run."""
+    key = (str(ROOT), tuple(parents))
+    if key not in MERGE_BASES:
+        MERGE_BASES[key] = git_read(["merge-base", "--all", *parents], ok=(0, 1)).decode().split()
+    return MERGE_BASES[key]
+
+
+def risky_states_of(commits: list[str], spec: list[str]) -> dict:
+    """risky_states of each commit, from one `git diff-tree --stdin` from the empty tree."""
+    if not commits:
+        return {}
+    if "empty" not in ATTR_FREE:
+        ATTR_FREE["empty"] = git_read(["hash-object", "-t", "tree", "--stdin"], b"").decode().strip()
+    trees = trees_of(commits)
+    if any(c not in trees for c in commits):
+        raise LedgerError("a tree cannot be read here")
+    keys = [(c, f"{ATTR_FREE['empty']} {trees[c]}") for c in commits]
+    out = git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", "--", *spec],
+                   "".join(f"{pair}\n" for _, pair in keys).encode())
+    per = raw_pair_states(out, keys)
+    return {c: {path: new for path, (_, new) in per.get(c, {}).items()} for c in commits}
 
 
 def merge_path(base, ours, theirs) -> tuple[str, str] | None:
@@ -4964,16 +4995,19 @@ def per_path_own(parents: dict, merges: list[str], spec: list[str], per: dict | 
                         "".join(f"{pair}\n" for _, pair in keys).encode())
         per = raw_pair_states(diff, keys)
     found = set()
+    wanted = {}
     for m in merges:
         sides = [per.get((m, i), {}) for i in range(len(parents[m]))]
         paths = set.intersection(*(set(s) for s in sides)) if sides else set()
-        if not paths:
-            continue
-        bases = git_read(["merge-base", "--all", *parents[m]], ok=(0, 1)).decode().split()
+        if paths:
+            wanted[m] = (sides, paths, merge_bases(parents[m]))
+    # every single base's risky states in one diff-tree (risky_states, read together)
+    states = risky_states_of(sorted({b[0] for _, _, b in wanted.values() if len(b) == 1}), spec)
+    for m, (sides, paths, bases) in wanted.items():
         if len(bases) != 1:
             found.add(m)
             continue
-        base = risky_states(bases[0], spec)
+        base = states[bases[0]]
         for path in paths:
             ours, mine = sides[0][path]
             theirs = sides[1][path][0]
@@ -4992,18 +5026,19 @@ def complete_history() -> bool:
     return HISTORY["complete"]
 
 
-AUTO_MERGES: dict = {}  # (first parent, second parent) -> (git's automatic merge's tree, its conflicted paths)
+AUTO_MERGES: dict = {}  # ROOT -> (first parent, second parent) -> (the automatic merge's tree, its conflicted paths)
 
 
 def merge_trees(parents: dict, merges: list[str]) -> list[tuple[str, list[str]]]:
     """(the automatic merge's tree, its conflicted paths) for each merge, from one `git merge-tree --stdin` that allows
     unrelated histories, for the pairs of parents not merged before (AUTO_MERGES: a pair's merge never changes);
     LedgerError when git fails or answers out of shape."""
-    todo = [m for m in dict.fromkeys(merges) if (parents[m][0], parents[m][1]) not in AUTO_MERGES]
+    known = AUTO_MERGES.setdefault(str(ROOT), {})
+    todo = [m for m in dict.fromkeys(merges) if (parents[m][0], parents[m][1]) not in known]
     if todo:
         for m, answer in zip(todo, merge_trees_read(parents, todo)):
-            AUTO_MERGES[(parents[m][0], parents[m][1])] = answer
-    return [AUTO_MERGES[(parents[m][0], parents[m][1])] for m in merges]
+            known[(parents[m][0], parents[m][1])] = answer
+    return [known[(parents[m][0], parents[m][1])] for m in merges]
 
 
 def merge_trees_read(parents: dict, merges: list[str]) -> list[tuple[str, list[str]]]:
@@ -5525,7 +5560,7 @@ def name_diffs(shas, spec: list[str]) -> dict:
     """commit -> its diffs against each parent that name a path of `spec` (header line "commit parents", then the
     names, unquoted), from one `diff-tree --stdin -m` for the commits not asked before with this spec: what touching
     and merge_own_hits' first step both read, so a merge touching asked costs merge_own_hits no git call."""
-    key = tuple(spec)
+    key = (str(ROOT), tuple(spec))
     asked, diffs = NAME_DIFFS.setdefault(key, (set(), {}))
     todo = sorted(set(shas) - asked)
     if todo and spec:

@@ -335,6 +335,10 @@ Scenario: [S51] Merge notes come only from a merge's own rules
     config key
   Then check raises no MERGE_ATTRIBUTES or MERGE_CONFIG note
 
+Scenario: [S52] The run caches hold one repository each
+  Given one imported ledger run on a repository and then on a copy that differs in info/attributes
+  Then the copy's verdicts are those a fresh run gives
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included
