@@ -649,3 +649,15 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     options-only read with no stderr reads "git fetch failed" from last_error's older fallback (no caller passes one);
     the cost section's wording (ESC-757 is no verdict change, the bar) is fixed in the close.
   - Clean, so HARN-025 closes again; main is merged after HARN-035 lands (the coordinator's order).
+- Round 28 · head 1d2042d0921f17b4e08d91c034c4de2a6ec37792 · 2 findings (records) · fixed in 2db6faf
+  - After round 27's close: main merged (cb73d4b, HARN-001 and HARN-035), HARN-025's escapes moved to the coordinator's
+    range (ESC-455..514, all taken by other stories on main, became ESC-700..759), and tests/test_breaker.py split in
+    three along its classes to fit a 360 s CI shard (360 tests, the same ids, bodies byte-identical; shards ≤ 346 s).
+  - Findings, records only: 41 rows of docs/escapes.md still cited tests/test_breaker.py for moved tests; HARN-025's
+    touches lacked the split's files. No verdict, test or id collision.
+- Round 29 · head 2db6faf33d5aceb4e69a19b32f4bb5031b16c241 · 1 finding (records) · fixed in 51a4fd1
+  - HARN-027's ESC-447 row still cited tests/test_breaker.py for its moved test. Everything else held: 360 tests pass,
+    the shard plan, a comment-only ledger.py diff, ESC-700..759 unique.
+- Round 30 · head 51a4fd11dd6be33c1f78274b71516e20a9b9ce6d · clean
+  - Every test citation in docs/escapes.md names the module that holds its test; doctor --scope passes; HARN-025
+    closes again.
