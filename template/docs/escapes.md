@@ -5,6 +5,10 @@ a bug bash, or a user — and the check it left behind so its whole class can't 
 without a new check only repairs one case. `pnpm run doctor` fails on a row with an empty cell; when
 nothing can catch the class automatically, write `none — <why>` and propose a review rule.
 
+Write each new row in plain text: no `<`, `>`, `&` and no control character (write "less than", "→", "and"),
+and add rows only after the last one, never editing one already on main. In a pull request CI refuses anything else
+(HARN-029: the log is append-only as main has it).
+
 ## Intermittent tests (FLAKY-1)
 
 A test that sometimes fails is a race in the code or the test, not bad luck. Never lengthen its

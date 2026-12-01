@@ -116,7 +116,11 @@ HERE = Path(__file__).resolve().parent
 def sibling(name: str) -> list[str]:
     """How to run another .keelokit/bin script: the copy next to this one, never the project's when this copy runs
     with `--root` (the plugin's hooks: HARN-004), and then with the same `--root` and `-I`."""
-    if HERE == (ROOT / ".keelokit/bin").resolve():
+    try:
+        own = HERE == (ROOT / ".keelokit/bin").resolve()
+    except (OSError, RuntimeError):  # a link loop, on Python before 3.13: not this copy's folder
+        own = False
+    if own:
         return [sys.executable, str(HERE / name)]
     return [sys.executable, "-I", str(HERE / name), "--root", str(ROOT)]
 CONTEXT_FILES = ["product.md", "domain.md", "constraints.md", "environments.md", "gaps.md"]
@@ -142,7 +146,7 @@ INVARIANT_CLASSES = {"conservation", "once", "limit", "transition", "isolation",
 # `- [INV-001] [MUST] … — class: conservation (S1)` in docs/context/domain.md defines an invariant.
 INV_DEF_RE = re.compile(r"(?m)^\s*[-*]\s*\[(INV-\d{3})\](.*)$")
 INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
-ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-\d{3})\s*\|")
+ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-[0-9]{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
 SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
@@ -292,26 +296,30 @@ def repo_glob(pattern: str) -> tuple[list[Path], str | None]:
         return [], f"is not a glob pathlib accepts ({e})"
 
 
-def read_toml(path: Path, shape: str) -> dict | None:
+def read_toml(path: Path | str, shape: str, text: str | None = None, sink: list[str] | None = None) -> dict | None:
     """A TOML file, keeping only the values SHAPES[shape] allows; anything else is an error that names
-    the file and is left out. None when the file is missing, unreadable or isn't valid TOML."""
-    if not path.exists() or (text := read(path)) is None:
-        return None
-    name = rel(path)
+    the file and is left out. None when the file is missing, unreadable or isn't valid TOML. With `text`, that text
+    stands for the file named `path` (the trunk's copy, HARN-029), and the errors go to `sink`."""
+    if text is None:
+        if not path.exists() or (text := read(path)) is None:
+            return None
+        name, sink = rel(path), errors
+    else:
+        name, sink = str(path), [] if sink is None else sink
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
-        errors.append(f"{name}: invalid TOML ({e})")
+        sink.append(f"{name}: invalid TOML ({e})")
         return None
     top, entries = SHAPES[shape]
     bad = misshapen(data, top)
-    errors.extend(f"{name}: {why}" for why in bad.values())
+    sink.extend(f"{name}: {why}" for why in bad.values())
     data = {k: v for k, v in data.items() if k not in bad}
     for key, entry_shape in entries.items():
         kept = []
         for i, entry in enumerate(data.get(key, []), 1):
             if bad := misshapen(entry, entry_shape):
-                errors.append(f"{name}: [[{key}]] #{i}: {'; '.join(bad.values())}")
+                sink.append(f"{name}: [[{key}]] #{i}: {'; '.join(bad.values())}")
             else:
                 kept.append(entry)
         data[key] = kept
@@ -344,6 +352,235 @@ def main_base() -> str | None:
     """Where this branch left main (the merge base), or None when main or the shared history is missing."""
     ref = main_ref()
     return (git("merge-base", ref, "HEAD").strip() or None) if ref else None
+
+
+# --- HARN-029: in a pull request, the doctor's own switches come from the trunk ------------------------------------
+# CI judges a pull request with the base's doctor (HARN-026). What switches one of its checks off or loosens it is read
+# from that base commit too, never only from the pull request's tree: a switch the pull request's tree holds counts
+# only where the base's agrees (the stricter of the two wins), and a sibling tool exists when it sits next to this
+# file. docs/ledger.md, "The base's switches", lists every switch and how it is read.
+STRICT = "strict"  # a pull-request run whose base can't be found: every switch at its strictest
+SWITCH_BASE: list[str | None] = [None]  # None: not a pull-request run (the tree's switches, as always); a sha; STRICT
+PULL_REQUEST_EVENTS = ("pull_request", "pull_request_target")
+LITERAL = {**os.environ, "GIT_LITERAL_PATHSPECS": "1"}  # a path is the path: no `:(glob)`, no leading `:` (ESC-813)
+
+
+def pull_request_base(ci: bool) -> str | None:
+    """None unless this is the base's judge: a `--ci` run of a GitHub pull request (GITHUB_EVENT_NAME) by a copy that
+    is not the project's own .keelokit/bin/doctor.py (CI's step runs .git/keelokit-judge/doctor.py; the project's own
+    copy, which `pnpm verify` runs in any job, is the pull request's code and reads the tree as always). Then the trunk
+    commit the pull request is judged on: the first parent of HEAD (GitHub's merge, refs/pull/N/merge) when HEAD is a
+    merge and that parent is on refs/remotes/origin/main, as the step requires; else STRICT."""
+    if not ci or os.environ.get("GITHUB_EVENT_NAME", "") not in PULL_REQUEST_EVENTS:
+        return None
+    try:
+        if HERE == (ROOT / ".keelokit/bin").resolve():
+            return None
+    except (OSError, RuntimeError):  # a link loop: not this copy's folder
+        pass
+    parents = git("rev-list", "--parents", "-n", "1", "HEAD^{commit}", "--").split()[1:]
+    trunk = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}").strip()
+    if len(parents) >= 2 and trunk and subprocess.run(["git", "merge-base", "--is-ancestor", parents[0], trunk],
+                                                      cwd=ROOT, capture_output=True).returncode == 0:
+        return parents[0]
+    return STRICT
+
+
+def in_pull_request() -> bool:
+    return SWITCH_BASE[0] is not None
+
+
+def base_text(path: str, commit: str | None = None) -> tuple[str | None, bool]:
+    """The base's copy of a switch file: (its text, True); (None, True) when the base has no such file; (None, False)
+    when it can't be read (no base, a link or a directory there, not UTF-8, git fails): the caller's strictest.
+    `commit`: that commit's stored copy instead (HEAD: the pull request's, as git keeps it, ESC-820)."""
+    base = commit or SWITCH_BASE[0]
+    if base is None or base == STRICT:
+        return None, False
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True,
+                         env=LITERAL)
+    if out.returncode != 0:
+        return None, False
+    if not out.stdout:
+        return None, True
+    meta, _, name = out.stdout.rstrip(b"\0").partition(b"\t")
+    fields = meta.split()
+    if name != path.encode() or len(fields) != 3 or fields[:2] not in ([b"100644", b"blob"], [b"100755", b"blob"]):
+        return None, False
+    blob = subprocess.run(["git", "cat-file", "blob", fields[2].decode()], cwd=ROOT, capture_output=True)
+    try:
+        return (blob.stdout.decode("utf-8"), True) if blob.returncode == 0 else (None, False)
+    except UnicodeDecodeError:
+        return None, False
+
+
+_base_tomls: dict[str, tuple[dict | None, bool]] = {}
+
+
+def base_toml(path: str) -> tuple[dict | None, bool]:
+    """base_text, parsed as read_toml parses the tree's copy (SHAPES[path]); its problems are the trunk's, reported
+    by the trunk's own run, so not here. Invalid TOML counts as unreadable; once per run, with a warning."""
+    if path not in _base_tomls:
+        text, ok = base_text(path)
+        data = read_toml(path, path, text) if text is not None else None
+        ok = ok and (text is None or data is not None)
+        if not ok and SWITCH_BASE[0] != STRICT:
+            warnings.append(f"pull request: the trunk's {path} can't be read, so its switches count at their strictest "
+                            "(HARN-029)")
+        _base_tomls[path] = (data, ok)
+    return _base_tomls[path]
+
+
+def at_base(path: str) -> bool:
+    """In a pull request (HARN-029): the trunk commit has `path` (a rule's `when` there still applies the rule, so a
+    pull request can't switch a rule off by deleting the path it hangs on). Each folder on the way is looked up in the
+    trunk's tree itself: a link or a submodule there, or a lookup git refuses, counts as having it (ESC-809). False
+    otherwise, and outside a pull request."""
+    base = SWITCH_BASE[0]
+    if base is None or base == STRICT:
+        return base == STRICT
+    parts = [p for p in path.split("/") if p not in ("", ".")]
+    for i in range(1, len(parts) + 1):
+        out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "/".join(parts[:i])], cwd=ROOT,
+                             capture_output=True, env=LITERAL)
+        if out.returncode != 0:
+            return True
+        if not out.stdout:
+            return False
+        mode = out.stdout.split(b" ", 1)[0]
+        if mode in (b"120000", b"160000"):  # a link or a submodule: what lies behind it is the trunk's, so it is there
+            return True
+    return bool(parts)
+
+
+def present(path: str) -> bool:
+    """Whether a file or folder the doctor checks is there, deciding whether a check runs. In a pull request
+    (HARN-029, the union rule) it is when the tree has it OR the trunk has it (at_base): deleting it switches no check
+    off. Elsewhere, the tree's, as always."""
+    return (ROOT / path).exists() or at_base(path)
+
+
+def ledger_cmd() -> list[str]:
+    """How to run the ledger next to this file: in a pull request, with the trunk commit's [ledger] (HARN-029)."""
+    base = SWITCH_BASE[0]
+    return [*sibling("ledger.py"), *(["--state-ref", base] if base and base != STRICT else [])]
+
+
+LINE_BREAK = re.compile(r"\r\n|\r|\n")  # where GitHub breaks a line: no other separator Python knows (ESC-817)
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # C0, DEL, C1: a line with one is never a row (ESC-818)
+MARKUP = re.compile(r"[<>&\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a pull request may not add to the two files (ESC-818/819)
+
+
+def markup_cell_changed(line: str, was: str) -> bool:
+    """A debt row's edit (`was` -> `line`, as many cells) changed a cell that holds `<`, `>`, `&` or a control character:
+    such a cell stays byte-identical, whatever moves (ESC-820)."""
+    new, old = re.split(r"(?<!\\)\|", line), re.split(r"(?<!\\)\|", was)
+    return len(new) != len(old) or any(a != b and MARKUP.search(a) for a, b in zip(new, old))
+
+
+def adds_markup(line: str, was: str = "") -> bool:
+    """`line` holds more of one MARKUP character than `was` (the trunk's row it replaces): an edit may keep a debt row's
+    own `<` or `&`, never add one (ESC-819)."""
+    return any(line.count(c) > was.count(c) for c in set(MARKUP.findall(line)))
+DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$")
+
+
+def cells_of(line: str) -> list[str]:
+    """A table row's cells, split on unescaped `|` only (`\\|` is a pipe inside a cell)."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
+
+
+def cell_count(line: str) -> int:
+    return len(re.split(r"(?<!\\)\|", line))
+
+
+def kept_rows(path: str, kind: str, row_id: "re.Pattern[str]", whole: bool) -> None:
+    """In a pull request (HARN-029, ESC-817): the tree's `text` keeps the trunk's `path` line by line, no Markdown read.
+    Every trunk line that is no id row stays the same, in order; every trunk id row stays in its place with its id and
+    its number of cells (the same line when `whole`: the escape log is append-only; a debt row may change its cells);
+    before the trunk's last line the only new lines are rows of a new id, right after a row under a delimiter, the
+    delimiter or another new row, with as many cells as the line above; after it, only blank lines and rows of a new id.
+    No id twice. A line the pull request adds or changes holds no `<`, no `&` and no control character but a tab: it
+    adds no markup (ESC-818). A trunk copy that can't be read is an error."""
+    trunk, ok = base_text(path)
+    if not ok:
+        errors.append(f"pull request: the trunk's {path} can't be read, so its {kind} can't be compared (HARN-029)")
+        return
+    if trunk is None:
+        return
+    parts = path.split("/")
+    if any((ROOT / "/".join(parts[:i])).is_symlink() for i in range(1, len(parts) + 1)):  # git keeps the link (ESC-819)
+        errors.append(f"{path}: a link, or under one, in this pull request: the trunk's {kind} must stay a file (HARN-029)")
+        return
+    # what git stores and GitHub shows, never the checkout (a pull request's attributes can make them differ, ESC-820)
+    text, stored = base_text(path, "HEAD")
+    if not stored or text is None:
+        errors.append(f"{path}: the pull request's copy, as git stores it, is no readable UTF-8 file, so the trunk's {kind} "
+                      "can't be compared (HARN-029)")
+        return
+
+    def id_of(line: str) -> str | None:
+        m = None if CONTROL.search(line) else row_id.match(line)
+        return m.group(1) if m else None
+
+    old, mine = LINE_BREAK.split(trunk), LINE_BREAK.split(text)
+    if old and old[-1] == "":
+        old.pop()  # the last line's own line break: what follows it is appended
+    known = {i for line in old if (i := id_of(line))}
+    added: set[str] = set()
+    j, prev, under = 0, "other", False
+    why = None
+    for n, line in enumerate(old, 1):
+        tid = id_of(line)
+        while j < len(mine) and under and prev in ("row", "delimiter", "new") and (pid := id_of(mine[j])) \
+                and pid not in known:
+            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]) or adds_markup(mine[j]):
+                why = (f"its new row {pid} at line {j + 1} repeats an id, has not the cells of the line above it, or "
+                       "holds `<`, `&` or a control character")
+                break
+            added.add(pid)
+            j, prev = j + 1, "new"
+        if why:
+            break
+        if j >= len(mine):
+            why = f"its line {n} is gone"
+            break
+        if tid is None:
+            if mine[j] != line:
+                why = f"its line {n} changed (only rows of a new id may be added before its last line)"
+                break
+            prev = "delimiter" if DELIMITER.match(line) else "other"
+            under = prev == "delimiter"
+        else:
+            same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line)
+                                                  and not markup_cell_changed(mine[j], line))
+            if not same:
+                why = (f"its row {tid} at line {n} "
+                       + ("changed" if whole else "changed its id or its number of cells, or took `<`, `&` or a control "
+                                                  "character"))
+                break
+            prev = "row"
+        j += 1
+    if why is None:
+        for k in range(j, len(mine)):
+            if re.fullmatch(r"[ \t]*", mine[k]):  # blank as GitHub sees it: no other space, no control (ESC-819)
+                continue
+            pid = id_of(mine[k])
+            if not pid or pid in known or pid in added or adds_markup(mine[k]):
+                why = (f"its line {k + 1}, after the trunk's last line, is no new row (only blank lines and rows of a new "
+                       "id, plain: `|` first, no `<`, `&` or control character)")
+                break
+            added.add(pid)
+    if why:
+        rule = ("an escape row stays as logged; new rows go after the last one" if whole
+                else "a row stays where it is, its cells may change; new rows go after a row")
+        errors.append(f"{path}: the trunk's copy is not kept: {why} ({rule}; HARN-029)")
+
+
+def own_tool(name: str) -> Path:
+    """Where to ask whether a .keelokit/bin tool exists before running it: in a pull request, next to this file (the
+    base's copy, HARN-026), never the pull request's tree; else the project's, as always."""
+    return HERE / name if in_pull_request() else ROOT / ".keelokit/bin" / name
 
 
 def ci_job(job: str) -> str | None:
@@ -1186,54 +1423,90 @@ def enforcer_problem(rid: str, ref: str) -> str | None:
     return f"unknown enforcer kind '{kind}'"
 
 
+RULE_FILES = (".keelokit/harness/rules.toml", ".keelokit/rules.local.toml")
+
+
 def load_rules() -> dict[str, dict]:
     """House rules, plus local ones. A local entry with a house rule's id may only remap that
-    rule's enforcers to checks this repo already has (how /keelokit:project-adopt fits existing repos)."""
+    rule's enforcers to checks this repo already has (how /keelokit:project-adopt fits existing repos).
+    In a pull request (HARN-029) the trunk's rules decide: each one as the trunk defines it (its enforcers, `needs`),
+    plus any rule only the pull request has; a rule the pull request drops or remaps is still checked the trunk's way."""
+    house, local = (load_toml(ROOT / name, "rule") for name in RULE_FILES)
+    rules = combine_rules(house, local, errors)
+    if in_pull_request():
+        (base_house, ok_house), (base_local, ok_local) = (base_toml(name) for name in RULE_FILES)
+        base = combine_rules((base_house or {}).get("rule", []), (base_local or {}).get("rule", []), [])
+        rules = {**rules, **base}
+        if not (ok_house and ok_local):  # the pull request's own rules can't stand in for the trunk's
+            errors.append("pull request: the trunk's rules can't be read, so the rules the pull request drops can't be "
+                          "checked (HARN-029)")
+    return rules
+
+
+def combine_rules(house: list[dict], local: list[dict], sink: list[str]) -> dict[str, dict]:
     rules: dict[str, dict] = {}
-    for r in load_toml(ROOT / ".keelokit/harness/rules.toml", "rule"):
+    for r in house:
         if r.get("id") in rules:
-            errors.append(f"rule {r.get('id')}: duplicate id")
+            sink.append(f"rule {r.get('id')}: duplicate id")
         rules[r.get("id", "?")] = {**r, "origin": "house"}
-    for r in load_toml(ROOT / ".keelokit/rules.local.toml", "rule"):
+    for r in local:
         rid = r.get("id", "?")
         if rules.get(rid, {}).get("origin") == "house":
             extra = sorted(set(r) - {"id", "enforced_by"})
             if extra:
-                errors.append(f"rule {rid}: a local entry for a house rule may only set enforced_by (found {', '.join(extra)})")
-            rules[rid]["enforced_by"] = r.get("enforced_by", [])
+                sink.append(f"rule {rid}: a local entry for a house rule may only set enforced_by (found {', '.join(extra)})")
+            rules[rid] = {**rules[rid], "enforced_by": r.get("enforced_by", [])}
         elif rid in rules:
-            errors.append(f"rule {rid}: duplicate id")
+            sink.append(f"rule {rid}: duplicate id")
         else:
             rules[rid] = {**r, "origin": "local"}
     return rules
 
 
+EXCEPTIONS = ".keelokit/exceptions.toml"
+
+
 def check_exceptions(rule_ids: set[str]) -> set[str]:
-    """Returns the rules with an active exception."""
+    """Returns the rules with an active exception. In a pull request (HARN-029) an exception is active only when the
+    trunk's exceptions.toml holds an active one for that rule too: a pull request can't excuse itself."""
+    active, notes = active_exceptions(load_toml(ROOT / EXCEPTIONS, "exception"), rule_ids, errors)
+    if in_pull_request():
+        base, _ = base_toml(EXCEPTIONS)  # unreadable: none
+        trunk, _ = active_exceptions((base or {}).get("exception", []), rule_ids, [])
+        for rid in sorted(active - trunk):
+            warnings.append(f"exception for {rid} is not in force in this pull request: the trunk's {EXCEPTIONS} has no "
+                            "active one for it (HARN-029; land the exception first)")
+        active &= trunk
+    warnings.extend(note for rid, note in notes if rid in active)
+    return active
+
+
+def active_exceptions(entries: list[dict], rule_ids: set[str], sink: list[str]) -> tuple[set[str], list[tuple[str, str]]]:
+    """(the rules an exception of `entries` excuses today, a note for each); what's wrong with one goes to `sink`."""
     today = dt.date.today()
-    active = set()
-    for e in load_toml(ROOT / ".keelokit/exceptions.toml", "exception"):
+    active, notes = set(), []
+    for e in entries:
         rid = e.get("rule", "?")
         missing = [k for k in ("rule", "reason", "approver", "expires") if not e.get(k)]
         if missing:
-            errors.append(f"exception for {rid}: missing {', '.join(missing)}")
+            sink.append(f"exception for {rid}: missing {', '.join(missing)}")
             continue
         if rid not in rule_ids:
-            errors.append(f"exception for {rid}: no such rule")
+            sink.append(f"exception for {rid}: no such rule")
         expires = e["expires"]
         if expires != "permanent":
             if isinstance(expires, str):
                 try:
                     expires = dt.date.fromisoformat(expires)
                 except ValueError:
-                    errors.append(f"exception for {rid}: 'expires' is not a date (YYYY-MM-DD) or 'permanent' ({expires!r})")
+                    sink.append(f"exception for {rid}: 'expires' is not a date (YYYY-MM-DD) or 'permanent' ({expires!r})")
                     continue
             if expires < today:
-                errors.append(f"exception for {rid}: expired on {expires}")
+                sink.append(f"exception for {rid}: expired on {expires}")
                 continue
         active.add(rid)
-        warnings.append(f"exception for {rid} until {expires}: {e['reason']}")
-    return active
+        notes.append((rid, f"exception for {rid} until {expires}: {e['reason']}"))
+    return active, notes
 
 
 # --- The bounds of .keelokit/guard-allow.toml entries (HARN-020) ---------------------------------
@@ -1332,7 +1605,7 @@ def ledger_json(*args: str) -> tuple[dict | None, str]:
     if args not in _ledger_runs:
         why, data = "", None
         try:
-            out = subprocess.run([*sibling("ledger.py"), *args, "--json"], cwd=ROOT,
+            out = subprocess.run([*ledger_cmd(), *args, "--json"], cwd=ROOT,
                                  capture_output=True, text=True, timeout=60)
             why = (out.stderr.strip().splitlines() or [""])[-1]
             data = json.loads(out.stdout) if out.returncode in (0, 1) else None
@@ -1345,7 +1618,7 @@ def ledger_json(*args: str) -> tuple[dict | None, str]:
 def check_corrections() -> None:
     """The ledger's corrections (backlog/ledger-corrections.toml): ledger.py checks them (docs/ledger.md,
     "Corrections file") and the doctor reports its CORRECTION_* differences: errors stay errors."""
-    if not (ROOT / ".keelokit/bin/ledger.py").is_file():
+    if not own_tool("ledger.py").is_file():
         return
     data, why = ledger_json("check")
     diffs = data.get("diffs") if data else None
@@ -1366,6 +1639,12 @@ ATTRIBUTION_CODES = {"UNATTRIBUTED", "UNKNOWN_STORY", "BAD_CATEGORY", "STORY_NO_
 BLOCK_WINDOW = 3 * 86400  # docs/ledger.md decision 6: 3 days in a row with zero unattributed commits ...
 BLOCK_COMMITS = 20        # ... and at least 20 commits in that window
 UPGRADE = "/keelokit:harness-upgrade brings it"
+
+
+def snapshot_branch(table: object) -> str:
+    """`[ledger] snapshot` of a [ledger] table: the branch, or "" when it is switched off."""
+    snapshot = table.get("snapshot", "keelokit/ledger") if isinstance(table, dict) else "keelokit/ledger"
+    return snapshot.strip() if isinstance(snapshot, str) else "keelokit/ledger"
 
 
 def ledger_config() -> dict:
@@ -1734,15 +2013,18 @@ def check_ledger(rules: dict[str, dict], excepted: set[str]) -> str | None:
     if why:
         problems.append((why, False))
     cfg = ledger_config()
-    snapshot = cfg.get("snapshot", "keelokit/ledger")
-    snapshot = snapshot.strip() if isinstance(snapshot, str) else "keelokit/ledger"
+    snapshot = snapshot_branch(cfg)
+    if in_pull_request():  # HARN-029: the snapshot jobs are checked unless the trunk's [ledger] switches them off too
+        base, ok = base_toml(".keelokit/state.toml")
+        trunk = snapshot_branch((base or {}).get("ledger", {})) if ok else "keelokit/ledger"
+        snapshot = trunk or snapshot
     if snapshot and workflows:
         problems += [(p, False) for p in snapshot_problems(workflows, snapshot)]
     enforce = cfg.get("enforce", "block")
     enforce = "warn" if isinstance(enforce, str) and enforce.strip() == "warn" else "block"  # as ledger.py reads it
     tail = f' · enforce = "{enforce}"'
     line = None
-    if (ROOT / ".keelokit/bin/ledger.py").is_file():
+    if own_tool("ledger.py").is_file():
         facts, why = ledger_json()
         since = facts.get("unattributed", {}).get("since") if facts and isinstance(facts.get("unattributed"), dict) else None
         if not facts or not isinstance(facts.get("unattributed"), dict):
@@ -1803,6 +2085,18 @@ def load_profile() -> dict | None:
     return {**profile, "traits": traits}
 
 
+def rule_profile(profile: dict | None) -> dict | None:
+    """The profile whose traits decide which rules apply (`needs`). In a pull request (HARN-029) a trait counts when
+    the trunk's profile.toml or the pull request's lists it, and every rule applies, as without a profile, when either
+    has none or the trunk's can't be read: dropping a trait can't switch a rule off."""
+    if not in_pull_request() or profile is None:
+        return profile
+    base, ok = base_toml(".keelokit/profile.toml")
+    if not ok or base is None:
+        return None
+    return {**profile, "traits": profile["traits"] | set(base.get("traits", []))}
+
+
 _shared_lines: dict[tuple[bool, str], int] = {}
 
 
@@ -1830,7 +2124,7 @@ def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None
         whens = [when] if isinstance(when, str) else when or []
         if bad := [f"'{w}' {why}" for w in whens if (why := outside(w))]:
             errors.append(f"rule {rid}: when {', '.join(bad)}")
-        if when and not any((ROOT / w).exists() for w in whens if not outside(w)):
+        if when and not any(present(w) for w in whens if not outside(w)):
             continue
         if profile is not None and not set(r.get("needs", [])) <= profile["traits"]:
             not_applicable.append(rid)
@@ -1916,6 +2210,23 @@ def load_critical() -> tuple[list[dict], int]:
     return areas, threshold
 
 
+def with_trunk_areas(areas: list[dict]) -> list[dict]:
+    """In a pull request (HARN-029), the trunk's critical areas join the pull request's (a story touching either
+    declares integrity): a pull request can't take a path out of a critical area. Whether a path exists is the pull
+    request's own file's check, so a trunk area whose path the pull request moves only matches nothing."""
+    if not in_pull_request():
+        return areas
+    base, _ = base_toml(".keelokit/critical.toml")
+    names = {a["name"] for a in areas}
+    own = {(a["name"], tuple(sorted(a["paths"]))) for a in areas}
+    for a in (base or {}).get("area", []):
+        paths = [p for p in a.get("paths", []) if not outside(p)]
+        if a.get("name") and a.get("why") and paths and (a["name"], tuple(sorted(paths))) not in own:
+            areas = [*areas, {**a, "name": a["name"] if a["name"] not in names else f"{a['name']} (trunk)",
+                              "paths": paths}]
+    return areas
+
+
 def areas_hit(paths: list[str], areas: list[dict]) -> list[str]:
     return [a["name"] for a in areas if any(overlaps(p, q) for p in paths for q in a["paths"])]
 
@@ -1938,14 +2249,19 @@ def critical_files(areas: list[dict]) -> list[str]:
 def check_escapes() -> int:
     """docs/escapes.md: every bug that got past a story's own tests, and the check it left behind."""
     path = ROOT / "docs/escapes.md"
-    if not path.exists():
+    if not present("docs/escapes.md"):
         return 0
+    if not path.exists():  # HARN-029: the trunk keeps an escape log, the pull request deletes it
+        errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
+        return 0
+    if in_pull_request():  # HARN-029: the escape log is append-only: every trunk row stays as it is (ESC-814, ESC-816)
+        kept_rows("docs/escapes.md", "log", ESCAPE_ROW_RE, whole=True)
     rows = 0
-    for line in (read(path) or "").splitlines():
+    for line in LINE_BREAK.split(read(path) or ""):  # as GitHub breaks lines (ESC-818)
         if not (m := ESCAPE_ROW_RE.match(line)):
             continue
         rows += 1
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = cells_of(line)
         if len(cells) < 6 or not all(cells[:6]):
             errors.append(f"docs/escapes.md: {m.group(1)} needs id, date, found by, what escaped, class and check added")
     return rows
@@ -1963,11 +2279,11 @@ def ledger_states() -> tuple[dict[str, dict] | None, str | None]:
     trunk. None for the records: the ledger found no trunk (exit 2) and there is no main either."""
     if not git("rev-parse", "--verify", "--quiet", "HEAD").strip():
         return {}, None
-    ledger = ROOT / ".keelokit/bin/ledger.py"
+    ledger = own_tool("ledger.py")
     if not ledger.is_file():
         return {}, "no .keelokit/bin/ledger.py to read story states from (`/keelokit:harness-upgrade` brings it)"
     try:
-        out = subprocess.run([*sibling("ledger.py"), "--json"], cwd=ROOT, capture_output=True, text=True,
+        out = subprocess.run([*ledger_cmd(), "--json"], cwd=ROOT, capture_output=True, text=True,
                              timeout=120)
     except (OSError, subprocess.TimeoutExpired) as e:
         return {}, f"ledger.py could not answer ({e.__class__.__name__})"
@@ -1996,29 +2312,64 @@ def ledger_states() -> tuple[dict[str, dict] | None, str | None]:
     return records, None
 
 
-def read_story(path: Path) -> dict | None:
-    if (text := read(path)) is None:
+def read_story(path: Path, text: str | None = None) -> dict | None:
+    """A story file's front matter, with `_scenarios`; None when it is no story. With `text`, that text stands for
+    the file (the trunk's copy, HARN-029) and nothing is reported: the trunk's own run reports its problems."""
+    quiet = text is not None
+    if text is None and (text := read(path)) is None:
         return None
+    errs, warns = ([], []) if quiet else (errors, warnings)
     m = re.match(r"\+\+\+\n(.*?)\n\+\+\+(?:\n|$)", text, re.S)
     if not m:
         if not re.match(r"\ufeff?\+\+\+[ \t]*(?:\n|$)", text):
             # No `+++` first line: not a Keelokit story (an adopted repo's own tickets, a README).
             # The dashboard doesn't list it either (INT-202).
-            warnings.append(f"{path.relative_to(ROOT)}: not a Keelokit story (no +++ front matter), ignored")
+            warns.append(f"{rel(path)}: not a Keelokit story (no +++ front matter), ignored")
             return None
-        errors.append(f"{path.relative_to(ROOT)}: +++ front matter must be a '+++' line, TOML, then a '+++' line"
-                      " (no BOM, no spaces after +++)")
+        errs.append(f"{rel(path)}: +++ front matter must be a '+++' line, TOML, then a '+++' line"
+                    " (no BOM, no spaces after +++)")
         return None
     try:
         meta = tomllib.loads(m.group(1))
     except tomllib.TOMLDecodeError as e:
-        errors.append(f"{path.relative_to(ROOT)}: invalid front matter ({e})")
+        errs.append(f"{rel(path)}: invalid front matter ({e})")
         return None
     if bad := misshapen(meta, SHAPES["backlog/stories/*.md"][0]):
-        errors.append(f"{path.relative_to(ROOT)}: front matter {'; '.join(bad.values())}")
+        errs.append(f"{rel(path)}: front matter {'; '.join(bad.values())}")
         return None
     meta["_scenarios"] = SCENARIO_RE.findall(text[m.end():])
     return meta
+
+
+def trunk_stories() -> dict[str, dict]:
+    """In a pull request (HARN-029): the trunk commit's own backlog/stories/*.md, id -> front matter (with `_path` and
+    `_scenarios`), read from its tree: a story done on the trunk is judged by TRACE-1 and INV-1 as the trunk has it,
+    whatever the pull request does to its file (ESC-815). {} outside a pull request; an error when the trunk's
+    folder can't be listed."""
+    base = SWITCH_BASE[0]
+    if base is None:
+        return {}
+    out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", "backlog/stories/"], cwd=ROOT,
+                         capture_output=True, env=LITERAL) if base != STRICT else None
+    if out is None or out.returncode != 0:
+        errors.append("pull request: the trunk's backlog/stories can't be listed, so the stories done there can't be "
+                      "judged as the trunk has them (HARN-029)")
+        return {}
+    found: dict[str, dict] = {}
+    for entry in out.stdout.split(b"\0"):
+        meta_part, _, name = entry.partition(b"\t")
+        fields = meta_part.split()
+        try:
+            path = name.decode("utf-8")
+        except UnicodeDecodeError:
+            continue
+        if len(fields) != 3 or fields[1] != b"blob" or not re.fullmatch(r"backlog/stories/[^/]+\.md", path):
+            continue
+        text, ok = base_text(path)
+        meta = read_story(ROOT / path, text) if ok and text is not None else None
+        if meta and isinstance(meta.get("id"), str) and meta["id"] not in found:
+            found[meta["id"]] = {**meta, "_path": path}
+    return found
 
 
 def cited_titles() -> str:
@@ -2082,7 +2433,7 @@ def ledger_upkeep() -> tuple[dict[str, str | None], dict[str, str]]:
     upkeep story is (HARN-024: id prefix, a label every version carries, commits only in the kind's footprint), over
     HEAD's history. Anything the ledger cannot answer counts as no upkeep story: the doctor fails closed."""
     try:
-        out = subprocess.run([*sibling("ledger.py"), "upkeep", "--json"], cwd=ROOT, capture_output=True, text=True,
+        out = subprocess.run([*ledger_cmd(), "upkeep", "--json"], cwd=ROOT, capture_output=True, text=True,
                              timeout=120)
         data = json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -2119,7 +2470,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             errors.append(f"{rel}: duplicate id {sid}")
         meta["_path"] = rel.as_posix()
         stories[sid] = meta
-    records, gap = ledger_states() if stories else ({}, None)
+    trunk = trunk_stories()  # HARN-029: a pull request's view of the trunk's own story files
+    records, gap = ledger_states() if stories or trunk else ({}, None)
     # The ledger decides which stories are upkeep stories (HARN-024, breaker: the label alone skips nothing)
     valid, refused = ledger_upkeep() if any("upkeep" in m for m in stories.values()) else ({}, {})
     if records is None:  # no trunk for the ledger, and no main: as before, nothing counts as done
@@ -2195,6 +2547,20 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     # skip both too, and are judged as risky changes by the ledger instead (a breaker round or a person's Decision).
     checked = {sid for sid in done if rec[sid].get("reconstructed") is not True
                and not upkeep_story(stories[sid], valid)}
+    # HARN-029 (ESC-815): in a pull request, a story done on the trunk is judged with the trunk's scenarios and
+    # invariants too, the pull request's on top: deleting, stripping or renaming its file, or dropping a scenario or an
+    # invariant from it, takes nothing out of TRACE-1 and INV-1
+    judged = {sid: (list(stories[sid]["_scenarios"]), list(stories[sid].get("invariants", []))) for sid in checked}
+    for sid, meta in trunk.items():
+        r = by_path.get(meta["_path"]) or records.get(sid)
+        if not r or r.get("state") not in ON_TRUNK or r.get("reconstructed") is True:
+            continue
+        if sid in stories and sid not in checked and sid in done:
+            continue  # the tree's copy is an upkeep story the ledger holds valid
+        scenarios, invs = judged.get(sid, ([], []))
+        judged[sid] = (scenarios + [s for s in meta["_scenarios"] if s not in scenarios],
+                       invs + [i for i in meta.get("invariants", []) if isinstance(i, str) and i not in invs])
+    checked = set(judged)
     corpus = cited_titles() if checked else ""
     # One pass over the titles, not one search per done story (NFR-1): every `<text>.S<n>` citation
     # (.S1 must not match .S10), keyed by the text's last characters at each length a done id has.
@@ -2203,13 +2569,13 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
              for m in re.finditer(r"\.([Ss]\d+)\b", corpus) for n in lengths}
     proven: dict[str, bool] = {}  # one search per invariant, not per story
     for sid in sorted(checked):
-        untested = [f"{sid}.{s}" for s in stories[sid]["_scenarios"] if (sid, s) not in cited]
+        untested = [f"{sid}.{s}" for s in judged[sid][0] if (sid, s) not in cited]
         if untested:
             errors.append(f"story {sid} is done but no active test title cites {', '.join(untested)} (TRACE-1)")
-        for i in stories[sid].get("invariants", []):
+        for i in judged[sid][1]:
             if i not in proven:
                 proven[i] = bool(re.search(rf"\b{re.escape(i)}\b", corpus))
-        unproven = [i for i in stories[sid].get("invariants", []) if not proven[i]]
+        unproven = [i for i in judged[sid][1] if not proven[i]]
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites invariant {', '.join(unproven)} (INV-1)")
     waves = {sid: m.get("wave", 99) for sid, m in stories.items()}
@@ -2332,18 +2698,23 @@ def main() -> int:
             files = [f for f in files if f in changed]
         print("\n".join(files))
         return 0
+    SWITCH_BASE[0] = pull_request_base(mode == "--ci")
+    if SWITCH_BASE[0] == STRICT:
+        errors.append("pull request: no trunk commit to read the doctor's switches from (HEAD is no merge whose first "
+                      "parent is on refs/remotes/origin/main), so each counts at its strictest (HARN-029)")
     rules = load_rules()
     profile = load_profile()
     excepted = check_exceptions(set(rules))
     global LINT_RUNS
     LINT_RUNS = mode != "--brief" and not PLUGIN_MODE and own_copy()
-    check_rules(rules, excepted, profile)
+    check_rules(rules, excepted, rule_profile(profile))
     check_guard_allow()
     check_corrections()
     ledger_line = check_ledger(rules, excepted)
     gaps, blocking = check_context()
     invariants = check_invariants()
     areas, _ = load_critical()
+    areas = with_trunk_areas(areas)
     escapes = check_escapes()
     backlog = check_backlog(invariants, areas)
     gates = gate_state()

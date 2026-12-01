@@ -4,6 +4,10 @@
     python3 .keelokit/bin/ledger.py                    summary of every story's state, at most 11 lines
     python3 .keelokit/bin/ledger.py --json             the same facts, schema 1 (docs/ledger.md)
                                                        (exit 0 no difference, 1 differences, 2 no git or no trunk)
+    python3 .keelokit/bin/ledger.py --state-ref REV <command>
+                                                       any command with REV's committed .keelokit/state.toml for
+                                                       the work tree's (the base's doctor in a pull request,
+                                                       HARN-029); exit 2 when REV is no commit here
     python3 .keelokit/bin/ledger.py history            report: is the trunk's history complete?
                                                        (exit 0 complete, 1 incomplete, 2 not a git repo)
     python3 .keelokit/bin/ledger.py history --ensure   complete it (SessionStart hook); always exit 0
@@ -7989,6 +7993,18 @@ def main(argv: list[str]) -> int:
             print(f"Keelokit: {why}.", file=sys.stdout if not argv else sys.stderr)
         return 0 if argv in ([], ["history", "--ensure"]) else 2
     state = read_state()
+    if argv[:1] == ["--state-ref"]:
+        # HARN-029: the base's doctor in a pull request asks with the trunk commit's [ledger], never the tree's
+        sha = resolve_commit(argv[1]) if len(argv) > 1 else None
+        try:
+            state = committed_state(sha) if sha else None
+        except LedgerError:
+            state = None
+        if state is None:
+            print(f"Keelokit: --state-ref {' '.join(argv[1:2])!r}: no commit here, or its state.toml can't be read",
+                  file=sys.stderr)
+            return 2
+        argv = argv[2:]
     if argv in ([], ["--json"]):
         try:
             return show(state, bool(argv))
