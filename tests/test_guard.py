@@ -3211,6 +3211,35 @@ class MergeCommitTest(unittest.TestCase):
         (self.repo / ".git/MERGE_HEAD").write_text("origin/main\n")
         self.assertEqual(self.verdict(), 1)
 
+    def test_HARN_035_S4_a_merge_head_naming_a_commit_already_in_head_lands_nothing(self):
+        """Breaker round 1 (ESC-513): git reduces a MERGE_HEAD parent HEAD already has and writes a one-parent commit;
+        such a parent is no merged parent. Here the branch already merged main and then removed main's fixture line;
+        a MERGE_HEAD written by hand naming origin/main would bring it back."""
+        self.install_hook()
+        self.merge("origin/main")
+        sh(self.repo, "git", "commit", "-qm", "merge main", "--no-verify")
+        self.commit("tests/test_ci_shape.py", LANDED_TEST.replace(CI_LINE + "\n", ""), "the branch drops the line")
+        self.stage("tests/test_ci_shape.py", LANDED_TEST)
+        (self.repo / ".git/MERGE_HEAD").write_text(self.rev("origin/main") + "\n")
+        self.assertEqual(self.verdict(), 1)
+        run = subprocess.run(["git", "commit", "-qm", "x"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertNotEqual(run.returncode, 0)
+
+    def test_HARN_035_S4_an_old_main_commit_already_in_head_lands_nothing(self):
+        """main's root, an ancestor of HEAD, named by hand: deleting a migration main's tip holds is no merge."""
+        mig = "apps/api/prisma/migrations/0002_more/migration.sql"
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit(mig, "select 2;\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        sh(self.repo, "git", "commit", "-qm", "merge main", "--no-verify")
+        (self.repo / ".git/MERGE_HEAD").write_text(self.base + "\n")
+        sh(self.repo, "git", "rm", "-q", mig)
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("DB-1", self.last)
+
     # S5: an octopus merge: each landed parent counts, an unlanded one doesn't
 
     def test_HARN_035_S5_octopus_with_a_clean_side_branch_commits(self):

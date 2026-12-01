@@ -2144,39 +2144,55 @@ def verified(oids: list[str]) -> dict[str, tuple[str, bytes]]:
     return found
 
 
+def reached(tip: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
+    """Which `wanted` commits `tip` reaches, each with its tree, walking parent by parent through commit objects that
+    hash to their names; and whether the walk was whole (no object on the way missing, as in a shallow clone, or
+    forged)."""
+    # rev-list only says which objects to read at once; the walk below goes by the parents the objects name.
+    objects = verified([tip, *plain_git("rev-list", tip).stdout.decode("ascii", "replace").split()])
+    found: dict[str, str] = {}
+    seen: set[str] = set()
+    whole, queue = True, [tip]
+    while queue and len(found) < len(wanted):
+        objects.update(verified([o for o in queue if o not in objects and o not in seen]))
+        parents = []
+        for oid in queue:
+            if oid in seen:
+                continue
+            seen.add(oid)
+            kind, body = objects.get(oid, ("", b""))
+            header = body.split(b"\n\n", 1)[0].decode("ascii", "replace").split("\n")
+            if kind != "commit" or not header[0].startswith("tree ") or not OID.fullmatch(header[0][5:]):
+                whole = False  # missing (shallow) or forged: no way through it
+                continue
+            if oid in wanted:
+                found[oid] = header[0][5:]
+            parents += [line[7:] for line in header if line.startswith("parent ") and OID.fullmatch(line[7:])]
+        queue = parents
+    return found, whole
+
+
 @functools.cache
 def landed_parents() -> tuple[tuple[str, str], ...]:
-    """(commit, its tree) of each commit a merge in progress brings in (MERGE_HEAD) that is on origin/main."""
+    """(commit, its tree) of each commit a merge in progress brings in (MERGE_HEAD) that is on origin/main and not
+    already in HEAD: git reduces a MERGE_HEAD parent HEAD has and writes no merge (breaker round 1, ESC-513). When
+    the walk from HEAD can't be read whole, nothing is proved new: none."""
     where = plain_git("rev-parse", "--git-path", "MERGE_HEAD").stdout.decode("utf-8", "surrogateescape").strip()
     try:
         heads = set(read_data(ROOT / where).decode("ascii").split()) if where else set()
     except (OSError, GuardLimit, UnicodeDecodeError):
         return ()
-    tip = plain_git("rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}").stdout.decode(
-        "ascii", "replace").strip()
-    if not heads or not all(OID.fullmatch(h) for h in heads) or not OID.fullmatch(tip):
+    tip, head = (plain_git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}").stdout.decode("ascii", "replace").strip()
+                 for ref in ("refs/remotes/origin/main", "HEAD"))
+    if not heads or not all(OID.fullmatch(h) for h in (*heads, tip, head)):
         return ()
-    # rev-list only says which objects to read at once; the walk below goes by the parents the objects name.
-    objects = verified([tip, *plain_git("rev-list", tip).stdout.decode("ascii", "replace").split()])
-    found: dict[str, str] = {}
-    seen: set[str] = set()
-    queue = [tip]
-    while queue and len(found) < len(heads):
-        objects.update(verified([o for o in queue if o not in objects and o not in seen]))
-        parents = []
-        for oid in queue:
-            kind, body = objects.get(oid, ("", b""))
-            if oid in seen or kind != "commit":  # missing (shallow) or forged: no way through it
-                continue
-            seen.add(oid)
-            header = body.split(b"\n\n", 1)[0].decode("ascii", "replace").split("\n")
-            if not header[0].startswith("tree ") or not OID.fullmatch(header[0][5:]):
-                continue
-            if oid in heads:
-                found[oid] = header[0][5:]
-            parents += [line[7:] for line in header if line.startswith("parent ") and OID.fullmatch(line[7:])]
-        queue = parents
-    return tuple(found.items())
+    landed, _ = reached(tip, heads)
+    if not landed:
+        return ()
+    in_head, whole = reached(head, set(landed))
+    if not whole and len(in_head) < len(landed):
+        return ()
+    return tuple((c, t) for c, t in landed.items() if c not in in_head)
 
 
 def index_entry(path: str) -> tuple[str, str] | None | bytes:

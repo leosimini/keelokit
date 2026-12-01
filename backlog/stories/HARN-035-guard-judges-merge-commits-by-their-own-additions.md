@@ -21,7 +21,8 @@ line of it, is not the commit's own only where it is identical to a merged paren
 Content identical only to an unlanded parent gets nothing; whatever the resolution itself introduces is judged as
 before; with no origin/main, or a parent it does not reach, nothing changes (fail closed). "Landed" rests on nothing
 the environment or config says: MERGE_HEAD must hold plain object names, origin/main is read by its full ref name,
-and a parent counts only when reached from origin/main's tip through commit objects that hash to their names, parent
+and a parent counts only when it is new to HEAD (the walk from HEAD, read whole, doesn't reach it: git writes no
+merge for one HEAD has) and reached from origin/main's tip through commit objects that hash to their names, parent
 by parent, so no replace ref, graft, commit-graph or object rewritten in place makes one landed. The tree path of
 the landed parent is read through hashed objects too (HARN-003's way).
 
@@ -55,8 +56,9 @@ Scenario: [S3] Content identical only to an unlanded parent gets no exemption
   When a branch merges a side branch carrying the pattern or a registry change, or a local main not yet on origin/main
   Then the pre-commit refuses it
 
-Scenario: [S4] Without origin/main, or with a MERGE_HEAD that is no object name, judged as before
+Scenario: [S4] Without origin/main, or with a MERGE_HEAD that is no object name or names a commit HEAD has, judged as before
   Then the merge of main's content is refused
+  And a MERGE_HEAD naming a commit of origin/main already in HEAD (git writes no merge for it) exempts nothing
 
 Scenario: [S5] An octopus merge counts each landed parent, and no other
   Then origin/main with a clean side branch commits, and with a side branch carrying the pattern (or main's own text
@@ -85,3 +87,11 @@ The guard still only blocks or lets a call through (INV-002).
 `Story: HARN-035` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
+- Round 1 · head 817abb2f5f005190f8a9f4d773655330735f8352 · 1 finding (HIGH): ESC-513 · fixed in the commit that records this round
+  - HIGH, in scope: a MERGE_HEAD written by hand naming a commit of origin/main that HEAD already has got the
+    exemption, though git writes a one-parent commit for it; a revoked registry entry, a deleted applied migration or
+    corrections file, a removed CI line came back. A landed parent now counts only when new to HEAD. Probes:
+    breaker1/p1_old_ancestor_revert.sh, p3_single_old_parent.sh, p4_tip_already_merged.sh. ESC-513.
+  - Out of scope: one pre-existing guard finding, reported to the coordinator, who tracks it in its own story.
+  - Held: octopus, per-line copy/move/split/multiline spans, mode/symlink/gitlink changes, malformed MERGE_HEAD
+    (INV-002), config and environment that steer the diff.
