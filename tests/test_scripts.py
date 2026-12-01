@@ -11,6 +11,7 @@ option, before it runs anything on PATH. A value that is a real word must still 
 import os
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -403,16 +404,29 @@ class UnitShardTest(unittest.TestCase):
                 loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
                 self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
 
+    def load_yaml(self, text: str):
+        """PyYAML's reading of `text`, through uv like test_copier's copier: the unit job's Python has no PyYAML. CI
+        installs uv for the unit job, so there a missing uv fails rather than skips."""
+        uv = shutil.which("uv")
+        if uv is None:
+            if os.environ.get("CI"):
+                self.fail("uv is missing: the shard sync check reads ci.yml through it")
+            self.skipTest("needs uv (reads ci.yml with PyYAML)")
+        out = subprocess.run([uv, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python", "-I", "-c",
+                              "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))"],
+                             input=text, capture_output=True, text=True, cwd=tempfile.gettempdir())
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        return json.loads(out.stdout)
+
     def ci_shards(self, text: str | None = None) -> tuple[str, list, int]:
         """The unit job's name, its shard matrix and the shard count it passes unit_shard.py, read from the parsed
         workflow as GitHub reads it (round 26: a regex over the text took a commented-out matrix, an `exclude:` and a
         step-level `if:`, each leaving a shard unrun while the names still said 1/N to N/N; round 27: a `shell:` or a
         `defaults:` turned the step into a no-op, and `true` stood in for shard 1). A step before it that changes the
         PATH is not caught here: review reads those."""
-        import yaml
         if text is None:
             text = (ROOT / ".github/workflows/ci.yml").read_text()
-        workflow = yaml.safe_load(text)
+        workflow = self.load_yaml(text)
         self.assertNotIn("defaults", workflow, "no workflow-level defaults reach the unit step")
         job = workflow["jobs"]["unit"]
         steps = [s for s in job["steps"] if "unit_shard.py" in s.get("run", "")]
@@ -441,7 +455,6 @@ class UnitShardTest(unittest.TestCase):
 
     def test_HARN_001_a_shard_left_out_of_the_run_fails_the_sync_check(self):
         """Rounds 26 and 27's shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
-        import yaml
         text = (ROOT / ".github/workflows/ci.yml").read_text()
         matrix = "        shard: [1, 2, 3, 4, 5, 6, 7]\n"
         run = ("      - run: cd tests && python3 -m unittest -v"
@@ -464,7 +477,7 @@ class UnitShardTest(unittest.TestCase):
         for label, edited in edits.items():
             with self.subTest(label):
                 self.assertNotEqual(edited, text)
-                yaml.safe_load(edited)
+                self.load_yaml(edited)
                 with self.assertRaises(AssertionError):
                     self.assert_shards_in_sync(edited)
 
