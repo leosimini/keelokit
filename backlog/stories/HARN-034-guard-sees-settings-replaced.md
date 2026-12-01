@@ -179,8 +179,12 @@ in {commit} (what HARN-001's tests set), or it has no value; any other value, an
 environment or --config-env, is refused. A deliberate, minimal loosening to meet main's contract, the coordinator's
 call after round 17 found a denylist reading git's quoting wrong. help.autocorrect set for the command is refused; inline config is read from every word of
 the segment (a subcommand's `-c` naming such config, as grep's count or a message, is an intended over-block), and
-once a git segment sets inline config, every word naming an alias or help.autocorrect is read as config (a message
-naming one there is an intended over-block); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+once a git segment sets inline config, every word naming an alias or help.autocorrect is read as config; and a
+segment running git with inline config is plain or refused: no redirection, expansion, escape (an escaped blank
+excepted), glob, brace or comment anywhere in it, each setting's key letter-first and quote-free, its value unquoted or quoted whole in one
+pair of matching quotes holding neither, a variable allowed only as the whole double-quoted value of a key in
+VARIABLE_KEYS (user.name, user.email: what HARN-032's tests set), for git's config environment only with that key
+named on the line or no pair named there (an over-block by design: such a line spelled any other way is refused); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
 still run against the guard's mutants (MUT-1), kept by a test.
 
 ## Breaker rounds
@@ -410,3 +414,19 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: quoting and case of the key, `-c=`, later overrides, braces, substitutions between `-c` and its value,
     `--config-env` in both forms, git's config environment through prefixes and env, help.autocorrect in any case; no
     regression against round 19's head, no crash, ordinary inline config passes.
+- Round 21 · head 734e90bd608cb59835660ff41ff9499cfbfeb12e · 1 finding (MEDIUM): fixed in the commit that records this round
+  - Narrow, on inline config read past a redirection.
+  - MEDIUM: a config key the shell assembles holds no literal alias or help.autocorrect, so past a redirection it was
+    still unread. By the coordinator's call, rounds 20 and 21 being the same class (the shell's reading around `-c`),
+    the fix stops reading key shapes: a segment running git with inline config is plain or refused (the rule above),
+    for every config key. Probe: /tmp/breaker21-HARN-034/.
+    A value quoted whole in one pair of matching quotes passes, the coordinator's call to keep HARN-001's contract
+    (`alias.c='commit'`); any other quoting in a setting is refused.
+    So do an escaped blank (LOG-4's `-C my\ dir`) and a variable value for a key that can't run anything (HARN-032's
+    `user.name="$NAME"`), both the coordinator's call; a variable for any other key, an alias or the hook path among
+    them, is refused.
+  - Closed with it, outside this story's own routes: the same reading hid a config key that turns hooks off from
+    QA-4's check, which reads only the word right after `-c`; plain-or-refused covers it.
+  - Held: quoted, escaped, braced and expanded spellings of `-c`; spellings of the value word; help.autocorrect in any
+    form; `--config-env` in both forms; subshells, groups, pipelines and wrappers; no regression against round 20's
+    head; HARN-001's cases and ordinary inline config pass; no crash.

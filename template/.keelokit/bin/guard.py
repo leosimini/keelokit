@@ -2009,6 +2009,84 @@ def ansi_c_command(segment: str) -> bool:
 ALIAS_SAFE = {"commit"}  # what HARN-001's tests set inline: subcommands that write no work tree or settings
 
 
+def raw_tokens(segment: str) -> list[str] | None:
+    """The segment's words as written, quotes and escapes kept, split at blanks outside quotes; None when a quote is
+    left open."""
+    out, cur, quote, i = [], "", "", 0
+    while i < len(segment):
+        c = segment[i]
+        if c == "\\" and quote != "'" and i + 1 < len(segment):
+            cur += segment[i:i + 2]
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c.isspace():
+            if cur:
+                out.append(cur)
+            cur = ""
+            i += 1
+            continue
+        cur += c
+        i += 1
+    if quote:
+        return None
+    return [*out, cur] if cur else out
+
+
+# Keys whose value can't change what runs or writes: the only ones that may take a variable ("$NAME") inline, as
+# HARN-032's tests set them (the coordinator's call).
+VARIABLE_KEYS = {"user.name", "user.email"}
+VARIABLE = r'"\$[A-Za-z_][A-Za-z0-9_]*"'
+
+
+def inline_config_unplain(segment: str, words: list[str]) -> bool:
+    """A segment setting git config inline (`-c`, `--config-env`, git's config environment) that isn't plain: a
+    redirection, an expansion, an escape other than an escaped blank, a glob, a brace or a comment anywhere in it, or a
+    setting whose key isn't letter-first and quote-free or whose value is quoted other than whole in one pair of
+    matching quotes holding neither quote. Rounds 20 and 21 found the shell's own reading around `-c` hiding the key,
+    so such a line is refused whole rather than read (the coordinator's call); it covers every config key, not only an
+    alias. Plain inline config, as HARN-001's tests set it (`alias.c='commit'` included), passes, and so does a
+    variable that is the whole value of a key in VARIABLE_KEYS, as HARN-032's do."""
+    raw = raw_tokens(segment)
+    config = any(w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w)
+                 for w in words + (raw or [])) or bool(re.search(r"(?i)GIT_CONFIG_\w*=", segment))
+    if not config:
+        return False
+    if raw is None:
+        return True
+    keys = {m.group(1): m.group(2).lower() for w in raw if (m := re.fullmatch(r"GIT_CONFIG_KEY_(\d+)=([A-Za-z][\w.-]*)", w))}
+    counted = any(re.match(r"(?i)GIT_CONFIG_(?:COUNT|KEY_)", w) for w in raw)
+    settings = []
+    for k, w in enumerate(raw):
+        if re.search(r"['\"\\]", w) and re.sub(r"['\"\\]", "", w).startswith(("-c", "--config-env")):
+            return True  # a quoted or escaped `-c`: what follows isn't read as its setting here
+        if w in ("-c", "--config-env"):
+            settings.append(k + 1)
+    for k, w in enumerate(raw):
+        variable = False
+        if k in settings or (w.startswith(("-c", "--config-env")) and w not in ("-c", "--config-env")):
+            setting = w if k in settings else w[len("--config-env"):].removeprefix("=") if w.startswith(
+                "--config-env") else w[2:]
+            key, _, value = setting.partition("=")
+            if not re.fullmatch(r"[A-Za-z][^'\"\\$`]*", key):
+                return True
+            variable = key.lower() in VARIABLE_KEYS and bool(re.fullmatch(VARIABLE, value)) and \
+                not w.startswith("--config-env") and raw[k - 1:k] != ["--config-env"]
+            if not variable and re.search(r"['\"]", value) and not re.fullmatch(r"'[^'\"]+'|\"[^'\"]+\"", value):
+                return True
+        elif m := re.fullmatch(r"GIT_CONFIG_VALUE_(\d+)=(" + VARIABLE + ")", w):
+            # its key named on this line must be one that may take a variable; with none named, git reads no pair
+            # from this line (the residual of config set in another segment)
+            variable = keys.get(m.group(1)) in VARIABLE_KEYS if m.group(1) in keys else not counted
+        rest = re.sub(VARIABLE + "$", "", w) if variable else w
+        if re.search(r"[<>$`*?\[{}#]", rest) or re.search(r"\\(?! )", rest):
+            return True
+    return False
+
+
 def inline_alias_writes(word: str, before: list[str]) -> bool:
     """An alias set for this command that isn't on the allowlist (round 6, narrowed after the merge with HARN-001 and
     round 17, the coordinator's call): through git's config environment or --config-env always (its value isn't on
@@ -2155,6 +2233,8 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
+        if any(head == "git" for _, head in positions) and inline_config_unplain(segment, words):
+            return True  # rounds 20 and 21, the coordinator's call: inline config on a plain line only
         # Every word of the segment, as before round 18 (round 19: reading git's options only stopped at a redirection
         # or an empty expansion before `-c`); a subcommand's `-c` naming such config is an intended over-block.
         config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \
