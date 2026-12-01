@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard sees Claude Code's settings replaced, not only edited"
 wave = 37
 depends_on = ["HARN-032"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "scripts/unit_shard.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -330,3 +330,7 @@ shell-reading gaps move to the guard lexer story, which starts next.
     crash or timeout on about 260 fuzzed and pathological lines.
   - Round 14 is the last round (coordinator's call): remaining shell-reading gaps move to the guard lexer story, which
     starts next.
+- After the close: the closing commit's CI cancelled a unit shard at the job's 10-minute timeout (this story's tests
+  grew test_guard from 294 to 418 measured seconds and unbalanced the four-shard split). test_guard and
+  test_guard_corrections were re-measured and the table updated (four shards of about 472 seconds each); the timeout
+  is unchanged, by Keelokit's rule.
