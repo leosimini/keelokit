@@ -1319,14 +1319,17 @@ class LintEnforcer:
             self.assertEqual(code, 1, out)
             self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), out)
 
-    def test_HARN_033_H33_16_1_a_plugin_s_rule_under_its_own_parser_counts_in_any_language(self):
-        """Breaker round 15: antfu 10's formatters run eslint-plugin-format's rule on .md (markdown/gfm) under its plain
-        parser; ESLint reports it there, so it is on."""
+    def test_HARN_033_H33_16_1_a_plugin_s_rule_under_another_language_reads_as_not_enabled(self):
+        """Known limitation (breaker rounds 15 and 16, the coordinator's call): eslint-plugin-format's rule on .md
+        (markdown/gfm) under antfu 10's formatters reads as not enabled, though format 2 runs there: format 1.3.1 runs
+        there and checks nothing, and the doctor can't tell them apart without running the rule."""
         files = dict(self.ANTFU_FILES, **{"README.md": "# Doc\n\n* a\n"})
         config = "import antfu from '@antfu/eslint-config';\nexport default antfu({ formatters: true });\n"
-        for which in self.each():
-            code, out = self.ci(self.project(which, config, files, eslint=self.ANTFU10F, rules=("format/prettier",)))
-            self.assertFalse(any("ERROR" in line for line in self.rule_lines(out)), out)
+        for eslint in (self.ANTFU10F, ("9.39.1", "@antfu/eslint-config@10.0.0", "eslint-plugin-format@1.3.1")):
+            for which in self.each():
+                code, out = self.ci(self.project(which, config, files, eslint=eslint, rules=("format/prettier",)))
+                self.assertEqual(code, 1, (eslint, out))
+                self.assertTrue(any("ERROR" in line for line in self.rule_lines(out)), (eslint, out))
 
     ORDINARY = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
                 "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
