@@ -413,10 +413,11 @@ def in_pull_request() -> bool:
     return SWITCH_BASE[0] is not None
 
 
-def base_text(path: str) -> tuple[str | None, bool]:
+def base_text(path: str, commit: str | None = None) -> tuple[str | None, bool]:
     """The base's copy of a switch file: (its text, True); (None, True) when the base has no such file; (None, False)
-    when it can't be read (no base, a link or a directory there, not UTF-8, git fails): the caller's strictest."""
-    base = SWITCH_BASE[0]
+    when it can't be read (no base, a link or a directory there, not UTF-8, git fails): the caller's strictest.
+    `commit`: that commit's stored copy instead (HEAD: the pull request's, as git keeps it, ESC-820)."""
+    base = commit or SWITCH_BASE[0]
     if base is None or base == STRICT:
         return None, False
     out = subprocess.run(["git", "ls-tree", "-z", "--full-tree", base, "--", path], cwd=ROOT, capture_output=True,
@@ -493,6 +494,13 @@ CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # C0, DEL, C1: a line wi
 MARKUP = re.compile(r"[<>&\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a pull request may not add to the two files (ESC-818/819)
 
 
+def markup_cell_changed(line: str, was: str) -> bool:
+    """A debt row's edit (`was` -> `line`, as many cells) changed a cell that holds `<`, `>`, `&` or a control character:
+    such a cell stays byte-identical, whatever moves (ESC-820)."""
+    new, old = re.split(r"(?<!\\)\|", line), re.split(r"(?<!\\)\|", was)
+    return len(new) != len(old) or any(a != b and MARKUP.search(a) for a, b in zip(new, old))
+
+
 def adds_markup(line: str, was: str = "") -> bool:
     """`line` holds more of one MARKUP character than `was` (the trunk's row it replaces): an edit may keep a debt row's
     own `<` or `&`, never add one (ESC-819)."""
@@ -509,7 +517,7 @@ def cell_count(line: str) -> int:
     return len(re.split(r"(?<!\\)\|", line))
 
 
-def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole: bool) -> None:
+def kept_rows(path: str, kind: str, row_id: "re.Pattern[str]", whole: bool) -> None:
     """In a pull request (HARN-029, ESC-817): the tree's `text` keeps the trunk's `path` line by line, no Markdown read.
     Every trunk line that is no id row stays the same, in order; every trunk id row stays in its place with its id and
     its number of cells (the same line when `whole`: the escape log is append-only; a debt row may change its cells);
@@ -526,6 +534,12 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
     parts = path.split("/")
     if any((ROOT / "/".join(parts[:i])).is_symlink() for i in range(1, len(parts) + 1)):  # git keeps the link (ESC-819)
         errors.append(f"{path}: a link, or under one, in this pull request: the trunk's {kind} must stay a file (HARN-029)")
+        return
+    # what git stores and GitHub shows, never the checkout (a pull request's attributes can make them differ, ESC-820)
+    text, stored = base_text(path, "HEAD")
+    if not stored or text is None:
+        errors.append(f"{path}: the pull request's copy, as git stores it, is no readable UTF-8 file, so the trunk's {kind} "
+                      "can't be compared (HARN-029)")
         return
 
     def id_of(line: str) -> str | None:
@@ -562,7 +576,7 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
             under = prev == "delimiter"
         else:
             same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line)
-                                                  and not adds_markup(mine[j], line))
+                                                  and not markup_cell_changed(mine[j], line))
             if not same:
                 why = (f"its row {tid} at line {n} "
                        + ("changed" if whole else "changed its id or its number of cells, or took `<`, `&` or a control "
@@ -2268,7 +2282,7 @@ def check_escapes() -> int:
         errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
         return 0
     if in_pull_request():  # HARN-029: the escape log is append-only: every trunk row stays as it is (ESC-814, ESC-816)
-        kept_rows("docs/escapes.md", read(path) or "", "log", ESCAPE_ROW_RE, whole=True)
+        kept_rows("docs/escapes.md", "log", ESCAPE_ROW_RE, whole=True)
     rows = 0
     for line in LINE_BREAK.split(read(path) or ""):  # as GitHub breaks lines (ESC-818)
         if not (m := ESCAPE_ROW_RE.match(line)):
@@ -2809,7 +2823,7 @@ def check_debt() -> tuple[int, int]:
     debt, owner = debt_rows()
     text = read(ROOT / DEBT_PATH) or ""
     if in_pull_request():  # HARN-029: no row the trunk's ledger holds leaves it (ESC-814, ESC-816)
-        kept_rows(DEBT_PATH, text, "ledger", DEBT_ID, whole=False)
+        kept_rows(DEBT_PATH, "ledger", DEBT_ID, whole=False)
     if not re.search(r"(?im)^#+\s*(needs the owner|necesita al due[ñn]o)", text):
         errors.append(f"{DEBT_PATH}: missing the section 'Needs the owner' (legal data, tokens, accounts: what only the owner can supply)")
     open_rows = 0

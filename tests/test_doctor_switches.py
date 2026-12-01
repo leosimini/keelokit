@@ -790,6 +790,27 @@ class SwitchesTest(unittest.TestCase):
         self.assert_kept(self.debt_pr(self.DEBT_HEAD + row, self.DEBT_HEAD + more), kept=False,
                          path="docs/prelaunch-debt-ledger.md")
 
+    # --- breaker round 9 ----------------------------------------------------------------------------------------------
+    def test_HARN_029_S62_breaker9_the_stored_copy_is_judged_not_the_checkout(self):
+        """Whatever makes the checkout differ from what git stores (a pull request's attributes), the judge compares
+        what lands on main: here the stored escape log lost its row and the checkout still shows it."""
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        self.write("docs/escapes.md", trunk)
+        self.pull_request()
+        self.write("docs/escapes.md", self.ESC_HEAD)
+        self.merge()
+        self.write("docs/escapes.md", trunk)  # the checkout, rewritten; the merge commit stores the gutted copy
+        self.assert_kept(self.judge(), kept=False)
+
+    def test_HARN_029_S63_breaker9_a_debt_cell_holding_markup_stays_as_it_was(self):
+        row = "| D-001 | 2026-12-01 | XSS: `<script>` & co | open | |\n"
+        for what, pr in (("backticks dropped", "| D-001 | 2026-12-01 | XSS: <script> & co | fixed | abc1234 |\n"),
+                         ("moved to another cell", "| D-001 | 2026-12-01 | XSS: script co | fixed | `<` & |\n")):
+            with self.subTest(what):
+                self.fresh()
+                self.assert_kept(self.debt_pr(self.DEBT_HEAD + row, self.DEBT_HEAD + pr), kept=False,
+                                 path="docs/prelaunch-debt-ledger.md")
+
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
                               capture_output=True, text=True, timeout=120).stdout

@@ -90,7 +90,7 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
 | a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
-| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only under a delimiter, nothing but new rows after the last line, no markup added (`<`, `>`, `&`, control characters beyond the trunk row's own), no link, ASCII ids; unreadable trunk copy an error (ESC-814, ESC-816 to ESC-819) | S40–S61 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only under a delimiter, nothing but new rows after the last line, no markup added (`<`, `>`, `&`, control characters; a debt cell holding one unchanged), no link, ASCII ids, read as git stores them; unreadable trunk copy an error (ESC-814, ESC-816 to ESC-820) | S40–S63 |
 
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
@@ -187,4 +187,12 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
   - Notes, outside the text-level guarantee (the coordinator's stopping rule): rows appended after a trunk paragraph
     may join an inline opener in the trunk's own text; how GitHub renders the trunk's own content. Probes:
     /tmp/breaker8-HARN-029/probes/.
+- Round 9 · head 993fb84307ad88e1008347b106e2f21e26b15431 · 2 findings (1 HIGH, 1 MEDIUM): ESC-820 · fixed in the commit that records this round
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the round-8 fixes.
+  - HIGH: the two files were read from the checkout, which a pull request's attributes can make differ from the stored
+    blob; now read as git stores them. MEDIUM: a debt row could move its own markup characters; now a cell holding
+    one stays byte-identical.
+  - Residual, to the coordinator's backlog as its own story: every other doctor check reads the checkout, which a pull
+    request's attributes can make differ from the stored blobs (a class on main already). Probes:
+    /tmp/breaker9-HARN-029/probes/.
 

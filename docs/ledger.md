@@ -582,7 +582,10 @@ lines are rows of a new id right after a row under a delimiter, the delimiter or
 as the line above; after it, only blank lines and plain rows of a new id; no id twice; a trunk line with a control
 character other than a tab is never a row (ids take ASCII digits). A line the pull request adds or changes holds no
 `<`, `>`, `&` or control character (C0, DEL, C1; a tab is fine) beyond those of the trunk row it replaces: it adds no
-markup; a blank line is spaces and tabs only; either file that is a link, or under one, is an error (ESC-819). A trunk copy that can't be read is an error (ESC-814,
+markup, and a debt cell holding one stays byte-identical; a blank line is spaces and tabs only; either file that
+is a link, or under one, is an error (ESC-819); both are read as git stores them in the merge commit, never from the
+checkout (ESC-820). Residual, its own story: every other check reads the checkout, which a pull request's attributes
+can make differ from the stored blobs. A trunk copy that can't be read is an error (ESC-814,
 ESC-816 to ESC-818). The guarantee is text-level: no trunk row leaves, moves or changes as the judge reads the text,
 and the pull request adds no markup; how GitHub or a browser renders the trunk's own content is outside it. Known
 limitations, fail-closed (a person merges them): a typo fix in an old escape row, re-indenting a table, a row added
