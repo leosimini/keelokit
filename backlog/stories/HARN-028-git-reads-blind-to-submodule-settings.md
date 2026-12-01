@@ -90,9 +90,9 @@ Scenario: [S4] No tag shadows the doctor's main
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| release_only and changed_paths blind to submodule settings | integration (real git) | tests/test_breaker.py |
+| release_only and changed_paths blind to submodule settings | integration (real git) | tests/test_breaker_stories.py |
 | change_ids blind to submodule settings | integration (real git) | tests/test_ledger.py |
-| every diff-family read carries `--ignore-submodules=none` | unit (git_read's argv) | tests/test_breaker.py |
+| every diff-family read carries `--ignore-submodules=none` | unit (git_read's argv) | tests/test_breaker_stories.py |
 | doctor --scope blind to submodule settings; main ref in full | integration (real git) | tests/test_doctor.py |
 
 ## Definition of done

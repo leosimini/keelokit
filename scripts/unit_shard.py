@@ -23,12 +23,15 @@ PATTERN = "test_*.py"
 # test_guard, test_guard_corrections and test_breaker re-measured 2026-11-30 for HARN-032, after HARN-027 landed;
 # test_mutation 2026-11-30 for HARN-001: 455 s with test_guard_mutants on a loaded machine, each toy run building mutmut
 # afresh since ESC-501's --no-cache; then split in three, test_mutation_refusals and test_mutation_isolation, after its
-# 460 s in CI ran shard 1 into the timeout, and each re-measured two at a time; test_doctor_lint and
-# test_doctor_lint_presets 2026-12-01 for HARN-033, each alone with an empty npm cache as CI has it, plus a tenth:
-# together, about 305 s in CI ran its shard into the timeout before they were split; test_guard_commit_tree 2026-12-01
-# for HARN-036, alone, after its breaker rounds).
+# 460 s in CI ran shard 1 into the timeout, and each re-measured two at a time; test_breaker re-measured 2026-12-01 for
+# HARN-025, after its breaker round 27: 451 s alone on a machine where test_ledger took 279 s, so 396 s at this table's
+# speed, then split in three along its classes, test_breaker_rounds and test_breaker_stories, each measured alone the
+# same way: 75 s, 206 s and 169 s where test_ledger took 280 s; test_doctor_lint and test_doctor_lint_presets
+# 2026-12-01 for HARN-033, each alone with an empty npm cache as CI has it, plus a tenth: together, about 305 s in CI ran
+# its shard into the timeout before they were split; test_guard_commit_tree 2026-12-01 for HARN-036, alone, after its
+# breaker rounds).
 SECONDS = {
-    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 322, "test_doctor": 165, "test_run_local": 105, "test_guard": 294,
+    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 66, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 165, "test_run_local": 105, "test_guard": 294,
     "test_verify": 80, "test_dashboard": 72, "test_hooks": 44, "test_guard_corrections": 31, "test_guard_mutants": 2, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 10, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
