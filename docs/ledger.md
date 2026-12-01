@@ -578,11 +578,14 @@ way, line by line and with no Markdown read (lines split where GitHub splits the
 trunk line that is no id row stays the same, in order; every trunk id row (`ESC-`, `D-`, `N-` and three digits or more,
 first cell) stays in its place with its id and its number of cells (split on unescaped `|`), the same line in the
 escape log, which is append-only, while a debt row may change its cells; before the trunk's last line the only new
-lines are rows of a new id right after a row, a delimiter or another new row, with as many cells as the line above;
-after it, anything; no id twice; a trunk line with a control character other than a tab is never a row. A trunk copy
-that can't be read is an error (ESC-814, ESC-816, ESC-817). Known limitations, fail-closed (a person merges them): a
-typo fix in an old escape row, re-indenting a table, a row added without its leading `|`, any edit of a line above the
-last row. LOW: a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit. Every trunk lookup
+lines are rows of a new id right after a row under a delimiter, the delimiter or another new row, with as many cells
+as the line above; after it, only blank lines and plain rows of a new id; no id twice; a trunk line with a control
+character other than a tab is never a row. A line the pull request adds or changes holds no `<`, no `&` and no control
+character (C0, DEL, C1; a tab is fine): it adds no markup. A trunk copy that can't be read is an error (ESC-814,
+ESC-816 to ESC-818). The guarantee is text-level: no trunk row leaves, moves or changes as the judge reads the text,
+and the pull request adds no markup; how GitHub or a browser renders the trunk's own content is outside it. Known
+limitations, fail-closed (a person merges them): a typo fix in an old escape row, re-indenting a table, a row added
+without its leading or trailing `|`, any edit of a line above the last row, prose or a `<`/`&` in what is added. LOW: a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit. Every trunk lookup
 reads paths literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
 
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not

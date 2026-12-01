@@ -466,8 +466,14 @@ def ledger_cmd() -> list[str]:
 
 
 LINE_BREAK = re.compile(r"\r\n|\r|\n")  # where GitHub breaks a line: no other separator Python knows (ESC-817)
-CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")  # a line with one is never a row: it must stay as it is
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # C0, DEL, C1: a line with one is never a row (ESC-818)
+MARKUP = re.compile(r"[<&\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a pull request may not add to the two files (ESC-818)
 DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$")
+
+
+def cells_of(line: str) -> list[str]:
+    """A table row's cells, split on unescaped `|` only (`\\|` is a pipe inside a cell)."""
+    return [c.strip() for c in re.split(r"(?<!\\)\|", line.strip().strip("|"))]
 
 
 def cell_count(line: str) -> int:
@@ -478,9 +484,10 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
     """In a pull request (HARN-029, ESC-817): the tree's `text` keeps the trunk's `path` line by line, no Markdown read.
     Every trunk line that is no id row stays the same, in order; every trunk id row stays in its place with its id and
     its number of cells (the same line when `whole`: the escape log is append-only; a debt row may change its cells);
-    before the trunk's last line the only new lines are rows of a new id, right after a row, a delimiter or another new
-    row, with as many cells as the line above; after it, anything. No id twice. A trunk copy that can't be read is an
-    error."""
+    before the trunk's last line the only new lines are rows of a new id, right after a row under a delimiter, the
+    delimiter or another new row, with as many cells as the line above; after it, only blank lines and rows of a new id.
+    No id twice. A line the pull request adds or changes holds no `<`, no `&` and no control character but a tab: it
+    adds no markup (ESC-818). A trunk copy that can't be read is an error."""
     trunk, ok = base_text(path)
     if not ok:
         errors.append(f"pull request: the trunk's {path} can't be read, so its {kind} can't be compared (HARN-029)")
@@ -497,13 +504,15 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
         old.pop()  # the last line's own line break: what follows it is appended
     known = {i for line in old if (i := id_of(line))}
     added: set[str] = set()
-    j, prev = 0, "other"
+    j, prev, under = 0, "other", False
     why = None
     for n, line in enumerate(old, 1):
         tid = id_of(line)
-        while j < len(mine) and prev in ("row", "delimiter", "new") and (pid := id_of(mine[j])) and pid not in known:
-            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]):
-                why = f"its new row {pid} at line {j + 1} repeats an id or has not the cells of the line above it"
+        while j < len(mine) and under and prev in ("row", "delimiter", "new") and (pid := id_of(mine[j])) \
+                and pid not in known:
+            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]) or MARKUP.search(mine[j]):
+                why = (f"its new row {pid} at line {j + 1} repeats an id, has not the cells of the line above it, or "
+                       "holds `<`, `&` or a control character")
                 break
             added.add(pid)
             j, prev = j + 1, "new"
@@ -517,20 +526,27 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
                 why = f"its line {n} changed (only rows of a new id may be added before its last line)"
                 break
             prev = "delimiter" if DELIMITER.match(line) else "other"
+            under = prev == "delimiter"
         else:
-            same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line))
+            same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line)
+                                                  and (mine[j] == line or not MARKUP.search(mine[j])))
             if not same:
-                why = f"its row {tid} at line {n} {'changed' if whole else 'changed its id or its number of cells'}"
+                why = (f"its row {tid} at line {n} "
+                       + ("changed" if whole else "changed its id or its number of cells, or took `<`, `&` or a control "
+                                                  "character"))
                 break
             prev = "row"
         j += 1
     if why is None:
         for k in range(j, len(mine)):
-            if (pid := id_of(mine[k])) and (pid in known or pid in added):
-                why = f"the row {pid} at line {k + 1} repeats an id"
+            if not mine[k].strip():
+                continue
+            pid = id_of(mine[k])
+            if not pid or pid in known or pid in added or MARKUP.search(mine[k]):
+                why = (f"its line {k + 1}, after the trunk's last line, is no new row (only blank lines and rows of a new "
+                       "id, plain: `|` first, no `<`, `&` or control character)")
                 break
-            if pid:
-                added.add(pid)
+            added.add(pid)
     if why:
         rule = ("an escape row stays as logged; new rows go after the last one" if whole
                 else "a row stays where it is, its cells may change; new rows go after a row")
@@ -2216,11 +2232,11 @@ def check_escapes() -> int:
     if in_pull_request():  # HARN-029: the escape log is append-only: every trunk row stays as it is (ESC-814, ESC-816)
         kept_rows("docs/escapes.md", read(path) or "", "log", ESCAPE_ROW_RE, whole=True)
     rows = 0
-    for line in (read(path) or "").splitlines():
+    for line in LINE_BREAK.split(read(path) or ""):  # as GitHub breaks lines (ESC-818)
         if not (m := ESCAPE_ROW_RE.match(line)):
             continue
         rows += 1
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        cells = cells_of(line)
         if len(cells) < 6 or not all(cells[:6]):
             errors.append(f"docs/escapes.md: {m.group(1)} needs id, date, found by, what escaped, class and check added")
     return rows

@@ -90,7 +90,7 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
 | a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
-| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only after a row; unreadable trunk copy an error (ESC-814, ESC-816, ESC-817) | S40–S52 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only under a delimiter, nothing but new rows after the last line, no markup added (`<`, `&`, control characters); unreadable trunk copy an error (ESC-814, ESC-816 to ESC-818) | S40–S56 |
 
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
@@ -169,4 +169,14 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
   - Known limitations, fail-closed (a person merges them): a typo fix in an old escape row, re-indenting a table, a
     row without its leading `|`, any edit of a line above the last row. LOW: a debt row's cells can be blanked.
     Probes: /tmp/breaker6-HARN-029/probes/.
+- Round 7 · head 74dc6d33376e0cd3317325f4114b8b3954c5e06f · 5 findings (1 HIGH, 1 MEDIUM, 3 LOW): ESC-818 · fixed in the commit that records this round
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the line-by-line rule.
+  - HIGH, in scope: HTML in a new row or a changed debt cell folded later rows into a collapsed block in the browser.
+    MEDIUM/LOW: forged duplicate ids after the last line (a leading space, an entity); a link definition appended
+    after the last line rewrote rows as shown; a new row between an id-row header and its delimiter. Fixed by the
+    coordinator's tightening (ESC-818): nothing added holds `<`, `&` or a control character; after the last line only
+    blank lines and plain new rows; a new row only under a delimiter; the doctor splits lines and cells as GitHub.
+  - Known limitation, fail-closed: a new row without its trailing `|`. Stopping rule for this spot (the
+    coordinator's): the guarantee is text-level; a finding only about how GitHub or a browser renders the trunk's own
+    content is recorded as a known limitation. Probes: /tmp/breaker7-HARN-029/probes/.
 

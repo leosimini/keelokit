@@ -692,7 +692,7 @@ class SwitchesTest(unittest.TestCase):
             "appended at the end": (trunk + two, True),
             "a duplicate id": (trunk + self.ESC_ROW.replace("| b |", "| other |"), False),
             "a new row between with fewer cells": (self.ESC_HEAD + self.ESC_ROW + "| ESC-003 | x |\n" + two, False),
-            "prose appended after the last line": (trunk + "\nSee also the bug bash.\n", True),
+            "prose appended after the last line (a person merges it)": (trunk + "\nSee also the bug bash.\n", False),
         }
         for what, (pr, kept) in cases.items():
             with self.subTest(what):
@@ -718,6 +718,38 @@ class SwitchesTest(unittest.TestCase):
     def test_HARN_029_S52_breaker6_a_trunk_line_with_a_control_character_stays_as_it_is(self):
         row = self.ESC_ROW.replace("| c |", "| c\x01 |")
         self.assert_kept(self.escape_pr(self.ESC_HEAD + row, self.ESC_HEAD + row.replace("\x01", "")), kept=False)
+
+    # --- breaker round 7: a pull request adds no markup to the two files ------------------------------------------------
+    def test_HARN_029_S53_breaker7_a_new_row_or_a_changed_debt_cell_holds_no_markup(self):
+        two = self.ESC_ROW.replace("ESC-001", "ESC-002")
+        html = self.ESC_ROW.replace("ESC-001", "ESC-003").replace("| b |", "| <details><table> |")
+        self.assert_kept(self.escape_pr(self.ESC_HEAD + self.ESC_ROW + two, self.ESC_HEAD + self.ESC_ROW + html + two),
+                         kept=False)
+        self.fresh()
+        cell = self.DEBT_ROW.replace("| open | |", "| fixed | abc1234 <details><table> |")
+        self.assert_kept(self.debt_pr(self.DEBT_HEAD + self.DEBT_ROW, self.DEBT_HEAD + cell), kept=False,
+                         path="docs/prelaunch-debt-ledger.md")
+
+    def test_HARN_029_S54_breaker7_after_the_last_line_only_plain_new_rows(self):
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        for what, tail in (("a forged row with a leading space", " | ESC-001 | FORGED |\n"),
+                           ("an entity in the id", "| ESC&#45;001 | FORGED |\n"),
+                           ("a link reference definition", "\n[ledger]: https://example.invalid/\n"),
+                           ("a C1 control character", self.ESC_ROW.replace("ESC-001", "ESC-002").replace("| c |", "| c\x85 |"))):
+            with self.subTest(what):
+                self.fresh()
+                self.assert_kept(self.escape_pr(trunk, trunk + tail), kept=False)
+
+    def test_HARN_029_S55_breaker7_no_new_row_between_a_header_and_its_delimiter(self):
+        trunk = "| ESC-000 | header |\n|---|---|\n" + self.ESC_ROW
+        pr = "| ESC-000 | header |\n| ESC-009 | x |\n|---|---|\n" + self.ESC_ROW
+        self.assert_kept(self.escape_pr(trunk, pr), kept=False)
+
+    def test_HARN_029_S56_breaker7_rows_are_read_as_github_breaks_lines(self):
+        self.write("docs/escapes.md", self.ESC_HEAD + "| ESC-001 | 2026-12-01 | a | b\u2028c | logic | d |\n")
+        self.commit("trunk")
+        self.assertFalse([e for e in self.errors(self.judge_own(), "docs/escapes.md: ESC-001")],
+                         "one row on GitHub, one row for the doctor")
 
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
