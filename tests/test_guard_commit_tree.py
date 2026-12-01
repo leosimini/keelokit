@@ -3,7 +3,6 @@
 The states below are built by category (file names git spells otherwise, an index whose cached tree or sparse
 entries disagree with its entries, a clean merge); fixtures are built by concatenation, so this file holds no
 secret or QA-4 pattern of its own."""
-import hashlib
 import os
 import shutil
 import struct
@@ -31,6 +30,11 @@ ODD_NAMES = {
     "quote and backslash": 'q"uo\\te',
 }
 NOT_UTF8 = b"caf\xe9"  # a name that is no UTF-8 (latin-1 bytes)
+
+
+# git (2.40 and later, index.skipHash) accepts an index whose trailing checksum is all zeros without checking it, so
+# the hand-made indexes below need no checksum computed here.
+NULL_CHECKSUM = bytes(20)
 
 
 def run_git(cwd: Path, *args: str, env: dict | None = None, check: bool = True) -> subprocess.CompletedProcess:
@@ -62,9 +66,9 @@ def extensions(data: bytes) -> dict[bytes, bytes]:
 
 
 def splice_tree(entries_from: bytes, tree_from: bytes) -> bytes:
-    """An index with the entries of one and the cached tree (TREE extension) of the other, checksummed."""
+    """An index with the entries of one and the cached tree (TREE extension) of the other."""
     body = entries_from[:index_entries_end(entries_from)] + extensions(tree_from)[b"TREE"]
-    return body + hashlib.sha1(body).digest()
+    return body + NULL_CHECKSUM
 
 
 class CommitTreeTest(unittest.TestCase):
@@ -517,7 +521,7 @@ class CommitTreeTest(unittest.TestCase):
                 data = index.read_bytes()[:-20]
                 self.assertEqual(data.count(stand_in.encode()), 1)
                 data = data.replace(stand_in.encode(), name.encode())  # same length: the entry stays well formed
-                index.write_bytes(data + hashlib.sha1(data).digest())
+                index.write_bytes(data + NULL_CHECKSUM)
                 self.assertIn(name, run_git(self.repo, "ls-files").stdout.decode())
                 self.assertEqual(self.verdict(), 1)
                 self.assertRegex(self.last, "component|disagree|name git never writes")  # any way, nothing is judged
