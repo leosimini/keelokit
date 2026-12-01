@@ -195,4 +195,13 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
   - Residual, to the coordinator's backlog as its own story: every other doctor check reads the checkout, which a pull
     request's attributes can make differ from the stored blobs (a class on main already). Probes:
     /tmp/breaker9-HARN-029/probes/.
+- Round 10 · head fd85ee895c0fc1963947b6eb5cdea5f4655f945c · clean
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the round-9 fixes (the stored blobs, markup cells).
+  - Held: HEAD is the merge that lands (the judge runs first, no replace refs or grafts fetched), every stored-copy
+    shape (another encoding, a link, another case, duplicate entries, a submodule) is an error, cells split as GitHub
+    splits them, a markup cell can't change or merge, no false red on an append or a status change.
+  - Notes, to the coordinator's backlog: the doctor's git reads honour replace objects (the ledger's run with them
+    off; none reach CI); a merge GitHub rebuilds after main moves is landed unjudged unless branches must be up to
+    date (the general class); a changed debt cell may still add plain Markdown (an image, a link). Probes:
+    /tmp/breaker10-HARN-029/probes/.
 
