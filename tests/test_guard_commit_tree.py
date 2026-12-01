@@ -187,7 +187,49 @@ class CommitTreeTest(unittest.TestCase):
                 sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", f"{stage}:x.test.ts")
         self.assertEqual(self.verdict(), 0, self.last)
 
+    def test_HARN_036_S2_heads_copy_is_read_by_object_id_and_checked_against_its_name(self):
+        """Breaker round 1: HEAD's side of a comparison was read unhashed; a HEAD blob missing, or rewritten in place to
+        hold what the commit adds, hid the added lines or a changed approval table."""
+        forge = test_guard.QA4AllowTest.forge_object
+        cases = {"pattern": ("a.test.ts", "it('x', () => {})\n", SKIP),
+                 "approval table": (".keelokit/state.toml", '[ledger.approval]\nmode = "human"\n',
+                                    '[ledger.approval]\nmode = "delegated"\n')}
+        for kind, (rel, before, after) in cases.items():
+            for damage in ("rewritten", "missing"):
+                with self.subTest(kind, damage=damage):
+                    self.setUp_fresh()
+                    self.stage(rel, before)
+                    sh(self.repo, "git", "commit", "-qm", "before", "--no-verify")
+                    oid = run_git(self.repo, "rev-parse", f"HEAD:{rel}").stdout.decode().strip()
+                    if damage == "rewritten":
+                        forge(self, oid, "blob", after.encode())
+                    else:
+                        (self.repo / ".git/objects" / oid[:2] / oid[2:]).unlink()
+                    self.stage(rel, after)
+                    self.assertEqual(self.verdict(), 1)
+                    self.assertIn("QA-4", self.last)
+
     # S3: what git commits is what is judged
+
+    def test_HARN_036_S3_a_path_component_git_never_writes_is_refused(self):
+        """Breaker round 1: an index entry whose name holds an empty, `.`, `..` or `.git` component (written by hand;
+        git's own commands refuse such names) is committed as is, and a path rule that normalizes names read it as a
+        registry entry's file."""
+        names = {"x/../notes.txt": "x/ZZ/notes.txt", "./notes.txt": "Z/notes.txt", "x//notes.txt": "xy/notes.txt",
+                 "x/./notes.txt": "x/Z/notes.txt", "x/.GIT/notes.txt": "x/ZGIT/notes.txt"}
+        for name, stand_in in names.items():
+            with self.subTest(name):
+                run_git(self.repo, "read-tree", "HEAD")
+                self.stage(stand_in, f"key = {AWS_KEY}\n")
+                index = self.repo / ".git/index"
+                data = index.read_bytes()[:-20]
+                self.assertEqual(data.count(stand_in.encode()), 1)
+                data = data.replace(stand_in.encode(), name.encode())  # same length: the entry stays well formed
+                index.write_bytes(data + hashlib.sha1(data).digest())
+                self.assertIn(name, run_git(self.repo, "ls-files").stdout.decode())
+                self.assertEqual(self.verdict(), 1)
+                self.assertRegex(self.last, "component|disagree")  # either way, the commit is not judged
+        run_git(self.repo, "read-tree", "HEAD")
 
     def spliced_index(self, tree_content: dict[str, str], entry_content: dict[str, str]) -> None:
         """The index git commits from: the entries of one state with the cached tree of another."""

@@ -56,6 +56,22 @@ Known limitation (fail-closed): an index whose entries disagree with the tree gi
 tree, a sparse index with an entry under a sparse directory) is refused. Remedy: `git reset` (keeps the files) and
 stage again.
 
+Known limitation (fail-closed): with git older than 2.38 (no `merge-tree --write-tree`) the pre-merge-commit hook
+counts no landed parent; the refused merge stays in progress and `git commit` judges it.
+
+Known limitation (fail-closed, cost): the listing reads every path of the index and of both trees, so the pre-commit
+grows with the repository (about 0.2 s here, as main's; about 0.8 s on a 100,000-file repository, against 0.14 s).
+
+Residual (out of this story, pre-existing, reported to the coordinator): git runs the hooks and the guard from the
+working tree, so a merge, or a checkout, brings the code that judges it; a branch that changes `.githooks/` or the
+guard is judged by its own copy. A pull request's review of those files is the backstop; a follow-up could judge such
+changes from HEAD's copy. Likewise a sparse cone that leaves out `.githooks/` and `.keelokit/` leaves git no hook to
+run (keep both in the cone; the doctor reports a hook it can't find).
+
+Residual (by the rule's definition, as HARN-035's): in the pre-merge-commit hook the exemption rests on the tree being
+exactly the clean merge of origin/main's tip, not on the merged commit being that tip; a branch whose tree equals the
+tip's brings its own history, as any hookless commit of the branch could.
+
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
 it, so that no file name, index extension or sparse state lets a file past the per-file rules; and I want clean merges
@@ -73,11 +89,13 @@ Scenario: [S2] A file is read by its object id, not by a `:path` spelling
   Given a staged file named like an index stage (`0:x` … `3:x`) holding a secret or a QA-4 pattern, next to an
     innocent `x`
   Then the pre-commit refuses it
+  And HEAD's copy of a file, missing or not hashing to its name, makes the comparison refuse, never pass
 
 Scenario: [S3] What git commits is what is judged
   Given an index whose cached tree names content its entries don't (a secret, a pattern, an applied migration
     changed), or whose entries name content the cached tree doesn't
   Then the pre-commit refuses it, saying the index disagrees with the tree git would write
+  And a path with an empty, `.`, `..` or `.git` component, which only a hand-written index holds, is refused
   And an intent-to-add entry, a commit with paths (`git commit <path>`) and `git commit -a` commit as before
 
 Scenario: [S4] Sparse state hides nothing
@@ -107,3 +125,21 @@ the pre-commit's cost on this repo within twice main's, `Story: HARN-036` on the
 recorded below.
 
 ## Breaker rounds
+- Round 1 · head 9571e6a · 6 findings (3 fail-open in scope fixed, 3 residual or fail-closed) · fixed in the commit that records this round
+  - MEDIUM, in scope, fail-open: HEAD's side of a comparison (the blob QA-4's added lines are diffed against, the
+    approval table and corrections read as of HEAD) was read without checking it against its name; a missing or
+    rewritten HEAD blob hid an addition. Both sides are now read through hashed objects, and a failed read or diff
+    refuses. ESC-600. Probes: breaker1/p17_head_blob.sh, p18_head_state.sh.
+  - LOW, in scope, fail-open: a hand-written index entry with a `..` (or empty, `.`, `.git`) component is committed
+    as is, and the registry match normalized it onto an allowed file. Such paths are refused. ESC-601. Probe:
+    breaker1/p15_dotdot.sh.
+  - Fail-closed fixes: a HEAD tree that can't be listed says so; the merge hook's refusal names the person's yes.
+  - Residual, reported to the coordinator: the hooks and the guard run from the working tree, so a merge brings the
+    code that judges it (breaker1/p14_merge_brings_hook.sh); a sparse cone without the hooks leaves git none to run
+    (p13_sparse_nohooks.sh). Both pre-existing, outside the guard's reach.
+  - Residual, by definition: the merge hook's exemption rests on the tree, not the parent (p07_merge.sh).
+  - Fail-closed, documented: cost on a 100,000-file repository (p09_large.sh), git older than 2.38.
+  - Held: everyday commits (commit -a, paths, -o, amend, intent-to-add, initial and orphan, split index, index v4,
+    untracked cache, skipHash, symlinks, submodules, worktrees, sha256), GIT_INDEX_FILE absolute or relative, 21 kinds
+    of name under three locales with quoting on and off, cached tree spliced both ways, sparse with the hooks in the
+    cone, merges (secret, .env, octopus, -s ours, pull, origin/main), config only diff would fail on.

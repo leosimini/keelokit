@@ -1881,10 +1881,10 @@ def delegated_append() -> bool:
     """True when the staged corrections file is a delegated review's append: HEAD's state.toml delegates (and the
     staged table is the same), the staged file is HEAD's plus rows, and every new row has approver
     `delegated:<run>` with the staged review file of that run showing it approved."""
-    head_table = approval_of(git_bytes("show", f"HEAD:{STATE}"))
+    head_table = approval_of(head_file(STATE))
     if not delegates(head_table) or approval_of(committed_file(STATE)) != head_table:
         return False
-    head, staged = git_bytes("show", f"HEAD:{CORRECTIONS}") or b"", committed_file(CORRECTIONS)
+    head, staged = head_file(CORRECTIONS) or b"", committed_file(CORRECTIONS)
     if staged is None or not staged.startswith(head):
         return False
     try:
@@ -2190,6 +2190,13 @@ INDEX_DISAGREES = ("the index's entries disagree with the tree git would commit 
                    "stage again")
 
 
+# Breaker round 1: a name git's own commands never make, written into the index by hand, is committed as is, and a
+# rule that normalizes paths would read it as another file (a registry entry's).
+BAD_COMPONENT = ("a path in the index has an empty, `.`, `..` or `.git` component, which git's own commands never "
+                 "write: run `git reset` (your files stay) and stage again")
+HEAD_UNREADABLE = "HEAD's tree can't be listed (an object is missing or doesn't hash to its name), so nothing is judged"
+
+
 class Listing(dict):
     """Each path of the commit that differs from HEAD → its status (A, M, T, D), as text; `.head` and `.new` map each
     path's bytes to its (mode, oid) in HEAD and in the tree git will commit; `.tree` is that tree; `.problem` says why
@@ -2270,11 +2277,14 @@ def staged_listing() -> Listing:
     head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
     old = tree_listing(head) if OID.fullmatch(head) else {}
     if why or new is None or entries is None or old is None:
-        listing.problem = why or INDEX_DISAGREES
+        listing.problem = why or (HEAD_UNREADABLE if old is None else INDEX_DISAGREES)
         return listing
     if any(new.get(p) != e for p, e in entries.items() if not (p not in new and e[1] in EMPTY_BLOBS)) or \
             any(p not in entries for p in new):
         listing.problem = INDEX_DISAGREES
+        return listing
+    if any(c in (b"", b".", b"..") or c.lower() == b".git" for p in new for c in p.split(b"/")):
+        listing.problem = BAD_COMPONENT
         return listing
     listing.head, listing.new, listing.tree = old, new, tree
     for raw in sorted(old.keys() | new.keys()):
@@ -2313,14 +2323,19 @@ def blobs(oids: set[str]) -> dict[str, bytes]:
     return found
 
 
-def committed_file(path: str) -> bytes | None:
-    """The file at `path` in the tree git commits; None when it has none, FORGED when it is no regular file, its blob
-    doesn't hash to its name or passes MAX_DATA (HARN-003: it proves nothing)."""
-    entry = staged_listing().new.get(path.encode("utf-8", "surrogateescape"))
+def committed_file(path: str, side: str = "new") -> bytes | None:
+    """The file at `path` in the tree git commits (or in HEAD's, side "head"); None when it has none, FORGED when it is
+    no regular file, its blob doesn't hash to its name or passes MAX_DATA (HARN-003: it proves nothing)."""
+    entry = getattr(staged_listing(), side).get(path.encode("utf-8", "surrogateescape"))
     if entry is None:
         return None
     body = blobs({entry[1]}).get(entry[1]) if entry[0] in ("100644", "100755") else None
     return body if body is not None and len(body) <= MAX_DATA else FORGED
+
+
+def head_file(path: str) -> bytes | None:
+    """The file at `path` in HEAD, read as committed_file reads (breaker round 1: no unhashed `HEAD:<path>` read)."""
+    return committed_file(path, "head")
 
 
 def landed_migration(path: str) -> bool:
@@ -2332,11 +2347,13 @@ def landed_migration(path: str) -> bool:
     return bool(tip) and tree_path(tip, path) is not None
 
 
-def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str]]:
+def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str] | None]:
     """Each changed file → its added lines: git's own diff of the two blobs by object id (no path, so no attribute,
     textconv or external diff; read as text, HARN-032), every line of a file that is new or changed kind. No rename
-    detection: a file moved out of a QA-4 path adds its patterns where it lands (HARN-003)."""
-    added: dict[str, list[str]] = {}
+    detection: a file moved out of a QA-4 path adds its patterns where it lands (HARN-003). None for a file whose two
+    blobs aren't both read and hashed, or whose diff fails (breaker round 1): it can't be judged.
+    `contents` holds HEAD's blobs of changed files too."""
+    added: dict[str, list[str] | None] = {}
     for path in listing:
         raw = path.encode("utf-8", "surrogateescape")
         before, after = listing.head.get(raw), listing.new.get(raw)
@@ -2345,9 +2362,12 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
         if before is None or kind_of(before[0]) != kind_of(after[0]):
             lines = contents.get(after[1], b"").decode("utf-8", "replace").split("\n")
         else:
-            diff = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
-                             "--no-color", "--text", before[1], after[1]).stdout.decode("utf-8", "replace")
-            out = diff.split("\n")
+            run = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
+                            "--no-color", "--text", before[1], after[1])
+            if run.returncode != 0 or before[1] not in contents or after[1] not in contents:
+                added[path] = None
+                continue
+            out = run.stdout.decode("utf-8", "replace").split("\n")
             start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
             lines = [line[1:] for line in out[start:] if line.startswith("+")]
         if any(lines):
@@ -2414,7 +2434,7 @@ def git_pre_commit() -> int:
             problems.append(f"QA-4: {path} (the ledger's approved corrections) is changed. If a person accepted "
                             "these rows, they commit with `git -c keelokit.allowTamper=true commit …`.")
         if path == STATE and not allow_tamper and \
-                approval_of(committed_file(STATE)) != approval_of(git_bytes("show", f"HEAD:{STATE}")):
+                approval_of(committed_file(STATE)) != approval_of(head_file(STATE)):
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")
@@ -2427,6 +2447,7 @@ def git_pre_commit() -> int:
     # Secrets: the whole committed file, not only its added lines, so one split over two edits or two commits is
     # still whole here. Every blob is read by its object id, at once.
     wanted = {listing.new[p.encode("utf-8", "surrogateescape")][1] for p, st in listing.items() if st != "D"}
+    wanted |= {listing.head[p.encode("utf-8", "surrogateescape")][1] for p, st in listing.items() if st == "M"}
     contents = blobs(wanted)
     for path, status in listing.items():
         if status == "D" or allowed(allow, "SEC-1", path):
@@ -2440,8 +2461,11 @@ def git_pre_commit() -> int:
         elif (label := secret_in(contents[oid].decode("utf-8", "replace"))) and not landed_same(path, status):
             problems.append(f"SEC-1: {shown(path)} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
-    tampered = [(f, lbl) for f, lines in committed_additions(listing, contents).items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
+    additions = committed_additions(listing, contents)
+    problems += [f"QA-4: {shown(f)} can't be compared with HEAD's copy (an object is missing or doesn't hash to its "
+                 "name, or git can't diff them)" for f, lines in additions.items() if lines is None]
+    tampered = [(f, lbl) for f, lines in additions.items()
+                if lines is not None and (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
                 and not landed_same(f, listing.get(f, ""))]
     if tampered and not allow_tamper:
         problems.append(
@@ -2460,7 +2484,8 @@ def git_pre_commit() -> int:
     if problems and MERGE_HOOK and MERGE_HOOK[0]:
         print("  `git merge` committing by itself tells the hook nothing of what is merged, so only a clean merge of "
               "origin/main's tip counts main's landed files as main's (HARN-035). git keeps this merge in progress: "
-              "`git commit` judges it knowing what it merges (or `git merge --abort`).", file=sys.stderr)
+              "`git commit` judges it knowing what it merges (or `git merge --abort`). A merge that needs the person's yes "
+              "takes it the same way: `git -c keelokit.allowTamper=true merge …`.", file=sys.stderr)
     return 1 if problems else 0
 
 
