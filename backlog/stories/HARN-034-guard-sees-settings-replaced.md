@@ -372,3 +372,11 @@ still run against the guard's mutants (MUT-1), kept by a test.
     tests line for line the same and the counts adding up, both guard copies identical with HARN-035's change intact,
     235 guard tests passing, the escape entries renumbered with no clash. Out of its scope, noted: the guard area of
     .keelokit/critical.toml didn't list the moved tests (fixed after it, see above).
+- Round 17 · head ac49417437b4cb31ac2583a1b889dfce34e61875 · 1 finding (HIGH): fixed in the commit that records this round
+  - Narrow, on the alias rule's narrowing and the mutation map, after the merge.
+  - HIGH, a regression of the narrowing: git splits an alias with its own quoting and escapes, so a work-tree
+    subcommand spelled with them passed. An inline alias holding a backslash, a quote, an expansion or a shell is
+    refused. Noted and refused with it (older): help.autocorrect set for the command turns a misspelled subcommand
+    into one. Probe: /tmp/breaker17-HARN-034/probe.py.
+  - Held: the mutation map (critical.toml lists the moved tests; 49 of the guard area's test ids come from them), the
+    rest of the alias rule, both guard copies identical, the mutation and doctor tests.

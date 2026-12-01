@@ -2021,10 +2021,11 @@ def inline_alias_writes(word: str, before: list[str]) -> bool:
     setting = word[2:] if word.startswith("-c") else word
     if "=" not in setting:
         return False
-    value = setting.split("=", 1)[1].strip().strip("'\"").strip()
+    value = setting.split("=", 1)[1].strip()
+    if any(c in value for c in "\\'\"$`{!"):
+        return True  # git splits an alias with its own quoting and escapes (round 17): any of them, or a shell, refused
     first = value.split()[0] if value.split() else ""
-    return value.startswith("!") or first.startswith("-") or any(c in value for c in "$`{") or \
-        fold(first) in ALIAS_WRITERS
+    return first.startswith("-") or fold(first) in ALIAS_WRITERS
 
 
 def guarded_git(args: list[str]) -> bool:
@@ -2158,8 +2159,11 @@ def settings_replaced_as_written(cmd: str) -> bool:
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
         if any(name == "git" for _, name in positions) and any(
-                "alias." in fold(w) and inline_alias_writes(w, words[k - 1:k])
-                for k, w in enumerate(words)):
+                ("alias." in fold(w) and inline_alias_writes(w, words[k - 1:k])) or
+                ("help.autocorrect" in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
+                                                     w.startswith(("-c", "--config-env")) or
+                                                     re.match(r"(?i)GIT_CONFIG_\w*=", w)))
+                for k, w in enumerate(words)):  # help.autocorrect turns a misspelled subcommand into one (round 17)
             return True  # an alias set for the command that can write the work tree hides its subcommand (round 6)
         # Each word judged once; a position looks at the words after it (linear in the segment).
         n = len(words)
