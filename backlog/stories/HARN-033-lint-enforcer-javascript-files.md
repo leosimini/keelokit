@@ -359,3 +359,20 @@ completing commit, a cold breaker round recorded.
     through a processor.
   - Held: round 15's cases at its head; no project code in `--brief`, the plugin's `--root` or the
     .git/keelokit-judge judge (t1_no_project_code.py); no crash.
+  - Past the cap: round 17 run by the coordinator's call (2026-12-01): a false pass, a false error on a real preset
+    outside the documented limits, a crash, or project code outside the own copy
+- Round 17 · head 2960a32b132ab0c94ecf6ec9057c435883d96e87 · clean
+  - Notes (documented): format/prettier (eslint-plugin-format 2.0.1) on .md and .css under a non-JavaScript language
+    reads as not enabled (the round-16 limitation; main passed the @eslint/css case); antfu 10's `pnpm/json-valid-catalog`
+    under `jsonc/x` reads as running nowhere (as at 787558e; "similar undeclared plugin rules"); a JS-plugin rule on files
+    graphql-eslint's, @html-eslint's, mdx's or angular-eslint's parser lints counts as on (the "any other parser"
+    residual; no real preset turns one on only there); unicorn's `*` rules count only as holes on plain-parsed files
+    (a warning at most).
+  - Held: the revert is complete (ownsParsing used only under JavaScript; round 13's plain-parser error and round 14's
+    markdown/gfm health hold); a mutation sweep over antfu 10 (format 2.0.1), antfu 4.19 (format 1.5) and antfu 10 with
+    format 1.3.1, 28 rules each turned off for every script, makes every JavaScript, core and JS-plugin rule an error
+    and keeps only rules that really run on non-script files (markdown on .md, jsonc/yaml/toml on their files, pnpm on
+    pnpm-workspace.yaml, format on plain-parsed .css and .html; breaker33q/probes/m1_antfu_mutation.py); round 12's
+    plugins, package-json 1.14 with pnpm 1.9, the ordinary mix, vue-i18n and the template's config unchanged; the
+    787558e false pass closed; no project code in `--brief`, the plugin's `--root` or the judge; no traceback; both copies
+    identical.
