@@ -220,3 +220,15 @@ recorded below.
   - Held: the committed tree is the judged tree (commit as is, -a, -i, -o, --amend, merge); tree parsing; packed and
     loose duplicates; alternates; merge-tree as a gate; symbolic refs and worktrees.
   - Past the cap: round 5 run by the coordinator's call, scoped to the no-fallback rule and replace/graft handling.
+- Round 5 (past the cap, the coordinator's call) · head 9448d34 · 2 MEDIUM fail-open in scope (one a regression against main), 1 LOW fail-open, 2 fail-closed nits · reported to the coordinator, not yet fixed
+  - MEDIUM, in scope, fail-open: replace refs under a base the guard's listing didn't match (git matches the base as
+    a raw prefix) were honoured by git and unseen by the guard. Probe: breaker5/p01_replace_base_noslash.sh.
+  - MEDIUM, in scope, fail-open, a regression against main: the tree walk read a directory only under one spelling of
+    its mode, while git reads modes by their type bits; a tree with another spelling read as a file on one side and
+    as absent on the other, and DB-1 or the person's files went unseen. Probes: breaker5/p05_zero_padded_tree.sh,
+    p05b_main.sh, p06_zero_padded_head_only.sh.
+  - LOW, in scope by the letter: an origin/main ref that exists but can't be read resolved as no ref. Probe:
+    breaker5/p04_ref_forms.sh.
+  - Fail-closed nits: replace refs refused while git is told to read none in two spellings (p03_honest.sh).
+  - Held: commit-graph disagreeing with objects, HEAD and origin/main forms, relative graft file, namespaces and
+    per-worktree refs, partial clones, shallow clones (honest commits and amends pass), size bounds, error exits.
