@@ -146,7 +146,7 @@ INVARIANT_CLASSES = {"conservation", "once", "limit", "transition", "isolation",
 # `- [INV-001] [MUST] … — class: conservation (S1)` in docs/context/domain.md defines an invariant.
 INV_DEF_RE = re.compile(r"(?m)^\s*[-*]\s*\[(INV-\d{3})\](.*)$")
 INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
-ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-\d{3})\s*\|")
+ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-\d{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
 SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
@@ -463,6 +463,57 @@ def ledger_cmd() -> list[str]:
     """How to run the ledger next to this file: in a pull request, with the trunk commit's [ledger] (HARN-029)."""
     base = SWITCH_BASE[0]
     return [*sibling("ledger.py"), *(["--state-ref", base] if base and base != STRICT else [])]
+
+
+def table_rows(text: str) -> list[str]:
+    """The rows of the Markdown tables of `text` as they render, each line stripped: a run of lines starting with `|`
+    whose second line is a delimiter row (`|---|`), outside HTML comments and code fences; the header and delimiter
+    rows left out. A row inside a comment or a fence, or a lone `|` line, is no row (ESC-816)."""
+    text = re.sub(r"(?s)<!--.*?(?:-->|\Z)", "", text)
+    rows, block, fence = [], [], None
+
+    def close() -> None:
+        if len(block) > 2 and re.match(r"^\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$", block[1]):
+            rows.extend(block[2:])
+        block.clear()
+
+    for line in text.splitlines():
+        if m := re.match(r"^ {0,3}(`{3,}|~{3,})", line):
+            close()
+            if fence is None:
+                fence = m.group(1)
+            elif m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence):
+                fence = None
+            continue
+        if fence is None and line.startswith("|"):
+            block.append(line.strip())
+        else:
+            close()
+    if fence is None:
+        close()
+    return rows
+
+
+def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole: bool) -> None:
+    """In a pull request (HARN-029): every row of the trunk's `path` is still a row of `text` (the tree's copy): the
+    same line when `whole` (the escape log is append-only), else the same id (a debt row changes its status). A trunk
+    copy that can't be read is an error (ESC-816)."""
+    trunk, ok = base_text(path)
+    if not ok:
+        errors.append(f"pull request: the trunk's {path} can't be read, so its {kind} can't be compared (HARN-029)")
+        return
+    if trunk is None:
+        return
+    mine = table_rows(text)
+    if whole:
+        mine_set = set(mine)
+        gone = [m.group(1) for line in table_rows(trunk) if (m := row_id.match(line)) and line not in mine_set]
+    else:
+        ids = {m.group(1) for line in mine if (m := row_id.match(line))}
+        gone = [m.group(1) for line in table_rows(trunk) if (m := row_id.match(line)) and m.group(1) not in ids]
+    if gone:
+        errors.append(f"{path}: the trunk's {', '.join(sorted(set(gone))[:5])}{' …' if len(set(gone)) > 5 else ''} "
+                      f"{'changed or ' if whole else ''}left the {kind} ({'an escape stays as logged' if whole else 'a row stays, fixed or decided'}; HARN-029)")
 
 
 def own_tool(name: str) -> Path:
@@ -2141,14 +2192,8 @@ def check_escapes() -> int:
     if not path.exists():  # HARN-029: the trunk keeps an escape log, the pull request deletes it
         errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
         return 0
-    if in_pull_request():  # HARN-029: no escape the trunk logged leaves the log (ESC-814)
-        trunk, ok = base_text("docs/escapes.md")
-        mine = {m.group(1) for line in (read(path) or "").splitlines() if (m := ESCAPE_ROW_RE.match(line))}
-        if not ok and SWITCH_BASE[0] != STRICT:
-            warnings.append("pull request: the trunk's docs/escapes.md can't be read, so its rows are not compared (HARN-029)")
-        if gone := sorted({m.group(1) for line in (trunk or "").splitlines() if (m := ESCAPE_ROW_RE.match(line))} - mine):
-            errors.append(f"docs/escapes.md: the trunk's {', '.join(gone[:5])}{' …' if len(gone) > 5 else ''} left the log "
-                          "(an escape stays logged; HARN-029)")
+    if in_pull_request():  # HARN-029: the escape log is append-only: every trunk row stays as it is (ESC-814, ESC-816)
+        kept_rows("docs/escapes.md", read(path) or "", "log", ESCAPE_ROW_RE, whole=True)
     rows = 0
     for line in (read(path) or "").splitlines():
         if not (m := ESCAPE_ROW_RE.match(line)):

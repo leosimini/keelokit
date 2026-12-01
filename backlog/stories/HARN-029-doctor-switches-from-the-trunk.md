@@ -90,7 +90,7 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
 | a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
-| the rows of `docs/escapes.md` and the debt ledger (emptied) | every trunk id must remain (ESC-814) | S40, S41 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | rows as they render: the escape log append-only (every trunk row the same line), every trunk debt id still a row; unreadable trunk copy an error (ESC-814, ESC-816) | S40–S46 |
 
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
@@ -149,4 +149,15 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
   - LOW, pre-existing, to the coordinator's backlog: UX-3 takes a touched file of an old, complete evidence piece as
     evidence for a new screen. Held: the other union gates, at_base's spellings and object types, ux_gate's diff
     against attributes, .gitmodules and config. Probes: /tmp/breaker4-HARN-029/probes/.
+- Round 5 · head 1d7b7cd3618559bc23e60a568b393ed5f3c82664 · 5 findings (2 MEDIUM, 3 LOW): ESC-816 · fixed in the commit that records this round
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the done stories, literal lookups and kept rows.
+  - MEDIUM, in scope: a trunk escape or debt row hidden in an HTML comment or a fence still counted; MEDIUM,
+    pre-existing: four-digit ids matched nothing; LOW: a row's cells could be blanked; LOW: an unreadable trunk copy
+    was a warning or nothing; LOW, pre-existing: MIG-1's trunk listing read pathspec magic. The spot kept producing
+    findings, so the coordinator approved a simpler rule (ESC-816): the escape log append-only, line for line, as
+    rendered table rows; debt ids kept as rendered rows; `\d{3,}`; unreadable is an error; MIG-1 literal.
+  - Known limitations: a typo fix in an old escape row is red until a person merges it (fail-closed); a debt row's
+    cells can be blanked (LOW, DEBT-1 judges what is left). Held: the done stories as the trunk has them (subfolder,
+    case, link, upkeep label, id change, the folder replaced by a file), literal pathspecs on every trunk lookup.
+    Probes: /tmp/breaker5-HARN-029/probes/.
 

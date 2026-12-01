@@ -529,8 +529,12 @@ base's); a missing profile on either side already applies every rule. The tools 
 `backlog/stories/*.md` copy (its scenarios and invariants), the pull request's on top: deleting, stripping or renaming
 the file, or dropping a scenario or an invariant, takes nothing out of either check; a pull request may only add. A
 trunk folder that can't be listed is an error (ESC-815). The rows of the escape log and the debt ledger work the same
-way: every id the trunk's copy holds must still be in the pull request's (ESC-814). Every trunk lookup reads paths
-literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
+way, row by row as they render (a table row outside HTML comments and code fences): the escape log is append-only,
+so every trunk row must still be there as the same line; every trunk debt-ledger id must still be a row, whose cells
+may change (a row moves from open to fixed or decided). A trunk copy that can't be read is an error (ESC-814,
+ESC-816). Known limitations: a pull request that fixes a typo in an old escape row is red until a person merges it
+(fail-closed); a debt row's cells can be blanked, which DEBT-1's own checks judge as any edit (LOW). Every trunk lookup
+reads paths literally (`GIT_LITERAL_PATHSPECS=1`, ESC-813).
 
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not
 UTF-8, git fails) that switch counts at its strictest and the doctor warns: no exception, no CI-only job, every rule

@@ -577,7 +577,7 @@ class SwitchesTest(unittest.TestCase):
         self.pull_request()
         self.write("docs/escapes.md", "")
         self.merge()
-        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: the trunk's ESC-001 left the log"))
+        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: the trunk's ESC-001 changed or left the log"))
         self.assertFalse(self.errors(self.judge(pull_request=False), "docs/escapes.md"))
 
     def test_HARN_029_S41_breaker4_emptying_the_debt_ledger_is_caught(self):
@@ -588,6 +588,81 @@ class SwitchesTest(unittest.TestCase):
         self.merge()
         self.assertTrue(self.errors(self.judge(), "docs/prelaunch-debt-ledger.md: the trunk's D-001 left the ledger"))
         self.assertFalse(self.errors(self.judge(pull_request=False), "docs/prelaunch-debt-ledger.md"))
+
+    # --- breaker round 5: rows as they render, the escape log append-only ------------------------------------------------
+    ESC_HEAD = "| Id | Date | Found by | What | Class | Check |\n|---|---|---|---|---|---|\n"
+    ESC_ROW = "| ESC-001 | 2026-12-01 | a | b | logic | c |\n"
+    DEBT_HEAD = "# Debt\n\n| Id | Found | Finding | Status | Fix |\n|---|---|---|---|---|\n"
+    DEBT_ROW = "| D-001 | 2026-12-01 | a | open | |\n"
+
+    def escape_pr(self, trunk: str, pr: str) -> str:
+        self.write("docs/escapes.md", trunk)
+        self.pull_request()
+        self.write("docs/escapes.md", pr)
+        self.merge()
+        return self.judge()
+
+    def debt_pr(self, trunk: str, pr: str) -> str:
+        self.write("docs/prelaunch-debt-ledger.md", trunk + "\n## Needs the owner\n")
+        self.pull_request()
+        self.write("docs/prelaunch-debt-ledger.md", pr + "\n## Needs the owner\n")
+        self.merge()
+        return self.judge()
+
+    def fresh(self) -> None:
+        self.tearDown()
+        self.setUp()
+
+    def test_HARN_029_S42_breaker5_a_trunk_row_in_a_comment_or_fence_is_gone(self):
+        for wrap in ("<!--\n{}-->\n", "```\n{}```\n"):
+            with self.subTest(wrap=wrap):
+                self.fresh()
+                out = self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + wrap.format(self.ESC_ROW))
+                self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's ESC-001"), out)
+                self.fresh()
+                out = self.debt_pr(self.DEBT_HEAD + self.DEBT_ROW, self.DEBT_HEAD + wrap.format(self.DEBT_ROW))
+                self.assertTrue(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's D-001"), out)
+
+    def test_HARN_029_S43_breaker5_a_four_digit_id_is_kept_too(self):
+        row = self.ESC_ROW.replace("ESC-001", "ESC-1000")
+        out = self.escape_pr(self.ESC_HEAD + row, self.ESC_HEAD)
+        self.assertTrue(self.errors(out, "docs/escapes.md: the trunk's ESC-1000"), out)
+
+    def test_HARN_029_S44_breaker5_the_escape_log_is_append_only(self):
+        gutted = "| ESC-001 | . | . | . | . | . |\n"
+        self.assertTrue(self.errors(self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + gutted),
+                                    "docs/escapes.md: the trunk's ESC-001 changed"))
+        self.fresh()
+        added = self.ESC_ROW.replace("ESC-001", "ESC-002")
+        out = self.escape_pr(self.ESC_HEAD + self.ESC_ROW, self.ESC_HEAD + self.ESC_ROW + added)
+        self.assertFalse(self.errors(out, "docs/escapes.md"), "appending a row is how the log grows")
+
+    def test_HARN_029_S45_breaker5_a_debt_row_may_change_its_status(self):
+        fixed = self.DEBT_ROW.replace("| open | |", "| fixed | abc1234 |")
+        out = self.debt_pr(self.DEBT_HEAD + self.DEBT_ROW, self.DEBT_HEAD + fixed)
+        self.assertFalse(self.errors(out, "docs/prelaunch-debt-ledger.md: the trunk's"), out)
+
+    def test_HARN_029_S46_breaker5_an_unreadable_trunk_log_or_ledger_is_an_error(self):
+        self.write("legal/esc.md", self.ESC_HEAD + self.ESC_ROW)
+        self.write("legal/debt.md", self.DEBT_HEAD + self.DEBT_ROW + "\n## Needs the owner\n")
+        (self.root / "docs/escapes.md").symlink_to("../legal/esc.md")
+        (self.root / "docs/prelaunch-debt-ledger.md").symlink_to("../legal/debt.md")
+        self.pull_request()
+        for f in ("docs/escapes.md", "docs/prelaunch-debt-ledger.md"):
+            (self.root / f).unlink()
+        self.write("docs/escapes.md", self.ESC_HEAD)
+        self.write("docs/prelaunch-debt-ledger.md", self.DEBT_HEAD + "\n## Needs the owner\n")
+        self.merge()
+        out = self.judge()
+        self.assertTrue(self.errors(out, "pull request: the trunk's docs/escapes.md can't be read"), out)
+        self.assertTrue(self.errors(out, "pull request: the trunk's docs/prelaunch-debt-ledger.md can't be read"), out)
+
+    def test_HARN_029_S47_breaker5_mig_1_reads_a_trunk_folder_with_a_leading_colon(self):
+        self.write(":api/migrations/002_b/m.sql", "select 1;\n")
+        self.pull_request()
+        self.write(":api/migrations/001_a/m.sql", "select 1;\n")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "MIG-1:"))
 
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
