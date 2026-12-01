@@ -2194,6 +2194,11 @@ INDEX_DISAGREES = ("the index's entries disagree with the tree git would commit 
 # rule that normalizes paths would read it as another file (a registry entry's).
 BAD_COMPONENT = ("a path in the index has an empty, `.`, `..` or `.git` component, which git's own commands never "
                  "write: run `git reset` (your files stay) and stage again")
+TIP_UNREADABLE = ("refs/remotes/origin/main can't be read as a commit whose objects hash to their names, so what has "
+                  "landed (DB-1, the merge exemption) is unknown: fetch origin again")
+REPLACED = ("git would read replace refs or grafts for this commit ({what}), so what it builds on can differ from what "
+            "the guard reads: remove them (`git replace -d <oid>`, the grafts file) or commit with "
+            "GIT_NO_REPLACE_OBJECTS=1 (grafts must go)")
 HEAD_UNREADABLE = "HEAD's tree can't be listed (an object is missing or doesn't hash to its name), so nothing is judged"
 TREE_UNREADABLE = ("the tree git would commit can't be read whole (an object is missing or doesn't hash to its name, "
                    "one name twice, or a name git never writes; a sparse entry can cause it), so nothing is judged")
@@ -2242,15 +2247,22 @@ def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
     return entries
 
 
-def head_tree() -> str | None:
-    """HEAD's tree, read from its commit object checked against its name; "" when there is no HEAD, None when its
-    commit can't be read so."""
-    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
-    if not OID.fullmatch(head):
+def commit_tree(ref: str) -> str | None:
+    """The tree of the commit `ref` names, read from its commit object checked against its name; "" only when the ref
+    itself doesn't resolve (an unborn HEAD, no origin/main), None when it resolves to anything that can't be read so
+    (breaker round 4, the coordinator's rule: a missing object is never an empty one). The ref is read unpeeled, as
+    git reads it, and with no replace ref."""
+    oid = plain_git("rev-parse", "--verify", "-q", ref).stdout.decode("ascii", "replace").strip()
+    if not oid:
         return ""
-    body = hashed_objects({head}, "commit").get(head, b"")
+    body = hashed_objects({oid}, "commit").get(oid, b"") if OID.fullmatch(oid) else b""
     tree = body.split(b"\n", 1)[0].decode("ascii", "replace")
     return tree[5:] if tree.startswith("tree ") and OID.fullmatch(tree[5:]) else None
+
+
+def head_tree() -> str | None:
+    """HEAD's tree (commit_tree): "" for an unborn HEAD only."""
+    return commit_tree("HEAD")
 
 
 def index_listing() -> dict[bytes, tuple[str, str]] | None:
@@ -2379,7 +2391,7 @@ def landed_migration(path: str) -> bool:
     if "prisma/migrations/" not in path or posixpath.basename(path) == "migration_lock.toml":
         return False
     tip = tip_tree()
-    return bool(tip) and tree_path(tip, path) is not None
+    return tip is None or (bool(tip) and tree_path(tip, path) is not None)  # unreadable: landed (fail closed)
 
 
 def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str] | None]:
@@ -2401,7 +2413,7 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
             lines = contents[after[1]].decode("utf-8", "replace").split("\n")
         else:
             run = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
-                            "--no-color", "--text", before[1], after[1])
+                            "--no-color", "--text", before[1], after[1], "--")
             if run.returncode != 0 or before[1] not in contents or after[1] not in contents:
                 added[path] = None
                 continue
@@ -2414,13 +2426,10 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
 
 
 @functools.cache
-def tip_tree() -> str:
-    """origin/main's tip tree, read through its hashed commit object; "" when there is none."""
-    tip = plain_git("rev-parse", "--verify", "-q", "refs/remotes/origin/main^{commit}").stdout.decode(
-        "ascii", "replace").strip()
-    kind, body = verified([tip]).get(tip, ("", b""))
-    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
-    return tree if OID.fullmatch(tree) else ""
+def tip_tree() -> str | None:
+    """origin/main's tip tree, read through its hashed commit object; "" when the ref doesn't resolve (nothing has
+    landed), None when it resolves but its commit can't be read so (breaker round 4: never "nothing landed" then)."""
+    return commit_tree("refs/remotes/origin/main")
 
 
 def landed_same(path: str, status: str = "M") -> bool:
@@ -2448,12 +2457,31 @@ def landed_same(path: str, status: str = "M") -> bool:
     return any(tree_path(t, path) is None for _, t in landed)
 
 
+def replaced() -> str | None:
+    """What replace refs or grafts git would honour for this commit, in the environment it runs the commit with
+    (breaker round 4: an amend takes its parents as git parses them); None when there are none."""
+    found = []
+    if not GIT_ENV.get("GIT_NO_REPLACE_OBJECTS"):
+        for base in {"refs/replace/", GIT_ENV.get("GIT_REPLACE_REF_BASE") or "refs/replace/"}:
+            out = plain_git("for-each-ref", "--format=%(refname)", base)
+            if out.returncode != 0 or out.stdout.strip():
+                found.append(f"replace refs under {base}")
+    grafts = GIT_ENV.get("GIT_GRAFT_FILE") or \
+        plain_git("rev-parse", "--git-path", "info/grafts").stdout.decode("utf-8", "surrogateescape").strip()
+    if grafts and os.path.lexists(ROOT / grafts):
+        found.append("a grafts file")
+    return ", ".join(found) or None
+
+
 def git_pre_commit() -> int:
     """The git pre-commit (and, as git-pre-merge-commit, the pre-merge-commit hook): SEC-1, SEC-2, QA-4 and DB-1 on
-    the tree git will commit, against HEAD (HARN-036)."""
+    the tree git will commit, against HEAD (HARN-036). Nothing missing or unreadable reads as empty: a ref that
+    resolves names a commit read through hashed objects, or nothing is judged."""
+    what = replaced()
     listing = staged_listing()
-    if listing.problem:
-        print(f"✖ {listing.problem}", file=sys.stderr)
+    problem = REPLACED.format(what=what) if what else listing.problem or (TIP_UNREADABLE if tip_tree() is None else None)
+    if problem:
+        print(f"✖ {problem}", file=sys.stderr)
         return 1
     problems = []
     staged_allow = committed_file(REGISTRY)

@@ -78,6 +78,29 @@ Residual (by the rule's definition, as HARN-035's): in the pre-merge-commit hook
 exactly the clean merge of origin/main's tip, not on the merged commit being that tip; a branch whose tree equals the
 tip's brings its own history, as any hookless commit of the branch could.
 
+## No fallback to empty (the coordinator's rule after round 4)
+Anywhere the pre-commit reads a ref, commit, tree or blob, an object that is missing, unreadable or fails its hash
+check refuses; it never reads as empty, a first commit or "no table". The one exception is an unborn HEAD, whose ref
+doesn't resolve. Every read, as audited:
+
+| Read | Missing or unreadable | Test |
+|---|---|---|
+| HEAD (unpeeled ref → hashed commit → hashed trees) | refuses; only an unresolvable HEAD is a first commit (was: read as a first commit, round 4) | `S2_a_head_that_resolves_is_read_or_nothing_is_judged` |
+| origin/main (unpeeled ref → hashed commit) | refuses; no ref is "nothing landed" (was: DB-1 off, round 4) | `S2_an_origin_main_that_resolves_is_read_or_nothing_is_judged` |
+| replace refs, grafts git would honour | refuse while any exists (GIT_NO_REPLACE_OBJECTS lifts replace refs only) | `S2_replace_refs_or_grafts_git_would_honour_refuse` |
+| the written tree and its subtrees | refuses (round 3) | `S3_every_tree_on_both_sides_is_read_through_objects_that_hash_to_their_names` |
+| the index entries | refuses when unlistable or unmerged | `S3_a_cached_tree_naming_content_the_entries_do_not_is_refused` |
+| a committed blob (SEC-1, QA-4) | refuses as unreadable (round 2) | `S2_a_copy_that_cant_be_read_counts_as_changed_never_as_absent` |
+| HEAD's blob of a changed file (QA-4) | refuses as unreadable (round 1) | `S2_heads_copy_is_read_by_object_id_and_checked_against_its_name` |
+| state.toml, either side | an unreadable copy counts as changed (round 2) | `S2_a_copy_that_cant_be_read_counts_as_changed_never_as_absent` |
+| the registry, the corrections file, a review file | FORGED: no entries, rows present, no review; each refuses the change | HARN-003, LEDGER-015 tests |
+| a migration under origin/main's tree | a tree that doesn't hash counts as landed | `S1_an_applied_migration_git_spells_otherwise_is_refused` |
+| the merge exemption (MERGE_HEAD, the landed walk, merge-tree) | no exemption: everything judged whole | HARN-035 S4, S7; `S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy` |
+| the blob diff | a failed diff refuses (round 1); `--` after the ids (round 4) | `S2_a_file_named_like_an_object_id_doesnt_break_the_diff` |
+
+Not an object read: an index file that doesn't exist is written as the empty tree by git commit too, so the guard
+judges the same empty tree; a gitlink's commit is not in the repository and holds no committed content.
+
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
 it, so that no file name, index extension or sparse state lets a file past the per-file rules; and I want clean merges
@@ -182,7 +205,7 @@ recorded below.
     name; `merge-tree` alone reads unchecked, and it only gates the merge hook's candidate, whose files are then
     checked through hashed objects. ESC-604. Past the cap: round 4, scoped to whether any object the guard reads, or
     any object git commits, can differ from what the guard judged.
-- Round 4 (past the cap, the coordinator's call) · head dc4687e · 2 MEDIUM fail-open in scope, 1 LOW fail-open, 1 LOW fail-closed · reported to the coordinator, not yet fixed
+- Round 4 (past the cap, the coordinator's call) · head dc4687e · 2 MEDIUM fail-open in scope, 1 LOW fail-open, 1 LOW fail-closed · fixed in the commit after this record, on the coordinator's call (the no-fallback rule and its audit, above)
   - MEDIUM, in scope, fail-open: a HEAD commit object the guard couldn't read, while git still committed on it, read
     as a first commit, so changes against HEAD (DB-1, the person's files) went unseen. Probes:
     breaker4/p01_missing_head_replace.sh, p02_missing_head_replace_push.sh, p03_missing_head_person_files.sh.
@@ -196,3 +219,4 @@ recorded below.
     (breaker4/p07_merge_drops_main_file.sh).
   - Held: the committed tree is the judged tree (commit as is, -a, -i, -o, --amend, merge); tree parsing; packed and
     loose duplicates; alternates; merge-tree as a gate; symbolic refs and worktrees.
+  - Past the cap: round 5 run by the coordinator's call, scoped to the no-fallback rule and replace/graft handling.

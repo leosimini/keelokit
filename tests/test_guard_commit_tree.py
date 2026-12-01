@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 import tomllib
 import unittest
+import zlib
 from pathlib import Path
 
 import test_guard
@@ -223,6 +224,92 @@ class CommitTreeTest(unittest.TestCase):
         test_guard.QA4AllowTest.forge_object(self, oid, "blob", SKIP.encode())
         self.assertEqual(self.verdict(), 1)
         self.assertIn("QA-4: fixtures/b.js", self.last)
+
+    def drop_object(self, oid: str) -> None:
+        (self.repo / ".git/objects" / oid[:2] / oid[2:]).unlink()
+
+    def put_object(self, oid: str, kind: str, body: bytes) -> None:
+        """Write the loose object `oid` with `body` (its own bytes put back, or other bytes under its name)."""
+        path = self.repo / ".git/objects" / oid[:2] / oid[2:]
+        if path.exists():
+            path.chmod(0o644)
+        path.write_bytes(zlib.compress(f"{kind} {len(body)}\0".encode() + body))
+
+    def test_HARN_036_S2_a_head_that_resolves_is_read_or_nothing_is_judged(self):
+        """Breaker round 4, the coordinator's rule (no fallback to empty): a HEAD commit the guard can't read hashed was
+        read as a first commit, so every change against HEAD went unseen. Only an unborn HEAD is a first commit."""
+        self.stage("notes.txt", "hello\n")
+        sh(self.repo, "git", "commit", "-qm", "notes", "--no-verify")
+        head = run_git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        self.stage(MIGRATION, "select 2;\n")
+        body = run_git(self.repo, "cat-file", "commit", head).stdout
+        for damage in ("missing", "rewritten"):
+            with self.subTest(damage):
+                if damage == "missing":
+                    self.drop_object(head)
+                else:
+                    self.put_object(head, "commit", body.replace(b"notes", b"other"))
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("HEAD's tree", self.last)
+                self.put_object(head, "commit", body)
+        self.setUp_fresh()
+        sh(self.repo, "git", "checkout", "-q", "--orphan", "fresh")
+        sh(self.repo, "git", "rm", "-rq", "--cached", ".")
+        self.stage("hello.txt", "hello\n")
+        self.assertEqual(self.verdict(), 0, self.last)  # an unborn HEAD: a first commit
+
+    def test_HARN_036_S2_an_origin_main_that_resolves_is_read_or_nothing_is_judged(self):
+        """Breaker round 4: an origin/main tip commit the guard can't read hashed switched DB-1 off. No origin/main at
+        all is "nothing landed"."""
+        sh(self.repo, "git", "checkout", "-q", "-b", "later")
+        self.stage("docs/later.md", "later\n")
+        sh(self.repo, "git", "commit", "-qm", "later", "--no-verify")
+        tip = run_git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        body = run_git(self.repo, "cat-file", "commit", tip).stdout
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", tip)
+        self.stage(MIGRATION, "select 2;\n")
+        for damage in ("missing", "rewritten"):
+            with self.subTest(damage):
+                if damage == "missing":
+                    self.drop_object(tip)
+                else:
+                    self.put_object(tip, "commit", body.replace(b"later", b"other"))
+                self.assertEqual(self.verdict(), 1)
+                self.assertIn("refs/remotes/origin/main", self.last)
+                self.put_object(tip, "commit", body)
+        sh(self.repo, "git", "reset", "-q", "--hard")
+        sh(self.repo, "git", "update-ref", "-d", "refs/remotes/origin/main")
+        self.stage("hello.txt", "hello\n")
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_036_S2_replace_refs_or_grafts_git_would_honour_refuse(self):
+        """Breaker round 4: git takes an amend's parents (and more) as it parses them, replace refs and grafts
+        included, while the guard reads no replace ref. While git would honour any, nothing is judged."""
+        self.stage("hello.txt", "hello\n")
+        head = run_git(self.repo, "rev-parse", "HEAD").stdout.decode().strip()
+        sh(self.repo, "git", "update-ref", "refs/replace/" + head, head)
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("replace refs", self.last)
+        self.assertEqual(self.verdict(env={**self.env(), "GIT_NO_REPLACE_OBJECTS": "1"}), 0, self.last)
+        sh(self.repo, "git", "update-ref", "-d", "refs/replace/" + head)
+        (self.repo / ".git/info").mkdir(exist_ok=True)
+        (self.repo / ".git/info/grafts").write_text(head + "\n")
+        for env in (self.env(), {**self.env(), "GIT_NO_REPLACE_OBJECTS": "1"}):
+            self.assertEqual(self.verdict(env=env), 1)
+            self.assertIn("grafts", self.last)
+        (self.repo / ".git/info/grafts").unlink()
+        self.assertEqual(self.verdict(), 0, self.last)
+
+    def test_HARN_036_S2_a_file_named_like_an_object_id_doesnt_break_the_diff(self):
+        """Breaker round 4 (fail-closed): the blob diff named its two objects with no `--`, and a file at the top named
+        like one made git read it as a path."""
+        self.stage("notes.txt", "one\n")
+        sh(self.repo, "git", "commit", "-qm", "notes", "--no-verify")
+        old = run_git(self.repo, "rev-parse", "HEAD:notes.txt").stdout.decode().strip()
+        self.stage("notes.txt", "two\n")
+        (self.repo / old).write_text("an untracked file\n")
+        self.assertEqual(self.verdict(), 0, self.last)
 
     # S3: what git commits is what is judged
 

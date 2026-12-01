@@ -12,6 +12,9 @@
   with its own hooks calls `guard.py git-pre-merge-commit` from its pre-merge-commit hook). A clean merge of
   `origin/main`'s tip still counts main's landed files as main's; any other merge that brings them is refused there
   and left in progress, and the `git commit` the message suggests judges it knowing what it merges.
+  While git would honour a replace ref or a grafts file, the pre-commit refuses (remove them, or commit with
+  `GIT_NO_REPLACE_OBJECTS=1`); a HEAD, an `origin/main` or any object it reads that can't be read whole stops the
+  commit instead of reading as empty.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in
