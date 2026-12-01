@@ -67,6 +67,28 @@ docs/ledger.md, "The base's switches", is the reference; S-ids are this story's 
 | no base commit at all (the judge on no merge) | — | an error, every switch at its strictest | S14 |
 | the project's own doctor in a pull-request job (`pnpm verify`) | — | reads the tree, as before: it is the pull request's code | S17 |
 
+The union rule (the coordinator's, after rounds 1–3, ESC-812): every gate that runs a check by whether a file or path
+exists goes through one helper, `present()`, true in a pull request when the tree or the trunk has it (the trunk side
+looked up folder by folder, a link or a submodule on the way counting as there). The gates, both copies and ux_gate:
+
+| Gate | Check it runs | Test |
+|---|---|---|
+| a rule's `when` paths | the rule | S20, S27 |
+| `.keelokit/verify-map.toml` | CI-2 with the map (deleted: the trunk's `jobs`) | S18 |
+| `scripts/verify.sh` | CI-2 (deleted while the trunk has it: an error) | S19 |
+| `package.json`, `.prettierrc` | FMT-1 | S24, S29 |
+| `docs/escapes.md` | the escape log's rows (deleted: an error) | S30 |
+| `docs/prelaunch-debt-ledger.md` | DEBT-1 (deleted: an error) | S31 |
+| `.keelokit/bin/run-local.sh` | RUN-1 (a note) | S32 |
+| `.keelokit/ux.toml` (ux_gate) | UX-3 applies (settings stay the trunk's) | S33 |
+| `ledger.py`, `ux_gate.py` | story states, corrections, UX-3: asked next to the doctor (the trunk's copies) | S2, S12 |
+| `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
+
+No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
+hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
+`answers.yml` (which gates are shown), `.gitattributes` (FMT-1's note reads it; missing is the same note), the lockfile
+(the package manager named in messages), ESLint's config and install (the judge runs no project code, HARN-002).
+
 Read from the tree and not switches (they can't weaken a check the pull request is judged by): `[gates]` and
 `answers.yml` (shown only); `[landing]` (a warning only); `[verify]` (shape only; verify_tools.py reads it from
 origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `critical.toml` `mutation_break`

@@ -466,6 +466,13 @@ def at_base(path: str) -> bool:
     return bool(parts)
 
 
+def present(path: str) -> bool:
+    """Whether a file or folder the doctor checks is there, deciding whether a check runs. In a pull request
+    (HARN-029, the union rule) it is when the tree has it OR the trunk has it (at_base): deleting it switches no check
+    off. Elsewhere, the tree's, as always."""
+    return (ROOT / path).exists() or at_base(path)
+
+
 def ledger_cmd() -> list[str]:
     """How to run the ledger next to this file: in a pull request, with the trunk commit's [ledger] (HARN-029)."""
     base = SWITCH_BASE[0]
@@ -1976,7 +1983,7 @@ def load_profile() -> dict | None:
             profile_drift.append((trait, None))
     for d in profile_drift:
         warnings.append(f"profile: {drift_text(*d)} — update .keelokit/profile.toml")
-    if "mobile" in traits and (ROOT / ".keelokit/bin/run-local.sh").exists() and "local" not in profile:
+    if "mobile" in traits and present(".keelokit/bin/run-local.sh") and "local" not in profile:
         warnings.append("RUN-1: .keelokit/profile.toml has no [local] block, so the app can't be launched with one command — "
                         "/keelokit:run-local writes it (or: bash .keelokit/bin/run-local.sh doctor)")
     if isinstance(profile.get("local"), dict):
@@ -2023,7 +2030,7 @@ def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None
         whens = [when] if isinstance(when, str) else when or []
         if bad := [f"'{w}' {why}" for w in whens if (why := outside(w))]:
             errors.append(f"rule {rid}: when {', '.join(bad)}")
-        if when and not any((ROOT / w).exists() or at_base(w) for w in whens if not outside(w)):
+        if when and not any(present(w) for w in whens if not outside(w)):
             continue
         if profile is not None and not set(r.get("needs", [])) <= profile["traits"]:
             not_applicable.append(rid)
@@ -2148,7 +2155,10 @@ def critical_files(areas: list[dict]) -> list[str]:
 def check_escapes() -> int:
     """docs/escapes.md: every bug that got past a story's own tests, and the check it left behind."""
     path = ROOT / "docs/escapes.md"
-    if not path.exists():
+    if not present("docs/escapes.md"):
+        return 0
+    if not path.exists():  # HARN-029: the trunk keeps an escape log, the pull request deletes it
+        errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
         return 0
     rows = 0
     for line in (read(path) or "").splitlines():
@@ -2502,10 +2512,10 @@ def check_verify_map(ci_jobs: dict[str, str], excepted: set[str]) -> None:
     """CI-2: every CI job is in .keelokit/verify-map.toml, and every verify step it names exists."""
     path = ROOT / ".keelokit/verify-map.toml"
     data = (read_toml(path, ".keelokit/verify-map.toml") or {}) if path.exists() else None
-    if in_pull_request() and data is None and not base_text(".keelokit/verify-map.toml") == (None, True):
+    if data is None and present(".keelokit/verify-map.toml"):
         base, _ = base_toml(".keelokit/verify-map.toml")  # HARN-029: deleting it doesn't make CI-2 a warning
         data = {"jobs": (base or {}).get("jobs", {})}
-    if ci_jobs and in_pull_request() and not (ROOT / "scripts/verify.sh").exists() and at_base("scripts/verify.sh"):
+    if ci_jobs and not (ROOT / "scripts/verify.sh").exists() and present("scripts/verify.sh"):
         flag("CI-2", excepted, "scripts/verify.sh is gone, so no CI job runs locally (the trunk has it: HARN-029)")
         return
     if not ci_jobs or not (ROOT / "scripts/verify.sh").exists():
@@ -2544,7 +2554,7 @@ def check_formatting(excepted: set[str]) -> None:
     pkg = ROOT / "package.json"
     # HARN-029: in a pull request a .prettierrc the trunk has keeps FMT-1 on, deleted or not (ESC-806)
     # and a package.json the trunk has too (ESC-811)
-    if not (pkg.exists() or at_base("package.json")) or not ((ROOT / ".prettierrc").exists() or at_base(".prettierrc")):
+    if not present("package.json") or not present(".prettierrc"):
         return
     # No .gitattributes pins nothing: that is the warning below, not a file that can't be read (an
     # adopted repo without one could never get a green doctor).
@@ -2631,7 +2641,10 @@ def debt_rows() -> tuple[list[list[str]], list[list[str]]]:
 def check_debt() -> tuple[int, int]:
     """DEBT-1: every finding is fixed, or decided with a recommendation; none is a 'known issue'.
     Returns (open findings, items still waiting on the owner)."""
-    if not (ROOT / DEBT_PATH).exists():
+    if not present(DEBT_PATH):
+        return 0, 0
+    if not (ROOT / DEBT_PATH).exists():  # HARN-029: the trunk has the ledger, the pull request deletes it
+        errors.append(f"{DEBT_PATH} is gone: the trunk has the pre-launch debt ledger (HARN-029)")
         return 0, 0
     debt, owner = debt_rows()
     text = read(ROOT / DEBT_PATH) or ""

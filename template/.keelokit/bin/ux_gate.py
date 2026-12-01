@@ -197,13 +197,14 @@ def has_ui_trait(unreadable: bool = False) -> bool:
 
 
 def applies(base: str | None) -> bool:
-    """Whether the gate applies: a ux.toml, or the `ui` trait. With `base` (HARN-029): the trunk's ux.toml, or the
-    `ui` trait in the trunk's profile or the tree's; when either trunk file can't be read, it applies."""
+    """Whether the gate applies: a ux.toml, or the `ui` trait. With `base` (HARN-029): a ux.toml in the trunk or the
+    tree, or the `ui` trait in the trunk's profile or the tree's; when either trunk file can't be read, it applies."""
     if base is None:
         return (ROOT / ".keelokit/ux.toml").exists() or has_ui_trait()
     ux, ok_ux = base_text(base, ".keelokit/ux.toml")
     profile, ok_profile = base_text(base, ".keelokit/profile.toml")
-    if not (ok_ux and ok_profile) or ux is not None or has_ui_trait(unreadable=True):
+    if not (ok_ux and ok_profile) or ux is not None or (ROOT / ".keelokit/ux.toml").exists() \
+            or has_ui_trait(unreadable=True):  # the union rule: a ux.toml or `ui` trait on either side
         return True
     try:
         traits = tomllib.loads(profile).get("traits", []) if profile is not None else []

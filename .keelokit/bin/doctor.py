@@ -450,6 +450,13 @@ def at_base(path: str) -> bool:
     return bool(parts)
 
 
+def present(path: str) -> bool:
+    """Whether a file or folder the doctor checks is there, deciding whether a check runs. In a pull request
+    (HARN-029, the union rule) it is when the tree has it OR the trunk has it (at_base): deleting it switches no check
+    off. Elsewhere, the tree's, as always."""
+    return (ROOT / path).exists() or at_base(path)
+
+
 def ledger_cmd() -> list[str]:
     """How to run the ledger next to this file: in a pull request, with the trunk commit's [ledger] (HARN-029)."""
     base = SWITCH_BASE[0]
@@ -2002,7 +2009,7 @@ def check_rules(rules: dict[str, dict], excepted: set[str], profile: dict | None
         whens = [when] if isinstance(when, str) else when or []
         if bad := [f"'{w}' {why}" for w in whens if (why := outside(w))]:
             errors.append(f"rule {rid}: when {', '.join(bad)}")
-        if when and not any((ROOT / w).exists() or at_base(w) for w in whens if not outside(w)):
+        if when and not any(present(w) for w in whens if not outside(w)):
             continue
         if profile is not None and not set(r.get("needs", [])) <= profile["traits"]:
             not_applicable.append(rid)
@@ -2127,7 +2134,10 @@ def critical_files(areas: list[dict]) -> list[str]:
 def check_escapes() -> int:
     """docs/escapes.md: every bug that got past a story's own tests, and the check it left behind."""
     path = ROOT / "docs/escapes.md"
-    if not path.exists():
+    if not present("docs/escapes.md"):
+        return 0
+    if not path.exists():  # HARN-029: the trunk keeps an escape log, the pull request deletes it
+        errors.append("docs/escapes.md is gone: the trunk has its escape log (HARN-029)")
         return 0
     rows = 0
     for line in (read(path) or "").splitlines():

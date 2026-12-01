@@ -466,6 +466,40 @@ class SwitchesTest(unittest.TestCase):
         self.assertTrue(self.errors(self.judge(), "FMT-1:"))
         self.assertFalse(self.errors(self.judge(pull_request=False), "FMT-1:"))
 
+    # --- the union rule: a file whose presence runs a check counts when either side has it --------------------------
+    def test_HARN_029_S30_union_deleting_the_escape_log_is_an_error(self):
+        self.write("docs/escapes.md", "| Id | Date | Found by | What | Class | Check |\n|---|---|---|---|---|---|\n")
+        self.pull_request()
+        (self.root / "docs/escapes.md").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "docs/escapes.md is gone"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "docs/escapes.md"))
+
+    def test_HARN_029_S31_union_deleting_the_debt_ledger_is_an_error(self):
+        self.write("docs/prelaunch-debt-ledger.md", "# Pre-launch debt\n\n## Needs the owner\n")
+        self.pull_request()
+        (self.root / "docs/prelaunch-debt-ledger.md").unlink()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "docs/prelaunch-debt-ledger.md is gone"))
+        self.assertFalse(self.errors(self.judge(pull_request=False), "docs/prelaunch-debt-ledger.md"))
+
+    def test_HARN_029_S32_union_deleting_run_local_keeps_its_note(self):
+        self.write(".keelokit/profile.toml", 'kind = "mobile-app"\ntraits = ["mobile"]\n')
+        self.write(".keelokit/bin/run-local.sh", "#!/bin/sh\n")
+        self.pull_request()
+        (self.root / ".keelokit/bin/run-local.sh").unlink()
+        self.merge()
+        self.assertIn("RUN-1:", self.judge())
+        self.assertNotIn("RUN-1:", self.judge(pull_request=False))
+
+    def test_HARN_029_S33_union_a_ux_toml_the_pull_request_adds_applies_the_gate(self):
+        self.write(".keelokit/profile.toml", 'kind = "web-product"\ntraits = ["web"]\n')
+        self.pull_request()
+        self.write(".keelokit/ux.toml", CAPTURED_UX)
+        self.ui_change()
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "UX-3:"), "applies, with the trunk's settings (none: the defaults)")
+
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
                               capture_output=True, text=True, timeout=120).stdout

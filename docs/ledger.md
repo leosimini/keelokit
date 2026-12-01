@@ -515,6 +515,16 @@ the pull request's own copy of each file is still checked as before (its shape, 
 | `.keelokit/state.toml` `[ledger] snapshot` | the snapshot jobs are checked unless both switch it off |
 | `.keelokit/state.toml` `[ledger]`, as the ledger the doctor runs reads it (`stories`, `trunk`, `snapshot`, …: story states, corrections, upkeep) | the base's: the doctor runs `ledger.py --state-ref <base>` (ESC-800) |
 
+**The union rule.** Every gate that decides whether a check runs by whether a file or path exists is true in a pull
+request when the tree has it OR the base has it: deleting the file switches no check off (ESC-812). The base side is
+looked up folder by folder in the base's tree, the path normalised; a link or a submodule on the way, or a lookup git
+refuses, counts as there. The gates: a rule's `when`, `.keelokit/verify-map.toml` and `scripts/verify.sh` (CI-2),
+`package.json` and `.prettierrc` (FMT-1), `docs/escapes.md` and `docs/prelaunch-debt-ledger.md` (a deleted one the
+base has is an error), `.keelokit/bin/run-local.sh` (RUN-1), `.keelokit/ux.toml` (UX-3 applies; its settings stay the
+base's); a missing profile on either side already applies every rule. The tools the doctor runs (`ledger.py`,
+`ux_gate.py`) are asked for next to the doctor: they are the base's copies. Files whose absence is itself an error
+(`docs/context/*`, the ledger's hooks in `.githooks/`, an enforcer's target) need no union.
+
 **Fail closed.** When the base's copy of a file can't be read (not valid TOML, a link or a directory there, not
 UTF-8, git fails) that switch counts at its strictest and the doctor warns: no exception, no CI-only job, every rule
 applying, the snapshot checked, the UX gate on with its defaults. The base's rules can't be replaced by the pull
