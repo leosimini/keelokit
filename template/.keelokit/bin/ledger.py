@@ -238,7 +238,19 @@ HERMETIC_DROP = ("GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATH
 HERMETIC: dict = {}
 
 
+HERMETIC_ENVS: dict = {}
+
+
 def hermetic_env() -> dict:
+    """hermetic_env_built, once per repository and environment (the process's own variables, as bytes, are the key:
+    a variable set later builds it again)."""
+    key = (str(ROOT), frozenset(os.environ._data.items()))
+    if key not in HERMETIC_ENVS:
+        HERMETIC_ENVS[key] = hermetic_env_built()
+    return HERMETIC_ENVS[key]
+
+
+def hermetic_env_built() -> dict:
     """The environment of every git read (ESC-396), built here only: no system or global config file, no config from
     the environment (GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT and its keys), no system attributes, no pathspec switches;
     then the hardening (harden_git) and READ_PINS as GIT_CONFIG_COUNT entries, over the repository's own config, which
@@ -657,9 +669,19 @@ def git_read_attr_free(args: list[str], data: bytes | None = None, ok: tuple = (
     return git_read([*options, *args], data, ok, env)
 
 
+PROBES: dict = {}  # (probe, ROOT) -> its answer: one git call per run, whatever asks again
+
+
 def local_attributes() -> bool:
     """Whether `$GIT_DIR/info/attributes` holds anything: no option switches it off, so a merge read here cannot be
-    trusted to be git's own (ESC-394)."""
+    trusted to be git's own (ESC-394). Asked once per repository and run (PROBES)."""
+    key = ("attributes", str(ROOT))
+    if key not in PROBES:
+        PROBES[key] = local_attributes_read()
+    return PROBES[key]
+
+
+def local_attributes_read() -> bool:
     try:
         rel = git_read(["rev-parse", "--git-path", "info/attributes"]).decode().strip()
     except LedgerError:
@@ -676,6 +698,14 @@ def local_attributes() -> bool:
 
 
 def merge_config() -> str | None:
+    """merge_config_read, once per repository and run (PROBES)."""
+    key = ("config", str(ROOT))
+    if key not in PROBES:
+        PROBES[key] = merge_config_read()
+    return PROBES[key]
+
+
+def merge_config_read() -> str | None:
     """The first config key git itself would read here (every scope the hermetic environment leaves: the repository's
     config, its worktree config, includes followed; not the ledger's own pins) that can steer git's merge, merge-file
     or a diff, which no option switches off: a merge driver (`merge.<name>.driver`, `.recursive`), `merge.default`,
@@ -3487,17 +3517,22 @@ def origin_branches(refs: dict, trunk: str) -> dict[str, str]:
             if name.startswith("refs/remotes/origin/") and name not in skip}
 
 
+TREES: dict = {}  # object id -> its tree id, or None when it has none here: an object's tree never changes
+
+
 def trees_of(shas: list[str]) -> dict[str, str]:
-    """commit -> its tree, one `cat-file --batch-check`; a commit that cannot be read is left out."""
+    """commit -> its tree, one `cat-file --batch-check` for those not asked before; a commit that cannot be read is
+    left out."""
     unique = sorted(set(shas))
-    if not unique:
-        return {}
-    out = git_read(["cat-file", "--batch-check=%(objectname) %(objecttype)"],
-                   "".join(f"{s}^{{tree}}\n" for s in unique).encode()).decode(errors="replace")
-    out = git_lines(out)
-    if len(out) != len(unique):
-        raise LedgerError("git cat-file gave an unexpected answer")
-    return {s: line.split()[0] for s, line in zip(unique, out) if line.split()[1:2] == ["tree"]}
+    todo = [x for x in unique if x not in TREES]
+    if todo:
+        out = git_read(["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+                       "".join(f"{s}^{{tree}}\n" for s in todo).encode()).decode(errors="replace")
+        out = git_lines(out)
+        if len(out) != len(todo):
+            raise LedgerError("git cat-file gave an unexpected answer")
+        TREES.update({s: line.split()[0] if line.split()[1:2] == ["tree"] else None for s, line in zip(todo, out)})
+    return {s: TREES[s] for s in unique if TREES.get(s)}
 
 
 def patch_ids(diff: bytes) -> dict[str, str]:
@@ -4385,69 +4420,81 @@ def own_in_force(tl: dict, tip: str, exclude: list[str]) -> set[str]:
         return found
     merges = {x for x, ps in tl.get("graph", {}).items() if len(ps) > 1} if tl.get("graph") else None
     groups = [(rules["paths"], mine if merges is None else mine & merges) for rules, mine in in_force_groups(tl)]
-    return set().union(*by_groups(groups, lambda paths, shas: merge_own_hits({"paths": paths}, tip, [], among=shas)))
+    return set().union(*by_groups(groups, "own", tip))
 
 
-def by_groups(groups: list, ask) -> list[set]:
-    """For each (paths, commits) of `groups`, `ask(paths, commits)` (touching or merge_own_hits, both monotone in the
+ASKS: dict = {}  # (kind, tip, paths) -> (the commits asked, those found): each commit asked once per set of paths
+
+
+def ask_once(kind: str, tip: str, paths, shas: set) -> set[str]:
+    """Of `shas`, those `kind` finds by `paths`: "touching" (a commit changing a path), "own" (a merge's own
+    resolution, merge_own_hits, its notes kept), "own-silent" (the same with no note: what every set of paths asked
+    together finds is only a bound, never a fact to report). Each commit is asked of git once per set of paths."""
+    key = (kind, "" if kind == "touching" else tip, tuple(sorted(set(paths))))  # a commit's change has no tip
+    asked, found = ASKS.setdefault(key, (set(), set()))
+    todo = set(shas) - asked
+    if todo:
+        if kind == "touching":
+            found |= touching(sorted(todo), [f":(glob){p}" for p in key[2]])
+        else:
+            found |= merge_own_hits({"paths": list(key[2])}, tip, [], among=todo, notes=kind == "own")
+        asked |= todo
+    return found & set(shas)
+
+
+def by_groups(groups: list, kind: str, tip: str) -> list[set]:
+    """For each (paths, commits) of `groups`, ask_once(kind, ...) (touching and merge_own_hits are both monotone in the
     paths): one ask with every group's paths together finds the only commits any group can find, one with the paths
     every group shares finds those every group finds; each group is asked only of the commits in between, so the git
     calls are not one per group (git's pathspec decides every answer)."""
-    groups = [(list(paths), set(shas)) for paths, shas in groups]
+    groups = [(sorted(set(paths)), set(shas)) for paths, shas in groups]
     every = set().union(*(shas for _, shas in groups)) if groups else set()
     if not every:
         return [set() for _ in groups]
-    if len(groups) == 1:
-        return [ask(groups[0][0], groups[0][1])]
+    if len({tuple(p) for p, _ in groups}) == 1:
+        found = ask_once(kind, tip, groups[0][0], every)
+        return [found & shas for _, shas in groups]
     union = sorted(set().union(*(set(p) for p, _ in groups)))
     shared = sorted(set.intersection(*(set(p) for p, _ in groups)))
-    some = ask(union, every)
-    always = ask(shared, some) if shared and some else set()
-    return [(shas & always) | (ask(paths, (shas & some) - always) if (shas & some) - always else set())
-            for paths, shas in groups]
-
-
-def touching_paths(paths: list[str], shas: set) -> set[str]:
-    return touching(sorted(shas), [f":(glob){p}" for p in paths])
+    some = ask_once("own-silent" if kind == "own" else kind, tip, union, every)
+    always = ask_once(kind, tip, shared, some) if shared and some else set()
+    results = []
+    for paths, shas in groups:
+        found = (shas & always) | (ask_once(kind, tip, paths, (shas & some) - always) if (shas & some) - always
+                                   else set())
+        # exact for this set of paths: a later ask of these commits by it costs no git call
+        asked, known = ASKS.setdefault((kind, "" if kind == "touching" else tip, tuple(paths)), (set(), set()))
+        asked |= shas
+        known |= found
+        results.append(found)
+    return results
 
 
 def touching_in_force(tl: dict, shas: list[str]) -> set[str]:
     """touching, each commit by the rules in force for it (HARN-025)."""
     groups = in_force_groups(tl)
     wanted = set(shas)
-    return set().union(*by_groups([(rules["paths"], mine & wanted) for rules, mine in groups], touching_paths))
-
-
-RISKY_UNDER: dict = {}  # (paths, tip) -> (the merges asked, those risky by their own resolution)
-RISKY_TOUCH: dict = {}  # (paths, tip) -> (the commits asked, those changing a risky path)
+    return set().union(*by_groups([(rules["paths"], mine & wanted) for rules, mine in groups], "touching", ""))
 
 
 def risky_under_prefetch(items: list, tip: str, graph_of: dict) -> None:
-    """Ask git, for every (rules, shas) of `items`, what risky_under will: one `diff-tree --stdin` and one merge read
-    per set of paths over all their commits, so asking story by story costs no git call per story."""
+    """Ask git, for every (rules, shas) of `items`, what risky_under will (ask_once's cache), every set of paths
+    together (by_groups), so asking story by story costs no git call per story."""
     plain: dict = {}
     merges: dict = {}
     for rules, shas in items:
-        key = (tuple(rules["paths"]), tip)
         for x in shas:
-            (merges if len(graph_of.get(x, ())) > 1 else plain).setdefault(key, (rules, set()))[1].add(x)
-    for cache, wanted, ask in ((RISKY_TOUCH, plain, touching_paths),
-                               (RISKY_UNDER, merges,
-                                lambda paths, shas: merge_own_hits({"paths": paths}, tip, [], among=shas))):
-        todo = [(key, rules, shas - cache.setdefault(key, (set(), set()))[0]) for key, (rules, shas) in wanted.items()]
-        todo = [t for t in todo if t[2]]
-        for (key, _, shas), found in zip(todo, by_groups([(rules["paths"], shas) for _, rules, shas in todo], ask)):
-            cache[key][0].update(shas)
-            cache[key][1].update(found)
+            (merges if len(graph_of.get(x, ())) > 1 else plain).setdefault(tuple(rules["paths"]), set()).add(x)
+    for kind, wanted in (("touching", plain), ("own", merges)):
+        if wanted:
+            by_groups(list(wanted.items()), kind, tip)
 
 
 def risky_under(rules: dict, tip: str, shas: list[str], graph_of: dict) -> set[str]:
     """Of `shas`, the commits risky by `rules`: a commit by what git finds it changing, a merge by its own resolution
     (merge_own_hits asked of these merges only); what risky_under_prefetch asked costs no git call (ESC-460)."""
-    risky_under_prefetch([(rules, shas)], tip, graph_of)
-    key = (tuple(rules["paths"]), tip)
-    return {x for x in shas
-            if x in (RISKY_UNDER if len(graph_of.get(x, ())) > 1 else RISKY_TOUCH).get(key, ((), set()))[1]}
+    merges = {x for x in shas if len(graph_of.get(x, ())) > 1}
+    return ask_once("touching", tip, rules["paths"], set(shas) - merges) | ask_once("own", tip, rules["paths"], merges)
 
 
 def story_rules(tl: dict, closes: list[str]) -> dict | None:
@@ -4664,7 +4711,8 @@ def removed_rules() -> dict:
     return {**risky_config(None, True), "problem": f"{RISKY_FILE} was on the trunk and is gone: the rule still holds"}
 
 
-def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None = None) -> set[str]:
+def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None = None,
+                   notes: bool = True) -> set[str]:
     """The merges whose OWN change touches a risky path (ESC-333). A merge's own change is its tree against the tree
     git makes by merging its parents automatically (`git merge-tree --write-tree`), every path that merge left in
     conflict included (ESC-381): a clean sync merge of main brings nothing of its own, and a resolution that takes the
@@ -4674,13 +4722,12 @@ def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None 
     its own risky change."""
     spec = [f":(glob){p}" for p in rules["paths"]]
     if among is not None and not exclude:
-        # only these commits' diffs against each parent, as `git log -m` reads them: its cost the commits asked, never
-        # the history times the sets of paths
+        # only these commits' diffs against each parent, as `git log -m` reads them (name_diffs, shared with touching):
+        # its cost the commits asked, never the history times the sets of paths
         if not among:
             return set()
-        out = git_read(["-c", "core.quotePath=false", "diff-tree", "--stdin", "-r", "-m", "--no-renames",
-                        "--name-only", "--format=%x00%H %P", "--", *spec],
-                       "".join(f"{x}\n" for x in sorted(among)).encode()).decode(errors="replace")
+        chunks = [lines for lines_of in name_diffs(sorted(among), spec).values() for lines in lines_of]
+        out = "".join("\0" + "\n".join(lines) + "\n" for lines in chunks)
     else:
         out = git_read(["-c", "core.quotePath=false", "log", "--merges", "--full-history", "-m",
                         "--diff-merges=separate", "--name-only",
@@ -4702,12 +4749,14 @@ def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None 
         return set()
     if local_attributes():
         # No option switches `$GIT_DIR/info/attributes` off: every merge touching a risky path counts (ESC-394)
-        MERGE_NOTES.add("info/attributes")
+        if notes:
+            MERGE_NOTES.add("info/attributes")
         return set(parents)
     driver = merge_config()
     if driver:
         # Nor the repository's own config: a merge or diff driver there fails closed the same way (ESC-396)
-        MERGE_NOTES.add(f"config:{driver}")
+        if notes:
+            MERGE_NOTES.add(f"config:{driver}")
         return set(parents)
     pairs = sorted(m for m, ps in parents.items() if len(ps) == 2)
     # An octopus fails closed; so does a risky path with a control character in it, which no parse can be trusted to
@@ -4742,8 +4791,14 @@ def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None 
         # Read by position (--raw entries start with ':', paths are NUL-ended): a path never poses as another pair's
         # header (ESC-391).
         keys = [(m, f"{auto[m]} {trees[m]}") for m in pairs]
+        # per_path_own's pairs (each parent's tree and the merge's) ride on the same call when every tree reads
+        sides = trees_of([p for m in pairs for p in parents[m]])
+        extra = [((m, i), f"{sides[p]} {trees[m]}") for m in pairs for i, p in enumerate(parents[m])] \
+            if all(p in sides for m in pairs for p in parents[m]) else []
+        both = keys + extra
         own = raw_pair_states(git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev",
-                                        "--", *spec], "".join(f"{pair}\n" for _, pair in keys).encode()), keys)
+                                        "--", *spec], "".join(f"{pair}\n" for _, pair in both).encode()), both)
+        per_sides = {k: v for k, v in own.items() if isinstance(k, tuple)} if extra else None
     except LedgerError:
         if complete_history():
             return found | set(pairs)  # merge-tree missing (old git) or failing: every such merge counts (fail closed)
@@ -4751,7 +4806,7 @@ def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None 
         # HARN-022 round 7; the CI's full clone decides, failing closed.
         return found | combined_diff_hits(spec, tip, exclude, set(pairs))
     try:
-        found |= per_path_own(parents, pairs, spec)
+        found |= per_path_own(parents, pairs, spec, per_sides)
         # Whether a conflicted path is risky is git's pathspec's call (ESC-395): the risky paths of the automatic
         # tree, the merge's and its parents', together hold every path a conflict can name.
         with_conflicts = [m for m in pairs if conflicted[m]]
@@ -4777,7 +4832,9 @@ def risky_paths_of(objects: dict, spec: list[str]) -> dict:
     trees = trees_of(wanted)
     if any(x not in trees for x in wanted):
         raise LedgerError("a tree cannot be read here")
-    empty = git_read(["hash-object", "-t", "tree", "--stdin"], b"").decode().strip()
+    if "empty" not in ATTR_FREE:
+        ATTR_FREE["empty"] = git_read(["hash-object", "-t", "tree", "--stdin"], b"").decode().strip()
+    empty = ATTR_FREE["empty"]
     keys = [(x, f"{empty} {trees[x]}") for x in wanted]
     out = git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", "--", *spec],
                    "".join(f"{pair}\n" for _, pair in keys).encode())
@@ -4824,7 +4881,9 @@ def raw_pair_states(diff: bytes, keys: list) -> dict:
     found: dict = {}
     current, at = [], 0
     while at < len(diff):
-        header = next((h for h in headers if diff.startswith(h, at)), None)
+        # a raw entry starts with ':', a header (an input line) never does: look the line up, never scan the headers
+        nl = diff.find(b"\n", at) if diff[at:at + 1] != b":" else -1
+        header = diff[at:nl + 1] if nl >= 0 and diff[at:nl + 1] in headers else None
         if header:
             current, at = headers[header], at + len(header)
             continue
@@ -4886,7 +4945,7 @@ def merge_path(base, ours, theirs) -> tuple[str, str] | None:
     return (ours[0], blob)
 
 
-def per_path_own(parents: dict, merges: list[str], spec: list[str]) -> set[str]:
+def per_path_own(parents: dict, merges: list[str], spec: list[str], per: dict | None = None) -> set[str]:
     """The merges with a risky path that git's merge may have filled through a rename (ESC-389): one whose state
     (absent, or mode and blob) differs from every parent's and that is absent at the merge base or in a parent, the
     only paths a rename can carry content into. Such a path is own unless its state equals a per-path, rename-free
@@ -4899,10 +4958,11 @@ def per_path_own(parents: dict, merges: list[str], spec: list[str]) -> set[str]:
     trees = trees_of([*merges, *(p for m in merges for p in parents[m])])
     if any(x not in trees for m in merges for x in (m, *parents[m])):
         raise LedgerError("a tree cannot be read here")
-    keys = [((m, i), f"{trees[p]} {trees[m]}") for m in merges for i, p in enumerate(parents[m])]
-    diff = git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", "--", *spec],
-                    "".join(f"{pair}\n" for _, pair in keys).encode())
-    per = raw_pair_states(diff, keys)
+    if per is None:  # (merge_own_hits passes them read with its own diff)
+        keys = [((m, i), f"{trees[p]} {trees[m]}") for m in merges for i, p in enumerate(parents[m])]
+        diff = git_read(["diff-tree", "--stdin", "-r", "--raw", "-z", "--no-renames", "--no-abbrev", "--", *spec],
+                        "".join(f"{pair}\n" for _, pair in keys).encode())
+        per = raw_pair_states(diff, keys)
     found = set()
     for m in merges:
         sides = [per.get((m, i), {}) for i in range(len(parents[m]))]
@@ -4932,9 +4992,22 @@ def complete_history() -> bool:
     return HISTORY["complete"]
 
 
+AUTO_MERGES: dict = {}  # (first parent, second parent) -> (git's automatic merge's tree, its conflicted paths)
+
+
 def merge_trees(parents: dict, merges: list[str]) -> list[tuple[str, list[str]]]:
     """(the automatic merge's tree, its conflicted paths) for each merge, from one `git merge-tree --stdin` that allows
-    unrelated histories; LedgerError when git fails or answers out of shape."""
+    unrelated histories, for the pairs of parents not merged before (AUTO_MERGES: a pair's merge never changes);
+    LedgerError when git fails or answers out of shape."""
+    todo = [m for m in dict.fromkeys(merges) if (parents[m][0], parents[m][1]) not in AUTO_MERGES]
+    if todo:
+        for m, answer in zip(todo, merge_trees_read(parents, todo)):
+            AUTO_MERGES[(parents[m][0], parents[m][1])] = answer
+    return [AUTO_MERGES[(parents[m][0], parents[m][1])] for m in merges]
+
+
+def merge_trees_read(parents: dict, merges: list[str]) -> list[tuple[str, list[str]]]:
+    """merge_trees' one `git merge-tree --stdin`."""
     merged = git_read_attr_free(["merge-tree", "--stdin", "-z", "--name-only", "--no-messages",
                                  "--allow-unrelated-histories"],
                       "".join(f"{parents[m][0]} {parents[m][1]}\n" for m in merges).encode()
@@ -5445,15 +5518,34 @@ def ancestral_reverts(log: list[dict], graph: dict) -> list[dict]:
     return out
 
 
+NAME_DIFFS: dict = {}  # spec -> (the commits asked, commit -> its non-empty diffs: [header "H P...", names...])
+
+
+def name_diffs(shas, spec: list[str]) -> dict:
+    """commit -> its diffs against each parent that name a path of `spec` (header line "commit parents", then the
+    names, unquoted), from one `diff-tree --stdin -m` for the commits not asked before with this spec: what touching
+    and merge_own_hits' first step both read, so a merge touching asked costs merge_own_hits no git call."""
+    key = tuple(spec)
+    asked, diffs = NAME_DIFFS.setdefault(key, (set(), {}))
+    todo = sorted(set(shas) - asked)
+    if todo and spec:
+        out = git_read(["-c", "core.quotePath=false", "diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames",
+                        "--name-only", "--format=%x00%H %P", "--", *spec],
+                       "".join(f"{x}\n" for x in todo).encode()).decode(errors="replace")
+        for chunk in out.split("\0")[1:]:
+            lines = [line for line in git_lines(chunk) if line.strip()]
+            if len(lines) > 1:
+                diffs.setdefault(lines[0].split()[0], []).append(lines)
+    asked.update(todo)
+    return {x: diffs[x] for x in dict.fromkeys(shas) if x in diffs}
+
+
 def touching(shas: list[str], spec: list[str]) -> set[str]:
     """Of `shas`, the commits that change a path of `spec` against a parent (a merge against any parent, as
     `git log --full-history` reads it): one `diff-tree --stdin`, its cost the commits asked, never the history."""
     if not shas or not spec:
         return set()
-    out = git_read(["diff-tree", "--stdin", "-r", "-m", "--root", "--no-renames", "--name-only", "--format=%x00%H",
-                    "--", *spec], "".join(f"{x}\n" for x in dict.fromkeys(shas)).encode()).decode(errors="replace")
-    return {chunk.split("\n", 1)[0].strip() for chunk in out.split("\0")[1:]
-            if len([line for line in chunk.split("\n")[1:] if line.strip()]) > 0}
+    return set(name_diffs(shas, spec))
 
 
 def committed_since(sha: str) -> str | None:

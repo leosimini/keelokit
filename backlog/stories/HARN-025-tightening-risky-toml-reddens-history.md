@@ -330,6 +330,11 @@ Scenario: [S50] An upkeep Decision frees no narrowing after the first close
   Given an upkeep story closed by a decider's Decision, then a narrowing that closes it again
   Then No-story work on a path the narrowing removed is still judged
 
+Scenario: [S51] Merge notes come only from a merge's own rules
+  Given a merge no version of risky.toml judges risky by its own rules, and a non-empty info/attributes or a merge
+    config key
+  Then check raises no MERGE_ATTRIBUTES or MERGE_CONFIG note
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

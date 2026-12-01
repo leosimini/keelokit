@@ -7216,3 +7216,23 @@ class Harn025UpkeepNarrowingTest(BreakerCase):
         w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+    def test_HARN_025_S51_merge_notes_come_only_from_a_merges_own_rules(self):  # ESC-512
+        for case in ("attributes", "config"):
+            with self.subTest(case=case):
+                repo = self.project({}, risky='paths = ["docs/a/**"]\n')
+                repo.git("checkout", "-q", "-b", "side")
+                repo.commit("docs: b\n\nNo-story: docs", {"docs/b/x.md": "b\n"})
+                repo.git("checkout", "-q", "main")
+                repo.commit("docs: w\n\nNo-story: docs", {"w.txt": "w\n"})
+                repo.merge("side", "Merge side\n\nNo-story: docs")
+                harness(repo, "chore: widen\n\nNo-story: harness", {RISKY: 'paths = ["docs/a/**", "docs/b/**"]\n'})
+                repo.publish()
+                if case == "attributes":
+                    (repo.path / ".git/info").mkdir(exist_ok=True)
+                    (repo.path / ".git/info/attributes").write_text("* -text\n")
+                else:
+                    repo.git("config", "merge.conflictStyle", "diff3")
+                codes = [d["code"] for d in self.check(repo)[1]]
+                self.assertNotIn("MERGE_ATTRIBUTES", codes)
+                self.assertNotIn("MERGE_CONFIG", codes)
