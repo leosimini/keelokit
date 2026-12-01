@@ -121,6 +121,7 @@ if sys.version_info < (3, 11):
     print(f"Keelokit needs Python 3.11+ (found {sys.version.split()[0]}); the ledger is off.")
     sys.exit(0)
 
+import functools  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import random  # noqa: E402
@@ -755,6 +756,7 @@ def glob_readable(pattern: str) -> bool:
         return False
 
 
+@functools.lru_cache(maxsize=None)
 def glob_regex(pattern: str, strict: bool = False) -> re.Pattern:
     """`*` and `?` stay inside one directory, `**` crosses them, `[...]` is a class within one part; a pattern with no
     wildcard also matches everything beneath it, as git's pathspec does (`infra`, `infra/`, ESC-395). Any character a
@@ -1620,20 +1622,24 @@ def decision_cover(graph: dict, live_closes: list[str], ever_closes: list[str] =
     return set.intersection(*(ancestry[c] for c in earliest))
 
 
-def first_closes(graph: dict, closes: list[str]) -> tuple[list[str], dict[str, set]]:
+def first_closes(graph: dict, closes: list[str], floor: int | None = None,
+                 idx: dict | None = None) -> tuple[list[str], dict[str, set]]:
     """(the closes no other close precedes in the graph, each close's ancestry, itself included). A re-close descends
-    from the close, so its own change comes after it (ESC-398); concurrent closes are all minimal."""
+    from the close, so its own change comes after it (ESC-398); concurrent closes are all minimal. With `floor`, each
+    ancestry holds only the commits at `floor` or above in `idx` (topo_index), exact for those."""
     unique = sorted(set(closes))
-    ancestors = {c: reach_until(graph, [c], set()) for c in unique}
+    ancestors = {c: reach_until(graph, [c], set(), floor, idx) for c in unique}
     return [c for c in unique if not any(d != c and d in ancestors[c] for d in unique)], ancestors
 
 
-def reach_until(graph: dict, tips, stop: set) -> set:
-    """The commits reachable from `tips` that are not in `stop` (the walk does not cross them)."""
+def reach_until(graph: dict, tips, stop: set, floor: int | None = None, idx: dict | None = None) -> set:
+    """The commits reachable from `tips` that are not in `stop` (the walk does not cross them). With `floor`, only
+    those at `floor` or above in `idx` (topo_index): a parent always sits below its child, so the commits found up
+    there are exactly those an unbounded walk finds."""
     stack, found = list(tips), set()
     while stack:
         sha = stack.pop()
-        if sha not in stop and sha not in found:
+        if sha not in stop and sha not in found and (floor is None or idx.get(sha, -1) >= floor):
             found.add(sha)
             stack.extend(graph.get(sha, ()))
     return found
@@ -4159,7 +4165,11 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
     for x, v in blobs.items():
         if v is not None:
             reps.setdefault(v, x)
-    version = {v: rules_at(x) for v, x in reps.items()}
+    # every regular file's version in one `cat-file --batch`, as rules_at reads each (a partial clone: one by one)
+    regular = {} if is_partial_clone() else \
+        {v: x for v, x in reps.items() if isinstance(v, tuple) and v[0] in ("100644", "100755")}
+    texts = cat_blobs(sorted({v[1] for v in regular})) if regular else {}
+    version = {v: risky_config(texts.get(v[1]), True) if v in regular else rules_at(x) for v, x in reps.items()}
     version[None] = None
 
     def paths_of(v) -> frozenset:
@@ -4234,7 +4244,8 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 if upkeep is None:  # an upkeep story's Decision alone (HARN-024), only a valid one
                     upkeep = upkeep_kinds(ctx["trunk_sha"], ctx["cfg"], ctx.get("stories", []), records, now)
                 closes = [x["sha"] for x in records if sid in x["story"]]
-                if upkeep.get(sid, (None, ""))[0] and closes and n in reach_until(graph, closes, set()):
+                # only what its first close reaches, as a Decision with no round covers (ESC-509)
+                if upkeep.get(sid, (None, ""))[0] and closes and n in decision_cover(graph, closes, closes):
                     return True
         return False
 
@@ -4345,7 +4356,7 @@ def rules_in_force(ctx: dict, now: dict | None, starts: list[str], log: list[dic
                 r = merge_rules(r, fl)
             rules[key] = merge_rules(now if key[0] == RULES_NOW else None, r)
         of[x] = key
-    return {"of": of, "rules": rules}
+    return {"of": of, "rules": rules, "graph": graph}
 
 
 def in_force_groups(tl: dict) -> list[tuple[dict, set]]:
@@ -4367,30 +4378,76 @@ def hits_in_force(tl: dict, tip: str, exclude: list[str]) -> set[str]:
 
 def own_in_force(tl: dict, tip: str, exclude: list[str]) -> set[str]:
     """merge_own_hits, each merge by the rules in force for it (HARN-025)."""
-    found: set[str] = set()
-    for rules, mine in in_force_groups(tl):
-        found |= merge_own_hits(rules, tip, exclude, among=mine)
-    return found
+    if exclude:
+        found: set[str] = set()
+        for rules, mine in in_force_groups(tl):
+            found |= merge_own_hits(rules, tip, exclude, among=mine)
+        return found
+    merges = {x for x, ps in tl.get("graph", {}).items() if len(ps) > 1} if tl.get("graph") else None
+    groups = [(rules["paths"], mine if merges is None else mine & merges) for rules, mine in in_force_groups(tl)]
+    return set().union(*by_groups(groups, lambda paths, shas: merge_own_hits({"paths": paths}, tip, [], among=shas)))
+
+
+def by_groups(groups: list, ask) -> list[set]:
+    """For each (paths, commits) of `groups`, `ask(paths, commits)` (touching or merge_own_hits, both monotone in the
+    paths): one ask with every group's paths together finds the only commits any group can find, one with the paths
+    every group shares finds those every group finds; each group is asked only of the commits in between, so the git
+    calls are not one per group (git's pathspec decides every answer)."""
+    groups = [(list(paths), set(shas)) for paths, shas in groups]
+    every = set().union(*(shas for _, shas in groups)) if groups else set()
+    if not every:
+        return [set() for _ in groups]
+    if len(groups) == 1:
+        return [ask(groups[0][0], groups[0][1])]
+    union = sorted(set().union(*(set(p) for p, _ in groups)))
+    shared = sorted(set.intersection(*(set(p) for p, _ in groups)))
+    some = ask(union, every)
+    always = ask(shared, some) if shared and some else set()
+    return [(shas & always) | (ask(paths, (shas & some) - always) if (shas & some) - always else set())
+            for paths, shas in groups]
+
+
+def touching_paths(paths: list[str], shas: set) -> set[str]:
+    return touching(sorted(shas), [f":(glob){p}" for p in paths])
 
 
 def touching_in_force(tl: dict, shas: list[str]) -> set[str]:
     """touching, each commit by the rules in force for it (HARN-025)."""
-    return {x for rules, mine in in_force_groups(tl)
-            for x in touching([s for s in shas if s in mine], [f":(glob){p}" for p in rules["paths"]])}
+    groups = in_force_groups(tl)
+    wanted = set(shas)
+    return set().union(*by_groups([(rules["paths"], mine & wanted) for rules, mine in groups], touching_paths))
 
 
-RISKY_UNDER: dict = {}
+RISKY_UNDER: dict = {}  # (paths, tip) -> (the merges asked, those risky by their own resolution)
+RISKY_TOUCH: dict = {}  # (paths, tip) -> (the commits asked, those changing a risky path)
+
+
+def risky_under_prefetch(items: list, tip: str, graph_of: dict) -> None:
+    """Ask git, for every (rules, shas) of `items`, what risky_under will: one `diff-tree --stdin` and one merge read
+    per set of paths over all their commits, so asking story by story costs no git call per story."""
+    plain: dict = {}
+    merges: dict = {}
+    for rules, shas in items:
+        key = (tuple(rules["paths"]), tip)
+        for x in shas:
+            (merges if len(graph_of.get(x, ())) > 1 else plain).setdefault(key, (rules, set()))[1].add(x)
+    for cache, wanted, ask in ((RISKY_TOUCH, plain, touching_paths),
+                               (RISKY_UNDER, merges,
+                                lambda paths, shas: merge_own_hits({"paths": paths}, tip, [], among=shas))):
+        todo = [(key, rules, shas - cache.setdefault(key, (set(), set()))[0]) for key, (rules, shas) in wanted.items()]
+        todo = [t for t in todo if t[2]]
+        for (key, _, shas), found in zip(todo, by_groups([(rules["paths"], shas) for _, rules, shas in todo], ask)):
+            cache[key][0].update(shas)
+            cache[key][1].update(found)
 
 
 def risky_under(rules: dict, tip: str, shas: list[str], graph_of: dict) -> set[str]:
     """Of `shas`, the commits risky by `rules`: a commit by what git finds it changing, a merge by its own resolution
-    (one path-limited `git log` per set of paths, cached; merge_own_hits asked of these merges only)."""
+    (merge_own_hits asked of these merges only); what risky_under_prefetch asked costs no git call (ESC-460)."""
+    risky_under_prefetch([(rules, shas)], tip, graph_of)
     key = (tuple(rules["paths"]), tip)
-    merges = {x for x in shas if len(graph_of.get(x, ())) > 1}
-    if merges and key not in RISKY_UNDER:  # every merge's own resolution once per set of paths (ESC-460)
-        RISKY_UNDER[key] = merge_own_hits(rules, tip, [])
-    hits = touching([x for x in shas if x not in merges], [f":(glob){p}" for p in rules["paths"]])
-    return {x for x in shas if (x in RISKY_UNDER.get(key, set()) if x in merges else x in hits)}
+    return {x for x in shas
+            if x in (RISKY_UNDER if len(graph_of.get(x, ())) > 1 else RISKY_TOUCH).get(key, ((), set()))[1]}
 
 
 def story_rules(tl: dict, closes: list[str]) -> dict | None:
@@ -4447,6 +4504,9 @@ def breaker_diffs(rules: dict | None, in_range: list[dict], log: list[dict], gra
         for sid in dict.fromkeys(c["story"] + c["part_of"]):
             naming.setdefault(sid, []).append(c["sha"])
     by_id = {s["id"]: s for s in stories}
+    if under and hasattr(under, "prefetch"):  # every story's commits asked of git at once, never story by story
+        under.prefetch([(j, naming.get(sid, [])) for sid in closing
+                        for j in [in_force(every_close[sid]) if in_force else rules] if j is not None])
     before: dict[str, list[dict]] = {}
     for s in earlier:
         before.setdefault(s["id"], []).extend([s, *s.get("copies", [])])
@@ -4613,15 +4673,24 @@ def merge_own_hits(rules: dict, tip: str, exclude: list[str], among: set | None 
     `diff-tree --stdin`. It fails closed: an octopus merge, an old git, or any merge-tree error makes every such merge
     its own risky change."""
     spec = [f":(glob){p}" for p in rules["paths"]]
-    out = git_read(["-c", "core.quotePath=false", "log", "--merges", "--full-history", "-m", "--diff-merges=separate",
-                    "--name-only",
-                    "--format=%x00%H %P", tip, *(["--not", *exclude] if exclude else []), "--", *spec]
-                   ).decode(errors="replace")
+    if among is not None and not exclude:
+        # only these commits' diffs against each parent, as `git log -m` reads them: its cost the commits asked, never
+        # the history times the sets of paths
+        if not among:
+            return set()
+        out = git_read(["-c", "core.quotePath=false", "diff-tree", "--stdin", "-r", "-m", "--no-renames",
+                        "--name-only", "--format=%x00%H %P", "--", *spec],
+                       "".join(f"{x}\n" for x in sorted(among)).encode()).decode(errors="replace")
+    else:
+        out = git_read(["-c", "core.quotePath=false", "log", "--merges", "--full-history", "-m",
+                        "--diff-merges=separate", "--name-only",
+                        "--format=%x00%H %P", tip, *(["--not", *exclude] if exclude else []), "--", *spec]
+                       ).decode(errors="replace")
     parents: dict[str, list[str]] = {}
     controls: set[str] = set()
     for chunk in out.split("\0")[1:]:
         lines = [line for line in git_lines(chunk) if line.strip()]
-        if len(lines) > 1:  # this parent's diff touches a risky path
+        if len(lines) > 1 and len(lines[0].split()) > 2:  # a merge's diff against this parent touches a risky path
             fields = lines[0].split()
             parents[fields[0]] = fields[1:]
             if any(has_control(unquote_path(line)) for line in lines[1:]):
@@ -5528,7 +5597,20 @@ def trunk_breaker_diffs(ctx: dict) -> list[dict]:
     return diffs0 + diffs + breaker_diffs(rules, in_range, ctx["log"], ctx["graph"], ctx["stories"], hits=hits,
                                           earlier=earlier, merges=own, upkeep=upkeep,
                                           in_force=lambda closes: story_rules(tl, closes),
-                                          under=lambda judge, shas: risky_under(judge, ctx["trunk_sha"], shas, graph_of=ctx["graph"]))
+                                          under=Under(ctx["trunk_sha"], ctx["graph"]))
+
+
+class Under:
+    """risky_under for breaker_diffs, with the prefetch that asks git once for every closed story."""
+
+    def __init__(self, tip: str, graph: dict):
+        self.tip, self.graph = tip, graph
+
+    def __call__(self, judge: dict, shas: list[str]) -> set[str]:
+        return risky_under(judge, self.tip, shas, graph_of=self.graph)
+
+    def prefetch(self, items: list) -> None:
+        risky_under_prefetch(items, self.tip, self.graph)
 
 
 def stories_folder(cfg: dict) -> str:
@@ -6795,18 +6877,25 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     for c in shipped:
         for sid in dict.fromkeys(c["story"] + c["part_of"]):
             naming.setdefault(sid, []).append(c["sha"])
+    judges = {sid: story_rules(tl, [x for x in closes if x in ships]) for sid, closes in live.items() if sid in naming}
+    risky_under_prefetch([(j, naming[sid]) for sid, j in judges.items() if j is not None], at, graph)
+    idx = topo_index(graph)
     for sid, closes in live.items():
-        judge = story_rules(tl, [x for x in closes if x in ships]) if sid in naming else None
+        judge = judges.get(sid)
         if judge is not None:
             # what does not come after its first close, as breaker_diffs reads it: a commit after the close is judged
-            # by its own tree (RISKY_AFTER_CLOSE's), never by the rules the story closed under (ESC-469)
-            minimal, ancestors = first_closes(graph, [x for x in ever.get(sid, []) if x in ships])
+            # by its own tree (RISKY_AFTER_CLOSE's), never by the rules the story closed under (ESC-469); each walk
+            # bounded below the lowest commit it asks about, so the cost is the story's stretch, never the history
+            cand = [x for x in risky_under(judge, at, naming[sid], graph) if x not in exempt and not undone.get(x, False)]
+            if not cand:
+                continue
+            closed = [x for x in ever.get(sid, []) if x in ships]
+            floor = min(idx[x] for x in cand + closed) if all(x in idx for x in cand + closed) else None
+            minimal, ancestors = first_closes(graph, closed, floor, idx)
             firsts = set(minimal)
             before_firsts = set().union(*(ancestors[c] for c in minimal))
             stop = before_firsts - firsts
-            inwork |= {x for x in risky_under(judge, at, naming[sid], graph)
-                       if x not in exempt and not undone.get(x, False)
-                       and (x in before_firsts or not reach_until(graph, [x], stop) & firsts)}
+            inwork |= {x for x in cand if x in before_firsts or not reach_until(graph, [x], stop, floor, idx) & firsts}
     work = [c for c in shipped if c["sha"] in inwork]
     if not work:
         return lines

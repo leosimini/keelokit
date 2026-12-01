@@ -4,6 +4,7 @@ Run: python3 -m unittest tests.test_breaker  (from the repo root, or `discover -
 
 Everything runs against real git with local remotes, as tests/test_ledger.py does (its GitRepo)."""
 import os
+import shutil
 import json
 import re
 import tomllib
@@ -7133,5 +7134,85 @@ class Harn025Round21Test(BreakerCase):
         self.close(repo, "FIX-002", rounds=round_line(1, HEAD), publish=False)
         repo.git("checkout", "-q", "main")
         repo.merge("old", "Merge old\n\nNo-story: docs")
+        repo.publish()
+        self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))
+
+
+class Harn025CostTest(BreakerCase):
+    """HARN-025's cost (the coordinator's final breaker, 49e9b70): the rules in force asked git once per closed story
+    and once per set of paths over the whole history, and the release gate walked the whole graph per story, so check
+    and --release --tip ran 3.5 to 9 times main's time on large histories. The git calls must not grow with the
+    stories or the risky.toml versions: counted, never timed, on two sizes of one shape, verdicts checked."""
+
+    gate = Harn027Round1Test.gate
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+
+    def shape(self, name: str, stories: int, versions: int) -> tuple[GitRepo, list[str]]:
+        """`stories` stories, each a Part-of commit and its close on a branch landed by a merge; `versions` widenings
+        of risky.toml (No-story commits on a risky path: the only errors) spread among them."""
+        ids = [f"ST-{i:03d}" for i in range(stories)]
+        repo = GitRepo(self.tmp, name=name)
+        repo.commit("docs: plan\n\nNo-story: docs", {path_of(s): story(s, touches=(f"apps/{s}/x.ts",)) for s in ids})
+        since = repo.commit("chore: adopt the ledger\n\nNo-story: harness")
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: RISKY_TOML})
+        widen, every = [], max(1, stories // versions)
+        for i, s in enumerate(ids):
+            repo.git("checkout", "-q", "-b", s.lower())
+            repo.commit(f"feat: {s} part\n\nPart-of: {s}", {f"apps/{s}/y.ts": "y\n"})
+            repo.commit(f"feat: {s}\n\nWhy.\n\nStory: {s}", {f"apps/{s}/x.ts": "x\n"})
+            repo.git("checkout", "-q", "main")
+            repo.merge(s.lower(), f"Merge {s}\n\nNo-story: docs")
+            if i % every == every - 1 and len(widen) < versions:
+                paths = "".join(f', "gen/v{k}/**"' for k in range(len(widen) + 1))
+                widen.append(repo.commit(f"chore: widen {len(widen)}\n\nNo-story: harness",
+                                         {RISKY: RISKY_TOML.replace('"**/migrations/**"', '"**/migrations/**"' + paths)}))
+        repo.publish()
+        repo.state(f'[ledger]\nsince = "{since}"\nenforce = "block"\n')
+        return repo, widen
+
+    def spawns(self, repo: GitRepo, *args: str) -> tuple:
+        """(the git processes `ledger.py *args` starts, its result): a `git` first on PATH logs each one."""
+        bindir, log = self.tmp / "count-bin", self.tmp / "git-calls.log"
+        bindir.mkdir(exist_ok=True)
+        real = shutil.which("git", path=repo.env["PATH"])
+        (bindir / "git").write_text(f'#!/bin/sh\necho x >> "{log}"\nexec "{real}" "$@"\n')
+        (bindir / "git").chmod(0o755)
+        log.write_text("")
+        r = repo.ledger(*args, path=f"{bindir}{os.pathsep}{repo.env['PATH']}")
+        return len(log.read_text().splitlines()), r
+
+    def test_HARN_025_S49_the_git_calls_do_not_grow_with_the_stories_or_the_versions(self):
+        counts = {}
+        for name, stories, versions in (("small", 6, 2), ("large", 18, 8)):
+            repo, widen = self.shape(f"cost-{name}", stories, versions)
+            expected = sorted(("RISKY_NO_STORY", w[:12]) for w in widen)  # the recorded verdicts
+            n_check, r = self.spawns(repo, "check", "--json")
+            self.assertEqual(sorted(self.errors(json.loads(r.stdout)["diffs"])), expected)
+            n_gate, r = self.spawns(repo, "--release", "v9.9.9", "--tip")
+            self.assertEqual(sorted(("RISKY_NO_STORY", w[:12]) for w in widen
+                                    if f"error RISKY_NO_STORY {w[:12]}" in r.stdout), expected)
+            self.assertEqual(r.stdout.count("\nerror ") + r.stdout.startswith("error "), len(expected), r.stdout)
+            counts[name] = (n_check, n_gate)
+        # three times the stories and four times the versions: a handful of calls more at most, never one per story
+        self.assertLessEqual(counts["large"][0] - counts["small"][0], 4, counts)
+        self.assertLessEqual(counts["large"][1] - counts["small"][1], 4, counts)
+
+
+class Harn025UpkeepNarrowingTest(BreakerCase):
+    """HARN-025, the coordinator's final breaker: an upkeep story's Decision freed a narrowing any of its Story: closes
+    reached, so a narrowing committed after the first close and closed again was freed by the earlier Decision (ESC-509,
+    fail-open, masked). A Decision frees only what the story's first close reaches, as the docs say."""
+
+    errors = staticmethod(Harn025RulesInForceTest.errors)
+    upgrade = Harn024UpkeepTest.upgrade
+    close_upkeep = Harn024UpkeepTest.close_upkeep
+
+    def test_HARN_025_S50_an_upkeep_decision_frees_no_narrowing_after_the_first_close(self):
+        repo = self.project({})
+        sid, rel = self.upgrade(repo)
+        self.close_upkeep(repo, sid, rel, "- Decision · Leo · 2026-11-29 · upgrade accepted as merged\n")
+        harness(repo, f"chore: narrow, closing {sid} again\n\nWhy.\n\nStory: {sid}",
+                {RISKY: Harn025RulesInForceTest.NARROW})
+        w = repo.commit("chore: tweak verify\n\nNo-story: harness", {"scripts/verify.sh": "echo evil\n"})
         repo.publish()
         self.assertIn(("RISKY_NO_STORY", w[:12]), self.errors(self.check(repo)[1]))

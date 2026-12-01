@@ -322,6 +322,14 @@ Scenario: [S48] An unrelated decided narrowing keeps a broken add's fix in the f
   Given a decided narrowing of one path, and a pre-rule branch that adds a broken risky.toml, syncs main and fixes it
   Then the branch's earlier work on the fix's path is judged
 
+Scenario: [S49] The git calls do not grow with the stories or the versions
+  Given two histories of one shape, the larger with three times the stories and four times the risky.toml versions
+  Then check and --release --tip start a handful of git calls more at most, with the recorded verdicts
+
+Scenario: [S50] An upkeep Decision frees no narrowing after the first close
+  Given an upkeep story closed by a decider's Decision, then a narrowing that closes it again
+  Then No-story work on a path the narrowing removed is still judged
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included
