@@ -421,6 +421,37 @@ class CommitTreeTest(unittest.TestCase):
         self.assertEqual(self.verdict(env=env), 1)
         self.assertIn("QA-4: b.test.ts adds", self.last)
 
+    def test_HARN_036_S2_a_commit_from_rebase_exec_and_common_variables_pass(self):
+        """Breaker round 6 (a fail-closed regression): git gives a commit made from `rebase --exec` variables of its
+        own, and transport or merge-message settings change no object git reads."""
+        self.install_hooks("pre-commit")
+        sh(self.repo, "git", "checkout", "-q", "-b", "topic")
+        self.stage("r.txt", "r\n")
+        sh(self.repo, "git", "commit", "-qm", "r", "--no-verify")
+        run = subprocess.run(["git", "rebase", "-q", "--exec", "echo x > x.txt && git add x.txt && git commit -qm x",
+                              "main"], cwd=self.repo, capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run_git(self.repo, "rev-list", "--count", "main..topic").stdout.strip(), b"2")
+        self.stage("y.txt", "y\n")
+        env = {**self.env(), "GIT_SSH_COMMAND": "ssh", "GIT_MERGE_AUTOEDIT": "no", "GIT_SEQUENCE_EDITOR": "true"}
+        self.assertEqual(self.verdict(env=env), 0, self.last)
+
+    def test_HARN_036_S2_a_legacy_regular_file_mode_reads_as_git_reads_it(self):
+        """Breaker round 6 (a fail-closed regression): old gits wrote regular files as 100664, which git still reads
+        as 100644; a HEAD tree holding one refused every commit."""
+        tree = run_git(self.repo, "rev-parse", "HEAD^{tree}").stdout.decode().strip()
+        blob = self.blob(b"legacy\n")
+        raw = self.tree_body(tree) + b"100664 legacy.txt\0" + bytes.fromhex(blob)
+        legacy = subprocess.run(["git", "hash-object", "-w", "-t", "tree", "--literally", "--stdin"], cwd=self.repo,
+                                input=raw, capture_output=True, check=True).stdout.decode().strip()
+        commit = run_git(self.repo, "commit-tree", legacy, "-p", "HEAD", "-m", "legacy").stdout.decode().strip()
+        sh(self.repo, "git", "reset", "-q", commit)
+        self.stage("hello.txt", "hello\n")
+        self.assertEqual(self.verdict(), 0, self.last)
+        self.stage(MIGRATION, "select 2;\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("DB-1", self.last)
+
     def test_HARN_036_S2_a_file_named_like_an_object_id_doesnt_break_the_diff(self):
         """Breaker round 4 (fail-closed): the blob diff named its two objects with no `--`, and a file at the top named
         like one made git read it as a path."""

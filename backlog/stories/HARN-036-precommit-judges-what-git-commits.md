@@ -89,7 +89,7 @@ doesn't resolve. Every read, as audited:
 | origin/main (unpeeled ref → hashed commit) | refuses; no ref is "nothing landed" (was: DB-1 off, round 4) | `S2_an_origin_main_that_resolves_is_read_or_nothing_is_judged` |
 | replace refs, grafts git would honour | refuse while any exists (GIT_NO_REPLACE_OBJECTS lifts replace refs only) | `S2_replace_refs_or_grafts_git_would_honour_refuse` |
 | the environment git commits with | a GIT_* variable outside the hooks' own, or core.useReplaceRefs, refuses (round 5) | `S2_git_variables_outside_the_hooks_own_refuse`, `S2_core_use_replace_refs_and_an_empty_no_replace_variable` |
-| a tree entry's mode | anything but the five modes git writes refuses, on both sides (round 5) | `S2_a_tree_mode_git_never_writes_refuses_on_either_side` |
+| a tree entry's mode | anything but the five modes git writes refuses, on both sides (round 5); 100664, which old gits wrote, reads as 100644, as git reads it (round 6) | `S2_a_tree_mode_git_never_writes_refuses_on_either_side` |
 | an origin/main ref that is there but broken | refuses (round 5) | `S2_an_origin_main_ref_that_is_there_but_broken_refuses` |
 | the written tree and its subtrees | refuses (round 3) | `S3_every_tree_on_both_sides_is_read_through_objects_that_hash_to_their_names` |
 | the index entries | refuses when unlistable or unmerged | `S3_a_cached_tree_naming_content_the_entries_do_not_is_refused` |
@@ -108,7 +108,9 @@ GIT_INDEX_FILE, GIT_PREFIX, GIT_EDITOR, GIT_EXEC_PATH, GIT_AUTHOR_NAME/EMAIL/DAT
 GIT_DIR (a linked worktree), GIT_CONFIG_PARAMETERS (`-c`, the person's yes). This container adds GIT_CONFIG_COUNT,
 GIT_CONFIG_KEY_n/VALUE_n, GIT_ASKPASS, GIT_TERMINAL_PROMPT and GIT_SSL_CAINFO. Also allowed, read alike by git and the
 guard or choosing only paths: GIT_COMMITTER_*, GIT_NO_REPLACE_OBJECTS, GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM,
-GIT_CONFIG_NOSYSTEM, GIT_CONFIG (read by `git config` alone), GIT_PAGER, GIT_*_PATHSPECS. Any other GIT_* variable
+GIT_CONFIG_NOSYSTEM, GIT_CONFIG (read by `git config` alone), GIT_PAGER, GIT_*_PATHSPECS; after round 6,
+GIT_CHERRY_PICK_HELP and GIT_SEQUENCE_EDITOR (git sets them for a commit from `rebase --exec`), GIT_SSH,
+GIT_SSH_COMMAND, GIT_SSH_VARIANT, GIT_MERGE_AUTOEDIT and GIT_MERGE_VERBOSITY. Any other GIT_* variable
 refuses (GIT_REPLACE_REF_BASE, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES, GIT_GRAFT_FILE, GIT_NAMESPACE,
 GIT_SHALLOW_FILE, GIT_COMMON_DIR, GIT_TRACE …), as does core.useReplaceRefs set anywhere. Config variables stay
 allowed against the coordinator's first list: this container sets GIT_CONFIG_COUNT for every git call and `-c` is
@@ -117,6 +119,10 @@ core.useReplaceRefs, refuses from any source.
 
 Not an object read: an index file that doesn't exist is written as the empty tree by git commit too, so the guard
 judges the same empty tree; a gitlink's commit is not in the repository and holds no committed content.
+
+Residual (pre-existing, round 6, for the CI re-scan story): the environment chooses the programs the hooks run
+(`PATH`, or GIT_EXEC_PATH, which git puts first on the hook's PATH), so a stand-in `python3` or `git` judges the commit.
+Like the hooks running from the working tree, local control of the session is out of the guard's reach.
 
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
@@ -172,8 +178,20 @@ The guard still only blocks or lets a commit through (INV-002).
 the pre-commit's cost on this repo within twice main's, `Story: HARN-036` on the completing commit, its breaker rounds
 recorded below.
 
+## Result (2026-12-01)
+The git pre-commit and the new pre-merge-commit hook judge the tree git will commit: `write-tree` on a copy of the
+hook's index, walked through tree objects that hash to their names against HEAD's, every blob read by id and hashed,
+names kept as bytes. An index whose entries disagree with that tree, a ref that resolves to anything unreadable, a
+GIT_* variable outside the hooks' own, core.useReplaceRefs, replace refs or grafts, or a tree mode git never writes
+refuse the commit; nothing missing reads as empty (the audit above). Clean merges are judged; HARN-035's exemption
+holds there only for a clean merge of origin/main's tip. Cost on this repository about 0.25 s against main's 0.18 s.
+Six breaker rounds, three past the cap by the coordinator's call: rounds 1 to 5 found ESC-600 to ESC-610, each fixed
+toward stricter reads; round 6 found nothing getting through and two fail-closed regressions, fixed (ESC-611,
+ESC-612). Residuals for the CI re-scan story: hooks and guard run from the working tree; the environment chooses the
+hooks' programs; a sparse cone without the hooks.
+
 ## Breaker rounds
-- Round 1 · head 9571e6a · 6 findings (3 fail-open in scope fixed, 3 residual or fail-closed) · fixed in the commit that records this round
+- Round 1 · head 9571e6a29cd15028d2fcccda49955137e24bbc1e · 6 findings (3 fail-open in scope fixed, 3 residual or fail-closed) · fixed in the commit that records this round
   - MEDIUM, in scope, fail-open: HEAD's side of a comparison (the blob QA-4's added lines are diffed against, the
     approval table and corrections read as of HEAD) was read without checking it against its name; a missing or
     rewritten HEAD blob hid an addition. Both sides are now read through hashed objects, and a failed read or diff
@@ -191,7 +209,8 @@ recorded below.
     untracked cache, skipHash, symlinks, submodules, worktrees, sha256), GIT_INDEX_FILE absolute or relative, 21 kinds
     of name under three locales with quoting on and off, cached tree spliced both ways, sparse with the hooks in the
     cone, merges (secret, .env, octopus, -s ours, pull, origin/main), config only diff would fail on.
-- Round 2 · head ed33fd0 · 2 findings (fail-open, in scope) and a fail-closed edge · fixed in the commit that records this round
+- Round 2 · head 8afcd4650a0adb4e5a71e263219d6119ede1249b · 2 findings (fail-open, in scope) and a fail-closed edge · fixed in the commit that records this round
+  - The breaker ran at ed33fd0, amended into this head with only the ESC numbers changed (ESC-523/524 to 600/601).
   - MEDIUM, in scope, fail-open, a regression against main: a state.toml over the size bound read as "no table", so a
     commit adding a large one with the approval table passed where HEAD had none (main failed closed by accident).
     An unreadable copy on either side now counts as changed. ESC-602. Probe: breaker2/p01_big_state.sh.
@@ -204,7 +223,7 @@ recorded below.
     the registry, a replace ref swapping origin/main's tip, origin/main with and without `-X theirs`), worktrees with
     a split index, mode-only changes, renames, `merge --continue`, a state.toml symlink (ledger.py reads no symlink).
   - Two rounds in a row with findings: reported to the coordinator before round 3.
-- Round 3 · head a444425 · 2 findings (MEDIUM, fail-open, in scope, one cause) · fixed in the commit after this record, on the coordinator's call
+- Round 3 · head a4444252e064e8e8667a6e7143b117841ba90189 · 2 findings (MEDIUM, fail-open, in scope, one cause) · fixed in the commit after this record, on the coordinator's call
   - MEDIUM, in scope, fail-open (main too): the tree listings read subtrees through `ls-tree -r`, which checks only
     the root tree against its name; a subtree rewritten in place made HEAD's side, or the written tree in the index
     check, list what the guard was meant to see. Probes: breaker3/p01_forged_head_subtree.sh,
@@ -222,7 +241,7 @@ recorded below.
     name; `merge-tree` alone reads unchecked, and it only gates the merge hook's candidate, whose files are then
     checked through hashed objects. ESC-604. Past the cap: round 4, scoped to whether any object the guard reads, or
     any object git commits, can differ from what the guard judged.
-- Round 4 (past the cap, the coordinator's call) · head dc4687e · 2 MEDIUM fail-open in scope, 1 LOW fail-open, 1 LOW fail-closed · fixed in the commit after this record, on the coordinator's call (the no-fallback rule and its audit, above)
+- Round 4 · head dc4687e7066e04a1c454a19a72913f550dd09909 · past the cap, the coordinator's call · 2 MEDIUM fail-open in scope, 1 LOW fail-open, 1 LOW fail-closed · fixed in the commit after this record, on the coordinator's call (the no-fallback rule and its audit, above)
   - MEDIUM, in scope, fail-open: a HEAD commit object the guard couldn't read, while git still committed on it, read
     as a first commit, so changes against HEAD (DB-1, the person's files) went unseen. Probes:
     breaker4/p01_missing_head_replace.sh, p02_missing_head_replace_push.sh, p03_missing_head_person_files.sh.
@@ -237,7 +256,7 @@ recorded below.
   - Held: the committed tree is the judged tree (commit as is, -a, -i, -o, --amend, merge); tree parsing; packed and
     loose duplicates; alternates; merge-tree as a gate; symbolic refs and worktrees.
   - Past the cap: round 5 run by the coordinator's call, scoped to the no-fallback rule and replace/graft handling.
-- Round 5 (past the cap, the coordinator's call) · head 9448d34 · 2 MEDIUM fail-open in scope (one a regression against main), 1 LOW fail-open, 2 fail-closed nits · fixed in the commit after this record, on the coordinator's call (the environment allowlist, the five tree modes, a broken origin/main ref)
+- Round 5 · head 9448d346647e3faedb7becbe855a61f2315ee519 · past the cap, the coordinator's call · 2 MEDIUM fail-open in scope (one a regression against main), 1 LOW fail-open, 2 fail-closed nits · fixed in the commit after this record, on the coordinator's call (the environment allowlist, the five tree modes, a broken origin/main ref)
   - MEDIUM, in scope, fail-open: replace refs under a base the guard's listing didn't match (git matches the base as
     a raw prefix) were honoured by git and unseen by the guard. Probe: breaker5/p01_replace_base_noslash.sh.
   - MEDIUM, in scope, fail-open, a regression against main: the tree walk read a directory only under one spelling of
@@ -252,3 +271,17 @@ recorded below.
   - Past the cap: round 6 run by the coordinator's call. Its stopping rule: fail-open issues that exist on main too
     (local repository or object tampering, no regression) become residuals for the CI re-scan story and the story
     closes; a regression or anything in this story's new code that gets through is fixed and reported.
+- Round 6 · head acb82e941eb3cc747aa1f5ae4e77a8979d28786c · past the cap, the coordinator's call, with its stopping rule (it began at 013ce7f) · nothing gets through; 2 fail-closed regressions against main, fixed; 1 pre-existing residual · round 7 checks the fix
+  - Fail-closed, a regression: the environment allowlist refused variables git itself gives a commit made from
+    `rebase --exec`, and common transport and merge-message variables. They are allowed. ESC-611. Probes:
+    breaker6/p04_hook_env.sh, p05_rebase_exec.sh.
+  - Fail-closed, a regression: a HEAD tree holding the legacy regular-file mode 100664 refused every commit; it reads
+    as git reads it. ESC-612. Probe: breaker6/p07_legacy_mode.sh.
+  - Residual, pre-existing (main too): the environment chooses the programs the hooks run. For the CI re-scan story.
+    Probe: breaker6/p03_exec_path.sh.
+  - The coordinator's question, answered: no config from any source (GIT_CONFIG_COUNT, `-c`, global, system, repo,
+    includes) changes what the guard's git calls return against what git commits, on git 2.43: write-tree, ls-files,
+    cat-file (every body hashed), the pinned blob diff (a driver's algorithm can only choose which of two identical
+    lines is added), rev-parse, for-each-ref, merge-tree (a gate only), config.
+  - Held: the tree walk and the index check, gitlinks and symlinks as the person's files, a relative index or git dir
+    from a subdirectory, broken refs, the merge hook's gate, an everyday differential against main, cost.

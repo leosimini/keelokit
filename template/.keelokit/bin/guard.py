@@ -2167,10 +2167,12 @@ def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
             space, nul = raw.find(b" ", i), raw.find(b"\0", i)
             if space < 0 or nul < space or nul + 1 + width > len(raw):
                 return FORGED
-            if raw[i:space].decode("ascii", "replace") not in TREE_MODES:
+            mode = raw[i:space].decode("ascii", "replace")
+            mode = LEGACY_MODES.get(mode, mode)
+            if mode not in TREE_MODES:
                 return FORGED  # a mode git never writes: the tree is read otherwise by git (breaker round 5)
             if raw[space + 1:nul] == want:
-                entry = (raw[i:space].decode("ascii", "replace"), raw[nul + 1:nul + 1 + width].hex())
+                entry = (mode, raw[nul + 1:nul + 1 + width].hex())
                 break
             i = nul + 1 + width
         if entry is None:
@@ -2219,6 +2221,9 @@ class Listing(dict):
 # The only modes git writes (breaker round 5: git reads a mode by its type bits, so another spelling of a directory,
 # such as a zero-padded one, read as a file to the guard and as a directory to git).
 TREE_MODES = {"40000", "100644", "100755", "120000", "160000"}
+# A mode old gits wrote that git still reads as a regular file (breaker round 6: refusing it refused every commit in a
+# repository whose history holds one); read as the mode git gives it in the index.
+LEGACY_MODES = {"100664": "100644"}
 
 
 def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
@@ -2241,6 +2246,7 @@ def tree_listing(tree: str) -> dict[bytes, tuple[str, str]] | None:
                 if space < 0 or nul < space or nul + 1 + width > len(raw):
                     return None
                 mode, name = raw[at:space].decode("ascii", "replace"), raw[space + 1:nul]
+                mode = LEGACY_MODES.get(mode, mode)
                 child = raw[nul + 1:nul + 1 + width].hex()
                 at = nul + 1 + width
                 if name in names or name in (b"", b".", b"..") or name.lower() == b".git" or b"/" in name \
@@ -2500,7 +2506,11 @@ GIT_ENV_ALLOWED = {"GIT_INDEX_FILE", "GIT_DIR", "GIT_PREFIX", "GIT_EDITOR", "GIT
                    # read by `git config` alone, and how pathspecs are matched: they choose paths, which reach the
                    # index the guard judges (HARN-032 and HARN-003 keep them working)
                    "GIT_CONFIG", "GIT_LITERAL_PATHSPECS", "GIT_GLOB_PATHSPECS", "GIT_NOGLOB_PATHSPECS",
-                   "GIT_ICASE_PATHSPECS"}
+                   "GIT_ICASE_PATHSPECS",
+                   # set by git for a commit from `rebase --exec` (breaker round 6), and transport or merge-message
+                   # settings: none changes an object or ref git reads
+                   "GIT_CHERRY_PICK_HELP", "GIT_SEQUENCE_EDITOR", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_SSH_VARIANT",
+                   "GIT_MERGE_AUTOEDIT", "GIT_MERGE_VERBOSITY"}
 GIT_ENV_ALLOWED_RE = re.compile(r"GIT_CONFIG_(?:KEY|VALUE)_\d+")
 ENV_REFUSED = ("git runs this commit with {names} set, which can make it read objects, refs or files the guard "
                "doesn't: unset {them} and commit again")
