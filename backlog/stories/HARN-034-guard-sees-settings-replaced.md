@@ -551,3 +551,16 @@ still run against the guard's mutants (MUT-1), kept by a test.
     the value alone, bare or quoted whole, closing every quote it opens, at any depth of command string.
   - Held otherwise: round 29's inputs give the same answers; long lines of settings stay linear; no crash; the guard
     suites pass. Probe: /tmp/review30/.
+- Round 31 · head 25e8d9500b646941ee1adb797da8c2f0c9db6518 · 1 finding (HIGH, a reopening): fixed in the commit that records this round
+  - The last round, narrow on round 30's check of each setting where it is written, its equivalence with round 29's
+    head, and false refusals of everyday lines, under the coordinator's stopping rule.
+  - HIGH, a reopening of what round 29's head refused: the check let a setting quoted whole be followed by more
+    quotes than it opened, so an extra quote opened right after it carried the rest of the line into the value. The
+    quotes after it must now close, in order, those it opened and at most the one open where it starts.
+  - Residual, closed by the same fix: a bare setting followed by an unbalanced quote behind a git named through an
+    expansion.
+  - Six inputs answer differently from round 29's head, all now allowed where git reads only listed values or
+    nothing (junk arguments, two listed values for one key, git's own quoting); none harmful.
+  - Held: escaped quotes, partly quoted values, nested strings that close properly, two settings in one stretch,
+    ANSI-C quoting and assignment prefixes; everyday lines pass; 20000 inline aliases in 9.6 s and an 80 KB nested
+    line in 3.6 s, against the hook's 60 s; the guard suites pass; no crash. Probe: /tmp/review31/h/.

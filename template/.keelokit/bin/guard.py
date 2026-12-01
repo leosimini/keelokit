@@ -2254,6 +2254,7 @@ def config_text_refused(cmd: str) -> bool:
     Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
     cmd = re.sub(r"\\\r?\n", "", cmd)  # bash joins a continued line (round 27)
     kept = [i for i, c in enumerate(cmd) if c not in "'\"\\"]  # where each character of `text` sits in `cmd`
+    open_at = quote_open(cmd)
     text = "".join(cmd[i] for i in kept)
     if not CONFIG_TEXT.search(text) or not git_could_run(cmd):
         return False
@@ -2271,7 +2272,7 @@ def config_text_refused(cmd: str) -> bool:
         if name is None:
             continue  # git refuses it and runs nothing
         # Round 30: judged where it is written (a count per key let a plain one elsewhere vouch for this one).
-        alone = written_alone(cmd, kept[m.start(1)], key, value)
+        alone = written_alone(cmd, kept[m.start(1)], key, value, open_at)
         if name.startswith("alias.") and len(name.split(".")) == 2:
             if value not in ALIAS_SAFE or not alone:
                 return True
@@ -2280,7 +2281,25 @@ def config_text_refused(cmd: str) -> bool:
     return False
 
 
-def written_alone(cmd: str, at: int, key: str, value: str) -> bool:
+def quote_open(cmd: str) -> list[str]:
+    """For each position of the line, the quote the shell has open there ("" outside quotes). One pass."""
+    state, out, i = "", [], 0
+    while i < len(cmd):
+        out.append(state)
+        c = cmd[i]
+        if c == "\\" and state != "'" and i + 1 < len(cmd):
+            out.append(state)
+            i += 2
+            continue
+        if state:
+            state = "" if c == state else state
+        elif c in "'\"":
+            state = c
+        i += 1
+    return out
+
+
+def written_alone(cmd: str, at: int, key: str, value: str, open_at: list[str]) -> bool:
     """Whether the setting whose key starts at `at` is written with this value alone: its blank-delimited stretch of
     the line, as written, is the key and the value, bare or quoted whole (the setting or the value, or git's own
     `'key'='value'`), behind an optional `-c`, `--config-env=` or `NAME=`, and every quote it opens it closes, so no
@@ -2294,7 +2313,14 @@ def written_alone(cmd: str, at: int, key: str, value: str) -> bool:
     k, v = re.escape(key), re.escape(value)
     m = re.fullmatch(rf"(?i)(?:[A-Za-z_]\w*=)?(['\"]*)(?:-c|--config-env=?)?(?:{k}=(?:{v}|'{v}'|\"{v}\")|'{k}'='{v}'|"
                      rf"\"{k}\"=\"{v}\")(['\"]*)[;&|)]*", word)
-    return bool(value) and m is not None and len(m.group(2)) >= len(m.group(1))
+    if not value or m is None:
+        return False
+    lead, trail = m.group(1), m.group(2)
+    # The quotes after it close, in order, those it opened and then at most the one open where it starts (round 31:
+    # an extra quote opened there carried the rest of the line into the value).
+    closes = trail[:len(lead)] == lead[::-1]
+    extra = re.sub(r"''|\"\"", "", trail[len(lead):])  # an empty pair adds nothing
+    return closes and extra in ("", open_at[start] if start < len(open_at) else "")
 
 
 def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
