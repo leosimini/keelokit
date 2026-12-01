@@ -111,8 +111,8 @@ class MutationIsolationTest(MutationRepo):
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
                 self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(rel.split('/')[1])}")
                 self.assertNotIn("% (95%", run.stdout)
-        root = self.repo(WEAK)  # a helper module of its own name is fine
-        (root / "tests/clamp_helpers.py").write_text("X = 1\n")
+        root = self.repo(WEAK)  # shared helpers live in a test_*.py module of their own (ESC-511), and that is fine
+        (root / "tests/test_clamp_helpers.py").write_text("X = 1\n")
         git(root, "add", "-A")
         self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
