@@ -1033,6 +1033,30 @@ class SettingsReplacedTest(unittest.TestCase):
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertIn("ledger-corrections.toml holds", run.stderr)
 
+    def test_HARN_034_S1_inline_config_is_read_with_gits_and_bashs_own_splitting(self):
+        """Round 23: git trims an old-style parameters key, bash splits words only at a blank, tab or newline, and a
+        subshell's `(` may be glued to git; each made the list read other keys than git does."""
+        for blank in ("\v", "\f", "\r", "\x1c", "\x85", "\u00a0", "\u2028", "\u3000"):
+            for cmd in (f"git -c user.name=a{blank}b -c core.fsmonitor='touch m' status",
+                        f"git --exec-path=/usr/lib/git-core{blank}x -c core.fsmonitor='touch m' status",
+                        f"git --namespace=a{blank}b -c core.pager=sh log"):
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("GIT_CONFIG_PARAMETERS=\"'core.fsmonitor =touch m'\" git status",
+                    "GIT_CONFIG_PARAMETERS=\"' core.fsmonitor=touch m'\" git status",
+                    "GIT_CONFIG_PARAMETERS=\"'diff.external =touch m'\" git diff",
+                    "GIT_CONFIG_PARAMETERS=\"'core.fsmonitor\t=touch m'\" git status",
+                    "GIT_CONFIG_PARAMETERS=\"'core.pager =less'\" git log",
+                    "(git -c core.fsmonitor='touch m' status)", "true&&(git -c core.fsmonitor='touch m' status)",
+                    "((git -c core.pager=sh log))",
+                    "(GIT_CONFIG_PARAMETERS=\"'core.fsmonitor'='touch m'\" git status)"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("(git -c core.editor=vim commit)", "GIT_CONFIG_PARAMETERS=\"'user.name =x'\" git commit -m y",
+                    "git -c user.name=x\tcommit -m y"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
