@@ -56,6 +56,11 @@ Known limitation (fail-closed): an index whose entries disagree with the tree gi
 tree, a sparse index with an entry under a sparse directory) is refused. Remedy: `git reset` (keeps the files) and
 stage again.
 
+Known limitation (fail-closed, by S5): a clean merge `git merge` commits of anything but origin/main's tip is judged
+whole, so a teammate's branch, or a local main not yet pushed, whose own commits had the person's yes is refused
+again (before, such merges were never judged). Remedy: `git -c keelokit.allowTamper=true merge …`, as the refusal
+says.
+
 Known limitation (fail-closed): with git older than 2.38 (no `merge-tree --write-tree`) the pre-merge-commit hook
 counts no landed parent; the refused merge stays in progress and `git commit` judges it.
 
@@ -90,6 +95,7 @@ Scenario: [S2] A file is read by its object id, not by a `:path` spelling
     innocent `x`
   Then the pre-commit refuses it
   And HEAD's copy of a file, missing or not hashing to its name, makes the comparison refuse, never pass
+  And a copy that can't be read (over the size bound, not hashing to its name) counts as changed, never as absent
 
 Scenario: [S3] What git commits is what is judged
   Given an index whose cached tree names content its entries don't (a secret, a pattern, an applied migration
@@ -143,3 +149,16 @@ recorded below.
     untracked cache, skipHash, symlinks, submodules, worktrees, sha256), GIT_INDEX_FILE absolute or relative, 21 kinds
     of name under three locales with quoting on and off, cached tree spliced both ways, sparse with the hooks in the
     cone, merges (secret, .env, octopus, -s ours, pull, origin/main), config only diff would fail on.
+- Round 2 · head ed33fd0 · 2 findings (fail-open, in scope) and a fail-closed edge · fixed in the commit that records this round
+  - MEDIUM, in scope, fail-open, a regression against main: a state.toml over the size bound read as "no table", so a
+    commit adding a large one with the approval table passed where HEAD had none (main failed closed by accident).
+    An unreadable copy on either side now counts as changed. ESC-602. Probe: breaker2/p01_big_state.sh.
+  - LOW, in scope, fail-open (main too): a new file whose staged blob doesn't hash to its name read as empty for
+    QA-4, on a path the registry allows for SEC-1. It now refuses as unreadable. ESC-603. Probe:
+    breaker2/p04_forged_new_blob.sh.
+  - Fail-closed, documented: a clean merge of anything but origin/main's tip is judged whole, the person's yes
+    included (round 1's p21_merge_allowtamper.sh).
+  - Held: a forged HEAD tree, merges through the hook (octopus with a secret, a landed migration changed or deleted,
+    the registry, a replace ref swapping origin/main's tip, origin/main with and without `-X theirs`), worktrees with
+    a split index, mode-only changes, renames, `merge --continue`, a state.toml symlink (ledger.py reads no symlink).
+  - Two rounds in a row with findings: reported to the coordinator before round 3.

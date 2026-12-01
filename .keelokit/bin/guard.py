@@ -2360,7 +2360,10 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
         if after is None or after[0] == "160000":
             continue
         if before is None or kind_of(before[0]) != kind_of(after[0]):
-            lines = contents.get(after[1], b"").decode("utf-8", "replace").split("\n")
+            if after[1] not in contents:  # breaker round 2: an unreadable new blob is not an empty one
+                added[path] = None
+                continue
+            lines = contents[after[1]].decode("utf-8", "replace").split("\n")
         else:
             run = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
                             "--no-color", "--text", before[1], after[1])
@@ -2433,8 +2436,10 @@ def git_pre_commit() -> int:
                 and not delegated_append():
             problems.append(f"QA-4: {path} (the ledger's approved corrections) is changed. If a person accepted "
                             "these rows, they commit with `git -c keelokit.allowTamper=true commit …`.")
-        if path == STATE and not allow_tamper and \
-                approval_of(committed_file(STATE)) != approval_of(head_file(STATE)):
+        # A copy that can't be read (over MAX_DATA, no regular file, not hashing to its name) counts as changed, never
+        # as "no table" (breaker round 2: an unreadable state.toml read like an absent one).
+        if path == STATE and not allow_tamper and (FORGED in (committed_file(STATE), head_file(STATE)) or
+                                                   approval_of(committed_file(STATE)) != approval_of(head_file(STATE))):
             problems.append(f"QA-4: the [ledger.approval] table of {STATE} is changed: who approves the ledger's "
                             "corrections is the person's call. If they decided it, they commit with "
                             "`git -c keelokit.allowTamper=true commit …`.")

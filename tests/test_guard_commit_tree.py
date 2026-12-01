@@ -209,6 +209,21 @@ class CommitTreeTest(unittest.TestCase):
                     self.assertEqual(self.verdict(), 1)
                     self.assertIn("QA-4", self.last)
 
+    def test_HARN_036_S2_a_copy_that_cant_be_read_counts_as_changed_never_as_absent(self):
+        """Breaker round 2: an unreadable copy (over the size bound, or a blob that doesn't hash to its name) read like
+        an absent file: a large state.toml added the approval table, and a new file's rewritten blob added no lines."""
+        self.stage(".keelokit/state.toml", '[ledger.approval]\nmode = "delegated"\n' + "# pad\n" * 200_000)
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("[ledger.approval]", self.last)
+        sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", ".keelokit/state.toml")
+        self.stage(test_guard.REGISTRY, test_guard.allow(path=None, glob='"fixtures/*.js"'))
+        sh(self.repo, "git", "commit", "-qm", "the person's registry", "--no-verify")
+        self.stage("fixtures/b.js", "harmless\n")
+        oid = run_git(self.repo, "rev-parse", ":fixtures/b.js").stdout.decode().strip()
+        test_guard.QA4AllowTest.forge_object(self, oid, "blob", SKIP.encode())
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: fixtures/b.js", self.last)
+
     # S3: what git commits is what is judged
 
     def test_HARN_036_S3_a_path_component_git_never_writes_is_refused(self):
