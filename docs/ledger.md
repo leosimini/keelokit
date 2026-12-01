@@ -241,24 +241,24 @@ a round on the narrowing.** A commit whose own tree has no readable file after o
 the base's current file too (ESC-312), so a pull request is judged by the base's rules and its own ancestry; one that
 adds `risky.toml` first, to a base with no rule, is judged once it lands, as before. A commit that does not descend
 from every add of `risky.toml` (a branch forked before the rule, an orphan root, however it lands) is judged by every
-add's version too (ESC-398), never the current file, so a later widening re-judges none of it (ESC-492). Known
+add's version too (ESC-398), never the current file, so a later widening re-judges none of it (ESC-560). Known
 limitation, fail-closed (main is red there too): after a widening, a later merge of a pre-rule branch or an unrelated
 history, or a reverted deletion of `risky.toml`, counts as an add with the widened version and re-judges landed work
-below it by the widened rules (ESC-495). A commit that descends from a narrowing a decider accepted keeps it freed in
-that floor too (ESC-499). In the floor, a broken add counts as its own paths and dimensions and those of every readable
-version after it, however a branch lands (ESC-508); with none, the broken version judges
-every story (ESC-500, ESC-501, ESC-503). In a commit's ancestry, a broken version counts with the readable versions that
+below it by the widened rules (ESC-563). A commit that descends from a narrowing a decider accepted keeps it freed in
+that floor too (ESC-567). In the floor, a broken add counts as its own paths and dimensions and those of every readable
+version after it, however a branch lands (ESC-576); with none, the broken version judges
+every story (ESC-568, ESC-569, ESC-571). In a commit's ancestry, a broken version counts with the readable versions that
 fix it, for the commits holding a broken version that each fix descends from, back through every broken version
-before it (ESC-507; a later fix of the same bytes re-judges no earlier history, ESC-506), so work made under a broken file, a first add's included, is judged once it is back (ESC-502), and puts back
-what a decided narrowing freed with them (ESC-505). A broken file's paths and dimensions stay in the union (ESC-494). Known limitation, fail-closed: a
+before it (ESC-575; a later fix of the same bytes re-judges no earlier history, ESC-574), so work made under a broken file, a first add's included, is judged once it is back (ESC-570), and puts back
+what a decided narrowing freed with them (ESC-573). A broken file's paths and dimensions stay in the union (ESC-562). Known limitation, fail-closed: a
 `risky.toml` that was broken at some point can re-judge work by a wider fix made later (a fix on a branch forked under
 the broken file, a broken add's later widenings); the remedy is to fix a broken `risky.toml` in the next commit and
 never re-introduce the same broken bytes. Only a commit with one parent can be a
-narrowing: a merge names its branch's story, not the change (ESC-491). An off-trunk tag's commits take the stricter of the tag's file and
+narrowing: a merge names its branch's story, not the change (ESC-559). An off-trunk tag's commits take the stricter of the tag's file and
 the trunk's too. A closed story is judged by the rules in force at its live closes, together: its front matter and what
 its commits change, wherever they landed (ESC-325); deciders and the round cap are the current file's. `RISKY_OPEN`,
 the summary and the release gate read the same per-commit rules. Rounds 1 to 13 broke every finer reading of
-narrowings (ESC-457 to ESC-489); the union rule replaced them (the coordinator, 2026-11-30).
+narrowings (ESC-525 to ESC-557); the union rule replaced them (the coordinator, 2026-11-30).
 
 `check` reads the story file and `risky.toml` from the trunk's committed tree (`--rules-ref`'s with that flag, and
 that commit's history for the rules in force), and
@@ -268,7 +268,7 @@ nothing; its `since` key can only move the start later), and after `[ledger] sin
 before are exempt by position, never by editing them. `[ledger] since` exempts only what both the commit it names and
 the point of the trunk's history it stands for reach: one naming a commit off the trunk's first-parent chain (a side
 branch's) stands for the first-parent commit before the one that brought it, so it never exempts that branch's work
-merged later (ESC-451), nor trunk work it does not reach, however a branch lands (ESC-465); a since that would exempt a change to
+merged later (ESC-451), nor trunk work it does not reach, however a branch lands (ESC-533); a since that would exempt a change to
 `state.toml` the rule's start does not exempts nothing, so it never exempts the change that set it (ESC-441; HARN-025,
 as RISKY_OPEN and the gate read it). No `risky.toml` on the trunk: no rule. A `Decision` counts
 when it names one of `risky.toml`'s `deciders`, or, with none listed, a name that is no agent's or model's. A closed

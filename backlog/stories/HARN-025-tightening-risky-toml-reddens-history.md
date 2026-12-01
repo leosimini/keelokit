@@ -65,7 +65,7 @@ Partial-clone edges, exotic `--rules-ref` targets and pre-existing items (the la
 limitations.
 
 Coordinator's note, 2026-11-30 (a plain note, not a Decision): the coordinator's final breaker on PR #51 (head 8b53322)
-found ESC-470's fix looked one step back (an unjudged narrowing merged, or made in two steps, then reverted, still
+found ESC-538's fix looked one step back (an unjudged narrowing merged, or made in two steps, then reverted, still
 narrowed the work under it), the gate read reverts oldest first, and a reviewed narrowing, reverted, re-judged the work
 landed under it. The coordinator ruled all three in scope: a change to risky.toml counts as "narrowing nothing" only
 when it is really reverted and unjudged (no valid clean round or decided last round reaches it); a reviewed one keeps
@@ -97,7 +97,7 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 - A branch forked before a widening is judged by the wider file only in its pull request (the base's rules); once
   landed, by its own ancestry. Merge `origin/main` into it, or rebase it, for the trunk to judge it so.
 - After a widening, a later merge of a pre-rule branch or an unrelated history, or a reverted deletion of risky.toml,
-  re-judges landed work below it by the widened rules (fail-closed; main is red there too) (ESC-495).
+  re-judges landed work below it by the widened rules (fail-closed; main is red there too) (ESC-563).
 - A risky.toml that was broken at some point can re-judge work by a wider fix made later (a fix on a branch forked
   under the broken file, a broken add's later widenings): fail-closed; fix a broken risky.toml in the next commit and
   never re-introduce the same broken bytes (the coordinator's rule, round 21).
@@ -114,7 +114,7 @@ These are part of the rule as built, not findings (the coordinator, 2026-11-30):
 ## Cost (found by the coordinator's final breaker on 49e9b70; fixed and timed in rounds 23 to 25)
 Best of 3, origin/main's ledger and this one (the branch after round 25) back to back on synthetic histories
 (scratchpad generators: N stories, C commits each, V risky.toml versions; gen3 adds sync merges and risky work,
-NARROW/EVIL narrowings and evil merges). The verdicts match 49e9b70's on every benchmarked shape (ESC-509 changes them on purpose
+NARROW/EVIL narrowings and evil merges). The verdicts match 49e9b70's on every benchmarked shape (ESC-577 changes them on purpose
 elsewhere). Bar: 2× main on the coordinator's four shapes (the plain 1000×1×0, 2000×1×0, 300×8×30 and 300×8×300), 3× on
 any other.
 
@@ -382,25 +382,25 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
 `Story: HARN-025` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
-- Round 1 · head 4dbb09d599f5f3d5e935310c0fb6967141e06b59 · 5 findings: ESC-457, ESC-458, ESC-459, ESC-460, ESC-461 · fixed in 20dc86a
-  - ESC-457 (HIGH): a narrowing branch landed by fast-forward un-judged its later commits while a merge landing
-    judged them. ESC-458 (MEDIUM): a pull of origin/main pushed as it is re-judged a landed trunk commit by the wider
+- Round 1 · head 4dbb09d599f5f3d5e935310c0fb6967141e06b59 · 5 findings: ESC-525, ESC-526, ESC-527, ESC-528, ESC-529 · fixed in 20dc86a
+  - ESC-525 (HIGH): a narrowing branch landed by fast-forward un-judged its later commits while a merge landing
+    judged them. ESC-526 (MEDIUM): a pull of origin/main pushed as it is re-judged a landed trunk commit by the wider
     file it was never made under. Both from reading "the trunk's version before arrival" off the first-parent chain,
     which landings rewrite: a commit is now judged by its own tree (plus the base's rules in a pull request), one
     verdict however it lands; the narrowing branch's later work stays red in its pull request (the base's rules) and
-    is green once landed. ESC-459 (HIGH): work landed while risky.toml was deleted or broken went unjudged once it
-    came back (the gap kept only the always-risky paths). ESC-460 (LOW): check asked merge_own_hits once per closed
-    story. ESC-461 (LOW): `--release` listed a story whose close only an off-trunk tag reverts. Not findings: widening
+    is green once landed. ESC-527 (HIGH): work landed while risky.toml was deleted or broken went unjudged once it
+    came back (the gap kept only the always-risky paths). ESC-528 (LOW): check asked merge_own_hits once per closed
+    story. ESC-529 (LOW): `--release` listed a story whose close only an off-trunk tag reverts. Not findings: widening
     by merge and fast-forward, a narrowing pull request, re-closes after a widening, `--rules-ref`, since cases,
     reverts made where their target never was, a directory, symlink or octopus, unrelated histories. Pre-existing,
     noted: `check`'s closed-story codes read the work tree's uncommitted since locally (ESC-445's check is RISKY_OPEN's
     and the gate's only); a close shipped in v1.0 and reverted later may be missing from `--release v1.0.0` (records
     drop reverted closes; not probed).
-- Round 2 · head a1cfec8825ac2a9632a73b57e0ee0c10aadb9792 · 3 findings: ESC-462, ESC-463, ESC-464 · fixed in d2e32fe
-  - ESC-462 (HIGH): with two adds neither precedes (no single start), a commit from a branch forked before both had
-    no file anywhere and was judged by no rule; it takes the current rules now. ESC-463 (HIGH): the version a deleted
+- Round 2 · head a1cfec8825ac2a9632a73b57e0ee0c10aadb9792 · 3 findings: ESC-530, ESC-531, ESC-532 · fixed in d2e32fe
+  - ESC-530 (HIGH): with two adds neither precedes (no single start), a commit from a branch forked before both had
+    no file anywhere and was judged by no rule; it takes the current rules now. ESC-531 (HIGH): the version a deleted
     risky.toml keeps followed the first parent only, so a pull of origin/main into an old branch pushed as it is
-    narrowed it for later trunk work; a commit with no readable file now keeps every parent's. ESC-464 (MEDIUM):
+    narrowed it for later trunk work; a commit with no readable file now keeps every parent's. ESC-532 (MEDIUM):
     `--rules-ref` to a commit on no ref the ledger reads dropped trunk commits' own trees. Not findings: widening and
     narrowing on the trunk, directory and symlink rows, grouping by paths, reverted closes, since cases, off-trunk
     tags. Noted for the coordinator (by design since round 1): a branch that narrows risky.toml, commits a No-story
@@ -408,32 +408,32 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     request). Pre-existing: `check`'s closed-story codes let a later `[ledger] since` past the rule's start exempt
     unjudged work committed after the start (a story commits state.toml with since = that work), while RISKY_OPEN and
     the gate do not (HARN-027's strict reading); the same with origin/main's ledger.
-- Round 3 · head f6ca854734c4749d29504300c7e4929d40d0fbd0 · 2 findings: ESC-465, ESC-466 · fixed in 463762f
-  - ESC-465 (HIGH): `check`'s closed-story codes read `[ledger] since` as a point of the trunk's first-parent chain
+- Round 3 · head f6ca854734c4749d29504300c7e4929d40d0fbd0 · 2 findings: ESC-533, ESC-534 · fixed in 463762f
+  - ESC-533 (HIGH): `check`'s closed-story codes read `[ledger] since` as a point of the trunk's first-parent chain
     and exempted all it reached, so a side-branch since (or one a pull of origin/main pushed as it is moved off the
     chain) exempted trunk work the since never reached, landing-dependent; a since now exempts only what both its
-    commit and its point reach. ESC-466 (MEDIUM): a pull request's commit from a branch forked before the rule took
+    commit and its point reach. ESC-534 (MEDIUM): a pull request's commit from a branch forked before the rule took
     the base's narrower rules where the trunk takes the start's version, so the pull request passed and its merge
     turned the trunk red; it takes the start's version too. Not findings: a pre-rule branch merged after a widening
     (red only in its pull request, by design), rebase against merge landings, tree_versions rows, kept paths of a
     deleted file, off-trunk tags, the bounded git calls, `--release`'s revert filtering, no crash.
   - The cap (3) is reached with this round's findings fixed but no clean round after them: another round, or landing
     as it is, is the coordinator's call (2026-11-30).
-- Round 4 · head 3f793548b84f2f2cd2723d5eeceabf8321f85fcf · 2 findings: ESC-467, ESC-468 · fixed in a179a07
+- Round 4 · head 3f793548b84f2f2cd2723d5eeceabf8321f85fcf · 2 findings: ESC-535, ESC-536 · fixed in a179a07
   - Past the cap: round 4 run by the coordinator's call (2026-11-30), under the stopping rule in the coordinator's
     note above.
-  - ESC-467 (LOW, divergence): check judged a closed story's commits by the rules it closed under while the gate read
-    their own trees only; the gate reads them as check does. ESC-468 (MEDIUM, false pass): a branch forked before the
+  - ESC-535 (LOW, divergence): check judged a closed story's commits by the rules it closed under while the gate read
+    their own trees only; the gate reads them as check does. ESC-536 (MEDIUM, false pass): a branch forked before the
     rule with a broken risky.toml, or a directory at its path, in its own tree escaped the start's version; nothing
     readable now takes it. Not findings: git calls grow per risky.toml version only (about 6 each), merges in
     tree_versions, sync merges after a widening, the adoption flows, old and off-trunk tags, since_point, no crash.
     Pre-existing: check's RISKY_NO_STORY ignores reverts where the gate drops a really reverted target; with no rule
     start, check's and RISKY_OPEN's since readings can differ for an off-trunk since.
-- Round 5 · head 51cba18bbe69ed44b00daa63b16a1a52deae40b1 · 2 findings: ESC-469, ESC-470 · fixed in 431e95c
+- Round 5 · head 51cba18bbe69ed44b00daa63b16a1a52deae40b1 · 2 findings: ESC-537, ESC-538 · fixed in 431e95c
   - Past the cap: round 5 run by the coordinator's call (2026-11-30), the last by the coordinator's stopping rule.
-  - ESC-469 (MEDIUM, divergence): round 4's fix made the gate count a closed story's commits after its close by the
+  - ESC-537 (MEDIUM, divergence): round 4's fix made the gate count a closed story's commits after its close by the
     rules it closed under, so a Part-of commit after a reviewed narrowing was green in check and refused by the gate;
-    the gate counts by the close's rules only what does not come after the first close, as check does. ESC-470
+    the gate counts by the close's rules only what does not come after the first close, as check does. ESC-538
     (MEDIUM, false pass): an unjudged narrowing, No-story risky work under it, then the narrowing really reverted under
     a story with rounds left the work judged by nothing; a version a really reverted commit brought now counts with the
     one before it. Not findings: a narrowing branch's later work red only in its pull request (by design), a closed
@@ -443,38 +443,38 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
   - The story closes with this round's findings fixed and no clean round after them, by the coordinator's stopping
     rule (2026-11-30): a Decision on it, or another round, is the coordinator's call. Known limitations: partial-clone
     edges, exotic `--rules-ref` targets, and the pre-existing later-since mismatch and RISKY_NO_STORY revert reading.
-- Round 6 · head 863e401b84ea078f6431ba70f541860d65b939a6 · 3 findings: ESC-474, ESC-475, ESC-476 · fixed in 33161e7
+- Round 6 · head 863e401b84ea078f6431ba70f541860d65b939a6 · 3 findings: ESC-542, ESC-543, ESC-544 · fixed in 33161e7
   - Note (2026-11-30, the coordinator's final cold breaker on PR #51, head 8b533226537df4c99ed00eaa5fe3968d58e3c675): 3
-    findings, ESC-471 (HIGH: an unjudged narrowing merged, or in two steps, then reverted still narrowed the work under
-    it), ESC-472 (MEDIUM: the gate read reverts oldest first), ESC-473 (MEDIUM: a reviewed narrowing, reverted,
+    findings, ESC-539 (HIGH: an unjudged narrowing merged, or in two steps, then reverted still narrowed the work under
+    it), ESC-540 (MEDIUM: the gate read reverts oldest first), ESC-541 (MEDIUM: a reviewed narrowing, reverted,
     re-judged the work landed under it), fixed in 863e401; the story reopened for round 6, past the cap by the
     coordinator's call.
   - Past the cap: round 6 run by the coordinator's call (2026-11-30); scope: the reverted-narrowing rule, regressions
     of S1 to S5, and the agreement of check, RISKY_OPEN and the gate.
-  - ESC-474 (HIGH): a merge that brought a reviewed narrowing read as unjudged, so reverting the merge (GitHub's Revert
-    button) re-judged the work landed under it; a merge is judged by the changes it brings. ESC-475 (MEDIUM): a
+  - ESC-542 (HIGH): a merge that brought a reviewed narrowing read as unjudged, so reverting the merge (GitHub's Revert
+    button) re-judged the work landed under it; a merge is judged by the changes it brings. ESC-543 (MEDIUM): a
     reviewed narrowing read as unjudged once its story recorded a later round with findings; a round that once judged
-    it judges it for good. ESC-476 (LOW/MEDIUM): undoing an unjudged narrowing put back every path the version before
+    it judges it for good. ESC-544 (LOW/MEDIUM): undoing an unjudged narrowing put back every path the version before
     it had, a later reviewed narrowing's too; it puts back only what it removed. Not findings: a story reverting its
     own narrowing and closing with a clean round (that round judged it; noted for the coordinator, since nobody judged
     the work under it), a revert made after a later change to risky.toml (no exact inverse, so no revert: the existing
     rule), an unjudged narrowing merged in two steps and reverted with `-m 1`, the gate's ordering, bounded cost.
-- Round 7 · head db58022f1a8b079243b2795a287ff23917a06eba · 3 findings: ESC-477, ESC-478, ESC-479 · fixed in a85fb79
+- Round 7 · head db58022f1a8b079243b2795a287ff23917a06eba · 3 findings: ESC-545, ESC-546, ESC-547 · fixed in a85fb79
   - Past the cap: round 7 run by the coordinator's call (2026-11-30); scope: the reverted-narrowing rule and how
     merges are judged.
-  - ESC-477 (HIGH, fail-open): a merge whose own resolution narrowed risky.toml further than both parents was judged
+  - ESC-545 (HIGH, fail-open): a merge whose own resolution narrowed risky.toml further than both parents was judged
     by the changes it brought, so reverting it left that removal unjudged; such a merge is a change of its own, judged
-    by a round reaching it. ESC-478 (MEDIUM, fail-closed): a reverted merge bringing a reviewed and an unjudged
-    narrowing put back what both removed; each brought change is judged on its own. ESC-479 (LOW, fail-closed): an
+    by a round reaching it. ESC-546 (MEDIUM, fail-closed): a reverted merge bringing a reviewed and an unjudged
+    narrowing put back what both removed; each brought change is judged on its own. ESC-547 (LOW, fail-closed): an
     unjudged removal kept judging a path a later reviewed change removed again; a put-back stops there. Not findings:
     reviewed, reverted, re-applied and reverted again (direct and merged), `-m 2` reverts, octopus (reduces to
-    ESC-478), a criss-cross sync merge's own narrowing (stays red on the sync merge), bounded cost, no crash.
+    ESC-546), a criss-cross sync merge's own narrowing (stays red on the sync merge), bounded cost, no crash.
   - The coordinator ruled a narrow round 8 (2026-11-30, a plain note, not a Decision): fail-open only, through merges.
-- Round 8 · head 2c8cfe870f331f23b38e5993ba06c5d8b955242b · 2 findings: ESC-480, ESC-481 · fixed in 79abf7e
+- Round 8 · head 2c8cfe870f331f23b38e5993ba06c5d8b955242b · 2 findings: ESC-548, ESC-549 · fixed in 79abf7e
   - Past the cap: round 8 run by the coordinator's call (2026-11-30); scope: fail-open through merges, against the
     story's contract (its known limitations above).
-  - ESC-480 (MEDIUM, fail-open): a merge of a branch forked before the rule that narrowed risky.toml removed nothing
-    by the rule (a parent had no file), so reverting it unjudged left the work under it unjudged. ESC-481 (MEDIUM/HIGH,
+  - ESC-548 (MEDIUM, fail-open): a merge of a branch forked before the rule that narrowed risky.toml removed nothing
+    by the rule (a parent had no file), so reverting it unjudged left the work under it unjudged. ESC-549 (MEDIUM/HIGH,
     fail-open): a merge that took a stale branch's file, undoing a reviewed widening, was no change at all; the same as
     a plain commit was judged. A merge's change is now measured against its first parent, less what the changes it
     brings took out. Notes (fail-closed): an orphan branch whose root adds a narrower risky.toml, merged with
@@ -483,70 +483,70 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     RISKY_NO_STORY show).
   - By the coordinator's rule (2026-11-30, a plain note): a fail-open finding was fixed conservatively, so one more
     narrow round runs.
-- Round 9 · head 9e4bbfec9b8a4135f7dc6c00c8f538b7eccd11b5 · 1 finding: ESC-482 · fixed in 66e3eb4
+- Round 9 · head 9e4bbfec9b8a4135f7dc6c00c8f538b7eccd11b5 · 1 finding: ESC-550 · fixed in 66e3eb4
   - Past the cap: round 9 run by the coordinator's call (2026-11-30), the one more narrow round after round 8's
     fail-open fix; scope: the story's contract, merges.
-  - ESC-482 (MEDIUM, fail-open; there since round 6): a reverted merge's cut was taken less every change it brought,
+  - ESC-550 (MEDIUM, fail-open; there since round 6): a reverted merge's cut was taken less every change it brought,
     even an unjudged one its revert did not undo exactly (the trunk's file changed meanwhile, or the branch touched it
     again), so the work under the merge went unjudged; a brought change's cut comes off only when that change is
     judged or itself undone. Notes: the merges asked of `brought_by` grow with merges that change risky.toml (not per
     commit or per story). By the coordinator's rule this round had a finding, so the coordinator decides what follows.
-- Round 10 · head 69b58932fc0fca658fbc4d93134587ef1397155e · 1 finding: ESC-484 · fixed in d7df84c
+- Round 10 · head 69b58932fc0fca658fbc4d93134587ef1397155e · 1 finding: ESC-552 · fixed in d7df84c
   - Past the cap: round 10 run by the coordinator's call (2026-11-30); scope: fail-open through merges and reverts,
     against the simplified merge rule.
-  - ESC-484 (MEDIUM, fail-open): a later judged change carrying the same removal stopped an unjudged, reverted
+  - ESC-552 (MEDIUM, fail-open): a later judged change carrying the same removal stopped an unjudged, reverted
     narrowing's put-back, so a judged sync merge that only brought the narrowing in hid the work under it when the
-    branch landed by fast-forward; a put-back is never stopped now (ESC-479's case becomes fail-closed, a known
+    branch landed by fast-forward; a put-back is never stopped now (ESC-547's case becomes fail-closed, a known
     limitation). Notes: the put-back walks every descendant once per bad change (O(bad x commits)); a `-m 2` revert of
     a narrowing merge is no exact inverse, so no revert. Not findings: a stale sync merge dropping a reviewed widening
     (RISKY_OPEN for its story, refused by the gate), reverts of reverts, a judged merge bringing an unjudged narrowing,
     reverse-order merges. By the coordinator's rule a fail-open finding goes back to the coordinator.
-- Round 11 · head 430ab42fc538b5d8e9f1b62575112ac1ac949a90 · 1 finding: ESC-485 · fixed in a78245d
+- Round 11 · head 430ab42fc538b5d8e9f1b62575112ac1ac949a90 · 1 finding: ESC-553 · fixed in a78245d
   - Past the cap: round 11 run by the coordinator's call (2026-11-30); scope: fail-open through merges, reverts and
     landings, plus a cost check.
-  - ESC-485 (MEDIUM, fail-open, a regression of this story): an unjudged re-add of a narrower risky.toml after a
+  - ESC-553 (MEDIUM, fail-open, a regression of this story): an unjudged re-add of a narrower risky.toml after a
     reviewed deletion or a broken file took out nothing by the rule and, reverted, left the work under it unjudged; a
     cut is now measured against the versions the first parent kept. Cost: a synthetic 4998-commit history with 34
     unjudged reverted narrowings, `check --ci` 2.2 s against main's 1.6 s and `--release --tip` 2.1 s against 1.5 s
     (about 1.4x, under the 2x bound), the same verdicts. Notes (fail-closed): a non-exact merge revert leaves the
     brought narrowing flagged; a `-m 2` revert of a reverse-merge landing likewise. The fix adds logic, so by the
     coordinator's rule it goes back to the coordinator.
-- Round 12 · head ac66215f31f1153065fea5bcadd0e36296afb812 · 1 finding: ESC-486 · fixed in f53b2b9
+- Round 12 · head ac66215f31f1153065fea5bcadd0e36296afb812 · 1 finding: ESC-554 · fixed in f53b2b9
   - Past the cap: round 12 run by the coordinator's call (2026-11-30); scope: fail-open around "no readable file in
     the first parent", and false errors on first adoption and harness upgrades.
-  - ESC-486 (MEDIUM, fail-open, a regression of this story): on a branch forked before the rule, an unjudged add of a
+  - ESC-554 (MEDIUM, fail-open, a regression of this story): on a branch forked before the rule, an unjudged add of a
     narrower risky.toml, reverted, left the work under it unjudged; with nothing kept, a cut is now measured against
     what judges such a commit (the start's version, or the current rules). Not findings: renames and case changes of
     risky.toml and back, an emptied file, re-adds through merges, chains; harness upgrades closed by a decider's
     Decision (bringing, re-bringing after a deletion, or narrowing risky.toml) stay green. Notes (fail-closed): an
     extra add on a branch forked before the start leaves no single start and the rule's first No-story add turns red
-    (ESC-462). The fix adds logic, so by the coordinator's rule it goes back to the coordinator.
-- Round 13 · head 9d47c8b6ddebf0f5e3719e357303aeb90b1cbd58 · 3 findings: ESC-487, ESC-488, ESC-489 · fixed in 0d4d446
+    (ESC-530). The fix adds logic, so by the coordinator's rule it goes back to the coordinator.
+- Round 13 · head 9d47c8b6ddebf0f5e3719e357303aeb90b1cbd58 · 3 findings: ESC-555, ESC-556, ESC-557 · fixed in 0d4d446
   - Past the cap: round 13 run by the coordinator's call (2026-11-30); scope: fail-open around the "nothing kept"
     fallback, concurrent adds, adds on branches forked before the start; first adoption re-probed explicitly.
-  - ESC-487 (MEDIUM, fail-open): an unjudged first add of a narrower risky.toml, reverted, was the rule's start and so
-    its own baseline and the floor. ESC-488 (LOW/MEDIUM, fail-open): an extra add on an old branch left no single
-    start, judging that branch's earlier work by the current, narrower rules alone. ESC-489 (LOW/MEDIUM, fail-open):
+  - ESC-555 (MEDIUM, fail-open): an unjudged first add of a narrower risky.toml, reverted, was the rule's start and so
+    its own baseline and the floor. ESC-556 (LOW/MEDIUM, fail-open): an extra add on an old branch left no single
+    start, judging that branch's earlier work by the current, narrower rules alone. ESC-557 (LOW/MEDIUM, fail-open):
     a root commit adding a narrower file was never a change. Fixed monotonically: nothing readable is judged by the
     stricter of every add's version and the current rules; roots count. Not findings: first adoption (18 variants:
     direct, PR merge, fast-forward; no since, since before, since at the adoption; the add under No-story or a story)
     and harness upgrades replacing risky.toml (12 variants), all errorless in check, `check --ci` and the gate.
   - Rounds 12 and 13 both had findings, so by the coordinator's rule this goes back to the coordinator.
-- Round 14 · head 4c8e2846324a819f71ce52ff472c5a4161a32e2f · 3 findings: ESC-491, ESC-492, ESC-493 · fixed in 46d4212
+- Round 14 · head 4c8e2846324a819f71ce52ff472c5a4161a32e2f · 3 findings: ESC-559, ESC-560, ESC-561 · fixed in 46d4212
   - Past the cap: round 14 run by the coordinator's call (2026-11-30), the first on the union rule; scope: fail-open
     against the union rule, plus false errors on documented flows.
-  - ESC-491 (fail-open, against the union rule): a merge syncing main into a story's branch, naming that story, read
+  - ESC-559 (fail-open, against the union rule): a merge syncing main into a story's branch, naming that story, read
     as a narrowing, so the story's decided round freed a narrowing nobody decided. Fixed: only a commit with one
-    parent can free anything. ESC-492 (HIGH, false error): a pre-rule branch's merge or a reverted deletion counted as
-    an add, and the floor read the current rules, so a widening turned landed history red. ESC-493 (false error):
+    parent can free anything. ESC-560 (HIGH, false error): a pre-rule branch's merge or a reverted deletion counted as
+    an add, and the floor read the current rules, so a widening turned landed history red. ESC-561 (false error):
     landed pre-rule work re-judged by a later widening. Fixed: the floor reads the adds' versions only.
   - Reported LOW: a broken version's dimensions left out of the union. First recorded here as not reproduced, wrongly:
-    that check swapped the ledger copy the tests do not load. Reproduced at round 16 as ESC-494, fixed with round 16.
-  - ESC-491 is fail-open against the union rule itself, so by the coordinator's rule this goes back to the coordinator.
-- Round 15 · head 2068092ccaaedcc4f370fb316e7e5593a96b4818 · 1 finding: ESC-495 · fixed in 89a50a3
+    that check swapped the ledger copy the tests do not load. Reproduced at round 16 as ESC-562, fixed with round 16.
+  - ESC-559 is fail-open against the union rule itself, so by the coordinator's rule this goes back to the coordinator.
+- Round 15 · head 2068092ccaaedcc4f370fb316e7e5593a96b4818 · 1 finding: ESC-563 · fixed in 89a50a3
   - Past the cap: round 15 run by the coordinator's call (2026-11-30); scope: the floor without the current rules,
-    ESC-491's shape with octopus merges and single-parent squashes, false errors on documented flows.
-  - ESC-495 (MEDIUM, false error): a merge of a pre-rule branch or an unrelated history, or a reverted deletion, made
+    ESC-559's shape with octopus merges and single-parent squashes, false errors on documented flows.
+  - ESC-563 (MEDIUM, false error): a merge of a pre-rule branch or an unrelated history, or a reverted deletion, made
     after a widening counted as an add carrying the widened version, so landed work below it took that floor. Fixed:
     a commit's floor reads only the adds that do not descend from it, unless the add it descends from was reverted.
   - Not findings: the floor without the current rules opened nothing beyond the union rule and known limitation (a);
@@ -555,64 +555,64 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     adopting through a merged upgrade branch flags risky work made beside it (ESC-398's design, as on main), against
     skills/harness-upgrade/SKILL.md step 3's wording, which is outside this story.
   - The fix loosens the floor, so a fresh round follows.
-- Round 16 · head d172970541ac2b0a471f7d256230df26494605a8 · 3 findings: ESC-496, ESC-497, ESC-498 · fixed in 8d1944c
+- Round 16 · head d172970541ac2b0a471f7d256230df26494605a8 · 3 findings: ESC-564, ESC-565, ESC-566 · fixed in 8d1944c
   - Past the cap: round 16 run after round 15's fix, which loosened the floor; scope: that loosening.
   - All three fail-open, found against 89a50a3 and closed by reverting its floor (the coordinator's call, option A):
-    ESC-496 (MEDIUM): a reverted strict add and a narrower re-add left pre-rule work judged by the narrower one alone.
-    ESC-497 (MEDIUM): an unjudged narrow first add removed by `git rm` or a partial revert left work under it unjudged
-    (regression vs main). ESC-498 (LOW/MEDIUM): a pre-rule branch landing after a widening was judged by the first
+    ESC-564 (MEDIUM): a reverted strict add and a narrower re-add left pre-rule work judged by the narrower one alone.
+    ESC-565 (MEDIUM): an unjudged narrow first add removed by `git rm` or a partial revert left work under it unjudged
+    (regression vs main). ESC-566 (LOW/MEDIUM): a pre-rule branch landing after a widening was judged by the first
     add's narrower version, its verdict flipping on an unrelated earlier merge (regression vs main).
-  - ESC-495 is a known limitation since the revert, fail-closed (main is red there too); S37 asserts the red. ESC-494
+  - ESC-563 is a known limitation since the revert, fail-closed (main is red there too); S37 asserts the red. ESC-562
     (round 14's broken-version dimensions, LOW, fail-open) fixed monotonically alongside.
-- Round 17 · head 19d4256bf32ce3eda20e4c09c3a0f6f8ac91cf95 · 2 findings: ESC-499, ESC-500 · fixed in 6f73cc2, dc1128c
+- Round 17 · head 19d4256bf32ce3eda20e4c09c3a0f6f8ac91cf95 · 2 findings: ESC-567, ESC-568 · fixed in 6f73cc2, dc1128c
   - Past the cap: round 17 run by the coordinator's call (2026-11-30); scope: the revert of round 15's floor reopens
-    none of round 16's findings nor ESC-491 to ESC-493; fail-open against the union rule; false errors on documented
+    none of round 16's findings nor ESC-559 to ESC-561; fail-open against the union rule; false errors on documented
     flows. All of that held.
-  - ESC-499 (MEDIUM, false error, a regression against main): the floor never subtracted what a decided narrowing
-    freed, so a later add of the ESC-495 kinds turned landed, shipped work red. Fixed, a loosening the coordinator
+  - ESC-567 (MEDIUM, false error, a regression against main): the floor never subtracted what a decided narrowing
+    freed, so a later add of the ESC-563 kinds turned landed, shipped work red. Fixed, a loosening the coordinator
     approved: a commit descending from a decided narrowing keeps it freed in its floor.
-  - ESC-500 (LOW/MEDIUM, false error, a regression against main): a broken first add, fixed by the next edit, carried
+  - ESC-568 (LOW/MEDIUM, false error, a regression against main): a broken first add, fixed by the next edit, carried
     `all` into the floor. Fixed by the coordinator's rule: a broken add floors by the first readable version after it
     on the trunk; with none, `all` stays.
   - Notes: a squash sync of main naming the story frees an undecided narrowing through that story's decided round
     (round 15's note, accepted as the contract reads); a blobless offline clone stops (exit 2) once risky.toml has
     two versions, as on main (the coordinator files it, outside this story).
   - Both fixes loosen the floor, so round 18 follows.
-- Round 18 · head a5a5259504197f8af5f302903dda6b1629f76357 · 1 finding: ESC-501 · fixed in e438d04
+- Round 18 · head a5a5259504197f8af5f302903dda6b1629f76357 · 1 finding: ESC-569 · fixed in e438d04
   - Past the cap: round 18 run by the coordinator's call (2026-11-30); scope: the two floor loosenings of round 17
-    (what a decided narrowing freed; a broken add's fixing version), round 16's findings and ESC-491 to ESC-500.
-  - ESC-501 (LOW/MEDIUM, fail-open, a regression against round 17's head): a broken add's narrower fix dropped the
+    (what a decided narrowing freed; a broken add's fixing version), round 16's findings and ESC-559 to ESC-568.
+  - ESC-569 (LOW/MEDIUM, fail-open, a regression against round 17's head): a broken add's narrower fix dropped the
     broken version's paths and dimensions from the floor. Fixed monotonically: the floor keeps both.
   - Held: no commit outside a decided narrowing's descendants got its freed paths (octopus merges, syncs naming the
     story, pre-rule work made later); a reverted fix and a side-branch broken add stayed judged; every earlier
     scenario. Note: a broken add whose fix widens floors pre-rule work by the wider version (fail-closed, as the rule
     reads).
   - A monotonic fix, so round 19 follows.
-- Round 19 · head daaf88d93aad071a870ef3a17319ad40e2e1ffaf · 2 findings: ESC-502, ESC-503 · fixed in ea82e2f
-  - Past the cap: round 19 run by the coordinator's call (2026-11-30); scope: ESC-501's change and the floor after
+- Round 19 · head daaf88d93aad071a870ef3a17319ad40e2e1ffaf · 2 findings: ESC-570, ESC-571 · fixed in ea82e2f
+  - Past the cap: round 19 run by the coordinator's call (2026-11-30); scope: ESC-569's change and the floor after
     rounds 17 and 18. S29 to S41 held.
-  - ESC-502 (MEDIUM, fail-open, a regression against main): work made under an unreadable first add, before its fix,
-    was judged by the always-risky paths alone. ESC-503 (MEDIUM, fail-open): a sync-and-fast-forward landing found an
+  - ESC-570 (MEDIUM, fail-open, a regression against main): work made under an unreadable first add, before its fix,
+    was judged by the always-risky paths alone. ESC-571 (MEDIUM, fail-open): a sync-and-fast-forward landing found an
     undecided narrowing as an unreadable add's fix. Fixed by the coordinator's call (both tighten only): a broken
     version counts with the readable versions that fix it, in any ancestry; the floor reads a broken add as every
     readable version after it, up to a decided narrowing. Work committed under a broken tree already judges every
     story (S42 asserts it).
   - Round 19 had findings, so it went to the coordinator; round 20 follows.
-- Round 20 · head 21431d7bbe278384168b48a3d785dbe2414e9af3 · 3 findings: ESC-504, ESC-505, ESC-506 · fixed in b26e36c, 25a36cd
+- Round 20 · head 21431d7bbe278384168b48a3d785dbe2414e9af3 · 3 findings: ESC-572, ESC-573, ESC-574 · fixed in b26e36c, 25a36cd
   - Past the cap: round 20 run by the coordinator's call (2026-11-30); scope: the floor lookup's stop at a decided
     narrowing, the ancestry extension for broken versions, S33 to S43 (all held).
-  - ESC-504 (MEDIUM, fail-open): a decided fix dropping a dimension left the lookup with its own paths. ESC-505
+  - ESC-572 (MEDIUM, fail-open): a decided fix dropping a dimension left the lookup with its own paths. ESC-573
     (LOW/MEDIUM, fail-open): put-backs read a broken version without its fix. Both fixed monotonically.
-  - ESC-506 (MEDIUM, false error, a regression): fixes keyed by bytes let a later fix of the same broken bytes re-judge
+  - ESC-574 (MEDIUM, false error, a regression): fixes keyed by bytes let a later fix of the same broken bytes re-judge
     earlier history, a pull request's included. Fixed by the coordinator's positional rule (a loosening the coordinator approved).
   - The coordinator's stopping rule for round 21: in the broken-file class, fail-open findings are fixed; fail-closed
     ones become a known limitation ("fix a broken risky.toml in the next commit and avoid re-introducing the same
     broken bytes").
-- Round 21 · head 29c585e324e55965f5b64a9f54168c0dd8a8e488 · 2 findings: ESC-507, ESC-508 · fixed in e52f7d3
+- Round 21 · head 29c585e324e55965f5b64a9f54168c0dd8a8e488 · 2 findings: ESC-575, ESC-576 · fixed in e52f7d3
   - Past the cap: round 21 run by the coordinator's call (2026-11-30); scope: the per-commit fixes, the lookup's stop,
     the put-backs, S33 to S46 (all held).
-  - ESC-507 (MEDIUM, fail-open, broken-file class, a regression against main): a broken file edited again before its
-    fix left the work under its first broken version unjudged. ESC-508 (LOW/MEDIUM, fail-open, broken-file class, a
+  - ESC-575 (MEDIUM, fail-open, broken-file class, a regression against main): a broken file edited again before its
+    fix left the work under its first broken version unjudged. ESC-576 (LOW/MEDIUM, fail-open, broken-file class, a
     regression against main): an unrelated decided narrowing dropped a broken add's fix from the floor. Both fixed
     monotonically, as the coordinator's rule asks for fail-open findings in that class.
   - Note, fail-closed, broken-file class (a known limitation by the coordinator's rule): a wider fix on a branch forked
@@ -628,24 +628,24 @@ Scenario: [S10] `--release` lists no story whose close the version reverts
     `check` for the story; the fix walk is quadratic in a contrived graph (3,000 fixes off one broken run); a
     directory at the path that loses one of its files reads as no file (no wrong verdict: the floor covers it).
   - Clean, so HARN-025 closes again.
-- Round 23 · head a450c68c5a21ca27107058f5ce92723c688e8dc3 · 2 findings: ESC-511, ESC-512 · fixed in 33dacf9
+- Round 23 · head a450c68c5a21ca27107058f5ce92723c688e8dc3 · 2 findings: ESC-579, ESC-580 · fixed in 33dacf9
   - Before it, after round 22's close, the coordinator's final breaker on 49e9b70 found no fail-open in the union
-    rule, but a blocking cost regression (3.5× to 9× main, ESC-510) and an upkeep Decision freeing a narrowing after
-    its first close (ESC-509, masked): both fixed in a450c68, the cost by batching git's answers with no verdict change.
-  - Round 23 (differential fuzzers against 49e9b70, the cost shapes): ESC-511 (cost, 2 to 5.6× main with sync merges
-    and risky work on every branch) and ESC-512 (a spurious MERGE_* note from the union ask, warning only).
-- Round 24 · head 33dacf9237a6413368936028d1cecb317a7d9507 · 2 findings: ESC-513, ESC-511 · fixed in 9f32297
-  - No verdict change over 1,380 seeds. ESC-513 (run caches not keyed by repository, only by reassigning ROOT);
-    ESC-511 still over 2× on narrowing histories with evil merges (per-call hash-object, per-merge merge-base).
-- Round 25 · head 9f32297f9fb5b85c846c829ae8376e86e7a55358 · 1 finding: ESC-514 · fixed in 7c06904
+    rule, but a blocking cost regression (3.5× to 9× main, ESC-578) and an upkeep Decision freeing a narrowing after
+    its first close (ESC-577, masked): both fixed in a450c68, the cost by batching git's answers with no verdict change.
+  - Round 23 (differential fuzzers against 49e9b70, the cost shapes): ESC-579 (cost, 2 to 5.6× main with sync merges
+    and risky work on every branch) and ESC-580 (a spurious MERGE_* note from the union ask, warning only).
+- Round 24 · head 33dacf9237a6413368936028d1cecb317a7d9507 · 2 findings: ESC-581, ESC-579 · fixed in 9f32297
+  - No verdict change over 1,380 seeds. ESC-581 (run caches not keyed by repository, only by reassigning ROOT);
+    ESC-579 still over 2× on narrowing histories with evil merges (per-call hash-object, per-merge merge-base).
+- Round 25 · head 9f32297f9fb5b85c846c829ae8376e86e7a55358 · 1 finding: ESC-582 · fixed in 7c06904
   - No verdict change in normal use over 483 seeds (merge-tree and merge-base failures injected, partial clones).
-    ESC-514: a failing git read named "-c". Note, the coordinator's call (option A): under an injected failure inside
+    ESC-582: a failing git read named "-c". Note, the coordinator's call (option A): under an injected failure inside
     a merge's own-resolution read, fail-closed covers the merges of the failing call (a known limitation now).
-- Round 26 · head a242033e932cf8309e46a3024ee1657eb79a7cec · 1 finding: ESC-514 · fixed in 52e7b87
-  - ESC-514's message loop raised IndexError for an argument list of options only (no caller passes one); and two
+- Round 26 · head a242033e932cf8309e46a3024ee1657eb79a7cec · 1 finding: ESC-582 · fixed in 52e7b87
+  - ESC-582's message loop raised IndexError for an argument list of options only (no caller passes one); and two
     wording notes on the cost section. 360 tests OK, 50 seeds equal.
 - Round 27 · head 52e7b87a629b0223b5524d418b160f1137553fcf · clean
   - No code finding: 360 tests OK, 30 seeds equal to a242033, every call shape names its subcommand. Notes: an
     options-only read with no stderr reads "git fetch failed" from last_error's older fallback (no caller passes one);
-    the cost section's wording (ESC-512 is no verdict change, the bar) is fixed in the close.
+    the cost section's wording (ESC-580 is no verdict change, the bar) is fixed in the close.
   - Clean, so HARN-025 closes again; main is merged after HARN-035 lands (the coordinator's order).
