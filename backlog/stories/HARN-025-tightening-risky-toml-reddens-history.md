@@ -339,6 +339,10 @@ Scenario: [S52] The run caches hold one repository each
   Given one imported ledger run on a repository and then on a copy that differs in info/attributes
   Then the copy's verdicts are those a fresh run gives
 
+Scenario: [S53] A failing git read names its subcommand
+  Given a git read with global options that git refuses
+  Then the error names the subcommand, never an option
+
 Scenario: [S10] `--release` lists no story whose close the version reverts
   Given a version that ships a story's close and its revert
   Then `--release` does not list that story, a revert only a tag off the trunk holds included

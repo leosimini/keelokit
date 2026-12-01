@@ -7275,3 +7275,16 @@ class Harn025UpkeepNarrowingTest(BreakerCase):
         module = load()
         verdicts(module, repo.path)
         self.assertEqual(verdicts(module, other), fresh)
+
+    def test_HARN_025_S53_a_failing_git_read_names_its_subcommand(self):  # ESC-514
+        spec = importlib.util.spec_from_file_location("keelokit_ledger_s53", LEDGER)
+        module = importlib.util.module_from_spec(spec)
+        argv, sys.argv = sys.argv, ["ledger.py"]
+        try:
+            spec.loader.exec_module(module)
+        finally:
+            sys.argv = argv
+        module.ROOT = self.project({}).path
+        with self.assertRaises(module.LedgerError) as raised:
+            module.git_read(["-c", "core.quotePath=false", "diff-tree", "--no-such-option"])
+        self.assertIn("git diff-tree failed", str(raised.exception))
