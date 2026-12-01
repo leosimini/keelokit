@@ -48,3 +48,15 @@ Scenario: [S2] Nine shards run every test file once, within six minutes each
 in CI, `Story: HARN-038` trailer on the completing commit.
 
 ## Breaker rounds
+- Round 1 · head f733f5cbd14f83aa6363ec0c6f2a71ef299afea9 · 2 findings (2 LOW, pre-existing), none fail-open · nothing to fix
+  - LOW, pre-existing: should unit_shard.py fail or print nothing, `python3 -m unittest -v $(…)` falls back to
+    discovering the whole suite, which ends at the 10-minute timeout (fails, never passes). S2 and HARN-001's tests
+    keep every shard non-empty. Left as is (HARN-037 round 1 saw it too).
+  - LOW, pre-existing: a step before the unit step that changes PATH or edits tests/ or scripts/ is left to review
+    (ci_shards' docstring says so). Untouched here.
+  - Held: all test files once each at nine, none empty, `10 9` refused, loads 300–303 s; LEDGER-010's balance at 9;
+    the generalized mutation table derives its count from the strictly parsed real workflow, every edit guarded
+    against a no-op, "commented matrix" and "step if" still drop shard k; count 10, matrix 1..8, a duplicate shard,
+    `'1'`/`1.0`, include, working-directory, job `if: false`, `|| true` all fail the sync check and HARN-038 S1; a
+    consistent revert to eight passes HARN-037's generalized S1 but fails HARN-038 S1; no live reference to eight
+    shards left.
