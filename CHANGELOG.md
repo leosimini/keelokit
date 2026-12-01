@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **A pull request can't switch off the doctor checks that judge it (HARN-029).** In a pull request CI's base doctor
+  now reads its own switches from the trunk commit: `.keelokit/ux.toml` (the UX gate, whole), the rules and their
+  enforcers, exceptions, the traits a rule needs, critical areas, `ci_only` jobs and `[ledger] snapshot`; where the
+  pull request's file also counts, the stricter side wins, and whether `ux_gate.py` or `ledger.py` exists is asked next
+  to the doctor, not in the pull request. A trunk copy it can't read counts at its strictest. So an exception, a
+  `ci_only` job or a remapped enforcer counts in pull requests once it is on main: land it in its own pull request
+  first. Local runs and the trunk's own check read the tree as before.
 - **A lint rule counts only on files of a language it runs on (HARN-033).** A markdown, JSON or CSS file (a non-JS
   `language` in the ESLint config) no longer counts as coverage for a JS rule, so a rule off for all your code is not
   read as enforced because a files-less block also reaches your README or package.json. A rule that declares its

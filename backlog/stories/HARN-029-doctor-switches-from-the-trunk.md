@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The doctor's own switches come from the trunk in a pull request"
 wave = 33
 depends_on = ["HARN-026"]
-touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_doctor.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "template/.keelokit/bin/ux_gate.py", "tests/test_doctor.py", "tests/test_doctor_switches.py", "scripts/unit_shard.py", "docs/ledger.md", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-029-doctor-switches-from-the-trunk.md"]
 dimensions = ["security", "logic", "integrity"]
 invariants = ["INV-006"]
 risky = true
@@ -40,3 +40,33 @@ Scenario: [S2] A pull request that deletes ux_gate.py is still gated
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `Story: HARN-029` on the completing
 commit, its breaker rounds recorded below.
+
+## Audit — every switch the doctor reads in a pull request
+Both copies of doctor.py (the template's and this repo's; the repo's has no UX-3, CI-2 or ux_gate.py) and ux_gate.py,
+which the doctor runs. "Switch": a file or value that turns a check off, excuses it, or narrows what it looks at.
+docs/ledger.md, "The base's switches", is the reference; S-ids are this story's tests (tests/test_doctor_switches.py).
+
+| Read | Was (from the pull request's tree) | Now, in a pull request | Test |
+|---|---|---|---|
+| `.keelokit/ux.toml` `[gate]` (enabled, ui_paths, exempt_paths, evidence, critique) | turned UX-3 off or narrowed it | the base's whole file (the tree's must parse); UX-3 diffs against the base commit | S1, S3 |
+| `.keelokit/bin/ux_gate.py` exists | deleting it skipped UX-3 | asked next to the doctor (the base's copy) | S2 |
+| `.keelokit/profile.toml` `traits` | dropping a trait skipped rules with `needs`, and UX-3 (`ui`) | union of both sides; no profile on either side: every rule applies | S4, S8 |
+| `.keelokit/harness/rules.toml`, `rules.local.toml` | dropping or remapping a rule skipped its enforcer | the base's rules as the base defines them, plus rules only the pull request has | S7 |
+| `.keelokit/exceptions.toml` | any exception (free-text approver) excused a rule | active only when the base holds an active one for the rule too | S5, S6 |
+| `.keelokit/critical.toml` areas | dropping an area skipped "touches critical area" | the base's areas join the pull request's | S9 |
+| `.keelokit/verify-map.toml` `ci_only` | listing a job skipped CI-2 | CI-only only when both list it | S10 |
+| `.keelokit/state.toml` `[ledger] snapshot` | `""` skipped LEDGER-1's snapshot jobs | checked unless both switch it off | S11 |
+| `.keelokit/bin/ledger.py` exists | deleting it skipped CORRECTION_* and story states | asked next to the doctor | S12 |
+| a trunk copy that can't be read; no base commit at all | — | strictest, with a warning | S13, S14, S15 |
+
+Read from the tree and not switches (they can't weaken a check the pull request is judged by): `[gates]` and
+`answers.yml` (shown only); `[landing]` (a warning only); `[verify]` (shape only; verify_tools.py reads it from
+origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `critical.toml` `mutation_break`
+(scripts/mutation.sh's, unused by the doctor's verdicts); `[ledger]` `enforce`/`since` (shown; the step's own
+`ledger.py check --ci` reads the base's `[ledger]`, ESC-317); `verify-map.toml` `jobs`, a rule's enforcer targets and
+`when` paths (the content the checks judge); `run-local.sh` exists (RUN-1, a warning only). The commit line
+`ux-gate: n/a — <reason>` is a per-change declaration the doctor reports as a warning for the reviewer, by design
+(docs/ux-quality.md); unchanged. Local runs, a push to main and the plugin's hooks read the tree as before.
+
+## Breaker rounds
+
