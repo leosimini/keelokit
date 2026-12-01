@@ -20,9 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The suite outgrew one 10-minute job (9m54s), then two (LEDGER-010), then three (HARN-032, a shard cancelled
-    # at 10m), then four (HARN-001, shards at 9m44s), then seven (HARN-037: HARN-033's lint-test weights put seven
-    # at ~376 s): split it, never raise the timeout. Each shard weighs at most 6 minutes by measured seconds
-    # (tests/test_scripts.py), and branch protection, where set, lists the jobs 1/8 to 8/8.
+    # at 10m), then four (HARN-001, shards at 9m44s), then seven, whose ~376 s a shard under HARN-033's lint-test
+    # weights made it eight (HARN-037): split it, never raise the timeout. Each shard weighs at most 6 minutes by
+    # measured seconds (tests/test_scripts.py), and branch protection, where set, lists the jobs 1/8 to 8/8.
     # scripts/unit_shard.py puts every tests/test_*.py in exactly one shard, balanced by measured seconds.
     strategy:
       fail-fast: false

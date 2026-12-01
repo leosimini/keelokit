@@ -47,3 +47,16 @@ Scenario: [S2] Eight shards run every test file once, within six minutes each
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, all eight unit shards run and pass
 in CI, `Story: HARN-037` trailer on the completing commit.
+
+## Breaker rounds
+- Round 1 · head 2666efab5017023607600b1fa07bf9e47c63800f · 3 findings (3 LOW), none fail-open · the comment fixed in the commit that records this round
+  - LOW, in scope, pre-existing: should unit_shard.py fail or print nothing, `python3 -m unittest -v $(…)` falls back
+    to discovering the whole suite, which ends at the 10-minute timeout (fails, never passes). Unreachable today: S2
+    and HARN-001's tests keep every shard in range and non-empty. Left as is.
+  - LOW, pre-existing: test_template_update has no SECONDS entry (weighed ~8 s by size); at ~60 s its shard would
+    weigh ~335 s, still under 360. Measuring it is HARN-033's (weights).
+  - LOW, introduced: ci.yml's comment read as if HARN-037 brought seven shards; reworded. The ~376 s is under
+    HARN-033's weights, not main's (main's give 329–334 s at seven).
+  - Held: all 29 modules once each at eight, none empty, `9 8` refused; name/matrix/count parsed in sync (exclude,
+    include, if, continue-on-error, shell, defaults, env, non-int, duplicate shard all fail); the relaxed LEDGER-010
+    check still fails size and round-robin splits at 3, 7 and 8; no other 7-shard reference.
