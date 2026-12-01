@@ -1096,6 +1096,35 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_a_listed_key_is_read_in_the_text_of_any_config_line(self):
+        """Round 26: reading command strings by recursion missed git's name spelled with quotes, escapes or an
+        expansion, nesting past its depth, and a git named through a variable, a glob or xargs, and its cost grew with
+        the nesting. In its place, any segment whose text (quotes and escapes removed) sets config (`-c`,
+        `--config-env`, git's config environment) has every `section.key=value` in that text checked against the
+        list, and a key built by an expansion, a glob or a brace refused, at any depth and in one pass."""
+        f = "core.fsmonitor=x status"
+        for cmd in (f"su -c'g\"\"it -c {f}'", f"su -c\"g''it -c {f}\"", f"su -c'g\\it -c {f}'", f"su -c'\"git\" -c {f}'",
+                    f"su -c'gi${{x}}t -c {f}'", f"su --command='g\"\"it -c {f}'", f"runuser root -c'g\"\"it -c {f}'",
+                    f"su - -c'g\"\"it -c {f}'", "su -c'g\"\"it -c core.pager=less log'",
+                    "su -c'su -c'\"'\"'su -c'\"'\"'\"'\"'\"'\"'\"'\"'su -c'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'\"'git -c core.fsmonitor=x status'",
+                    f"x=git; $x -c {f}", f"echo -c {f} | xargs git", f"/usr/bin/g[i]t -c {f}", f"/usr/bin/[g]it -c {f}",
+                    f"sh -c '/usr/bin/g[i]t -c {f}'", "export GIT_CONFIG_PARAMETERS=\"'core.fsmonitor'='x'\"; git status",
+                    "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.fsmonitor GIT_CONFIG_VALUE_0=x; git status",
+                    "declare -x GIT_CONFIG_PARAMETERS=\"'core.fsmonitor'='x'\"; git status",
+                    "su -c 'git -c core.fs${x}monitor=x status'", "su -c 'git -c core.{fsmonitor,x}=x status'",
+                    "su -c 'git -c 2>/dev/null core.pager=less log'",
+                    "git commit -m 'git log -c core.pager=less is not config'"):  # the intended over-block
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git commit -m 'Use `git -c color.ui=always log` in CI'", "git commit -m 'Use `git -c user.name=x log`'",
+                    "git commit -m 'use git -c core.pager=cat'", "su -c 'git -c core.pager=cat log'",
+                    "echo 'git -c user.name=x log'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        # A long nested line decides (round 26 found the recursion took minutes on one).
+        pad = " ".join(["a"] * 4000)
+        self.assertEqual(self.bash("su -c 'sh -c \"eval \\\"" + pad + "; git -c core.fsmonitor=x status\\\"\"'"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()
