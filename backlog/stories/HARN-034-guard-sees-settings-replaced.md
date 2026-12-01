@@ -178,7 +178,9 @@ short allowlist instead: an inline alias passes only when its value, as the shel
 in {commit} (what HARN-001's tests set), or it has no value; any other value, and any alias set through git's config
 environment or --config-env, is refused. A deliberate, minimal loosening to meet main's contract, the coordinator's
 call after round 17 found a denylist reading git's quoting wrong. help.autocorrect set for the command is refused; inline config is read from every word of
-the segment (a subcommand's `-c` naming such config, as grep's count or a message, is an intended over-block); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+the segment (a subcommand's `-c` naming such config, as grep's count or a message, is an intended over-block), and
+once a git segment sets inline config, every word naming an alias or help.autocorrect is read as config (a message
+naming one there is an intended over-block); and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
 still run against the guard's mutants (MUT-1), kept by a test.
 
 ## Breaker rounds
@@ -398,3 +400,13 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: the allowlist's values (escapes, braces, doubled `=`, empty, an override after an allowed value), wrappers
     and spellings of git, global options before `-c`, braces and continuations, git's config environment, builtin
     shadowing, the allowed `commit` alias reaching no work-tree write, HARN-001's cases, no crash.
+- Round 20 · head 1f6198ebd07fc8c0616eec2ab59e96c19d318d5d · 1 finding (HIGH): fixed in the commit that records this round
+  - Narrow, on inline config read from every word and the alias allowlist.
+  - HIGH: a redirection bash drops, between `-c` (or `--config-env`) and its value, left the value unread, so an alias
+    or help.autocorrect there reached a restore or removal of the settings. Once a git segment holds a `-c` or
+    `--config-env` word, every word naming an alias or help.autocorrect is read as its value. Probe:
+    /tmp/breaker20-HARN-034/.
+  - Note (residual, shell expansions): a glob that spells the config through a file made in an earlier segment.
+  - Held: quoting and case of the key, `-c=`, later overrides, braces, substitutions between `-c` and its value,
+    `--config-env` in both forms, git's config environment through prefixes and env, help.autocorrect in any case; no
+    regression against round 19's head, no crash, ordinary inline config passes.

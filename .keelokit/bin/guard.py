@@ -2160,6 +2160,12 @@ def settings_replaced_as_written(cmd: str) -> bool:
         config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \
             [(w, words[k - 1:k]) for k, w in enumerate(words) if words[k - 1:k] in (["-c"], ["--config-env"]) or
              w.startswith(("-c", "--config-env"))]
+        # Round 20: a redirection bash drops can sit between `-c` and its value, so once the segment holds such a word,
+        # every word naming an alias or help.autocorrect is read as a value of it (`--config-env` the stricter).
+        sets = ["--config-env"] if any(w.startswith("--config-env") for w in words) else \
+            ["-c"] if any(w.startswith("-c") for w in words) else None
+        if sets:
+            config += [(w, sets) for w in words if "alias." in fold(w) or "help.autocorrect" in fold(w)]
         if any(("alias." in fold(w) and inline_alias_writes(w, before)) or
                ("help.autocorrect" in fold(w) and (before in (["-c"], ["--config-env"]) or before == [w] or
                                                    w.startswith(("-c", "--config-env"))))
