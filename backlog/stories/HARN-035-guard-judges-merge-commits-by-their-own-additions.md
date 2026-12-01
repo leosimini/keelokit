@@ -65,8 +65,8 @@ Scenario: [S5] An octopus merge counts each landed parent, and no other
     in a file main has otherwise) is refused
 
 Scenario: [S6] Main's file further edited in the resolution: the edited lines are judged
-  When the resolution adds a pattern line to main's file, copies or moves main's pattern line within it, or splits a
-    pattern over main's line and a new one
+  When the resolution adds a pattern line to main's file, copies or moves main's pattern line within it, splits a
+    pattern over main's line and a new one, or joins two of main's lines into one by deleting the lines between
   Then the pre-commit refuses it
   And an innocent edit of main's file commits
 
@@ -95,3 +95,10 @@ The guard still only blocks or lets a call through (INV-002).
   - Out of scope: one pre-existing guard finding, reported to the coordinator, who tracks it in its own story.
   - Held: octopus, per-line copy/move/split/multiline spans, mode/symlink/gitlink changes, malformed MERGE_HEAD
     (INV-002), config and environment that steer the diff.
+- Round 2 · head a23358670ad76938940bd1a00b19b2733740bc36 · 1 finding (HIGH): ESC-514 · fixed in the commit that records this round
+  - HIGH, in scope: a resolution that only deletes the lines between two of main's innocent lines joined them into a
+    QA-4 match main never had, exempt line by line. A match is now main's only when the text it matched is, as it
+    stands, in one landed parent's file. Probe: breaker2/p1_deletion_multiline.sh. ESC-514.
+  - Held: decoding and line splitting of the two diffs, diff config, the path-level rules (whole path identical).
+  - Noted, by the rule's definition: a landed commit not in HEAD that never was main's tip (a merged side branch's
+    commit) counts as landed, like any commit reachable from origin/main.

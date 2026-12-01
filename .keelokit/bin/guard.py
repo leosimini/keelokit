@@ -2245,42 +2245,47 @@ def landed_same(path: str) -> bool:
     return staged is not FORGED and any(tree_path(tree, path) == staged for _, tree in landed)
 
 
-def judged_lines(path: str, lines: list[str]) -> list[bool]:
-    """Which of a staged file's added lines (against HEAD) are the commit's own: all, but while a merge brings in
-    parents on origin/main, a line only when its text is also added against each of them (the staged blob diffed
-    with theirs). A line some landed parent has, where it has it, is main's."""
+def judged_lines(path: str, lines: list[str]) -> tuple[list[bool], list[str]]:
+    """Which of a staged file's added lines (against HEAD) are the commit's own, and the text of the file in each landed
+    parent: all lines, but while a merge brings in parents on origin/main, a line only when its text is also added
+    against each of them (the staged blob diffed with theirs). A line some landed parent has, where it has it, is
+    main's."""
     landed = landed_parents()
-    if not landed:
-        return [True] * len(lines)
+    staged = index_entry(path) if landed else None
+    blob = staged_blob(path) if isinstance(staged, tuple) else None  # read through its hash, as committed
+    if blob is None or blob is FORGED:
+        return [True] * len(lines), []
     if landed_same(path):
-        return [False] * len(lines)
-    staged = index_entry(path)
-    if not isinstance(staged, tuple) or staged_blob(path) in (None, FORGED):  # read through its hash, as committed
-        return [True] * len(lines)
+        return [False] * len(lines), [blob.decode("utf-8", "replace")]
     added: list[set[str] | None] = []
+    texts: list[str] = []
     for _, tree in landed:
         entry = tree_path(tree, path)
         if entry is FORGED:
-            return [True] * len(lines)
+            return [True] * len(lines), []
         if entry is None or entry[0] not in ("100644", "100755"):
             added.append(None)  # every line is added against a parent without the file
             continue
-        if verified([entry[1]]).get(entry[1], ("",))[0] != "blob":
-            return [True] * len(lines)
+        obj = verified([entry[1]]).get(entry[1])
+        if not obj or obj[0] != "blob":
+            return [True] * len(lines), []
         diff = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color",
                          "--text", entry[1], staged[1])
         if diff.returncode not in (0, 1):
-            return [True] * len(lines)
+            return [True] * len(lines), []
         out = diff.stdout.decode("utf-8", "replace").split("\n")
         start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
         added.append({line[1:] for line in out[start:] if line.startswith("+")})
-    return [all(s is None or line in s for s in added) for line in lines]
+        texts.append(obj[1].decode("utf-8", "replace"))
+    return [all(s is None or line in s for s in added) for line in lines], texts
 
 
 def tamper_left(path: str, lines: list[str], label: str) -> str | None:
     """QA-4's verdict on a file's added lines with the merge's landed lines set aside: a match counts unless every line
-    it touches is one a landed parent has (a pattern split over main's line and a new one is the commit's)."""
-    judged = judged_lines(path, lines)
+    it touches is one a landed parent has and the text it matched is, as it stands, in one landed parent's file (a
+    pattern split over main's line and a new one, or joined by deleting the lines between two of main's, is the
+    commit's: breaker round 2, ESC-514)."""
+    judged, texts = judged_lines(path, lines)
     if all(judged):
         return label
     text = "\n".join(lines)
@@ -2292,7 +2297,7 @@ def tamper_left(path: str, lines: list[str], label: str) -> str | None:
         while (m := rx.search(text, pos)) is not None:
             first = bisect.bisect_right(starts, m.start()) - 1
             last = bisect.bisect_right(starts, max(m.start(), m.end() - 1)) - 1
-            if any(judged[first:last + 1]):
+            if any(judged[first:last + 1]) or not any(m.group(0) in t for t in texts):
                 return found
             pos = m.start() + 1
     return None

@@ -3291,6 +3291,19 @@ class MergeCommitTest(unittest.TestCase):
         self.stage("ci/flow.yml", "jobs:\n  unit:\n    continue-on-" "error:\n      true\n")
         self.assertEqual(self.verdict(), 1)
 
+    def test_HARN_035_S6_a_pattern_joined_by_deleting_lines_between_mains_lines_is_refused(self):
+        """Breaker round 2 (ESC-514): the resolution adds nothing, only deletes the lines between two of main's, and the
+        lines left read as one pattern main never had."""
+        key = "continue-on-" "error:"
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("ci/flow.yml", f"jobs:\n  unit:\n    {key}\n      false\n    env:\n      STRICT:\n        true\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        self.stage("ci/flow.yml", f"jobs:\n  unit:\n    {key}\n        true\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: ci/flow.yml", self.last)
+
     def test_HARN_035_S6_an_innocent_edit_of_mains_file_commits(self):
         self.merge("origin/main")
         self.stage("tests/test_ci_shape.py", "# shape of the CI\n" + LANDED_TEST + "X = 1\n")
