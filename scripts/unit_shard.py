@@ -25,11 +25,14 @@ PATTERN = "test_*.py"
 # afresh since ESC-501's --no-cache; then split in three, test_mutation_refusals and test_mutation_isolation, after its
 # 460 s in CI ran shard 1 into the timeout, and each re-measured two at a time; test_guard and test_guard_corrections
 # again 2026-12-01 for HARN-034, whose tests moved from test_guard to test_guard_settings, with test_doctor, test_hooks
-# and test_first_commit, after a shard holding them ran 9m50s on CI; test_doctor_lint and test_doctor_lint_presets
-# 2026-12-01 for HARN-033, each alone with an empty npm cache as CI has it, plus a tenth: together, about 305 s in CI
-# ran its shard into the timeout before they were split).
+# and test_first_commit, after a shard holding them ran 9m50s on CI; test_breaker re-measured 2026-12-01 for HARN-025,
+# after its breaker round 27: 451 s alone on a machine where test_ledger took 279 s, so 396 s at this table's speed,
+# then split in three along its classes, test_breaker_rounds and test_breaker_stories, each measured alone the same
+# way: 75 s, 206 s and 169 s where test_ledger took 280 s; test_doctor_lint and test_doctor_lint_presets 2026-12-01 for
+# HARN-033, each alone with an empty npm cache as CI has it, plus a tenth: together, about 305 s in CI ran its shard
+# into the timeout before they were split).
 SECONDS = {
-    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 322, "test_doctor": 194, "test_run_local": 105, "test_guard": 307, "test_guard_settings": 70,
+    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 66, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 194, "test_run_local": 105, "test_guard": 307, "test_guard_settings": 94,
     "test_verify": 80, "test_dashboard": 72, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 12, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
