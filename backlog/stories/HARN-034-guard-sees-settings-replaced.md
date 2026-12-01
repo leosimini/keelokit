@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard sees Claude Code's settings replaced, not only edited"
 wave = 37
 depends_on = ["HARN-032"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "scripts/unit_shard.py", ".github/workflows/ci.yml", "tests/test_scripts.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard.py", "tests/test_guard_settings.py", "scripts/unit_shard.py", ".github/workflows/ci.yml", "tests/test_scripts.py", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-034-guard-sees-settings-replaced.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -136,9 +136,9 @@ The guard still only blocks or lets a call through (INV-002).
 ## Testable units
 | Unit | Test type | File |
 |---|---|---|
-| the shell routes to `.claude` and its settings | unit | tests/test_guard.py (SettingsReplacedTest) |
-| the settings names and the plugin entry, strict JSON | unit | tests/test_guard.py (SettingsReplacedTest) |
-| the search path's name in any case | unit | tests/test_guard.py (SettingsReplacedTest) |
+| the shell routes to `.claude` and its settings | unit | tests/test_guard_settings.py (SettingsReplacedTest) |
+| the settings names and the plugin entry, strict JSON | unit | tests/test_guard_settings.py (SettingsReplacedTest) |
+| the search path's name in any case | unit | tests/test_guard_settings.py (SettingsReplacedTest) |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
@@ -164,6 +164,9 @@ The rebalanced head's CI passed, but the shard holding test_doctor and test_ledg
 than on the measuring machine). The unit suite now runs in five shards (test_doctor, test_hooks and
 test_first_commit re-measured too); the 10-minute timeout is unchanged. test_guard alone now outweighs a fair
 share, so the balance test lets a shard that holds one module alone be the heaviest by that module only.
+
+This story's tests moved from tests/test_guard.py to tests/test_guard_settings.py, unchanged (48 tests; 151 stay), so
+that no single test file outweighs a CI shard; both re-measured (316 and 70 seconds).
 
 ## Breaker rounds
 - Round 1 · head 2f2b848129be0a56e02061945b8ded79d3c48067 · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round

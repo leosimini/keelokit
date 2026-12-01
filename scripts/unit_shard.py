@@ -20,9 +20,10 @@ TESTS = Path(__file__).resolve().parents[1] / "tests"
 # test_ledger_swarm re-measured 2026-11-28 for HARN-022, after its breaker rounds; test_breaker again after round 17;
 # test_guard, test_guard_corrections and test_breaker re-measured 2026-11-30 for HARN-032, after HARN-027 landed;
 # test_guard and test_guard_corrections again 2026-12-01 for HARN-034, whose tests made a shard of four pass 10 minutes,
-# and test_doctor, test_hooks and test_first_commit with them, after the rebalanced shard holding them ran 9m50s on CI).
+# and test_doctor, test_hooks and test_first_commit with them, after the rebalanced shard holding them ran 9m50s on CI;
+# test_guard's HARN-034 tests then moved to test_guard_settings, both re-measured).
 SECONDS = {
-    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 322, "test_doctor": 194, "test_run_local": 105, "test_guard": 418,
+    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 322, "test_doctor": 194, "test_run_local": 105, "test_guard": 316, "test_guard_settings": 70,
     "test_verify": 80, "test_dashboard": 72, "test_hooks": 48, "test_guard_corrections": 33, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 12, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
