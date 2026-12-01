@@ -1754,16 +1754,19 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     rest, base, away = list(args), ROOT.as_posix(), elsewhere or moved
     if any("{" in w for w in rest[:1]):
         return True  # a brace where git names its subcommand (round 11)
-    while rest and rest[0].startswith("-"):
-        if "{" in rest[0] or (rest[0] in GIT_OPTION_TAKES and len(rest) > 1 and "{" in rest[1]) or \
-                (len(rest) > 1 and rest[0] in GIT_OPTION_TAKES and len(rest) > 2 and "{" in rest[2]):
+    i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
+    while i < n and rest[i].startswith("-"):
+        w = rest[i]
+        if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \
+                (n - i > 1 and w in GIT_OPTION_TAKES and n - i > 2 and "{" in rest[i + 2]):
             return True
-        if rest[0] == "-C" and len(rest) > 1:
-            base = posixpath.normpath(posixpath.join(base, expand_word(rest[1])))
+        if w == "-C" and n - i > 1:
+            base = posixpath.normpath(posixpath.join(base, expand_word(rest[i + 1])))
         # Config before the subcommand can change what clean ignores (round 6), as -C or a work tree moves it.
-        away = away or rest[0] in ("-C", "--work-tree", "--git-dir", "-c", "--config-env") or \
-            rest[0].startswith(("--work-tree=", "--git-dir=", "--config-env=", "-c"))
-        rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
+        away = away or w in ("-C", "--work-tree", "--git-dir", "-c", "--config-env") or \
+            w.startswith(("--work-tree=", "--git-dir=", "--config-env=", "-c"))
+        i += 2 if w in GIT_OPTION_TAKES else 1
+    rest = rest[i:]
     if not rest:
         return False
     sub, tail = rest[0], rest[1:]
@@ -2039,12 +2042,12 @@ def inline_config_unplain(segment: str, words: list[str]) -> bool:
         return True  # round 23: a blank or control character bash doesn't split at, which a reader may
     keys = {m.group(1): m.group(2).lower() for w in raw if (m := re.fullmatch(r"GIT_CONFIG_KEY_(\d+)=([A-Za-z][\w.-]*)", w))}
     counted = any(re.match(r"(?i)GIT_CONFIG_(?:COUNT|KEY_)", w) for w in raw)
-    settings = []
+    settings: set[int] = set()  # a set: a line of many settings stays linear (ESC-279)
     for k, w in enumerate(raw):
         if re.search(r"['\"\\]", w) and re.sub(r"['\"\\]", "", w).startswith(("-c", "--config-env")):
             return True  # a quoted or escaped `-c`: what follows isn't read as its setting here
         if w in ("-c", "--config-env"):
-            settings.append(k + 1)
+            settings.add(k + 1)
     for k, w in enumerate(raw):
         variable = False
         if k in settings or (w.startswith(("-c", "--config-env")) and w not in ("-c", "--config-env")):
@@ -2404,12 +2407,12 @@ def inline_alias_writes(word: str, before: list[str]) -> bool:
 def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
-    rest = list(args)
-    while rest and rest[0].startswith("-"):
-        if "{" in rest[0]:
+    i = 0  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
+    while i < len(args) and args[i].startswith("-"):
+        if "{" in args[i]:
             return True
-        rest = rest[2:] if rest[0] in GIT_OPTION_TAKES else rest[1:]
-    return bool(rest) and ("{" in rest[0] or rest[0] in GIT_WRITES | {"checkout-index", "clean"})
+        i += 2 if args[i] in GIT_OPTION_TAKES else 1
+    return i < len(args) and ("{" in args[i] or args[i] in GIT_WRITES | {"checkout-index", "clean"})
 
 
 GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
