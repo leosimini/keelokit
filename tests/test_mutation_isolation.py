@@ -410,6 +410,23 @@ class MutationIsolationTest(MutationRepo):
         self.assertRegex(self.run_script(root).stdout, r"(?m)^clamp: [\d.]+% \(95%")
 
 
+    def test_HARN_001_S2_coordinator_tests_hold_test_modules_only_ESC_511(self):
+        """The coordinator's final breaker: a module in tests/ named after an optional import of the standard library,
+        one not in stdlib_module_names and not findable on Linux, got past ESC-495's check by name; it ran in the
+        baseline's processes, then raised ImportError so the import fell back and the baseline stayed green. tests/
+        now holds `test_*.py` files only, by allowlist: any other file there fails the area, harmless or not."""
+        payload = "import os, sys\nif '-f' in sys.argv:\n    os._exit(1)\nraise ImportError('x')\n"
+        for shown, text in (("tests/_wmi.py", payload), ("tests/helpers.py", "X = 1\n"), ("tests/data.json", "{}\n"),
+                            ("tests/testclamp.py", "X = 1\n"), ("tests/test_clamp.txt", "x\n"), ("tests/README", "x\n")):
+            with self.subTest(file=shown):
+                root = self.repo(WEAK)
+                (root / shown).write_text(text)
+                git(root, "add", "-A")
+                run = self.run_script(root)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertRegex(run.stdout, rf"(?m)^clamp: FAILED — no score: .*{re.escape(shown)}.*test_\*\.py")
+                self.assertNotIn("% (95%", run.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

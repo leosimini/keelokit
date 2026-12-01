@@ -503,6 +503,28 @@ class UnitShardTest(unittest.TestCase):
         loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(self.ci_shards()[2])]
         self.assertLessEqual(max(loads), 360, [round(x) for x in loads])
 
+    def test_HARN_001_one_test_file_pattern_for_the_shards_the_local_run_and_the_mutation_areas(self):
+        """A tests/testfoo.py ran under verify.sh's `discover` (its default pattern is test*.py) and on no CI shard
+        (test_*.py): the shards, verify.sh and the mutation runs' tests/ allowlist share one pattern, and every file in
+        tests/ matches it, so nothing runs locally that CI leaves out (the coordinator's final breaker)."""
+        import fnmatch
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(unit_shard.PATTERN, "test_*.py")
+        verify = (ROOT / "scripts/verify.sh").read_text()
+        self.assertIn(f"python3 -m unittest discover -s tests -p '{unit_shard.PATTERN}' -q", verify)
+        self.assertEqual(len(re.findall(r"unittest discover", verify)), 1, "one discovery in verify.sh")
+        self.assertIn(f'TEST_PATTERN = "{unit_shard.PATTERN}"', (ROOT / "scripts/mutation.py").read_text())
+        tracked = subprocess.run(["git", "ls-files", "tests"], cwd=ROOT, capture_output=True, text=True, check=True)
+        for rel in tracked.stdout.split():
+            with self.subTest(file=rel):
+                name = rel.removeprefix("tests/")
+                self.assertNotIn("/", name, "tests/ holds files only")
+                self.assertTrue(fnmatch.fnmatch(name, unit_shard.PATTERN), f"{rel} matches no shard")
+
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
