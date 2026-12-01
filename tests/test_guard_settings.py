@@ -824,7 +824,26 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git -c help.autoCorrect=1 resotre -s HEAD~1 .claude/settings.json"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        for cmd in ("git -c alias.c='commit' c", "git -c alias.lg='log --oneline' lg", "git -c alias.c c"):
+        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+
+    def test_HARN_034_S1_an_inline_alias_passes_only_from_an_allowlist(self):
+        """After round 18 (the coordinator's call): an inline alias passes only when its value is, as the shell hands it
+        to git, one lowercase word on a short list that writes no work tree or settings (`commit`, what HARN-001's tests
+        need); a bare `-c alias.x` keeps HARN-001's contract. Anything else is refused, as is any alias set through
+        git's config environment. help.autocorrect is read among git's own options only."""
+        for cmd in ("git -c alias.lg='log --oneline' lg", "git -c alias.x=Commit x", "git -c alias.x=log x",
+                    "git -c 'alias.x=\tcommit' x", "git -c alias.x=c\u043emmit x", "git -c alias.x=commit- x",
+                    "git -c alias.x=status x", "git -c alias.x= x", "git -c alias.x=checkout x HEAD~1 -- .claude",
+                    "git --config-env=alias.x=V x", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=commit git x",
+                    "git -calias.x=\\commit x", "git -c help.autocorrect=never status"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c",
+                    "git grep -c help.autocorrect", "git grep -c help.autocorrect -- docs",
+                    "git commit -m '-c help.autocorrect explained'"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
