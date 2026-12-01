@@ -16,17 +16,18 @@ permissions:
 
 jobs:
   unit:
-    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/7
+    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/8
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # The suite outgrew one 10-minute job (9m54s), then two (LEDGER-010), then three (HARN-032, a shard cancelled
-    # at 10m), then four (HARN-001, shards at 9m44s): split it, never raise the timeout. Each shard weighs at most
-    # 6 minutes by measured seconds (tests/test_scripts.py), and branch protection lists the jobs 1/7 to 7/7.
+    # at 10m), then four (HARN-001, shards at 9m44s), then seven, whose ~376 s a shard under HARN-033's lint-test
+    # weights made it eight (HARN-037): split it, never raise the timeout. Each shard weighs at most 6 minutes by
+    # measured seconds (tests/test_scripts.py), and branch protection, where set, lists the jobs 1/8 to 8/8.
     # scripts/unit_shard.py puts every tests/test_*.py in exactly one shard, balanced by measured seconds.
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,7 +46,7 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
       # tests/test_dashboard.py lays both dashboard pages out in Chromium at 320/768/1280 px (UI-1).
       - run: pip install playwright==1.63.0 && python3 -m playwright install --with-deps chromium
-      - run: cd tests && python3 -m unittest -v $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 7)
+      - run: cd tests && python3 -m unittest -v $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 8)
 
   # SEC-1: no secret anywhere in the history (.gitleaks.toml leaves out the guard tests' fake keys).
   secrets:
