@@ -543,3 +543,11 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: every round 28 input refused; no false refusal of everyday lines probed; no regression; the five guard
     suites pass; no crash over about 1100 inputs; long lines of every other shape in under 0.3 s. Probe:
     /tmp/review29/h/.
+- Round 30 · head 68670b643ddbfacdd313a89e514bbcd9f0ffaae2 · 1 finding (HIGH, a regression of round 29's fix): fixed in the commit that records this round
+  - Narrow, on round 29's one-pass check of plainly written values, under the coordinator's stopping rule.
+  - HIGH, a regression: counting plainly written values per key let a harmless setting elsewhere on the line vouch for
+    a longer value of the same key written inside quotes, where git is named through an expansion and the text pass
+    is the only check. Each setting is now judged where it is written: its stretch of the line must be the key and
+    the value alone, bare or quoted whole, closing every quote it opens, at any depth of command string.
+  - Held otherwise: round 29's inputs give the same answers; long lines of settings stay linear; no crash; the guard
+    suites pass. Probe: /tmp/review30/.

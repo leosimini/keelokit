@@ -28,7 +28,6 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
-import collections  # noqa: E402
 import fnmatch  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
@@ -2254,7 +2253,8 @@ def config_text_refused(cmd: str) -> bool:
     however deep.
     Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
     cmd = re.sub(r"\\\r?\n", "", cmd)  # bash joins a continued line (round 27)
-    text = re.sub(r"['\"\\]", "", cmd)
+    kept = [i for i, c in enumerate(cmd) if c not in "'\"\\"]  # where each character of `text` sits in `cmd`
+    text = "".join(cmd[i] for i in kept)
     if not CONFIG_TEXT.search(text) or not git_could_run(cmd):
         return False
     for word in text.split():
@@ -2265,14 +2265,13 @@ def config_text_refused(cmd: str) -> bool:
         name = config_key(m.group(1))
         if name is not None and name not in SAFE_KEYS:
             return True  # its value comes from the environment: only a key that takes any value
-    found = [(m.group(1), m.group(2)) for m in DOTTED_KEY.finditer(text)]
-    seen = collections.Counter(key.lower() for key, _ in found)
-    plain = plain_settings(cmd)
-    for key, value in found:
+    for m in DOTTED_KEY.finditer(text):
+        key, value = m.group(1), m.group(2)
         name = config_key(key)
         if name is None:
             continue  # git refuses it and runs nothing
-        alone = plain[(key.lower(), value)] >= seen[key.lower()]  # every `key=` written with this value alone
+        # Round 30: judged where it is written (a count per key let a plain one elsewhere vouch for this one).
+        alone = written_alone(cmd, kept[m.start(1)], key, value)
         if name.startswith("alias.") and len(name.split(".")) == 2:
             if value not in ALIAS_SAFE or not alone:
                 return True
@@ -2281,20 +2280,21 @@ def config_text_refused(cmd: str) -> bool:
     return False
 
 
-PLAIN_SETTING = re.compile(r"""(?:(?:^|[\s;&|(])(?:-c|--config-env=?)?([A-Za-z0-9][\w.-]*)=(?:'([^'"\s]+)'|"([^'"\s]+)"|"""
-                           r"""([^\s'";&|)\\]+))|'([A-Za-z0-9][\w.-]*)'='([^'"\s]+)')(?=['"]*(?:$|[\s;&|)]))""")
-
-
-def plain_settings(cmd: str) -> collections.Counter:
-    """How often each `key=value` of the line is written plainly, its value alone (bare or quoted whole), so the text
-    with quotes and escapes removed didn't make a longer value look listed (round 27); one pass over the line (round
-    29: one search per key grew with the square of the line)."""
-    out: collections.Counter = collections.Counter()
-    for m in PLAIN_SETTING.finditer(cmd):
-        key = m.group(1) or m.group(5)
-        value = next(g for g in (m.group(2), m.group(3), m.group(4), m.group(6)) if g is not None)
-        out[(key.lower(), value)] += 1
-    return out
+def written_alone(cmd: str, at: int, key: str, value: str) -> bool:
+    """Whether the setting whose key starts at `at` is written with this value alone: its blank-delimited stretch of
+    the line, as written, is the key and the value, bare or quoted whole (the setting or the value, or git's own
+    `'key'='value'`), behind an optional `-c`, `--config-env=` or `NAME=`, and every quote it opens it closes, so no
+    quote carries a longer value past it, at whatever depth of command string it sits (round 30)."""
+    start, end = at, at
+    while start > 0 and cmd[start - 1] not in " \t\n":
+        start -= 1
+    while end < len(cmd) and cmd[end] not in " \t\n":
+        end += 1  # the stretch's own length: a line of many settings stays linear
+    word = cmd[start:end]
+    k, v = re.escape(key), re.escape(value)
+    m = re.fullmatch(rf"(?i)(?:[A-Za-z_]\w*=)?(['\"]*)(?:-c|--config-env=?)?(?:{k}=(?:{v}|'{v}'|\"{v}\")|'{k}'='{v}'|"
+                     rf"\"{k}\"=\"{v}\")(['\"]*)[;&|)]*", word)
+    return bool(value) and m is not None and len(m.group(2)) >= len(m.group(1))
 
 
 def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
