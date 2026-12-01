@@ -2023,7 +2023,7 @@ def raw_tokens(segment: str) -> list[str] | None:
             quote = "" if c == quote else quote
         elif c in "'\"":
             quote = c
-        elif c.isspace():
+        elif c in " \t\n":  # bash's blanks only (round 23: Python's isspace split words bash keeps whole)
             if cur:
                 out.append(cur)
             cur = ""
@@ -2055,8 +2055,8 @@ def inline_config_unplain(segment: str, words: list[str]) -> bool:
                  for w in words + (raw or [])) or bool(re.search(r"(?i)GIT_CONFIG_\w*=", segment))
     if not config:
         return False
-    if raw is None:
-        return True
+    if raw is None or re.search(r"[^\S \t\n]|[\x00-\x08\x0b-\x1f\x7f]", segment):
+        return True  # round 23: a blank or control character bash doesn't split at, which a reader may
     keys = {m.group(1): m.group(2).lower() for w in raw if (m := re.fullmatch(r"GIT_CONFIG_KEY_(\d+)=([A-Za-z][\w.-]*)", w))}
     counted = any(re.match(r"(?i)GIT_CONFIG_(?:COUNT|KEY_)", w) for w in raw)
     settings = []
@@ -2144,7 +2144,7 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
     git couldn't parse it."""
     out, i = [], 0
     while True:
-        while i < len(text) and text[i].isspace():
+        while i < len(text) and text[i] in " \t\n\r":  # git's isspace
             i += 1
         if i >= len(text):
             return out
@@ -2160,8 +2160,8 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
             out.append((key, value))
         else:
             key, eq, value = key.partition("=")
-            out.append((key, value if eq else None))
-        if i < len(text) and not text[i].isspace():
+            out.append((key.strip(" \t\n\r"), value if eq else None))  # git trims an old-style key (round 23)
+        if i < len(text) and text[i] not in " \t\n\r":
             return None
 
 
@@ -2174,7 +2174,7 @@ def inline_config_key_refused(segment: str) -> bool:
     raw = raw_tokens(segment) or []
     for w in raw:
         try:
-            word = shlex.split(w, posix=True)[0] if w else ""
+            word = (shlex.split(w, posix=True)[0] if w else "").lstrip("(")  # a subshell's `(` (round 23)
         except (ValueError, IndexError):
             return True
         m = re.fullmatch(r"(?i)(GIT_CONFIG_\w*)=(.*)", word, re.S)
@@ -2192,8 +2192,8 @@ def inline_config_key_refused(segment: str) -> bool:
                     for key, value in pairs):
                 return True  # read as git reads it, by the same list (the coordinator's call)
     for k, w in enumerate(raw):
-        if Path(re.sub(r"['\"]", "", w)).name != "git":
-            continue
+        if Path(re.sub(r"['\"]", "", w).lstrip("(")).name != "git":
+            continue  # a subshell's `(` glued to git (round 23)
         j = k + 1
         while j < len(raw) and raw[j].startswith("-"):
             opt = raw[j]
@@ -2352,6 +2352,10 @@ def settings_replaced_as_written(cmd: str) -> bool:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
         if re.search(r"\$['\"]", segment) and ansi_c_command(segment):
             return True  # `$'…'` where a command is named: what runs can't be read (round 10)
+        gits = any(head == "git" for _, head in positions) or any(
+            Path(re.sub(r"['\"]", "", w).lstrip("(")).name == "git" for w in raw_tokens(segment) or [])
+        if gits and (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
+            return True  # rounds 20 to 23, the coordinator's call: inline config on a plain line, of listed keys only
         if not positions:
             continue
         gits = [k for k, head in positions if head == "git"][:8]  # bounded: `git git git …` stays linear
@@ -2360,9 +2364,6 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
-        if any(head == "git" for _, head in positions) and (inline_config_unplain(segment, words) or
-                                                             inline_config_key_refused(segment)):
-            return True  # rounds 20 to 22, the coordinator's call: inline config on a plain line, of listed keys only
         # Every word of the segment, as before round 18 (round 19: reading git's options only stopped at a redirection
         # or an empty expansion before `-c`); a subcommand's `-c` naming such config is an intended over-block.
         config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \

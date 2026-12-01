@@ -447,3 +447,15 @@ still run against the guard's mutants (MUT-1), kept by a test.
     pass, is kept.
   - Residual, the coordinator's backlog: config files named through git's config environment or written by git
     config can carry keys that run a command; HARN-032's territory, its own story.
+- Round 23 · head a60fb45cdde6a61165870121973f1db4e534eac9 · 3 findings (HIGH): fixed in the commit that records this round
+  - Narrow, on the inline-config list and plainness, with the splitter and tokenizer probes round 22 didn't reach (a
+    first attempt was stopped by a safety classifier before probing and was run again).
+  - HIGH: git trims an old-style key in its parameters variable, which the list read untrimmed; now trimmed as git
+    does.
+  - HIGH: a blank or control character that bash doesn't split at split the guard's words, ending its walk of git's
+    options early; words now split at bash's blanks only, and an inline-config segment holding any other is refused.
+  - HIGH: a subshell's opening parenthesis glued to git hid it from the list; git is found there too.
+  - Held: listed keys and values in every spelling probed, git's global options before `-c`, its config environment
+    and `--config-env`, git found through wrappers, quoting, substitutions and groups, a subcommand's own `-c`; no
+    regression against round 21's head; HARN-001's, HARN-032's and LOG-4's cases pass; no crash. Probe:
+    /tmp/breaker23b/.
