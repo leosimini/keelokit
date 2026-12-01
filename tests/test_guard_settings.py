@@ -1215,6 +1215,21 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_each_listed_value_is_judged_where_it_is_written(self):
+        """Round 30: counting plainly written values per key let a harmless one elsewhere on the line vouch for a
+        longer value of the same key written inside quotes; each occurrence is now judged where it is written."""
+        for cmd in ("G=git; $G -c \"core.editor=vi -es ;touch m\" commit --allow-empty ; echo _'core.editor'='vi'",
+                    "G=git; $G -c \"core.pager=cat && touch m\" log; echo x'core.pager'='cat'",
+                    "/usr/bin/g?t -c 'core.editor=vi -es;touch m' commit; echo core.editor=vi",
+                    "G=git; $G -c core.editor=vi'x y' commit", "G=git; $G -c core.editor=vi\\ -es commit",
+                    "G=git; $G -c \"alias.c=commit && touch m\" c; echo _'alias.c'='commit'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("G=git; $G -c \"core.editor=vi\" commit", "G=git; $G -c core.pager='cat' log",
+                    "G=git; $G -c core.editor=vi\"\" commit", "GIT_CONFIG_PARAMETERS=\"'core.pager'='cat'\" git log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
