@@ -838,7 +838,7 @@ class SettingsReplacedTest(unittest.TestCase):
                     "git -c 'alias.x=\tcommit' x", "git -c alias.x=c\u043emmit x", "git -c alias.x=commit- x",
                     "git -c alias.x=status x", "git -c alias.x= x", "git -c alias.x=checkout x HEAD~1 -- .claude",
                     "git --config-env=alias.x=V x", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.x GIT_CONFIG_VALUE_0=commit git x",
-                    "git -calias.x=\\commit x", "git -c help.autocorrect=never status"):
+                    "git -c 'alias.x=\\commit' x", "git -c help.autocorrect=never status"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
         for cmd in ("git -c alias.c='commit' c", "git -c alias.c c", "git -calias.c=commit c",

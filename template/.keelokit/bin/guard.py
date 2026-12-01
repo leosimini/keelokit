@@ -2006,14 +2006,14 @@ def ansi_c_command(segment: str) -> bool:
     return False
 
 
-ALIAS_WRITERS = GIT_WRITES | {"checkout-index", "clean", "sparse-checkout", "read-tree", "switch"}
+ALIAS_SAFE = {"commit"}  # what HARN-001's tests set inline: subcommands that write no work tree or settings
 
 
 def inline_alias_writes(word: str, before: list[str]) -> bool:
-    """A git alias set for this command that can write the work tree (round 6, narrowed after the merge with HARN-001,
-    whose tests let an alias of `commit` pass): through git's config environment or --config-env (its value isn't
-    on the line), or with `-c` to a shell command, an option, an expansion or a work-tree subcommand. `-c alias.c`
-    with no value, or one naming another subcommand, writes nothing here."""
+    """An alias set for this command that isn't on the allowlist (round 6, narrowed after the merge with HARN-001 and
+    round 17, the coordinator's call): through git's config environment or --config-env always (its value isn't on
+    the line); with `-c`, unless the value, as the shell hands it to git, is one lowercase ASCII word in ALIAS_SAFE.
+    `-c alias.x` with no value keeps HARN-001's contract."""
     if re.match(r"(?i)GIT_CONFIG_\w*=", word) or word.startswith("--config-env") or before == ["--config-env"]:
         return True
     if not (word.startswith("-c") or before == ["-c"]):
@@ -2021,11 +2021,21 @@ def inline_alias_writes(word: str, before: list[str]) -> bool:
     setting = word[2:] if word.startswith("-c") else word
     if "=" not in setting:
         return False
-    value = setting.split("=", 1)[1].strip()
-    if any(c in value for c in "\\'\"$`{!"):
-        return True  # git splits an alias with its own quoting and escapes (round 17): any of them, or a shell, refused
-    first = value.split()[0] if value.split() else ""
-    return first.startswith("-") or fold(first) in ALIAS_WRITERS
+    value = setting.split("=", 1)[1]
+    return not (re.fullmatch(r"[a-z][a-z-]*", value, re.ASCII) and value in ALIAS_SAFE)
+
+
+def git_config_words(words: list[str], k: int) -> list[tuple[str, list[str]]]:
+    """(word, the word before it) for git's own options before its subcommand, from the git at index k: where `-c` and
+    --config-env set config (not a subcommand's `-c`, as grep's count or a message)."""
+    out, i = [], k + 1
+    while i < len(words) and words[i].startswith("-"):
+        out.append((words[i], words[i - 1:i]))
+        if words[i] in GIT_OPTION_TAKES and i + 1 < len(words):
+            out.append((words[i + 1], words[i:i + 1]))
+            i += 1
+        i += 1
+    return out
 
 
 def guarded_git(args: list[str]) -> bool:
@@ -2158,12 +2168,14 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
         if re.search(r"\$['\"]", segment) and guarded:
             return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
-        if any(name == "git" for _, name in positions) and any(
-                ("alias." in fold(w) and inline_alias_writes(w, words[k - 1:k])) or
-                ("help.autocorrect" in fold(w) and (words[k - 1:k] in (["-c"], ["--config-env"]) or
-                                                     w.startswith(("-c", "--config-env")) or
-                                                     re.match(r"(?i)GIT_CONFIG_\w*=", w)))
-                for k, w in enumerate(words)):  # help.autocorrect turns a misspelled subcommand into one (round 17)
+        config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)]  # git's config environment
+        for k, name in positions:
+            if name == "git":
+                config += git_config_words(words, k)
+        if any(("alias." in fold(w) and inline_alias_writes(w, before)) or
+               ("help.autocorrect" in fold(w) and (before in (["-c"], ["--config-env"]) or before == [w] or
+                                                   w.startswith(("-c", "--config-env"))))
+               for w, before in config):  # help.autocorrect turns a misspelled subcommand into one (round 17)
             return True  # an alias set for the command that can write the work tree hides its subcommand (round 6)
         # Each word judged once; a position looks at the words after it (linear in the segment).
         n = len(words)

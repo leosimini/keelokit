@@ -173,9 +173,11 @@ gives way to HARN-001's seven, with SECONDS re-measured for both stories (test_g
 story's escape entries renumbered ESC-523 to ESC-568, past main's.
 
 Two follow-ups of the merge: HARN-001's guard tests let a git alias of a subcommand that writes no work tree pass
-(`-c alias.c=commit`), so the alias rule of round 6 now refuses only an alias that can write the work tree (a shell
-command, an option, an expansion, a work-tree subcommand, or any alias set through git's config environment), the
-coordinator's call; and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
+(`-c alias.c=commit`, and a bare `-c alias.c`), so the alias rule of round 6, which refused every inline alias, takes a
+short allowlist instead: an inline alias passes only when its value, as the shell hands it to git, is one lowercase word
+in {commit} (what HARN-001's tests set), or it has no value; any other value, and any alias set through git's config
+environment or --config-env, is refused. A deliberate, minimal loosening to meet main's contract, the coordinator's
+call after round 17 found a denylist reading git's quoting wrong. help.autocorrect is refused among git's own options; and the guard area of .keelokit/critical.toml lists test_guard_settings.py, so the moved tests
 still run against the guard's mutants (MUT-1), kept by a test.
 
 ## Breaker rounds
@@ -380,3 +382,9 @@ still run against the guard's mutants (MUT-1), kept by a test.
     into one. Probe: /tmp/breaker17-HARN-034/probe.py.
   - Held: the mutation map (critical.toml lists the moved tests; 49 of the guard area's test ids come from them), the
     rest of the alias rule, both guard copies identical, the mutation and doctor tests.
+- Round 18 · head b42002fbf9ef69e5be45c4d8cfc5162775328e37 · clean
+  - Narrow, on round 17's fix. Held: every round-17 spelling refused, alias parity with the direct forms, the
+    autocorrect refusal in every spelling tried, no regression, no crash. Noted (over-blocks, fixed after it with the
+    allowlist): a quote in a harmless alias, and a subcommand's `-c` (grep's count, a message) read as git's.
+    Older, Residuals: config set in another segment or for a wrapper of git, and config files.
+  - After it, by the coordinator's call: the alias allowlist above, and the autocorrect check among git's own options.
