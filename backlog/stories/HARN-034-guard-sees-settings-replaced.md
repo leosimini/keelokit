@@ -156,8 +156,17 @@ rounds 7 to 14 each found something, fixed monotonically (round 6's root-copy ru
 11's quoting check narrowed by the coordinator's calls). Round 14 is the last round (coordinator's call): remaining
 shell-reading gaps move to the guard lexer story, which starts next.
 
+After the close: the closing commit's CI cancelled a unit shard at the job's 10-minute timeout (this story's tests
+grew test_guard from 294 to 418 measured seconds and unbalanced the four-shard split). test_guard and
+test_guard_corrections were re-measured and the table updated (four shards of about 472 seconds each); the timeout
+is unchanged, by Keelokit's rule.
+The rebalanced head's CI passed, but the shard holding test_doctor and test_ledger ran 9m50s (both run slower on CI
+than on the measuring machine). The unit suite now runs in five shards (test_doctor, test_hooks and
+test_first_commit re-measured too); the 10-minute timeout is unchanged. test_guard alone now outweighs a fair
+share, so the balance test lets a shard that holds one module alone be the heaviest by that module only.
+
 ## Breaker rounds
-- Round 1 · head 2f2b848eb2d1cf2ff3a2d31bbd4dbcd5ce86e6ca · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round
+- Round 1 · head 2f2b848129be0a56e02061945b8ded79d3c48067 · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round
   - HIGH, in scope (a regression of this story's S5): the search path's own reference in an appended value was read
     in any case, so a value naming another, empty variable passed and put the current directory first. Only the
     assigned name is read in any case. Probe: /tmp/breaker1-HARN-034/probes/b.sh. ESC-473.
@@ -330,11 +339,3 @@ shell-reading gaps move to the guard lexer story, which starts next.
     crash or timeout on about 260 fuzzed and pathological lines.
   - Round 14 is the last round (coordinator's call): remaining shell-reading gaps move to the guard lexer story, which
     starts next.
-- After the close: the closing commit's CI cancelled a unit shard at the job's 10-minute timeout (this story's tests
-  grew test_guard from 294 to 418 measured seconds and unbalanced the four-shard split). test_guard and
-  test_guard_corrections were re-measured and the table updated (four shards of about 472 seconds each); the timeout
-  is unchanged, by Keelokit's rule.
-- The rebalanced head's CI passed, but the shard holding test_doctor and test_ledger ran 9m50s (both run slower on CI
-  than on the measuring machine). The unit suite now runs in five shards (test_doctor, test_hooks and
-  test_first_commit re-measured too); the 10-minute timeout is unchanged. test_guard alone now outweighs a fair
-  share, so the balance test lets a shard that holds one module alone be the heaviest by that module only.
