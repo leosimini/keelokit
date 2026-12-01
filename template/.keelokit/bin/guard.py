@@ -1182,9 +1182,12 @@ def alias_bypass(cmd: str) -> bool:
 
 def shell_scripts(words: list[str]) -> list[str]:
     """The scripts a command line hands to a shell (`bash -c "…"`, `script -c "…"`), to eval, or to env's -S."""
-    shell = next((i for i, w in enumerate(words) if Path(w).name in SHELLS | {"script", "su"}), None)
+    shell = next((i for i, w in enumerate(words) if Path(w).name in SHELLS | {"script", "su", "runuser", "sg"}), None)
     scripts = [words[i + 1] for i in range(len(words) - 1)
                if shell is not None and i > shell and re.fullmatch(r"-[a-z]*c[a-z]*", words[i])]
+    if shell is not None and Path(words[shell]).name == "sg" and shell + 2 < len(words) and \
+            not words[shell + 2].startswith("-"):
+        scripts.append(words[shell + 2])  # `sg group command` (HARN-034 round 24)
     env = next((i for i, w in enumerate(words) if Path(w).name == "env"), None)
     for i, w in enumerate(words):
         if env is None or i <= env:
@@ -2165,6 +2168,12 @@ def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
             return None
 
 
+def is_git_word(word: str) -> bool:
+    """Whether a word as written runs git: its last piece after a glued opener or operator (a subshell's `(`, `!(`, a
+    background `&`, which segments() doesn't split at), quotes removed, names git (rounds 23 and 24)."""
+    return Path(re.split(r"[&|;(!{]", re.sub(r"['\"]", "", word))[-1]).name == "git"
+
+
 def inline_config_key_refused(segment: str) -> bool:
     """Inline config of a key off the list (round 22): any key that isn't in SAFE_KEYS, RUN_KEYS (with a listed value)
     or alias.*, set by `-c` or `--config-env` among git's own options (a `-c` after the subcommand is the subcommand's,
@@ -2174,10 +2183,10 @@ def inline_config_key_refused(segment: str) -> bool:
     raw = raw_tokens(segment) or []
     for w in raw:
         try:
-            word = (shlex.split(w, posix=True)[0] if w else "").lstrip("(")  # a subshell's `(` (round 23)
+            word = shlex.split(w, posix=True)[0] if w else ""
         except (ValueError, IndexError):
             return True
-        m = re.fullmatch(r"(?i)(GIT_CONFIG_\w*)=(.*)", word, re.S)
+        m = re.search(r"(?i)(?:^|[&|;(!{])(GIT_CONFIG_\w*)=(.*)", word, re.S)  # behind a glued opener (rounds 23, 24)
         if not m:
             continue
         name, text = m.group(1), m.group(2)
@@ -2192,8 +2201,8 @@ def inline_config_key_refused(segment: str) -> bool:
                     for key, value in pairs):
                 return True  # read as git reads it, by the same list (the coordinator's call)
     for k, w in enumerate(raw):
-        if Path(re.sub(r"['\"]", "", w).lstrip("(")).name != "git":
-            continue  # a subshell's `(` glued to git (round 23)
+        if not is_git_word(w):
+            continue
         j = k + 1
         while j < len(raw) and raw[j].startswith("-"):
             opt = raw[j]
@@ -2352,8 +2361,7 @@ def settings_replaced_as_written(cmd: str) -> bool:
                 positions.append((k + 1, GIO_VERBS[words[k + 1]]))
         if re.search(r"\$['\"]", segment) and ansi_c_command(segment):
             return True  # `$'…'` where a command is named: what runs can't be read (round 10)
-        gits = any(head == "git" for _, head in positions) or any(
-            Path(re.sub(r"['\"]", "", w).lstrip("(")).name == "git" for w in raw_tokens(segment) or [])
+        gits = any(head == "git" for _, head in positions) or any(is_git_word(w) for w in raw_tokens(segment) or [])
         if gits and (inline_config_unplain(segment, words) or inline_config_key_refused(segment)):
             return True  # rounds 20 to 23, the coordinator's call: inline config on a plain line, of listed keys only
         if not positions:

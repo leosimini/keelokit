@@ -459,3 +459,13 @@ still run against the guard's mutants (MUT-1), kept by a test.
     and `--config-env`, git found through wrappers, quoting, substitutions and groups, a subcommand's own `-c`; no
     regression against round 21's head; HARN-001's, HARN-032's and LOG-4's cases pass; no crash. Probe:
     /tmp/breaker23b/.
+- Round 24 · head 10f8a22a76d5b4a7ca9accd6fe12e25c8b6a026a · 2 findings (HIGH): fixed in the commit that records this round
+  - Narrow, on round 23's fixes and the inline-config rule (a first attempt was stopped by a safety classifier before
+    probing and was run again).
+  - HIGH: a background `&` (which the segment split doesn't cut at) or `!(` glued to git hid it from the list; git and
+    git's config environment are now found behind any glued opener or operator.
+  - HIGH: sg and runuser hand a command string to a shell as su does, and their strings went unread; they are read
+    like su's.
+  - Held: glued `((`, groups, substitutions, arithmetic; every wrapper probed (timeout, nohup, nice, xargs, find's
+    exec and others); separators and CR/LF line endings; padded keys git refuses; two parameters words; no
+    regression against round 23's head; no crash over about 560 inputs and a fuzz set. Probe: /tmp/review24/h/.
