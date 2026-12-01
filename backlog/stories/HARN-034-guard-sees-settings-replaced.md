@@ -575,7 +575,8 @@ still run against the guard's mutants (MUT-1), kept by a test.
   - Held: escaped quotes, partly quoted values, nested strings that close properly, two settings in one stretch,
     ANSI-C quoting and assignment prefixes; everyday lines pass; 20000 inline aliases in 9.6 s and an 80 KB nested
     line in 3.6 s, against the hook's 60 s; the guard suites pass; no crash. Probe: /tmp/review31/h/.
-- Round 32 — coordinator's final cold breaker (past the cap, coordinator's call) · head 2089566af91bff8d74d8c201b6f9fbb8e433497f · clean
+- Round 32 · head 2089566af91bff8d74d8c201b6f9fbb8e433497f · clean
+  - The coordinator's final cold breaker (past the cap, the coordinator's call).
   - On the head merged onto main 348124f: a differential harness over main, round 29's head and this head, about 700
     crafted inputs and 480 mined from the tests, with real git runs in a throwaway repository.
   - No regression against main; no fail-open in this story's code: the check of each setting where it is written held
