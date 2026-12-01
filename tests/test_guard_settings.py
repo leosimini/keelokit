@@ -1057,6 +1057,24 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_inline_config_is_read_behind_any_glued_opener(self):
+        """Round 24: a background `&` (which segments don't split at) or `!(` glued to git hid it from the list, and
+        sg and runuser hand a command string to a shell as su does."""
+        for cmd in ("x&git -c core.pager=less log", "true &git -c core.pager=less log",
+                    "x&(git -c core.fsmonitor=x status)", "x &(git -c core.pager=less log)",
+                    "x&!(git -c core.pager=less log)", "x|&(git -c core.pager=less log)", "(x&git -c core.pager=less log)",
+                    "(x&(git -c core.pager=less log))", 'x&"git" -c core.pager=less log',
+                    "x&git --config-env=core.pager=X log", "x&GIT_CONFIG_PARAMETERS=\"'core.pager'='less'\" git log",
+                    "!(git -c core.pager=less log)", "x;!(git -c core.pager=less log)",
+                    "sg grp 'git -c core.pager=less log'", "sg grp -c 'git -c core.pager=less log'",
+                    'sg grp "git -c core.fsmonitor=x status"', "runuser -c 'git -c core.pager=less log' root"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("x&git -c core.pager=cat log", "!(git -c core.editor=vim commit)", "sg grp 'git log'",
+                    "runuser -c 'git status' root"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
