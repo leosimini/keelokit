@@ -3095,6 +3095,7 @@ class MergeCommitTest(unittest.TestCase):
     branch's own; anything else is judged as before."""
     setUp_ = GuardTest.setUp
     tearDown = GuardTest.tearDown
+    module = GuardTest.module
     env = GuardRegistryTest.env
     install_hook = GuardRegistryTest.install_hook
     forge_object = QA4AllowTest.forge_object
@@ -3135,9 +3136,9 @@ class MergeCommitTest(unittest.TestCase):
         (self.repo / rel).write_text(content)
         sh(self.repo, "git", "add", "-f", rel)
 
-    def verdict(self) -> int:
+    def verdict(self, env: dict | None = None) -> int:
         run = subprocess.run(["python3", "-I", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=self.repo,
-                             capture_output=True, text=True, env=self.env())
+                             capture_output=True, text=True, env=env or self.env())
         self.assertNotIn("Traceback", run.stderr)
         self.last = run.stderr
         return run.returncode
@@ -3249,6 +3250,35 @@ class MergeCommitTest(unittest.TestCase):
         sh(self.repo, "git", "rm", "-q", mig)
         self.assertEqual(self.verdict(), 1)
         self.assertIn("DB-1", self.last)
+
+    def test_HARN_035_S4_a_quoted_path_is_never_exempt(self):
+        """Breaker round 4 (ESC-519): a `.env` under a name git quotes in its listing, staged during a merge, read as
+        absent on both sides and was let through. A quoted spelling is never exempt."""
+        self.merge("origin/main")
+        self.stage(os.fsdecode("d\u00e9/.env".encode()), "SECRET=x\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("SEC-2", self.last)
+
+    def test_HARN_035_S4_how_a_listing_entry_maps_to_the_index_and_the_landed_tree(self):
+        """The coordinator's rule after round 4: a quoted spelling, or a path the index lacks, is never identical by
+        absence; a deletion counts only when HEAD has the path, the landed parent lacks it and the index lacks it."""
+        sh(self.repo, "git", "checkout", "-q", "main")
+        sh(self.repo, "git", "rm", "-q", "tests/test_ci_shape.py")
+        sh(self.repo, "git", "commit", "-qm", "main drops the file", "--no-verify")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.commit("tests/test_ci_shape.py", LANDED_TEST, "the branch has the file")
+        run = sh(self.repo, "git", "merge", "--no-ff", "--no-commit", "origin/main")
+        guard = self.module()
+        self.assertTrue(guard.landed_parents(), run.stdout + run.stderr)
+        sh(self.repo, "git", "rm", "-q", "--cached", "tests/test_ci_shape.py")
+        self.assertTrue(guard.landed_same("tests/test_ci_shape.py", "D"), "main's deletion, merged")
+        self.assertFalse(guard.landed_same("tests/test_ci_shape.py", "M"), "no index entry is no identity")
+        self.assertFalse(guard.landed_same("tests/never.py", "D"), "HEAD lacks it: no deletion to exempt")
+        self.assertFalse(guard.landed_same('"t\\303\\251.py"', "D"), "a quoted spelling")
+        self.assertFalse(guard.landed_same('"t\\303\\251.py"', "A"), "a quoted spelling")
+        sh(self.repo, "git", "add", "-f", "tests/test_ci_shape.py")
+        self.assertFalse(guard.landed_same("tests/test_ci_shape.py", "D"), "the index still has it")
 
     # S5: an octopus merge: each landed parent counts, an unlanded one doesn't
 
@@ -3413,7 +3443,9 @@ class MergeCommitTest(unittest.TestCase):
         sh(self.repo, "git", "replace", "--graft", head, self.rev("HEAD^"), tip)
         sh(self.repo, "git", "checkout", tip, "--", "tests/test_ci_shape.py")
         (self.repo / ".git/MERGE_HEAD").write_text(tip + "\n")
-        self.assertEqual(self.verdict(), 1)
+        # A commit that honours replace refs (an earlier in-process test may leave GIT_NO_REPLACE_OBJECTS set here).
+        honours = {k: v for k, v in self.env().items() if k not in ("GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE")}
+        self.assertEqual(self.verdict(honours), 1)
 
     def test_HARN_035_S7_a_rewritten_tree_of_the_landed_parent_lands_nothing(self):
         """origin/main's tree rewritten in place to hold the resolution's file: its blob is not what main landed."""

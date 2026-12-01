@@ -18,7 +18,8 @@ brings reads as the branch's addition. Every open pull request must merge main, 
 
 This loosens the guard, so it stays narrow. While a merge is in progress (MERGE_HEAD exists), a staged file is
 exempt from the pre-commit's per-file rules only when its whole blob is identical, byte for byte (mode too), to that
-path's blob in a merged parent that is already on origin/main (both without the file counts, for a deletion). No line
+path's blob in a merged parent that is already on origin/main. A deletion counts only when HEAD has the path and the
+landed parent and the index lack it; a listing spelling git quotes is never exempt (after round 4). No line
 or match is ever main's on its own: rounds 1 to 3 found three ways to steer a line-level exemption, and the
 coordinator replaced it with this rule after round 3. Every other file is judged exactly as before, against the first
 parent. Content identical only to an unlanded parent gets nothing; with no origin/main, or a parent it does not reach, nothing changes (fail closed). "Landed" rests on nothing
@@ -71,7 +72,8 @@ Scenario: [S3] Content identical only to an unlanded parent gets no exemption
   When a branch merges a side branch carrying the pattern or a registry change, or a local main not yet on origin/main
   Then the pre-commit refuses it
 
-Scenario: [S4] Without origin/main, or with a MERGE_HEAD that is no object name or names a commit HEAD has, judged as before
+Scenario: [S4] Without origin/main, with a MERGE_HEAD that is no object name or names a commit HEAD has, or for a
+  listing spelling the index doesn't hold, judged as before
   Then the merge of main's content is refused
   And a MERGE_HEAD naming a commit of origin/main already in HEAD (git writes no merge for it) exempts nothing
 
@@ -135,3 +137,13 @@ The guard still only blocks or lets a call through (INV-002).
     coordinator's call (2026-12-01, under Leo's standing authorization), after the line-level exemption was replaced
     by whole-file identity; a fresh cold breaker scoped to the whole-file exemption, how a parent is judged landed,
     and who can move origin/main.
+- Round 4 · head 3ba19dbcbd3ac054d7b0af734c48ae1fea7b17ff · 1 finding (HIGH): ESC-519 · fixed in the commit that records this round
+  - HIGH, in scope, fail-open: the whole-file identity read "absent from the index and from the landed tree" as
+    identical for a path spelling the index does not hold, so a file a path rule refused was let through during a
+    merge. On the coordinator's call: a spelling git quotes is never exempt; a change needs an index entry under
+    that spelling equal to the landed one; a deletion counts only when HEAD has the path and the landed parent and
+    the index lack it. ESC-519. Probe: breaker4/p1_quoted_path_env.sh.
+  - Held: blob and mode identity, MERGE_HEAD shapes (INV-002), header parsing, both walks and git's own ancestry
+    check; the forged-origin/main argument (no capability beyond the hookless-commit residual).
+  - Past the cap: round 5 run by the coordinator's call (2026-12-01, under Leo's standing authorization), scoped only
+    to how the exemption maps a listing entry to the index and landed-tree entries.

@@ -2246,12 +2246,24 @@ def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
     return entry
 
 
-def landed_same(path: str) -> bool:
-    """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it (both
-    without it counts), so whatever it holds is main's."""
+def landed_same(path: str, status: str = "M") -> bool:
+    """While a merge is in progress: the staged `path` is exactly as a merged parent on origin/main has it, so whatever
+    it holds is main's. How a listing entry maps to the index and the trees (the coordinator's rule after breaker round
+    4, ESC-519): a spelling git quotes is never exempt; a change needs an index entry under that very spelling equal
+    to the landed parent's entry; a deletion (`D`) counts only when HEAD has the path, the landed parent lacks it and
+    the index lacks it. Absence on both sides alone proves nothing."""
     landed = landed_parents()
-    staged = index_entry(path) if landed else FORGED
-    return staged is not FORGED and any(tree_path(tree, path) == staged for _, tree in landed)
+    if not landed or path.startswith('"'):
+        return False
+    staged = index_entry(path)
+    if status != "D":
+        return isinstance(staged, tuple) and any(tree_path(tree, path) == staged for _, tree in landed)
+    head = plain_git("rev-parse", "--verify", "-q", "HEAD^{commit}").stdout.decode("ascii", "replace").strip()
+    kind, body = verified([head]).get(head, ("", b""))
+    tree = body.split(b"\n", 1)[0].decode("ascii", "replace")[5:] if kind == "commit" else ""
+    if staged is not None or not OID.fullmatch(tree) or not isinstance(tree_path(tree, path), tuple):
+        return False
+    return any(tree_path(t, path) is None for _, t in landed)
 
 
 def git_pre_commit() -> int:
@@ -2285,7 +2297,7 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-2: {path} must not be committed")
         if status in ("M", "D") and applied_migration(path):
             problems.append(f"DB-1: {path} is already on origin/main; add a new migration instead")
-        if len(problems) > found and landed_same(path):  # HARN-035: main's own change, merged
+        if len(problems) > found and landed_same(path, status):  # HARN-035: main's own change, merged
             del problems[found:]
     added = staged_additions()
     # Secrets: the whole staged file, not only its added lines, so one split over two edits or two
@@ -2295,7 +2307,7 @@ def git_pre_commit() -> int:
         if status == "D" or allowed(allow, "SEC-1", path):
             continue
         blob = subprocess.run(["git", "show", f":{path}"], cwd=ROOT, capture_output=True).stdout
-        if (label := secret_in(blob.decode("utf-8", "replace"))) and not landed_same(path):
+        if (label := secret_in(blob.decode("utf-8", "replace"))) and not landed_same(path, status):
             problems.append(f"SEC-1: {path} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
     tampered = [(f, lbl) for f, lines in added.items()
