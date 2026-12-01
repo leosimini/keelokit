@@ -1230,6 +1230,22 @@ class SettingsReplacedTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_034_S1_a_quote_after_a_setting_closes_only_what_was_open(self):
+        """Round 31: a setting quoted whole may be followed by quotes that close strings open where it starts, but an
+        extra quote opened right after it carried the rest of the line into the value."""
+        for cmd in ("G=git; $G -c \"core.pager=cat\"' -es;touch m;' log",
+                    "G=git; $G -c \"core.editor=vi\"' -es;touch m;' commit --allow-empty",
+                    "G=git; $G -c \"alias.c=commit\"' --allow-empty -m x;touch m' c",
+                    "/usr/bin/gi? -c \"core.pager=cat\"' -es;touch m;' log",
+                    "G=git; $G -c core.pager=cat' -es;touch m;' log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ('su -c "git -c core.pager=cat log"', "sh -c 'git -c core.pager=cat'",
+                    'G=git; $G -c "core.editor=vi" commit',
+                    "GIT_CONFIG_PARAMETERS=\"'core.pager'='cat'\" git log"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
