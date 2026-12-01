@@ -664,12 +664,12 @@ try {
     }
     const providesLanguages = Boolean(own && own.languages && typeof own.languages === 'object' && Object.keys(own.languages).length);
     if (name === '@') return isJs ? 'js' : false;
-    // An undeclared rule of a plugin that provides no languages. Under another language it runs only where the file's
-    // parser is the plugin's own (eslint-plugin-format's plain parser on markdown/gfm). Under JavaScript it is a data
-    // plugin's rule (held to its own files, by the plugin's meta.name) or { plugin }: a JavaScript rule where the file
-    // is parsed as JavaScript, counted elsewhere (counts).
+    // An undeclared rule of a plugin that provides no languages. Under another language it counts nowhere (a known
+    // limitation: eslint-plugin-format 2 runs on markdown/gfm and css/css, 1.3 runs there and checks nothing; telling
+    // them apart would mean running the rule). Under JavaScript it is a data plugin's rule (held to its own files, by
+    // the plugin's meta.name) or { plugin }: a JavaScript rule where the file is parsed as JavaScript (counts).
     if (!providesLanguages) {
-      if (!isJs) return ownsParsing(config, own, true);
+      if (!isJs) return false;
       const named = own && own.meta && typeof own.meta.name === 'string' ? own.meta.name : '';
       return hasKey(DATA_PLUGINS, named) ? DATA_PLUGINS[named] : { plugin: own };
     }

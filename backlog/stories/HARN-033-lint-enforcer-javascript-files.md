@@ -43,8 +43,12 @@ makes a file count, only a processor the rule's own plugin exports (eslint-plugi
 plain text, scripts too (antfu's astro formatter on .astro), a rule whose plugin doesn't own that parser, a core rule
 too, counts only as a hole (breaker round 13); a processor of its plugin doesn't make it count there. Only where the
 file's language is JavaScript (or there is none): another language (markdown/gfm, css/css) ignores the parser
-(breaker round 14). Under another language an undeclared rule of a plugin that provides no languages runs only where
-the file's parser is the plugin's own (eslint-plugin-format's plain parser on markdown/gfm and css/css: breaker round 15).
+(breaker round 14).
+
+Known limitation (breaker rounds 15 and 16, the coordinator's call): format/prettier (eslint-plugin-format) and
+similar undeclared plugin rules on files under a non-JavaScript language (markdown, css) read as not enabled, even
+where they run; enforce formatting through a script-file rule or a ci: enforcer instead. (eslint-plugin-format 2 runs
+there, 1.0–1.3.1 runs there and checks nothing; telling them apart would mean running the rule.)
 
 Does NOT do: detect parsers (the script extensions are a fixed list: a script under any other extension, `.es6`, or
 a JavaScript rule on only for such files, reads as not enabled: fail closed); count a JavaScript plugin's undeclared rule
@@ -341,3 +345,17 @@ completing commit, a cold breaker round recorded.
   - Held: antfu 10 with formatters, vue, svelte, astro, react, markdown, json and yaml on 13 rules (every error a rule
     really off, every rule ESLint reports healthy; r5_antfu10_wide.py); markdown's rules under antfu's plain parser now
     count; no crash; no project code in `--brief` or the plugin's `--root`.
+  - Past the cap: round 16 run by the coordinator's call (2026-12-01): a false pass or false error on a real published
+    preset, a crash, or project code outside the own copy; anything contrived is a note
+- Round 16 · head e33e959f48f8bccd7cc6dc99487646e7e4592e8f · 1 finding (MEDIUM) · fixed in the commit that records this round
+  - MEDIUM, a false pass on a real setup (caused by round 15's fix): eslint-plugin-format 1.0.0–1.3.1 listens on
+    `Program` only, so under markdown/gfm (root `root`) and css/css (`StyleSheet`) it runs and checks nothing; with
+    @antfu/eslint-config 10.0's `formatters: true` on ESLint 9.39, or format 1.3.1's own recipe beside @eslint/css 0.14,
+    round 15 counted it as on (787558e and main errored on the antfu case). The coordinator's call (option B): round
+    15's counting reverted; such rules read as not enabled under a non-JavaScript language, a documented limitation.
+    Probes: breaker33p/probes/s1_format13_md_css.py, s2_format13_eslint9.py.
+  - Notes: markdown/gfm ignores the parser, so a hand-written @eslint/markdown + format 2 config without parserPlain
+    read as an error at 787558e too (contrived; n1_markdown_format_no_parser.py); antfu 6.7/7.0 lint .md as JavaScript
+    through a processor.
+  - Held: round 15's cases at its head; no project code in `--brief`, the plugin's `--root` or the
+    .git/keelokit-judge judge (t1_no_project_code.py); no crash.
