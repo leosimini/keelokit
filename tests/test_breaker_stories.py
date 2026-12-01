@@ -3183,8 +3183,7 @@ class Harn025Round21Test(BreakerCase):
                 if case == "other broken bytes":
                     harness(repo, "chore: try fix\n\nPart-of: BRK-001", {RISKY: self.B2})
                 else:
-                    os.chmod(repo.path / RISKY, 0o755)
-                    repo.git("add", "-f", RISKY)
+                    repo.git("update-index", "--chmod=+x", RISKY)  # the same bytes, mode 100755 (no file permission)
                     repo.git("commit", "-q", "-m", "chore: mode\n\nPart-of: BRK-001", when=repo.next_date())
                 harness(repo, "chore: fix risky\n\nPart-of: FIX-001", {RISKY: RISKY_TOML})
                 self.close(repo, "FIX-001", rounds=round_line(1, HEAD))
