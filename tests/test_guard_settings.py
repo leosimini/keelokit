@@ -1125,6 +1125,35 @@ class SettingsReplacedTest(unittest.TestCase):
         pad = " ".join(["a"] * 4000)
         self.assertEqual(self.bash("su -c 'sh -c \"eval \\\"" + pad + "; git -c core.fsmonitor=x status\\\"\"'"), 2)
 
+    def test_HARN_034_S1_config_text_is_read_where_git_is_named_or_could_hide(self):
+        """The coordinator's call on round 26's pass: its key rule fires where the text sets config and names git, sets
+        git's config environment, or holds a command built by an expansion, a glob, a brace or an unlisted program
+        (where git could hide); everyday inline code that names no git passes."""
+        f = "core.fsmonitor=x status"
+        for cmd in (f"x=git; $x -c {f}", f"/usr/bin/g[i]t -c {f}", f"su -c'gi${{x}}t -c {f}'", f"./g -c {f}",
+                    f"sudo -u root $G -c {f}", f"timeout 5 `which git` -c {f}", f"env A=1 g{{i,}}t -c {f}",
+                    f"echo -c {f} | xargs git", "export GIT_CONFIG_PARAMETERS=\"'core.fsmonitor'='x'\"; git status",
+                    "python3 -c 'import os; os.system(\"git -c core.pager=less log\")'",
+                    "bash -c 'cd x && git -c core.pager=less log'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ('python3 -c "self.x=1"', "python3 -c 'a.b=1'", "bash -c 'make a.b=c'", "grep -c a.b=c file",
+                    "node -e 'x' -c a.b=1", "pytest -c setup.cfg -o a.b=c", "python3.12 -c 'o.attr=2'"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_034_S1_a_long_nested_line_decides_within_the_hook_timeout(self):
+        """Round 26: reading strings by recursion took minutes on one long line, past the PreToolUse hook's timeout
+        (hooks/hooks.json), where a slow answer may not block; the one-pass reading decides within it."""
+        hooks = json.loads((Path(__file__).resolve().parents[1] / "hooks/hooks.json").read_text())
+        limit = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+        pad = " ".join(["a"] * 40000)
+        command = "su -c 'sh -c \"eval \\\"" + pad + "; git -c core.fsmonitor=x status\\\"\"'"
+        run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                             input=json.dumps({"tool_name": "Bash", "tool_input": {"command": command}}),
+                             capture_output=True, text=True, timeout=limit)
+        self.assertEqual(run.returncode, 2, run.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
