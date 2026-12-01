@@ -4,3 +4,5 @@ __pycache__/
 *.pyc
 dist/
 .keelokit/ledger-corrections.proposed.toml
+.mutmut-cache
+reports/mutation/

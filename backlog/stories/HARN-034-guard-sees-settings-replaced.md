@@ -168,51 +168,55 @@ share, so the balance test lets a shard that holds one module alone be the heavi
 This story's tests moved from tests/test_guard.py to tests/test_guard_settings.py, unchanged (48 tests; 151 stay), so
 that no single test file outweighs a CI shard; both re-measured (316 and 70 seconds).
 
+Merged with main once HARN-001 (seven shards of at most six minutes each) and HARN-035 landed: the five-shard change
+gives way to HARN-001's seven, with SECONDS re-measured for both stories (test_guard 307, test_guard_settings 70); this
+story's escape entries renumbered ESC-523 to ESC-568, past main's.
+
 ## Breaker rounds
-- Round 1 · head 2f2b848129be0a56e02061945b8ded79d3c48067 · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-473 to ESC-479 · fixed in the commit that records this round
+- Round 1 · head 2f2b848129be0a56e02061945b8ded79d3c48067 · 11 findings (1 HIGH, 5 MEDIUM, 5 LOW): ESC-528 to ESC-534 · fixed in the commit that records this round
   - HIGH, in scope (a regression of this story's S5): the search path's own reference in an appended value was read
     in any case, so a value naming another, empty variable passed and put the current directory first. Only the
-    assigned name is read in any case. Probe: /tmp/breaker1-HARN-034/probes/b.sh. ESC-473.
+    assigned name is read in any case. Probe: /tmp/breaker1-HARN-034/probes/b.sh. ESC-528.
   - MEDIUM, in scope: pathspecs from a file after a lone commit, and pathspecs that only exclude, covered the settings.
-    ESC-474.
+    ESC-529.
   - MEDIUM, in scope: CLAUDE_CONFIG_DIR as written, a copy into a settings directory other than `.claude`; LOW: the
-    managed drop-in directory, the long s in the user settings' path. ESC-475.
-  - MEDIUM, in scope: a glob over the settings' names in rm, mv, cp, ln. ESC-476.
+    managed drop-in directory, the long s in the user settings' path. ESC-530.
+  - MEDIUM, in scope: a glob over the settings' names in rm, mv, cp, ln. ESC-531.
   - MEDIUM and LOW, in scope: rsync's removal options, `git clean` naming the settings, other copiers and removers,
-    `timeout` and busybox. ESC-477.
+    `timeout` and busybox. ESC-532.
   - LOW, over-blocking (a regression against main): another project's `.claude` with no `cd` on the line, a
-    directory copied into `.claude`. ESC-478.
-  - LOW (blocked by the plugin's time bound, never let through): mv's sources expanded as globs. ESC-479.
+    directory copied into `.claude`. ESC-533.
+  - LOW (blocked by the plugin's time bound, never let through): mv's sources expanded as globs. ESC-534.
   - Residual (a Bash-check spelling, older than this story): an array subscript sets the search path.
     Not tested by the breaker: keys only managed settings honour (they do nothing in a project's file).
   - Held: checkout and restore from a commit in every spelling tried, moves, links, copies and removals over `.claude`
     with every option tried, case variants and the user's and managed files, the plugin entry and marketplace, strict
     JSON (NaN, comments, trailing commas, a byte-order mark, control characters), the search path's name in any case,
     INV-002, no regressions on reads and ordinary commands.
-- Round 2 · head 128c64752d0a39cffce5c31d4a892c35b90a037c · 9 findings (5 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-480 to ESC-484 · fixed in the commit that records this round, the LOW a residual
+- Round 2 · head 128c64752d0a39cffce5c31d4a892c35b90a037c · 9 findings (5 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-535 to ESC-539 · fixed in the commit that records this round, the LOW a residual
   - HIGH, in scope (INV-002): a copy into `.claude/` from directories of very many entries ran past the hook's time
-    limit. Read by name now, never listed. Probe: /tmp/breaker2-HARN-034/probes/timeout_cmd.txt. ESC-480.
+    limit. Read by name now, never listed. Probe: /tmp/breaker2-HARN-034/probes/timeout_cmd.txt. ESC-535.
   - HIGH ×2, in scope: copy destinations attached to -t, an abbreviated --target-directory, an option's value after
-    the last operand. Probe: /tmp/breaker2-HARN-034/probes/findings.txt. ESC-481.
+    the last operand. Probe: /tmp/breaker2-HARN-034/probes/findings.txt. ESC-536.
   - HIGH ×2 and LOW–MEDIUM, in scope: an abbreviated --source, short pathspec magic after `:/`, `git clean`
-    pathspecs that cover the settings. ESC-482.
-  - MEDIUM, in scope: a contents copy into the root from a source the line prepared first. ESC-483.
-  - MEDIUM, older than this story: `dd of=` naming the settings. ESC-484.
+    pathspecs that cover the settings. ESC-537.
+  - MEDIUM, in scope: a contents copy into the root from a source the line prepared first. ESC-538.
+  - MEDIUM, older than this story: `dd of=` naming the settings. ESC-539.
   - LOW, residual (an expansion, older than this story): an appended entry that expands empty leaves the current
     directory last on the search path.
   - Held: other names (case variants, the user's, CLAUDE_CONFIG_DIR's, managed files and drop-ins), every Write and
     Edit of the plugin entry, marketplace and strict JSON tried, the search path in any case and round 1's fix, no
     crashes, no over-blocking against main on about 80 ordinary commands beyond the intended differences.
-- Round 3 · head d0845ee220061bb7b9eef1833fa43e2969decaed · 10 findings (3 HIGH, 3 MEDIUM, 1 LOW–MEDIUM, 3 LOW): ESC-485 to ESC-489 · fixed in the commit that records this round, one MEDIUM a residual
+- Round 3 · head d0845ee220061bb7b9eef1833fa43e2969decaed · 10 findings (3 HIGH, 3 MEDIUM, 1 LOW–MEDIUM, 3 LOW): ESC-540 to ESC-544 · fixed in the commit that records this round, one MEDIUM a residual
   - HIGH, in scope (a regression of round 2's option reading; main let it through too): a value attached to another
-    short option read as -t. Probe: /tmp/breaker3-HARN-034/probes/findings.txt. ESC-485.
+    short option read as -t. Probe: /tmp/breaker3-HARN-034/probes/findings.txt. ESC-540.
   - HIGH ×2, in scope (older than this story): `git rm` pathspecs by glob or magic, and `git -C` for rm, mv and
-    stash; LOW: a `git clean` dry run was refused. ESC-486.
+    stash; LOW: a `git clean` dry run was refused. ESC-541.
   - MEDIUM ×2 and LOW, in scope: a copy that lands a `.claude` in the home, rsync -R through `.claude`, gio and
-    trash-put. ESC-487.
-  - LOW–MEDIUM, in scope: the marketplace named by the plugin's `@` entry. Probe: probes/c2.jsonl. ESC-488.
+    trash-put. ESC-542.
+  - LOW–MEDIUM, in scope: the marketplace named by the plugin's `@` entry. Probe: probes/c2.jsonl. ESC-543.
   - LOW (blocked by the plugin's time bound, never let through): many operands after options, quadratic. Probe:
-    probes/e2_*.jsonl. ESC-489.
+    probes/e2_*.jsonl. ESC-544.
   - MEDIUM, residual (a whole-tree operation, now named under Residuals; the coordinator accepted it): a sparse
     checkout can leave `.claude` out of the work tree.
   - Held: checkout and restore in every spelling tried, clean's pathspecs, copy options after rounds 1 and 2, other
@@ -223,14 +227,14 @@ that no single test file outweighs a CI shard; both re-measured (316 and 70 seco
     round 3's fixes; a new spelling inside an accepted residual category is a note, a bypass that also passes on main
     outside the story's routes goes to the backlog. The coordinator accepted the sparse checkout as a whole-tree
     residual.
-- Round 4 · head e6625ffb9c5004c110cbf90549d4e94033ed42af · 5 findings in scope (1 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-490 to ESC-492 · fixed in the commit that records this round
+- Round 4 · head e6625ffb9c5004c110cbf90549d4e94033ed42af · 5 findings in scope (1 HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-545 to ESC-547 · fixed in the commit that records this round
   - HIGH, in scope (a route this story blocks; main had no such check): a decoy target after `--` hid a copy's real
-    destination. Probe: /tmp/breaker4-HARN-034/probes/i.txt. ESC-490.
+    destination. Probe: /tmp/breaker4-HARN-034/probes/i.txt. ESC-545.
   - MEDIUM, in scope (round 3's dry-run fix): a dry-run letter given as another option's value. Probes: probes/a.txt,
-    probes/l.txt. ESC-490.
-  - MEDIUM, in scope (round 3's `-C`): `git clean` run inside a settings directory. Probe: probes/d.txt. ESC-491.
+    probes/l.txt. ESC-545.
+  - MEDIUM, in scope (round 3's `-C`): `git clean` run inside a settings directory. Probe: probes/d.txt. ESC-546.
   - LOW–MEDIUM and LOW, in scope (round 1's lists): rsync's older removal option, multi-call tool binaries.
-    Probes: probes/c.txt, probes/a.txt. ESC-492.
+    Probes: probes/c.txt, probes/a.txt. ESC-547.
   - Backlog (older than this story, other tools; the coordinator logs it): further tools that write or move a file
     they name.
   - Notes (inside residual categories): Windows-only name aliases, exclusion-only pathspecs of whole-tree commands,
@@ -238,105 +242,105 @@ that no single test file outweighs a CI shard; both re-measured (316 and 70 seco
   - Held: round 3's option clusters, copies into the home, rsync -R, gio and trash, git's pathspecs from `-C`, other
     names, the plugin entry and marketplace, strict JSON, the search path in any case, linear time, no false blocks
     on about 55 ordinary commands against main.
-- Round 5 · head 16b538176c8e4ef3dad9884ee7c9cc4e97b59c2e · 4 findings (1 HIGH, 1 MEDIUM–HIGH, 1 MEDIUM, 1 LOW): ESC-493, ESC-494 · fixed in the commit that records this round, by the shell rule above
+- Round 5 · head 16b538176c8e4ef3dad9884ee7c9cc4e97b59c2e · 4 findings (1 HIGH, 1 MEDIUM–HIGH, 1 MEDIUM, 1 LOW): ESC-548, ESC-549 · fixed in the commit that records this round, by the shell rule above
   - Narrow, on round 4's fixes; the coordinator's call past the cap, as was the way of fixing: conservative token
     rules instead of option parsing, their over-blocks accepted.
   - HIGH, a regression of round 4's fix (e6625ff refused these): a `--` given as another option's value ended the
-    copy's options. Probe: /tmp/breaker5-HARN-034/probes/findings.txt. ESC-493.
+    copy's options. Probe: /tmp/breaker5-HARN-034/probes/findings.txt. ESC-548.
   - MEDIUM, MEDIUM–HIGH and LOW, in scope (round 4's fixes): `git clean` option spellings that defeated the dry-run
-    read, a clean whose base was set otherwise than by `-C`, a multi-call binary's program option. ESC-494.
+    read, a clean whose base was set otherwise than by `-C`, a multi-call binary's program option. ESC-549.
   - Notes: a subdirectory's or another project's `.claude` (Residuals), a whole-tree rsync removal.
   - Held: plain `--` in every copier, `-e`/`--exclude` values, `-C` in every form tried, rsync's older removal option,
     the wrappers named directly, no regressions on ordinary commands, no crashes or timeouts.
-- Round 6 · head aced556b31b747b9133d193f7a6fcb6c0afe8a35 · 8 findings (1 HIGH, 6 MEDIUM, 1 LOW–MEDIUM): ESC-495 to ESC-498 · fixed in the commit that records this round, by the shell rule above
+- Round 6 · head aced556b31b747b9133d193f7a6fcb6c0afe8a35 · 8 findings (1 HIGH, 6 MEDIUM, 1 LOW–MEDIUM): ESC-550 to ESC-553 · fixed in the commit that records this round, by the shell rule above
   - Past the cap by the coordinator's call, against the token rules.
   - HIGH and MEDIUM, in scope: wrapper options read wrongly (a flag taken for a value hid the command), wrappers not
-    listed. Writers, removers and git are now found at any word. Probe: /tmp/breaker6-HARN-034/probes/a.txt. ESC-495.
+    listed. Writers, removers and git are now found at any word. Probe: /tmp/breaker6-HARN-034/probes/a.txt. ESC-550.
   - MEDIUM ×2, in scope: a contents copy into the directory a `cd` moved to, a source changed earlier on the line,
-    contents spellings other than `/.`. Probes: probes/a.txt, probes/e.txt. ESC-496.
+    contents spellings other than `/.`. Probes: probes/a.txt, probes/e.txt. ESC-551.
   - MEDIUM, in scope: a settings name joined to shell characters or given as `of=` after a `cd`. Probes:
-    probes/j.txt, probes/k.txt. ESC-496.
+    probes/j.txt, probes/k.txt. ESC-551.
   - MEDIUM ×2, in scope: `git clean` un-ignoring through an exclude pattern or config, an alias set on the line.
-    Probes: probes/b.txt, probes/c.txt. ESC-497.
-  - LOW–MEDIUM, a false block against main: copies from the root (a deploy). Probe: probes/h.txt. ESC-498.
+    Probes: probes/b.txt, probes/c.txt. ESC-552.
+  - LOW–MEDIUM, a false block against main: copies from the root (a deploy). Probe: probes/h.txt. ESC-553.
   - Notes: a search that deletes, a remote destination, a glob of a `.claude`, an unreadable new managed file (Claude
     Code drops it), linear time well under the bound.
-- Round 7 · head 1b0903b1454a5c91df5d1bbcacd19bc89e6fd770 · 1 finding (HIGH): ESC-499 · fixed in the commit that records this round
+- Round 7 · head 1b0903b1454a5c91df5d1bbcacd19bc89e6fd770 · 1 finding (HIGH): ESC-554 · fixed in the commit that records this round
   - Past the cap by the coordinator's call, looking hardest at round 6's loosening of the root-copy rule (held: a
     root dressed as a first operand, a remote-looking or drive-looking path, `--`, `-t` and option values).
   - HIGH, in scope: a subshell's `)` or a redirection glued to the last word hid it from the root, removal and
     pathspec checks. Each such word is now read with its pieces as well, a monotonic fix. Probe:
-    /tmp/breaker7-HARN-034/g.sh. ESC-499.
+    /tmp/breaker7-HARN-034/g.sh. ESC-554.
   - Notes: whole-tree clean from the top, globs after a `cd`, indirection (Residuals).
-- Round 8 · head 59241bb0e4d7896180b390405ddcbe6dd6f2aa03 · 5 findings (1 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW): ESC-500, ESC-501 · fixed in the commit that records this round, one MEDIUM an intended over-block
+- Round 8 · head 59241bb0e4d7896180b390405ddcbe6dd6f2aa03 · 5 findings (1 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW): ESC-555, ESC-556 · fixed in the commit that records this round, one MEDIUM an intended over-block
   - Narrow, on round 7's fix. Rounds 7 and 8 both had findings, so the coordinator chose the way: monotonic readings,
     no shell lexer (logged as its own story).
   - HIGH and MEDIUM–HIGH, in scope (gaps in round 7's fix): glue after a long magic pathspec, `${PWD}`/`$(pwd)`
-    split apart. Probe: /tmp/breaker8-HARN-034/findings.sh. ESC-500.
+    split apart. Probe: /tmp/breaker8-HARN-034/findings.sh. ESC-555.
   - LOW, a regression of round 7's fix: a redirect piece flipped the rm and stash value-skip; the skip is gone.
-    ESC-500.
-  - MEDIUM, older than this story: ANSI-C quoting, brace expansion and `~+` not read. ESC-501.
+    ESC-555.
+  - MEDIUM, older than this story: ANSI-C quoting, brace expansion and `~+` not read. ESC-556.
   - MEDIUM, a false block from round 7's fix (git work-tree commands with a redirect): an intended over-block by the
     coordinator's call, kept by a test.
   - Notes: about 2.4 times slower than round 7's head on glue-heavy lines, still linear.
-- Round 9 · head 0e87cabc7a7f897b2f0f2e319d0cc6a5bb450322 · 6 findings (3 HIGH, 2 MEDIUM, 1 LOW–MEDIUM): ESC-502 to ESC-504 · fixed in the commit that records this round
+- Round 9 · head 0e87cabc7a7f897b2f0f2e319d0cc6a5bb450322 · 6 findings (3 HIGH, 2 MEDIUM, 1 LOW–MEDIUM): ESC-557 to ESC-559 · fixed in the commit that records this round
   - Narrow, on round 8's readings; monotonic fixes by the coordinator's standing rule.
   - HIGH, a regression of round 8 (its decoding missed bash's short escapes), and HIGH, older: `$'…'` quotes misled
     the segment split. No decoding now: `$'…'` on a guarded command is refused. LOW–MEDIUM, a false block from the
-    decoding (a NUL crashed the guard), gone with it. Probe: /tmp/breaker9-HARN-034/findings.txt. ESC-502.
+    decoding (a NUL crashed the guard), gone with it. Probe: /tmp/breaker9-HARN-034/findings.txt. ESC-557.
   - HIGH, older: a brace nested inside another stopped the outer one expanding; braces the guard can't expand are
-    refused. ESC-503.
+    refused. ESC-558.
   - MEDIUM ×2: the directory stack's other tildes; an expansion glued before a name (a regression of round 8's
-    keeping expansions whole). ESC-504.
+    keeping expansions whole). ESC-559.
   - Notes: a recursion limit on about a thousand brace groups blocks (never lets through); variables with defaults
     (Residuals).
-- Round 10 · head c41481778ba0bc31fae68d4cde4a97d4ce5ec261 · 8 findings (3 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-505 to ESC-507 · six fixed in the commit that records this round, two moved to their own story
+- Round 10 · head c41481778ba0bc31fae68d4cde4a97d4ce5ec261 · 8 findings (3 HIGH, 1 MEDIUM–HIGH, 2 MEDIUM, 1 LOW–MEDIUM, 1 LOW): ESC-560 to ESC-562 · six fixed in the commit that records this round, two moved to their own story
   - Narrow, on round 9's fixes. Rounds 9 and 10 both had findings, so the coordinator chose: monotonic fixes, one
     scoped loosening, and the lexing class moved out.
-  - HIGH, a regression of round 9: bash's quoting where a command is named. ESC-505.
-  - MEDIUM–HIGH: a `cd` spelled with quotes, an escape or a wrapper. ESC-505.
+  - HIGH, a regression of round 9: bash's quoting where a command is named. ESC-560.
+  - MEDIUM–HIGH: a `cd` spelled with quotes, an escape or a wrapper. ESC-560.
   - MEDIUM ×2 and LOW–MEDIUM: a backtick substitution inside a name, a brace holding a quote and a blank, `~user`,
-    a positional parameter read as a longer name. ESC-506.
+    a positional parameter read as a longer name. ESC-561.
   - LOW, a false block from round 9 (read-only git commands with nested braces in quotes): the can't-expand test is
-    gated to commands that write the work tree, the coordinator's call. ESC-507.
+    gated to commands that write the work tree, the coordinator's call. ESC-562.
   - HIGH ×2, older and on main too, moved by the coordinator to the story on shell-faithful lexing (Residuals):
     comment and heredoc quoting, and backslash-newline continuations, are not read the way bash reads them.
   - Notes: the can't-expand test is quadratic on a word of thousands of braces (blocked by the plugin's bound, never
     let through).
-- Round 11 · head 2454d981305b6e1d4aacf437b0d8a89a8d3fb643 · 4 findings (2 HIGH, 1 MEDIUM, 1 LOW–MEDIUM): ESC-508 to ESC-510 · fixed in the commit that records this round
+- Round 11 · head 2454d981305b6e1d4aacf437b0d8a89a8d3fb643 · 4 findings (2 HIGH, 1 MEDIUM, 1 LOW–MEDIUM): ESC-563 to ESC-565 · fixed in the commit that records this round
   - Narrow, on round 10's fixes, the gate of the can't-expand brace test above all.
   - HIGH, in scope: a brace in git's subcommand slot hid the subcommand, which also undid that gate. Probe:
-    /tmp/breaker11-HARN-034/findings.txt. ESC-508.
+    /tmp/breaker11-HARN-034/findings.txt. ESC-563.
   - HIGH, a gap in round 10's quoting check: bash's quoting in a command word after assignments, reserved words or
-    openers, behind runners not listed; concatenated into the word too (the coordinator's tightening). ESC-509.
-  - MEDIUM, older: a substitution holding a blank or `;` inside a name. ESC-510.
+    openers, behind runners not listed; concatenated into the word too (the coordinator's tightening). ESC-564.
+  - MEDIUM, older: a substitution holding a blank or `;` inside a name. ESC-565.
   - LOW–MEDIUM, a false block from round 10 (a `$` closing a quoted pattern read as quoting): only quoting outside
-    other quotes counts, the coordinator's call. ESC-509.
+    other quotes counts, the coordinator's call. ESC-564.
   - Notes: a quadratic on a pathological line of git options, older than round 10; variables in git's subcommand slot
     (Residuals).
-- Round 12 · head 2deb183949c80db64467c090dc0c6c4a3c7b33c8 · 1 finding (MEDIUM): ESC-511 · fixed in the commit that records this round
+- Round 12 · head 2deb183949c80db64467c090dc0c6c4a3c7b33c8 · 1 finding (MEDIUM): ESC-566 · fixed in the commit that records this round
   - Narrow, on round 11's fixes. Rounds 11 and 12 both had findings; the coordinator chose the fix and a last round.
   - MEDIUM, a regression of round 11: the word as written was dropped once its braces expanded, but bash doesn't
     expand braces in quotes, so a directory named with braces and holding a `.claude` was copied into the root
-    unseen. The word is read as written too. Probe: /tmp/breaker12-HARN-034/probes/FINDING_brace_drop.txt. ESC-511.
+    unseen. The word is read as written too. Probe: /tmp/breaker12-HARN-034/probes/FINDING_brace_drop.txt. ESC-566.
   - Held: bash's quoting in about fifteen command-word forms, the substitution reading, no regressions on 251 earlier
     test commands, no crash on 306 fuzzed lines.
-- Round 13 · head 1b1a0b5ae3f4e5b65de402d2e175ce58d2527cc3 · 1 finding (HIGH): ESC-512 · fixed in the commit that records this round
+- Round 13 · head 1b1a0b5ae3f4e5b65de402d2e175ce58d2527cc3 · 1 finding (HIGH): ESC-567 · fixed in the commit that records this round
   - Narrow and the coordinator's last for this story: the brace and quote interplay, and a regression sweep.
   - HIGH, older than round 12: braces that expand to a `cd` or `pushd` (an empty alternative dropped) moved the
     shell unseen, so a settings name after it passed. The move is also read from brace expansions. Probe:
-    /tmp/breaker13-HARN-034/FINDING_brace_cd.txt. ESC-512.
+    /tmp/breaker13-HARN-034/FINDING_brace_cd.txt. ESC-567.
   - Held: quoted, escaped, nested and sequence braces, partly quoted words, braces in git's options and subcommand
     slot and env's, contents copies from brace paths, `git clean` and stash and rm pathspecs with braces. The sweep of
     every hook call in this story's tests against rounds 11 and 12 and main found no regression (only round 11's
     intended un-blocking of a `$` closing a quoted pattern); 36 ordinary brace and quote commands, no false block; a
     400-line fuzz, no crash or timeout.
-- Round 14 · head 7de99b180a485ccda2a29141baf7acd3b608d515 · 2 findings (2 MEDIUM): ESC-513 · fixed in the commit that records this round
+- Round 14 · head 7de99b180a485ccda2a29141baf7acd3b608d515 · 2 findings (2 MEDIUM): ESC-568 · fixed in the commit that records this round
   - Narrow, on how the line's move of the shell is read and the brace reading of rounds 11 to 13; the coordinator's
     last round, with its stopping rule set before it ran.
   - MEDIUM ×2, in scope, older than round 13: a quoted, escaped or braced cd glued to an opener or a single `&`, and
     env's chdir option abbreviated or clustered, moved the shell unseen. Probe: /tmp/breaker14-HARN-034/probes/p2.txt.
-    ESC-513.
+    ESC-568.
   - Notes: a cd made by a substitution (Residuals); popd quoted or braced, now read as a move too.
   - Held: the brace reading of rounds 11 to 13, properly spelled moves, no false blocks on 27 ordinary commands, no
     crash or timeout on about 260 fuzzed and pathological lines.

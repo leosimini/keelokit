@@ -11,6 +11,7 @@ option, before it runs anything on PATH. A value that is a real word must still 
 import os
 import json
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -390,10 +391,8 @@ class UnitShardTest(unittest.TestCase):
     def test_LEDGER_010_the_shards_ci_runs_balance_by_measured_seconds_not_file_size(self):
         """The size split left one of three shards at twice the others (test_verify_operativo is mid-sized and the
         slowest) and pushed a 10-minute job over its timeout; by SECONDS the heaviest shard is within 10% of the
-        lightest, for the split CI runs (HARN-032 round 10: the count comes from the workflow, which runs five since
-        HARN-034, a shard of four having hit the timeout), and for three. A shard that holds one module alone, heavier
-        than the others' fair share, can't be split further: it is the heaviest by that module's weight only (HARN-034:
-        test_guard alone, at five). Reads the table, never a clock."""
+        lightest, for the split CI runs (HARN-032 round 10: the count comes from the workflow, which runs four since a
+        shard of three hit the timeout), and for three. Reads the table, never a clock."""
         sys.path.insert(0, str(ROOT / "scripts"))
         try:
             import unit_shard
@@ -404,15 +403,133 @@ class UnitShardTest(unittest.TestCase):
         self.assertIsNotNone(call, "the unit job runs no unit_shard.py")
         for k in sorted({3, int(call.group(1))}):
             with self.subTest(shards=k):
-                split = unit_shard.shards(k)
-                loads = [sum(weight[m] for m in shard) for shard in split]
-                alone = [load for shard, load in zip(split, loads) if len(shard) == 1]
-                rest = [load for shard, load in zip(split, loads) if len(shard) > 1]
-                self.assertLessEqual(max(rest), 1.1 * min(rest), loads)
-                self.assertTrue(all(split), "an empty shard runs the whole suite")
-                for load in alone:  # one module heavier than a fair share is its shard's whole load
-                    self.assertGreater(load, max(rest), loads)
-                    self.assertLessEqual(load, 480, "a lone module past 8 of the job's 10 minutes: split the file")
+                loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(k)]
+                self.assertLessEqual(max(loads), 1.1 * min(loads), loads)
+
+    def load_yaml(self, text: str):
+        """PyYAML's reading of `text`, through uv like test_copier's copier: the unit job's Python has no PyYAML. CI
+        installs uv for the unit job, so there a missing uv fails rather than skips."""
+        uv = shutil.which("uv")
+        if uv is None:
+            if os.environ.get("CI"):
+                self.fail("uv is missing: the shard sync check reads ci.yml through it")
+            self.skipTest("needs uv (reads ci.yml with PyYAML)")
+        out = subprocess.run([uv, "run", "--quiet", "--no-project", "--with", "pyyaml==6.0.3", "python", "-I", "-c",
+                              "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))"],
+                             input=text, capture_output=True, text=True, cwd=tempfile.gettempdir())
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        return json.loads(out.stdout)
+
+    def ci_shards(self, text: str | None = None) -> tuple[str, list, int]:
+        """The unit job's name, its shard matrix and the shard count it passes unit_shard.py, read from the parsed
+        workflow as GitHub reads it (round 26: a regex over the text took a commented-out matrix, an `exclude:` and a
+        step-level `if:`, each leaving a shard unrun while the names still said 1/N to N/N; round 27: a `shell:` or a
+        `defaults:` turned the step into a no-op, and `true` stood in for shard 1). A step before it that changes the
+        PATH is not caught here: review reads those."""
+        if text is None:
+            text = (ROOT / ".github/workflows/ci.yml").read_text()
+        workflow = self.load_yaml(text)
+        self.assertNotIn("defaults", workflow, "no workflow-level defaults reach the unit step")
+        job = workflow["jobs"]["unit"]
+        steps = [s for s in job["steps"] if "unit_shard.py" in s.get("run", "")]
+        self.assertEqual(len(steps), 1, "one step runs unit_shard.py")
+        call = re.fullmatch(r"cd tests && python3 -m unittest -v \$\(python3 \.\./scripts/unit_shard\.py "
+                            r"\$\{\{ matrix\.shard \}\} (\d+)\)", steps[0]["run"])
+        self.assertIsNotNone(call, steps[0]["run"])
+        self.assertEqual(set(job["strategy"]["matrix"]), {"shard"}, "the shards alone: no include or exclude")
+        self.assertFalse({"if", "continue-on-error", "defaults", "env"} & set(job), f"the unit job runs as is: {job}")
+        for step in job["steps"]:
+            self.assertFalse({"if", "continue-on-error", "shell"} & set(step), f"skipped, let fail or re-shelled: {step}")
+        self.assertEqual(set(steps[0]), {"run"}, "the unit_shard.py step is its command alone")
+        shards = job["strategy"]["matrix"]["shard"]
+        self.assertTrue(isinstance(shards, list) and all(type(n) is int for n in shards), shards)
+        return job["name"], shards, int(call.group(1))
+
+    def test_HARN_001_the_job_name_the_matrix_and_the_shard_count_agree(self):
+        """Branch protection lists the jobs by name: "… 1/N" to "… N/N" must be the N shards that run, so a name,
+        the matrix and unit_shard.py's count changed apart fail here, and so does a shard left out of the run."""
+        self.assert_shards_in_sync()
+
+    def assert_shards_in_sync(self, text: str | None = None) -> None:
+        name, matrix, k = self.ci_shards(text)
+        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/" + str(k))
+        self.assertEqual(matrix, list(range(1, k + 1)))
+
+    def test_HARN_001_a_shard_left_out_of_the_run_fails_the_sync_check(self):
+        """Rounds 26 and 27's shapes, on a copy of the workflow: each must fail ci_shards or the agreement."""
+        text = (ROOT / ".github/workflows/ci.yml").read_text()
+        matrix = "        shard: [1, 2, 3, 4, 5, 6, 7]\n"
+        run = ("      - run: cd tests && python3 -m unittest -v"
+               " $(python3 ../scripts/unit_shard.py ${{ matrix.shard }} 7)\n")
+        name = "    name: Unit tests (doctor, guard, verify) ${{ matrix.shard }}/7\n"
+        lines = text.splitlines(keepends=True)
+        for line in (matrix, run, name):
+            self.assertEqual(lines.count(line), 1, line)
+        edits = {
+            "exclude": text.replace(matrix, matrix + "        exclude:\n          - shard: 3\n"),
+            "commented matrix": text.replace(matrix, "        # was shard: [1, 2, 3, 4, 5, 6, 7]\n        shard:\n"
+                                             + "".join(f"          - {n}\n" for n in range(1, 7))),
+            "step if": text.replace(run, run.replace("      - run:", "      - if: matrix.shard != 7\n        run:")),
+            "step shell": text.replace(run, run + "        shell: echo {0}\n"),
+            "job defaults": text.replace(name, name + "    defaults:\n      run:\n        shell: echo {0}\n"),
+            "workflow defaults": text.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: echo {0}\njobs:\n", 1),
+            "step env": text.replace(run, run + "        env:\n          PYTHONPATH: /tmp\n"),
+            "true for 1": text.replace(matrix, "        shard: [true, 2, 3, 4, 5, 6, 7]\n"),
+        }
+        for label, edited in edits.items():
+            with self.subTest(label):
+                self.assertNotEqual(edited, text)
+                self.load_yaml(edited)
+                with self.assertRaises(AssertionError):
+                    self.assert_shards_in_sync(edited)
+
+    def test_HARN_001_every_test_file_is_in_exactly_one_of_the_shards_ci_runs(self):
+        files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
+        k = self.ci_shards()[2]
+        got = [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)]
+        flat = [m for s in got for m in s]
+        self.assertEqual(sorted(flat), files)
+        self.assertEqual(len(flat), len(set(flat)))
+        self.assertTrue(all(got), "no shard runs nothing")
+
+    def test_HARN_001_each_shard_ci_runs_weighs_at_most_six_minutes(self):
+        """The four-shard split weighed 580 s a shard and its CI runs took up to 9m44s of the 10-minute timeout
+        (setup included): every shard now weighs at most 360 s by SECONDS, so even a slow runner keeps three minutes.
+        More shards when it doesn't fit, never a longer timeout. Reads the table, never a clock."""
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
+        loads = [sum(weight[m] for m in shard) for shard in unit_shard.shards(self.ci_shards()[2])]
+        self.assertLessEqual(max(loads), 360, [round(x) for x in loads])
+
+    def test_HARN_001_one_test_file_pattern_for_the_shards_the_local_run_and_the_mutation_areas(self):
+        """A tests/testfoo.py ran under verify.sh's `discover` (its default pattern is test*.py) and on no CI shard
+        (test_*.py): the shards, verify.sh and the mutation runs' tests/ allowlist share one pattern, and every file in
+        tests/ matches it, so nothing runs locally that CI leaves out (the coordinator's final breaker)."""
+        import fnmatch
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        self.assertEqual(unit_shard.PATTERN, "test_*.py")
+        verify = (ROOT / "scripts/verify.sh").read_text()
+        self.assertIn(f"python3 -m unittest discover -s tests -p '{unit_shard.PATTERN}' -q", verify)
+        self.assertEqual(len(re.findall(r"unittest discover", verify)), 1, "one discovery in verify.sh")
+        self.assertIn(f'TEST_PATTERN = "{unit_shard.PATTERN}"', (ROOT / "scripts/mutation.py").read_text())
+        tracked = subprocess.run(["git", "ls-files", "-z", "tests"], cwd=ROOT, capture_output=True, text=True, check=True)
+        for rel in filter(None, tracked.stdout.split("\0")):
+            with self.subTest(file=rel):
+                name = rel.removeprefix("tests/")
+                self.assertNotIn("/", name, "tests/ holds files only")
+                self.assertTrue(fnmatch.fnmatchcase(name, unit_shard.PATTERN), f"{rel} matches no shard")
+                # discover also skips, silently, a name that is no module name (round 30: tests/test_a-b.py ran on a
+                # CI shard, imported by name, and under verify.sh on none)
+                self.assertRegex(name, r"\Atest_[A-Za-z0-9_]+\.py\Z", f"{rel} is no module name discover would load")
+                self.assertIsNotNone(unittest.loader.VALID_MODULE_NAME.match(name), rel)
 
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))

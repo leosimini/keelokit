@@ -48,7 +48,7 @@ assert n == 1 and json.loads(text)["version"] == version
 open(path, "w").write(text)
 EOF
 
-python3 -m unittest discover -s tests -q
+python3 -m unittest discover -s tests -p 'test_*.py' -q
 if command -v claude >/dev/null; then claude plugin validate . --strict; fi
 scripts/package.sh HEAD "$(mktemp -d)/keelokit-plugin.zip"  # the zip the Release workflow will attach
 
