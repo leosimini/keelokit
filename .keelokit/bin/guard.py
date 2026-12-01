@@ -151,7 +151,7 @@ def git_run(*args: str, stdin: bytes | None = None, limit: int | None = None) ->
     if left <= 0:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s")
     try:
-        out = subprocess.run(["git", *args], cwd=ROOT, capture_output=True, timeout=left, input=stdin)
+        out = subprocess.run(["git", *ARGV_PINS, *args], cwd=ROOT, capture_output=True, timeout=left, input=stdin)
     except subprocess.TimeoutExpired:
         raise GuardLimit(f"its git calls took more than {GIT_SECONDS}s") from None
     if len(out.stdout) > (limit or MAX_DATA):
@@ -395,9 +395,15 @@ HEAD_OBJECTS_DATA = 64 << 20
 FORGED = b"\xff forged object"
 
 
+# `-c` settings every git call of the git-hook paths starts with (main() fills it): on the command line they come after
+# every other source, GIT_CONFIG_PARAMETERS included (breaker round 8: environment settings came before a person's or
+# an alias's `-c`).
+ARGV_PINS: list[str] = []
+
+
 def plain_git(*args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess:
     """A git call of the pre-commit hook (no deadline, no size limit: a person is at the terminal)."""
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, input=stdin)
+    return subprocess.run(["git", *ARGV_PINS, *args], cwd=ROOT, capture_output=True, input=stdin)
 
 
 def head_blob(path: str) -> bytes | None:
@@ -2039,7 +2045,7 @@ def visible_aliases() -> list[tuple[str, str]]:
     standard = {k: v for k, v in plain.items() if k != "XDG_CONFIG_HOME"} | {"HOME": home}
     values = []
     for env in (dict(os.environ), plain, standard):
-        out = subprocess.run(["git", "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
+        out = subprocess.run(["git", *ARGV_PINS, "config", "-z", "--get-regexp", r"^alias\."], cwd=ROOT, capture_output=True,
                              text=True, errors="replace", env=env)
         if out.returncode not in (0, 1):  # 1: no alias at all
             return [("(an alias git could not list)", "-c unreadable")]
@@ -2148,8 +2154,8 @@ def landed_parents() -> tuple[tuple[str, str], ...]:
     # git decides the commit's parents on the graph it sees (replace refs, grafts): a parent HEAD has there is reduced,
     # and no merge is written (ESC-517).
     return tuple((c, t) for c, t in landed.items() if c not in in_head and subprocess.run(
-        ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True,
-        env={**GIT_ENV, **pinned_config(GIT_ENV)}).returncode == 1)
+        ["git", *ARGV_PINS, "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True,
+        env={**GIT_ENV, "GIT_NO_LAZY_FETCH": "1"}).returncode == 1)
 
 
 def tree_path(tree: str, path: str) -> tuple[str, str] | None | bytes:
@@ -2321,7 +2327,7 @@ def written_tree() -> tuple[str, str | None]:
                 shutil.copyfile(source, copy)
         except OSError as e:
             return "", f"the index can't be read ({e})"
-        out = subprocess.run(["git", "write-tree"], cwd=ROOT, capture_output=True,
+        out = subprocess.run(["git", *ARGV_PINS, "write-tree"], cwd=ROOT, capture_output=True,
                              env={**os.environ, "GIT_INDEX_FILE": str(copy)})
     tree = out.stdout.decode("ascii", "replace").strip()
     if out.returncode != 0 or not OID.fullmatch(tree):
@@ -2640,23 +2646,8 @@ def committed_rows() -> bool:
 
 GIT_ENV: dict[str, str] = {}  # the environment git itself runs the commit with, replace refs and all
 # Settings that make a git call run a program the repository names, or read the work tree: off for every git call of
-# the git-hook paths.
+# the git-hook paths, on its command line (ARGV_PINS).
 HOOK_PINS = {"core.fsmonitor": "false", "core.untrackedCache": "false"}
-
-
-def pinned_config(env: dict[str, str]) -> dict[str, str]:
-    """The GIT_CONFIG_COUNT/KEY/VALUE variables that add HOOK_PINS after whatever `env` already sets (git reads them
-    as `-c`, after every config file)."""
-    try:
-        n = max(int(env.get("GIT_CONFIG_COUNT") or 0), 0)
-    except ValueError:
-        n = 0
-    out = {}
-    for key, value in HOOK_PINS.items():
-        out[f"GIT_CONFIG_KEY_{n}"], out[f"GIT_CONFIG_VALUE_{n}"] = key, value
-        n += 1
-    out["GIT_CONFIG_COUNT"] = str(n)
-    return out
 
 
 def main(argv: list[str]) -> int:
@@ -2674,10 +2665,12 @@ def main(argv: list[str]) -> int:
     if mode in ("git-pre-commit", "git-pre-merge-commit"):
         MERGE_HOOK.append(mode == "git-pre-merge-commit")
         # The guard's own git calls run no program the repository names and read config from every source (the
-        # coordinator's final breaker): no fsmonitor or untracked cache, and no GIT_CONFIG narrowing what `git config`
-        # reads. GIT_ENV keeps the environment git itself commits with, for replaced() to judge.
+        # coordinator's final breaker, round 8): no fsmonitor or untracked cache (pinned on the command line, after
+        # every other source), no lazy fetch through a transport the repository names, and no GIT_CONFIG narrowing
+        # what `git config` reads. GIT_ENV keeps the environment git itself commits with, for replaced() to judge.
         os.environ.pop("GIT_CONFIG", None)
-        os.environ.update(pinned_config(os.environ))
+        os.environ["GIT_NO_LAZY_FETCH"] = "1"  # a missing object is unreadable, never fetched (breaker round 8)
+        ARGV_PINS[:] = [a for key, value in HOOK_PINS.items() for a in ("-c", f"{key}={value}")]
         return git_pre_commit()
     print(f"Keelokit guard: unknown mode {mode or '(none)'} (use --claude or git-pre-commit; git-pre-merge-commit in "
           "that hook)", file=sys.stderr)

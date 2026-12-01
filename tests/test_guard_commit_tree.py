@@ -482,6 +482,45 @@ class CommitTreeTest(unittest.TestCase):
         self.assertEqual(self.verdict(), 1)
         self.assertFalse(log.exists())
 
+    def test_HARN_036_S2_a_command_line_fsmonitor_doesnt_beat_the_guards_pins(self):
+        """Breaker round 8: git applies GIT_CONFIG_PARAMETERS (a person's or an alias's `-c`) after GIT_CONFIG_COUNT, so
+        pins set there were overridden; on each git call's command line they come last."""
+        log = self.repo / ".git/fsmonitor.log"
+        hook = self.repo / ".git/fsmonitor.sh"
+        hook.write_text(f"#!/bin/sh\necho run >> '{log}'\nexit 1\n")
+        hook.chmod(0o755)
+        self.stage("hello.txt", "hello\n")
+        env = {**self.env(), "GIT_CONFIG_PARAMETERS": f"'core.fsmonitor'='{hook}' 'core.untrackedCache'='true'"}
+        self.assertEqual(self.verdict(env=env), 0, self.last)
+        self.assertFalse(log.exists(), "the guard's own git calls ran the fsmonitor program a `-c` named")
+
+    def test_HARN_036_S2_a_missing_object_is_never_fetched(self):
+        """Breaker round 8: in a partial clone the guard's reads fetched missing objects through whatever transport the
+        repository names. They fetch nothing: a missing object is unreadable, and the commit is refused (the known
+        limitation's remedy: fetch the objects, then commit)."""
+        self.stage("notes.txt", "one\n")
+        sh(self.repo, "git", "commit", "-qm", "notes", "--no-verify")
+        sh(self.repo, "git", "update-ref", "refs/heads/main", "HEAD")
+        sh(self.repo, "git", "config", "uploadpack.allowFilter", "true")
+        clone = Path(tempfile.mkdtemp()) / "clone"
+        run_git(self.repo, "clone", "-q", "--filter=blob:none", "--no-checkout", f"file://{self.repo}", str(clone))
+        run_git(clone, "read-tree", "HEAD")  # the index without the blobs
+        (clone / ".keelokit/bin").mkdir(parents=True)
+        shutil.copy(self.repo / ".keelokit/bin/guard.py", clone / ".keelokit/bin/guard.py")
+        old = run_git(self.repo, "rev-parse", "HEAD:notes.txt").stdout.decode().strip()
+        self.assertNotEqual(run_git(clone, "cat-file", "-e", old, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+                                    check=False).returncode, 0, "the blob is not in the clone")
+        new = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=clone, input=b"two\n", capture_output=True,
+                             check=True).stdout.decode().strip()
+        run_git(clone, "update-index", "--cacheinfo", f"100644,{new},notes.txt")
+        run = subprocess.run(["python3", "-I", ".keelokit/bin/guard.py", "git-pre-commit"], cwd=clone,
+                             capture_output=True, text=True, env=self.env())
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertRegex(run.stderr, "can't be compared|can't write the index's tree")
+        self.assertNotEqual(run_git(clone, "cat-file", "-e", old, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
+                                    check=False).returncode, 0, "the guard fetched the missing blob")
+        shutil.rmtree(clone.parent)
+
     def test_HARN_036_S2_config_reads_see_every_source_whatever_git_config_names(self):
         """The coordinator's final breaker: GIT_CONFIG narrows what `git config` reads to one file, so the guard's own
         config reads (core.useReplaceRefs among them) could miss the repository's setting."""

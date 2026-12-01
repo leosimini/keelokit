@@ -100,7 +100,7 @@ doesn't resolve. Every read, as audited:
 | a migration under origin/main's tree | a tree that doesn't hash counts as landed | `S1_an_applied_migration_git_spells_otherwise_is_refused` |
 | the merge exemption (MERGE_HEAD, the landed walk, merge-tree) | no exemption: everything judged whole | HARN-035 S4, S7; `S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy` |
 | the blob diff | a failed diff refuses (round 1); `--` after the ids (round 4) | `S2_a_file_named_like_an_object_id_doesnt_break_the_diff` |
-| programs the repository names (the coordinator's final breaker) | every git call of the hook paths pins core.fsmonitor and core.untrackedCache off | `S2_the_guards_git_calls_run_no_fsmonitor_program` |
+| programs the repository names (the coordinator's final breaker, round 8) | every git call of the hook paths pins core.fsmonitor and core.untrackedCache off on its command line, after every other source, and fetches nothing (GIT_NO_LAZY_FETCH) | `S2_the_guards_git_calls_run_no_fsmonitor_program`, `S2_a_command_line_fsmonitor_doesnt_beat_the_guards_pins`, `S2_a_missing_object_is_never_fetched` |
 | GIT_CONFIG narrowing `git config` (the coordinator's final breaker) | removed from the guard's own environment: its config reads see every source | `S2_config_reads_see_every_source_whatever_git_config_names` |
 | config from any source (the coordinator's rule after round 5) | the guard's git reads are plumbing by object id (`write-tree`, `ls-files -s -z`, `cat-file --batch`), and the one porcelain diff pins every setting that changes its output (`-c`, `--no-ext-diff --no-textconv --no-renames --no-color`, `-O/dev/null`) | `S2_config_from_the_environment_changes_nothing_the_guard_reads` |
 
@@ -137,6 +137,13 @@ Residual (pre-existing, the coordinator's final breaker, for a story of its own:
 in a reference-transaction hook): the window after the pre-commit, where something that runs later in the commit (an
 editor or status run, a process in the background) can change the index git builds the commit from; and a deletion
 judged against the first parent alone, joined with a later addition.
+
+Known limitation (fail-closed, round 8): the guard's git calls fetch nothing (GIT_NO_LAZY_FETCH), so in a partial
+clone a commit whose index, HEAD or origin/main names an object that isn't local is refused, where git alone would
+fetch it. Remedy: fetch the missing objects (`git fetch --refetch origin`, or commit from a full clone), then commit.
+
+Residual (round 8, git merge runs the same first): the merge hook's `git merge-tree` runs the merge drivers and clean
+filters the repository configures; their names are arbitrary, so no pin covers them.
 
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
@@ -317,4 +324,14 @@ hooks' programs; a sparse cone without the hooks.
   authorization): a repository-configured fsmonitor program ran during the guard's own index reads (now pinned off,
   with the untracked cache, on every git call of the hook paths), and GIT_CONFIG could narrow the guard's config
   reads (now removed from its environment). Out of this story, recorded as residuals above: the window after the
-  pre-commit, and a deletion joined with a later addition. Round 8 checks these two fixes.
+  pre-commit, and a deletion joined with a later addition.
+- Round 8 · head f8982d75b6d3605137bd4cc5b36bf511406427eb · 3 LOW (a program the repository names could still run; no verdict changed, no regression) · fixed in the commit after this record, on the coordinator's call · past the cap, scoped to the final breaker's two fixes
+  - LOW, new code: GIT_CONFIG_PARAMETERS (a person's or an alias's `-c`) applies after GIT_CONFIG_COUNT, so the pins
+    could be overridden. They are on each git call's command line now. Probes: breaker8/p01_precedence.sh,
+    p02_alias_param_overrides_pin.sh.
+  - LOW, pre-existing: in a partial clone the guard's reads fetched through a transport the repository names. They
+    fetch nothing now (a known limitation above). Probe: breaker8/p03_partial_clone_repo_ssh.sh.
+  - LOW, recorded as a residual (git merge runs the same first): merge-tree runs the repository's merge drivers and
+    filters. Probes: breaker8/p07_merge_driver_in_merge_tree.sh, p08_renormalize_filter_merge_tree.sh.
+  - Held: the pins reach every git call; GIT_CONFIG_COUNT forms; dropping GIT_CONFIG changes no verdict for the
+    worse; no honest commit or merge regressed against main.
