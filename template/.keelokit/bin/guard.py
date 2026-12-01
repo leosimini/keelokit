@@ -26,7 +26,6 @@ if sys.version_info < (3, 11):
     print(f"Keelokit guard needs Python 3.11+ (found {sys.version.split()[0]}); it is off.", file=sys.stderr)
     sys.exit(1)  # non-blocking: Claude shows the message, the tool call proceeds
 
-import bisect  # noqa: E402
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
 import fnmatch  # noqa: E402
@@ -467,7 +466,7 @@ def staged_blob(path: str) -> bytes | None:
         return None
     meta, _, name = entries[0].partition(b"\t")
     fields = meta.decode("ascii", "replace").split(" ")
-    if len(entries) != 1 or name != path.encode() or len(fields) != 3 or fields[2] != "0" \
+    if len(entries) != 1 or name != path.encode("utf-8", "surrogateescape") or len(fields) != 3 or fields[2] != "0" \
             or fields[0] not in ("100644", "100755"):
         return FORGED  # a conflict, a link or a submodule: nothing honest to read
     oid = fields[1]
@@ -2112,8 +2111,11 @@ def visible_aliases() -> list[tuple[str, str]]:
     return values
 
 
-# HARN-035: a merge commit is judged by what the merge itself adds. Content a merged parent already on origin/main
-# holds was judged there; while a merge is in progress it is not the branch's addition. Nothing from the environment or
+# HARN-035: a merge commit is judged by what the merge itself adds. A file a merged parent already on origin/main
+# holds byte for byte was judged there; while a merge is in progress it is not the branch's addition. Only whole files:
+# no line or match is ever main's on its own (breaker rounds 1 to 3 found three ways to steer that; the coordinator's
+# rule). A file both sides changed, or main's edited in the resolution, is judged whole against the first parent:
+# take main's version in the merge and re-apply the change in a plain commit. Nothing from the environment or
 # config decides what is landed: MERGE_HEAD must hold plain object names, origin/main is the full ref name, and a
 # parent counts only when reached from origin/main's tip through commit objects that hash to their names (no replace
 # ref, graft, commit-graph or rewritten object makes one). No MERGE_HEAD, no origin/main, a parent not reached: judged
@@ -2167,7 +2169,11 @@ def reached(tip: str, wanted: set[str]) -> tuple[dict[str, str], bool]:
                 continue
             if oid in wanted:
                 found[oid] = header[0][5:]
-            parents += [line[7:] for line in header if line.startswith("parent ") and OID.fullmatch(line[7:])]
+            for line in header[1:]:  # git reads only the run of `parent` lines right after `tree` (ESC-515)
+                if not line.startswith("parent "):
+                    break
+                if OID.fullmatch(line[7:]):
+                    parents.append(line[7:])
         queue = parents
     return found, whole
 
@@ -2192,7 +2198,10 @@ def landed_parents() -> tuple[tuple[str, str], ...]:
     in_head, whole = reached(head, set(landed))
     if not whole and len(in_head) < len(landed):
         return ()
-    return tuple((c, t) for c, t in landed.items() if c not in in_head)
+    # git decides the commit's parents on the graph it sees (replace refs, grafts): a parent HEAD has there is reduced,
+    # and no merge is written (ESC-517).
+    return tuple((c, t) for c, t in landed.items() if c not in in_head and subprocess.run(
+        ["git", "merge-base", "--is-ancestor", c, head], cwd=ROOT, capture_output=True, env=GIT_ENV).returncode == 1)
 
 
 def index_entry(path: str) -> tuple[str, str] | None | bytes:
@@ -2245,64 +2254,6 @@ def landed_same(path: str) -> bool:
     return staged is not FORGED and any(tree_path(tree, path) == staged for _, tree in landed)
 
 
-def judged_lines(path: str, lines: list[str]) -> tuple[list[bool], list[str]]:
-    """Which of a staged file's added lines (against HEAD) are the commit's own, and the text of the file in each landed
-    parent: all lines, but while a merge brings in parents on origin/main, a line only when its text is also added
-    against each of them (the staged blob diffed with theirs). A line some landed parent has, where it has it, is
-    main's."""
-    landed = landed_parents()
-    staged = index_entry(path) if landed else None
-    blob = staged_blob(path) if isinstance(staged, tuple) else None  # read through its hash, as committed
-    if blob is None or blob is FORGED:
-        return [True] * len(lines), []
-    if landed_same(path):
-        return [False] * len(lines), [blob.decode("utf-8", "replace")]
-    added: list[set[str] | None] = []
-    texts: list[str] = []
-    for _, tree in landed:
-        entry = tree_path(tree, path)
-        if entry is FORGED:
-            return [True] * len(lines), []
-        if entry is None or entry[0] not in ("100644", "100755"):
-            added.append(None)  # every line is added against a parent without the file
-            continue
-        obj = verified([entry[1]]).get(entry[1])
-        if not obj or obj[0] != "blob":
-            return [True] * len(lines), []
-        diff = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color",
-                         "--text", entry[1], staged[1])
-        if diff.returncode not in (0, 1):
-            return [True] * len(lines), []
-        out = diff.stdout.decode("utf-8", "replace").split("\n")
-        start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
-        added.append({line[1:] for line in out[start:] if line.startswith("+")})
-        texts.append(obj[1].decode("utf-8", "replace"))
-    return [all(s is None or line in s for s in added) for line in lines], texts
-
-
-def tamper_left(path: str, lines: list[str], label: str) -> str | None:
-    """QA-4's verdict on a file's added lines with the merge's landed lines set aside: a match counts unless every line
-    it touches is one a landed parent has and the text it matched is, as it stands, in one landed parent's file (a
-    pattern split over main's line and a new one, or joined by deleting the lines between two of main's, is the
-    commit's: breaker round 2, ESC-514)."""
-    judged, texts = judged_lines(path, lines)
-    if all(judged):
-        return label
-    text = "\n".join(lines)
-    starts = [0]
-    for line in lines:
-        starts.append(starts[-1] + len(line) + 1)
-    for pattern, found in TAMPER:
-        rx, pos = re.compile(pattern), 0
-        while (m := rx.search(text, pos)) is not None:
-            first = bisect.bisect_right(starts, m.start()) - 1
-            last = bisect.bisect_right(starts, max(m.start(), m.end() - 1)) - 1
-            if any(judged[first:last + 1]) or not any(m.group(0) in t for t in texts):
-                return found
-            pos = m.start() + 1
-    return None
-
-
 def git_pre_commit() -> int:
     staged = subprocess.run(
         ["git", "diff", "--cached", "--name-status", "--no-renames"], cwd=ROOT, capture_output=True, text=True
@@ -2348,8 +2299,7 @@ def git_pre_commit() -> int:
             problems.append(f"SEC-1: {path} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
     tampered = [(f, lbl) for f, lines in added.items()
-                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
-                and (lbl := tamper_left(f, lines, lbl))]
+                if (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f) and not landed_same(f)]
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {tampered[0][0]} adds {tampered[0][1]}. If a human decided this, commit with "
@@ -2367,8 +2317,12 @@ def git_pre_commit() -> int:
     return 1 if problems else 0
 
 
+GIT_ENV: dict[str, str] = {}  # the environment git itself runs the commit with, replace refs and all
+
+
 def main(argv: list[str]) -> int:
     mode = argv[0] if argv else ""
+    GIT_ENV.update(os.environ)
     # No git call of the guard reads a replace ref: `git replace` would let an agent swap the blob behind
     # `HEAD:<file>` or `:<file>` (the registry it honours) without a commit (HARN-003).
     os.environ.pop("GIT_REPLACE_REF_BASE", None)

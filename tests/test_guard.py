@@ -3166,6 +3166,16 @@ class MergeCommitTest(unittest.TestCase):
         self.merge("origin/main")
         self.assertEqual(self.verdict(), 0, self.last)
 
+    def test_HARN_035_S1_mains_file_with_a_name_that_is_no_utf8_merges(self):
+        """Breaker round 3 (ESC-518): a landed file whose name is no UTF-8 crashed the pre-commit."""
+        name = os.fsdecode(b"tests/t\xff.test.js")
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit(name, SKIP)
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        self.assertEqual(self.verdict(), 0, self.last)
+
     # S2: what the merge resolution itself adds is judged
 
     def test_HARN_035_S2_the_pattern_added_by_the_resolution_is_refused(self):
@@ -3263,7 +3273,7 @@ class MergeCommitTest(unittest.TestCase):
             sh(self.repo, "git", "checkout", side, "--", "tests/test_ci_shape.py")
         self.assertEqual(self.verdict(), 1)
 
-    # S6: main's file further edited in the resolution: the edited lines are judged
+    # S6: a file that differs from every landed parent's copy is judged whole, against the first parent
 
     def test_HARN_035_S6_a_new_pattern_line_in_mains_file_is_refused(self):
         self.merge("origin/main")
@@ -3304,9 +3314,49 @@ class MergeCommitTest(unittest.TestCase):
         self.assertEqual(self.verdict(), 1)
         self.assertIn("QA-4: ci/flow.yml", self.last)
 
-    def test_HARN_035_S6_an_innocent_edit_of_mains_file_commits(self):
+    def test_HARN_035_S6_a_joined_pattern_whose_text_main_has_elsewhere_is_refused(self):
+        """Breaker round 3 (ESC-516): the joined text is in main's file, but in another job: where it stands, main never
+        had it."""
+        key = "continue-on-" "error:"
+        sh(self.repo, "git", "checkout", "-q", "main")
+        self.commit("ci/flow.yml", f"lint:\n  {key}\n      true\ntest:\n  {key}\n      false\n  if: x\n      true\n")
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+        sh(self.repo, "git", "checkout", "-q", "feature")
+        self.merge("origin/main")
+        self.stage("ci/flow.yml", f"lint:\n  {key}\n      true\ntest:\n  {key}\n      true\n")
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S6_an_innocent_edit_of_mains_file_in_the_merge_is_refused(self):
+        """The known limitation (the coordinator's rule after round 3): a file main brings with QA-4's strings, edited
+        in the resolution, is judged whole against the first parent, main's strings included."""
         self.merge("origin/main")
         self.stage("tests/test_ci_shape.py", "# shape of the CI\n" + LANDED_TEST + "X = 1\n")
+        self.assertEqual(self.verdict(), 1)
+        self.assertIn("QA-4: tests/test_ci_shape.py", self.last)
+
+    def test_HARN_035_S6_the_remedy_take_mains_file_then_edit_it_in_a_plain_commit(self):
+        """The remedy: take main's version of the file in the merge, then re-apply the change in a normal commit."""
+        self.install_hook()
+        self.merge("origin/main")
+        sh(self.repo, "git", "checkout", "origin/main", "--", "tests/test_ci_shape.py")
+        run = subprocess.run(["git", "commit", "-qm", "merge main"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.stage("tests/test_ci_shape.py", "# shape of the CI\n" + LANDED_TEST + "X = 1\n")
+        run = subprocess.run(["git", "commit", "-qm", "edit"], cwd=self.repo, capture_output=True, text=True,
+                             env=self.env())
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_HARN_035_S6_a_both_sides_file_holding_mains_strings_is_refused_until_resolved_as_main_has_it(self):
+        """A file both sides changed: the merged result is identical to no landed parent, so it is judged whole;
+        taking main's version passes."""
+        sh(self.repo, "git", "checkout", "-q", "-b", "both", self.base)
+        self.commit("tests/test_ci_shape.py", "# the branch's own shape test\n")
+        run = sh(self.repo, "git", "merge", "--no-ff", "--no-commit", "origin/main")
+        self.assertNotEqual(run.returncode, 0)  # a conflict
+        self.stage("tests/test_ci_shape.py", "# the branch's own shape test\n" + LANDED_TEST)
+        self.assertEqual(self.verdict(), 1)
+        sh(self.repo, "git", "checkout", "origin/main", "--", "tests/test_ci_shape.py")
         self.assertEqual(self.verdict(), 0, self.last)
 
     # S7: what "landed" rests on can't be steered by rewritten objects, replace refs or grafts
@@ -3339,6 +3389,30 @@ class MergeCommitTest(unittest.TestCase):
         fake = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.repo, input=body,
                               capture_output=True, text=True).stdout.strip()
         sh(self.repo, "git", "replace", tip, fake)
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S7_a_parent_line_git_does_not_read_lands_nothing(self):
+        """Breaker round 3 (ESC-515): a commit on origin/main whose header ends with one more `parent` line, which git
+        ignores (only the run right after `tree` counts): the commit it names is not on main."""
+        side = self.unlanded_on_main()
+        tip = self.rev("origin/main")
+        raw = subprocess.run(["git", "cat-file", "commit", tip], cwd=self.repo, capture_output=True).stdout
+        header, _, message = raw.partition(b"\n\n")
+        crafted = header + f"\nparent {side}".encode() + b"\n\n" + message
+        fake = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=self.repo, input=crafted,
+                              capture_output=True, text=False).stdout.decode().strip()
+        self.assertEqual(sh(self.repo, "git", "merge-base", "--is-ancestor", side, fake).returncode, 1)
+        sh(self.repo, "git", "update-ref", "refs/remotes/origin/main", fake)
+        self.assertEqual(self.verdict(), 1)
+
+    def test_HARN_035_S7_a_graft_that_makes_git_write_no_merge_lands_nothing(self):
+        """Breaker round 3 (ESC-517): a replace ref grafts origin/main onto HEAD; git honours it, reduces the parent and
+        writes a one-parent commit. No exemption where git's own view has the parent in HEAD."""
+        tip = self.rev("origin/main")
+        head = self.rev("HEAD")
+        sh(self.repo, "git", "replace", "--graft", head, self.rev("HEAD^"), tip)
+        sh(self.repo, "git", "checkout", tip, "--", "tests/test_ci_shape.py")
+        (self.repo / ".git/MERGE_HEAD").write_text(tip + "\n")
         self.assertEqual(self.verdict(), 1)
 
     def test_HARN_035_S7_a_rewritten_tree_of_the_landed_parent_lands_nothing(self):
