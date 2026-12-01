@@ -90,7 +90,7 @@ looked up folder by folder, a link or a submodule on the way counting as there).
 | `.keelokit/profile.toml` | missing on either side: every rule applies | S8 |
 
 | a done story's file (`backlog/stories/*.md`: deleted, stripped, renamed, a scenario or an invariant dropped) | TRACE-1, INV-1: judged with the trunk's copy, the pull request's on top (ESC-815) | S34–S38 |
-| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only under a delimiter, nothing but new rows after the last line, no markup added (`<`, `&`, control characters); unreadable trunk copy an error (ESC-814, ESC-816 to ESC-818) | S40–S56 |
+| the rows of `docs/escapes.md` and the debt ledger (emptied, hidden in a comment or fence, blanked) | the trunk's copy kept line by line, no Markdown read: non-row lines identical and in order, id rows in place with their cells (escape rows identical), new rows only under a delimiter, nothing but new rows after the last line, no markup added (`<`, `>`, `&`, control characters beyond the trunk row's own), no link, ASCII ids; unreadable trunk copy an error (ESC-814, ESC-816 to ESC-819) | S40–S61 |
 
 No union needed where absence is itself an error: `docs/context/*` (domain.md's invariants included), the ledger's
 hooks in `.githooks/`, an enforcer's target file or test, a critical area's path (its own file's check). Not gates:
@@ -179,4 +179,12 @@ origin/main); `guard-allow.toml` (the guard's; never excepts a doctor rule); `cr
   - Known limitation, fail-closed: a new row without its trailing `|`. Stopping rule for this spot (the
     coordinator's): the guarantee is text-level; a finding only about how GitHub or a browser renders the trunk's own
     content is recorded as a known limitation. Probes: /tmp/breaker7-HARN-029/probes/.
+- Round 8 · head 91a931f55b2ef96f2b63e44038b1aa52c5ba37d7 · 5 findings (1 MEDIUM, 3 LOW, 1 LOW fail-closed): ESC-819 · fixed in the commit that records this round
+  - Past the cap, the coordinator's call (2026-12-01); scoped to the text-level rule.
+  - MEDIUM: the tree's file replaced by a link to a copy (the judge followed it). LOW: an added `>` could close a trunk
+    HTML block; a tail line of Unicode blanks or controls read as blank; Unicode-digit ids forged duplicates. LOW,
+    fail-closed: a debt row holding its own `<` or `&` could not change its status. All fixed (ESC-819).
+  - Notes, outside the text-level guarantee (the coordinator's stopping rule): rows appended after a trunk paragraph
+    may join an inline opener in the trunk's own text; how GitHub renders the trunk's own content. Probes:
+    /tmp/breaker8-HARN-029/probes/.
 

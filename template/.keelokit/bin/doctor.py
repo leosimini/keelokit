@@ -154,7 +154,7 @@ INVARIANT_CLASSES = {"conservation", "once", "limit", "transition", "isolation",
 # `- [INV-001] [MUST] … — class: conservation (S1)` in docs/context/domain.md defines an invariant.
 INV_DEF_RE = re.compile(r"(?m)^\s*[-*]\s*\[(INV-\d{3})\](.*)$")
 INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
-ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-\d{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
+ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-[0-9]{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
 SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
@@ -490,7 +490,13 @@ def ledger_cmd() -> list[str]:
 
 LINE_BREAK = re.compile(r"\r\n|\r|\n")  # where GitHub breaks a line: no other separator Python knows (ESC-817)
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")  # C0, DEL, C1: a line with one is never a row (ESC-818)
-MARKUP = re.compile(r"[<&\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a pull request may not add to the two files (ESC-818)
+MARKUP = re.compile(r"[<>&\x00-\x08\x0b-\x1f\x7f-\x9f]")  # what a pull request may not add to the two files (ESC-818/819)
+
+
+def adds_markup(line: str, was: str = "") -> bool:
+    """`line` holds more of one MARKUP character than `was` (the trunk's row it replaces): an edit may keep a debt row's
+    own `<` or `&`, never add one (ESC-819)."""
+    return any(line.count(c) > was.count(c) for c in set(MARKUP.findall(line)))
 DELIMITER = re.compile(r"^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|\s*$")
 
 
@@ -517,6 +523,10 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
         return
     if trunk is None:
         return
+    parts = path.split("/")
+    if any((ROOT / "/".join(parts[:i])).is_symlink() for i in range(1, len(parts) + 1)):  # git keeps the link (ESC-819)
+        errors.append(f"{path}: a link, or under one, in this pull request: the trunk's {kind} must stay a file (HARN-029)")
+        return
 
     def id_of(line: str) -> str | None:
         m = None if CONTROL.search(line) else row_id.match(line)
@@ -533,7 +543,7 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
         tid = id_of(line)
         while j < len(mine) and under and prev in ("row", "delimiter", "new") and (pid := id_of(mine[j])) \
                 and pid not in known:
-            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]) or MARKUP.search(mine[j]):
+            if pid in added or cell_count(mine[j]) != cell_count(mine[j - 1]) or adds_markup(mine[j]):
                 why = (f"its new row {pid} at line {j + 1} repeats an id, has not the cells of the line above it, or "
                        "holds `<`, `&` or a control character")
                 break
@@ -552,7 +562,7 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
             under = prev == "delimiter"
         else:
             same = mine[j] == line if whole else (id_of(mine[j]) == tid and cell_count(mine[j]) == cell_count(line)
-                                                  and (mine[j] == line or not MARKUP.search(mine[j])))
+                                                  and not adds_markup(mine[j], line))
             if not same:
                 why = (f"its row {tid} at line {n} "
                        + ("changed" if whole else "changed its id or its number of cells, or took `<`, `&` or a control "
@@ -562,10 +572,10 @@ def kept_rows(path: str, text: str, kind: str, row_id: "re.Pattern[str]", whole:
         j += 1
     if why is None:
         for k in range(j, len(mine)):
-            if not mine[k].strip():
+            if re.fullmatch(r"[ \t]*", mine[k]):  # blank as GitHub sees it: no other space, no control (ESC-819)
                 continue
             pid = id_of(mine[k])
-            if not pid or pid in known or pid in added or MARKUP.search(mine[k]):
+            if not pid or pid in known or pid in added or adds_markup(mine[k]):
                 why = (f"its line {k + 1}, after the trunk's last line, is no new row (only blank lines and rows of a new "
                        "id, plain: `|` first, no `<`, `&` or control character)")
                 break
@@ -2771,9 +2781,9 @@ def check_flaky(excepted: set[str]) -> None:
 
 
 DEBT_PATH = "docs/prelaunch-debt-ledger.md"
-DEBT_ROW = re.compile(r"^\|\s*(D-\d{3,})\s*\|")
-OWNER_ROW = re.compile(r"^\|\s*(N-\d{3,})\s*\|")
-DEBT_ID = re.compile(r"^\|\s*([DN]-\d{3,})\s*\|")
+DEBT_ROW = re.compile(r"^\|\s*(D-[0-9]{3,})\s*\|")
+OWNER_ROW = re.compile(r"^\|\s*(N-[0-9]{3,})\s*\|")
+DEBT_ID = re.compile(r"^\|\s*([DN]-[0-9]{3,})\s*\|")
 DEBT_BANNED = re.compile(r"known issue|known bug|pending known|pendiente conocido|\blater\b|\bTBD\b|\bluego\b|\bmás adelante\b|no action|won'?t fix", re.I)
 
 

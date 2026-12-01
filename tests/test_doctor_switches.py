@@ -751,6 +751,45 @@ class SwitchesTest(unittest.TestCase):
         self.assertFalse([e for e in self.errors(self.judge_own(), "docs/escapes.md: ESC-001")],
                          "one row on GitHub, one row for the doctor")
 
+    # --- breaker round 8 ----------------------------------------------------------------------------------------------
+    def test_HARN_029_S57_breaker8_the_escape_log_may_not_become_a_link(self):
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        self.write("docs/escapes.md", trunk)
+        self.pull_request()
+        self.write("notes/esc.md", trunk)
+        (self.root / "docs/escapes.md").unlink()
+        (self.root / "docs/escapes.md").symlink_to("../notes/esc.md")
+        self.merge()
+        self.assertTrue(self.errors(self.judge(), "docs/escapes.md: a link, or under one"))
+
+    def test_HARN_029_S58_breaker8_an_added_line_may_not_close_a_trunk_html_block(self):
+        two = self.ESC_ROW.replace("ESC-001", "ESC-002")
+        closer = self.ESC_ROW.replace("ESC-001", "ESC-005").replace("| c |", "| x --> |")
+        self.assert_kept(self.escape_pr(self.ESC_HEAD + self.ESC_ROW + two, self.ESC_HEAD + self.ESC_ROW + closer + two),
+                         kept=False)
+
+    def test_HARN_029_S59_breaker8_a_tail_line_of_unicode_blanks_is_no_blank_line(self):
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        for blank in ("\x0b", "\x85", "\xa0"):
+            with self.subTest(repr(blank)):
+                self.fresh()
+                self.assert_kept(self.escape_pr(trunk, trunk + blank + "\n"), kept=False)
+
+    def test_HARN_029_S60_breaker8_ids_take_ascii_digits_only(self):
+        trunk = self.ESC_HEAD + self.ESC_ROW
+        forged = self.ESC_ROW.replace("ESC-001", "ESC-\uff10\uff10\uff11")
+        self.assert_kept(self.escape_pr(trunk, trunk + forged), kept=False)
+
+    def test_HARN_029_S61_breaker8_a_debt_row_keeps_its_own_angle_bracket_through_a_status_change(self):
+        row = "| D-001 | 2026-12-01 | XSS: `<script>` & co | open | |\n"
+        fixed = "| D-001 | 2026-12-01 | XSS: `<script>` & co | fixed | abc1234 |\n"
+        self.assert_kept(self.debt_pr(self.DEBT_HEAD + row, self.DEBT_HEAD + fixed), kept=True,
+                         path="docs/prelaunch-debt-ledger.md")
+        self.fresh()
+        more = "| D-001 | 2026-12-01 | XSS: `<script>` & co | fixed | <b>abc</b> |\n"
+        self.assert_kept(self.debt_pr(self.DEBT_HEAD + row, self.DEBT_HEAD + more), kept=False,
+                         path="docs/prelaunch-debt-ledger.md")
+
     def judge_own(self) -> str:
         return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, env=self.env,
                               capture_output=True, text=True, timeout=120).stdout
