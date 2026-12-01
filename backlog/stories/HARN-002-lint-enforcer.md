@@ -5,8 +5,8 @@ title = "The lint enforcer check reads what a config really enables"
 wave = 2
 depends_on = []
 touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", "tests/test_doctor.py", "tests/test_doctor_lint.py", "template/.keelokit/harness/rules.toml", ".keelokit/harness/rules.toml", "template/eslint.config.mjs.jinja", "docs/design.md", "CHANGELOG.md", "backlog/stories/HARN-002-lint-enforcer.md"]
-dimensions = ["logic", "dx", "security"]
-invariants = []
+dimensions = ["logic", "dx", "security", "integrity"]
+invariants = ["INV-006"]
 origin = "bugbash:2026-09-27 LOG-209"
 risky = true
 +++

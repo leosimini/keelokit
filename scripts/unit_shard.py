@@ -14,17 +14,22 @@ import sys
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
+# The test files: verify.sh discovers by it and a mutation run's tests/ may hold nothing else (tests/test_scripts.py).
+PATTERN = "test_*.py"
 
 
 # Seconds per module, measured 2026-11-24 on a 4-core machine, two modules at a time (test_breaker and
 # test_ledger_swarm re-measured 2026-11-28 for HARN-022, after its breaker rounds; test_breaker again after round 17;
-# test_guard, test_guard_corrections and test_breaker re-measured 2026-11-30 for HARN-032, after HARN-027 landed).
+# test_guard, test_guard_corrections and test_breaker re-measured 2026-11-30 for HARN-032, after HARN-027 landed;
+# test_mutation 2026-11-30 for HARN-001: 455 s with test_guard_mutants on a loaded machine, each toy run building mutmut
+# afresh since ESC-501's --no-cache; then split in three, test_mutation_refusals and test_mutation_isolation, after its
+# 460 s in CI ran shard 1 into the timeout, and each re-measured two at a time).
 SECONDS = {
     "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 322, "test_doctor": 165, "test_run_local": 105, "test_guard": 294,
-    "test_verify": 80, "test_dashboard": 72, "test_hooks": 44, "test_guard_corrections": 31, "test_copier": 13,
+    "test_verify": 80, "test_dashboard": 72, "test_hooks": 44, "test_guard_corrections": 31, "test_guard_mutants": 2, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 10, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
-    "test_paths": 0.5,
+    "test_paths": 0.5, "test_mutation": 124, "test_mutation_refusals": 209, "test_mutation_isolation": 222,
 }
 
 
@@ -37,7 +42,7 @@ def weights(files: list[Path]) -> dict[str, float]:
 
 
 def shards(k: int) -> list[list[str]]:
-    files = list(TESTS.glob("test_*.py"))
+    files = list(TESTS.glob(PATTERN))
     weight = weights(files)
     bins: list[list[str]] = [[] for _ in range(k)]
     load = [0.0] * k
