@@ -28,6 +28,7 @@ if sys.version_info < (3, 11):
 
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
+import collections  # noqa: E402
 import fnmatch  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
@@ -2264,25 +2265,36 @@ def config_text_refused(cmd: str) -> bool:
         name = config_key(m.group(1))
         if name is not None and name not in SAFE_KEYS:
             return True  # its value comes from the environment: only a key that takes any value
-    for m in DOTTED_KEY.finditer(text):
-        key, value = m.group(1), m.group(2)
+    found = [(m.group(1), m.group(2)) for m in DOTTED_KEY.finditer(text)]
+    seen = collections.Counter(key.lower() for key, _ in found)
+    plain = plain_settings(cmd)
+    for key, value in found:
         name = config_key(key)
         if name is None:
             continue  # git refuses it and runs nothing
+        alone = plain[(key.lower(), value)] >= seen[key.lower()]  # every `key=` written with this value alone
         if name.startswith("alias.") and len(name.split(".")) == 2:
-            if value not in ALIAS_SAFE or not written_plainly(cmd, key, value):
+            if value not in ALIAS_SAFE or not alone:
                 return True
-        elif not config_key_allowed(key, value, False) or (name in RUN_KEYS and not written_plainly(cmd, key, value)):
+        elif not config_key_allowed(key, value, False) or (name in RUN_KEYS and not alone):
             return True
     return False
 
 
-def written_plainly(cmd: str, key: str, value: str) -> bool:
-    """Whether every `key=` of the line, as written, is followed by this value alone (bare or quoted whole), so the
-    text with quotes and escapes removed didn't make a longer value look listed (round 27)."""
-    k, v = re.escape(key), re.escape(value)
-    plain = rf"(?i)(?:(?:^|[\s;&|(])(?:-c|--config-env=?)?{k}=(?:{v}|'{v}'|\"{v}\")|'{k}'='{v}')(?=['\"]*(?:$|[\s;&|)]))"
-    return len(re.findall(plain, cmd)) == len(re.findall(rf"(?i){k}=", re.sub(r"['\"\\]", "", cmd)))
+PLAIN_SETTING = re.compile(r"""(?:(?:^|[\s;&|(])(?:-c|--config-env=?)?([A-Za-z0-9][\w.-]*)=(?:'([^'"\s]+)'|"([^'"\s]+)"|"""
+                           r"""([^\s'";&|)\\]+))|'([A-Za-z0-9][\w.-]*)'='([^'"\s]+)')(?=['"]*(?:$|[\s;&|)]))""")
+
+
+def plain_settings(cmd: str) -> collections.Counter:
+    """How often each `key=value` of the line is written plainly, its value alone (bare or quoted whole), so the text
+    with quotes and escapes removed didn't make a longer value look listed (round 27); one pass over the line (round
+    29: one search per key grew with the square of the line)."""
+    out: collections.Counter = collections.Counter()
+    for m in PLAIN_SETTING.finditer(cmd):
+        key = m.group(1) or m.group(5)
+        value = next(g for g in (m.group(2), m.group(3), m.group(4), m.group(6)) if g is not None)
+        out[(key.lower(), value)] += 1
+    return out
 
 
 def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:

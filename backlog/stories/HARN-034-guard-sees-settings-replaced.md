@@ -530,3 +530,16 @@ still run against the guard's mutants (MUT-1), kept by a test.
     quotes, ANSI-C quoting, functions defined on the line, nested shells in find's exec and uv; the key pattern on
     long dotted inputs (0.1 to 0.4 s); a 1 MB nested line in 27 s, under the hook's 60 s; no crash. Probe:
     /tmp/review28/h/.
+- Round 29 · head 0e17cf529e090c16c207e2b026fefc70f6735caf · 1 finding (a timeout): fixed in the commit that records this round
+  - Narrow, on round 28's triggers, under the coordinator's stopping rule: a shape main refuses that the branch
+    allows, a gap in reading the git segment itself, or a crash or timeout is in scope; git or its config reached
+    through another program's own reading of its arguments, which main also allows, is a residual.
+  - In scope, a timeout: checking that each listed value was written alone searched the line once per key, so a line
+    with thousands of inline settings took longer than the hook's timeout; the line is now read once.
+  - Residuals, by category (the best-effort layer; the pre-commit hook and the CI re-scan are the backstop): a
+    program's own pattern matching naming git through a character class it reads and the guard's pattern reading
+    doesn't; an attached xargs replacement option the trigger doesn't read (git isn't reached through it here).
+  - Intended: a listed value in git's parameters variable written in git's own quoting passes.
+  - Held: every round 28 input refused; no false refusal of everyday lines probed; no regression; the five guard
+    suites pass; no crash over about 1100 inputs; long lines of every other shape in under 0.3 s. Probe:
+    /tmp/review29/h/.
