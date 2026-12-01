@@ -124,6 +124,13 @@ Residual (pre-existing, round 6, for the CI re-scan story): the environment choo
 (`PATH`, or GIT_EXEC_PATH, which git puts first on the hook's PATH), so a stand-in `python3` or `git` judges the commit.
 Like the hooks running from the working tree, local control of the session is out of the guard's reach.
 
+Known limitation (fail-closed, round 7): when origin/main's tip holds a legacy 100664 subtree, `merge-tree` keeps it
+while the index `git merge` writes reads it as 100644, so the trees never match and a clean merge of the tip that
+brings main's landed QA-4, SEC or DB content is refused by the merge hook. Remedy: `git commit`, as the refusal says.
+Likewise an index entry written by hand with mode 100664 is refused as disagreeing with its tree (`git reset`).
+GIT_SSH and GIT_SSH_COMMAND are allowed; in a partial clone the guard's reads may lazy-fetch through the program
+they name (fetched objects are hashed), which joins the residual of the environment choosing the hooks' programs.
+
 ## User story
 As the person who owns the project, I want the git pre-commit to judge the very tree git commits, read as git reads
 it, so that no file name, index extension or sparse state lets a file past the per-file rules; and I want clean merges
@@ -185,9 +192,10 @@ names kept as bytes. An index whose entries disagree with that tree, a ref that 
 GIT_* variable outside the hooks' own, core.useReplaceRefs, replace refs or grafts, or a tree mode git never writes
 refuse the commit; nothing missing reads as empty (the audit above). Clean merges are judged; HARN-035's exemption
 holds there only for a clean merge of origin/main's tip. Cost on this repository about 0.25 s against main's 0.18 s.
-Six breaker rounds, three past the cap by the coordinator's call: rounds 1 to 5 found ESC-600 to ESC-610, each fixed
-toward stricter reads; round 6 found nothing getting through and two fail-closed regressions, fixed (ESC-611,
-ESC-612). Residuals for the CI re-scan story: hooks and guard run from the working tree; the environment chooses the
+Seven breaker rounds, four past the cap by the coordinator's call: rounds 1 to 5 found ESC-600 to ESC-610, each
+fixed toward stricter reads; round 6 found nothing getting through and two fail-closed regressions, fixed (ESC-611,
+ESC-612); round 7, on that fix, found nothing getting through and two LOW fail-closed edges, left as known
+limitations under the coordinator's stopping rule. Residuals for the CI re-scan story: hooks and guard run from the working tree; the environment chooses the
 hooks' programs; a sparse cone without the hooks.
 
 ## Breaker rounds
@@ -285,3 +293,15 @@ hooks' programs; a sparse cone without the hooks.
     lines is added), rev-parse, for-each-ref, merge-tree (a gate only), config.
   - Held: the tree walk and the index check, gitlinks and symlinks as the person's files, a relative index or git dir
     from a subdirectory, broken refs, the merge hook's gate, an everyday differential against main, cost.
+- Round 7 · head 22f6ae837ad410ecaabcfe2678ecf7615f7aed23 · nothing gets through; 2 LOW fail-closed edges, known limitations (no fix) · past the cap, the coordinator's call, scoped to round 6's fix
+  - LOW, fail-closed, new code: the merge hook's gate compares tree ids, and a legacy 100664 subtree at origin/main's
+    tip keeps its mode in merge-tree but not in the index git merge writes; the remedy `git commit` passes. Probes:
+    breaker7/p03_merge_legacy.sh, p03b_merge_control.sh, p04_merge_hook_legacy_diag.sh.
+  - LOW, fail-closed, a hand-made index only: an index entry with mode 100664 reads as disagreeing with its tree.
+    Probe: breaker7/p02_index_raw_100664.sh.
+  - Info: in a partial clone the guard's reads lazy-fetch through GIT_SSH or GIT_SSH_COMMAND (hashed objects; the
+    residual of the environment choosing the hooks' programs). Probe: breaker7/p06_partial_clone_ssh.sh.
+  - Held: the seven newly allowed variables (adversarial values), merge verbosity and autoedit, rebase --exec, 100664
+    in HEAD for each rule and for the person's files, the merge exemption's equality checks, the template copy.
+  - Under the coordinator's stopping rule (LOW-only, nothing gets through) the story closes. The last round is not
+    clean, so it waits on a person's Decision line (risky.toml's deciders) to clear the ledger's warning.
