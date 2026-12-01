@@ -60,3 +60,7 @@ in CI, `Story: HARN-037` trailer on the completing commit.
   - Held: all 29 modules once each at eight, none empty, `9 8` refused; name/matrix/count parsed in sync (exclude,
     include, if, continue-on-error, shell, defaults, env, non-int, duplicate shard all fail); the relaxed LEDGER-010
     check still fails size and round-robin splits at 3, 7 and 8; no other 7-shard reference.
+- Round 2 · head de5d619d03bc32678c12a32f267686acb6ca579d · clean
+  - Held: ci.yml parses (PyYAML) with only the shard count changed (name, matrix, unit_shard.py's argument); all 29
+    modules once each at eight, none empty, `9 8` refused; every shard ≤ 360 s; UnitShardTest green. Round 1's
+    pre-existing empty-shard fallback seen again (runs the whole suite, fails by timeout, never passes empty).
