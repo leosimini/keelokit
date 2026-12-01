@@ -518,12 +518,16 @@ class UnitShardTest(unittest.TestCase):
         self.assertIn(f"python3 -m unittest discover -s tests -p '{unit_shard.PATTERN}' -q", verify)
         self.assertEqual(len(re.findall(r"unittest discover", verify)), 1, "one discovery in verify.sh")
         self.assertIn(f'TEST_PATTERN = "{unit_shard.PATTERN}"', (ROOT / "scripts/mutation.py").read_text())
-        tracked = subprocess.run(["git", "ls-files", "tests"], cwd=ROOT, capture_output=True, text=True, check=True)
-        for rel in tracked.stdout.split():
+        tracked = subprocess.run(["git", "ls-files", "-z", "tests"], cwd=ROOT, capture_output=True, text=True, check=True)
+        for rel in filter(None, tracked.stdout.split("\0")):
             with self.subTest(file=rel):
                 name = rel.removeprefix("tests/")
                 self.assertNotIn("/", name, "tests/ holds files only")
                 self.assertTrue(fnmatch.fnmatchcase(name, unit_shard.PATTERN), f"{rel} matches no shard")
+                # discover also skips, silently, a name that is no module name (round 30: tests/test_a-b.py ran on a
+                # CI shard, imported by name, and under verify.sh on none)
+                self.assertRegex(name, r"\Atest_[A-Za-z0-9_]+\.py\Z", f"{rel} is no module name discover would load")
+                self.assertIsNotNone(unittest.loader.VALID_MODULE_NAME.match(name), rel)
 
     def test_LEDGER_010_a_file_the_table_lacks_still_weighs_its_size(self):
         sys.path.insert(0, str(ROOT / "scripts"))
