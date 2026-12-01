@@ -1154,6 +1154,38 @@ class SettingsReplacedTest(unittest.TestCase):
                              capture_output=True, text=True, timeout=limit)
         self.assertEqual(run.returncode, 2, run.stderr)
 
+    def test_HARN_034_S1_config_text_reads_command_words_as_bash_splits_them(self):
+        """Round 27: the key pattern backtracked exponentially on dotted words (a slow answer past the hook timeout);
+        a newline, a wrapper option's argument, a program that runs a command, a NOT_GIT name at another path or
+        through PATH, and quotes changing a listed value each hid git or its key from the text pass; and inline code
+        split at its own `;` read as commands."""
+        hooks = json.loads((Path(__file__).resolve().parents[1] / "hooks/hooks.json").read_text())
+        limit = hooks["hooks"]["PreToolUse"][0]["hooks"][0]["timeout"]
+        for line in ("git -c x " + "a.." * 24, "git -c x " + "a." * 40 + "1",
+                     "git -c user.name=x log -- " + ".".join(str(n) for n in range(40))):
+            run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"], cwd=self.repo,
+                                 input=json.dumps({"tool_name": "Bash", "tool_input": {"command": line}}),
+                                 capture_output=True, text=True, timeout=limit)
+            self.assertNotIn("Traceback", run.stderr)
+        f = "core.fsmonitor=x status"
+        for cmd in (f"echo hi\n/usr/bin/g?t -c {f}", f"true\n/usr/bin/gi[t] -c {f}", f"G=git\necho hi\n$G -c {f}",
+                    f"exec -a cat /usr/bin/g?t -c {f}", f"env -u cat /usr/bin/g?t -c {f}",
+                    f"tmux new-session -d /usr/bin/g?t -c {f}", f"tmux new -d '/usr/bin/g?t -c {f}'",
+                    f"ssh host '/usr/bin/g?t -c {f}'", f"cp /usr/bin/g?t /tmp/b/cat && /tmp/b/cat -c {f}",
+                    f"PATH=/tmp/b:/usr/bin cat -c {f}",
+                    "/usr/bin/g?t -c core.editor='vi -es && touch m' commit", "/usr/bin/g?t -c 'core.pager=cat && touch m' log",
+                    "/usr/bin/g?t -c core.pager=cat\\ \\&\\&\\ touch\\ m log", "G=git; $G -c core.editor='vi -es && touch m' commit",
+                    "/usr/bin/g?t -c alias.c='commit && touch m' c"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+        for cmd in ("python3 -c 'import a.b; a.b.c=1'", "python3 -c 'cfg.debug=True; print(cfg.debug)'",
+                    "uv run python -c 'import x; x.cfg.level=2'", "bash -c 'a.b=1'",
+                    "for f in *.py; do python3 -c 'a.b=1' $f; done",
+                    "gh pr create --title t --body 'Adds `cfg.mode=dev`; run with -c'", "git -c core.pager='cat' log",
+                    "/usr/bin/git -c core.editor=vim commit"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
