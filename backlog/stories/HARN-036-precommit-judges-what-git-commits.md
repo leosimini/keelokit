@@ -100,6 +100,7 @@ doesn't resolve. Every read, as audited:
 | a migration under origin/main's tree | a tree that doesn't hash counts as landed | `S1_an_applied_migration_git_spells_otherwise_is_refused` |
 | the merge exemption (MERGE_HEAD, the landed walk, merge-tree) | no exemption: everything judged whole | HARN-035 S4, S7; `S5_a_clean_merge_of_anything_else_bringing_them_is_refused_with_the_remedy` |
 | the blob diff | a failed diff refuses (round 1); `--` after the ids (round 4) | `S2_a_file_named_like_an_object_id_doesnt_break_the_diff` |
+| config from any source (the coordinator's rule after round 5) | the guard's git reads are plumbing by object id (`write-tree`, `ls-files -s -z`, `cat-file --batch`), and the one porcelain diff pins every setting that changes its output (`-c`, `--no-ext-diff --no-textconv --no-renames --no-color`, `-O/dev/null`) | `S2_config_from_the_environment_changes_nothing_the_guard_reads` |
 
 The hooks' environment (the coordinator's allowlist after round 5). git 2.43 gives a pre-commit or pre-merge-commit
 hook, measured here for commit, `-a`, paths, `--amend`, `-c`, a merge, a linked worktree's commit and a resolved merge:

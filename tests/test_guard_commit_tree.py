@@ -394,6 +394,33 @@ class CommitTreeTest(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stderr)
         shutil.rmtree(wt.parent)
 
+    def test_HARN_036_S2_config_from_the_environment_changes_nothing_the_guard_reads(self):
+        """The coordinator's rule after round 5: config from any source reaches the guard's git calls (this container
+        sets GIT_CONFIG_COUNT for every one), so none may change what they return: a textconv driver with its
+        attribute, an external diff, prefixes, colour, quoting, copy detection, the diff algorithm and order file."""
+        self.stage(".gitattributes", "*.ts diff=hide\n")
+        self.stage("a.test.ts", "it('x', () => {})\n")
+        sh(self.repo, "git", "commit", "-qm", "attributes", "--no-verify")
+        settings = [("diff.hide.textconv", "sh -c 'true'"), ("diff.hide.command", "true"), ("diff.external", "true"),
+                    ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"), ("color.ui", "always"),
+                    ("color.diff", "always"), ("core.quotePath", "false"), ("diff.renames", "copies"),
+                    ("diff.algorithm", "patience"), ("diff.orderFile", "/nonexistent"), ("diff.context", "5"),
+                    ("diff.interHunkContext", "9"), ("diff.suppressBlankEmpty", "true"), ("diff.relative", "true")]
+        env = {**self.env(), "GIT_CONFIG_COUNT": str(len(settings))}
+        for n, (key, value) in enumerate(settings):
+            env[f"GIT_CONFIG_KEY_{n}"], env[f"GIT_CONFIG_VALUE_{n}"] = key, value
+        self.stage("a.test.ts", "it('x', () => {})\n" + SKIP)
+        self.assertEqual(self.verdict(env=env), 1)
+        self.assertIn("QA-4: a.test.ts adds", self.last)
+        sh(self.repo, "git", "reset", "-q", "--", "a.test.ts")
+        self.stage("caf\u00e9/notes.txt", f"key = {AWS_KEY}\n")
+        self.assertEqual(self.verdict(env=env), 1)
+        self.assertIn("SEC-1", self.last)
+        sh(self.repo, "git", "rm", "-q", "--cached", "-f", "--", "caf\u00e9/notes.txt")
+        self.stage("b.test.ts", "it('x', () => {})\n" + SKIP)  # a copy of a.test.ts, plus the pattern
+        self.assertEqual(self.verdict(env=env), 1)
+        self.assertIn("QA-4: b.test.ts adds", self.last)
+
     def test_HARN_036_S2_a_file_named_like_an_object_id_doesnt_break_the_diff(self):
         """Breaker round 4 (fail-closed): the blob diff named its two objects with no `--`, and a file at the top named
         like one made git read it as a path."""

@@ -2414,6 +2414,17 @@ def landed_migration(path: str) -> bool:
     return tip is None or (bool(tip) and tree_path(tip, path) is not None)  # unreadable: landed (fail closed)
 
 
+# Every diff setting that can change which lines the blob diff marks added, or how it prints them, pinned (config
+# from any source reaches the guard's git calls: the coordinator's rule after breaker round 5). Two blobs by id carry
+# no path, so no attribute, diff driver or textconv applies; the flags above turn off external diffs, colour and
+# renames as well.
+DIFF_PINNED = tuple(a for kv in ("diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.algorithm=myers",
+                                 "diff.indentHeuristic=true", "diff.suppressBlankEmpty=false", "diff.interHunkContext=0",
+                                 "diff.context=0", "diff.relative=false", "diff.external=",
+                                 "color.ui=false", "color.diff=false", "core.quotePath=true", "diff.renames=false")
+                    for a in ("-c", kv))
+
+
 def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str] | None]:
     """Each changed file → its added lines: git's own diff of the two blobs by object id (no path, so no attribute,
     textconv or external diff; read as text, HARN-032), every line of a file that is new or changed kind. No rename
@@ -2432,8 +2443,8 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
                 continue
             lines = contents[after[1]].decode("utf-8", "replace").split("\n")
         else:
-            run = plain_git("-c", "diff.noprefix=false", "diff", "-U0", "--no-ext-diff", "--no-textconv",
-                            "--no-color", "--text", before[1], after[1], "--")
+            run = plain_git(*DIFF_PINNED, "diff", "-U0", "--no-ext-diff", "--no-textconv", "--no-color", "--text",
+                            "--no-renames", "--no-relative", f"-O{os.devnull}", before[1], after[1], "--")
             if run.returncode != 0 or before[1] not in contents or after[1] not in contents:
                 added[path] = None
                 continue
