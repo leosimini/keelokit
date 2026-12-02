@@ -369,12 +369,14 @@ class UnitShardTest(unittest.TestCase):
 
     def test_every_test_file_is_in_exactly_one_shard_and_the_split_is_stable(self):
         files = sorted(p.stem for p in (ROOT / "tests").glob("test_*.py"))
-        for k in (1, 2, 3, 4):
+        ci = re.search(r"unit_shard\.py \$\{\{ matrix\.shard \}\} (\d+)", (ROOT / ".github/workflows/ci.yml").read_text())
+        for k in sorted({1, 2, 3, 4, int(ci.group(1)) if ci else 4}):  # the count CI runs too (HARN-034 round 15)
             with self.subTest(shards=k):
                 got = [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)]
                 flat = [m for s in got for m in s]
                 self.assertEqual(sorted(flat), files)
                 self.assertEqual(len(flat), len(set(flat)))
+                self.assertTrue(all(got), "an empty shard runs `unittest` with no module: the whole suite")
                 self.assertEqual(got, [self.shard(str(n), str(k)).stdout.split() for n in range(1, k + 1)])
 
     def test_the_ci_workflow_runs_every_shard_it_asks_for(self):

@@ -2659,7 +2659,8 @@ class EnvironmentConfigTest(unittest.TestCase):
                     "GIT_CONFIG_PARAMETERS=\"'keelokit.allow''Tamper'='true' 'a.b'='c'\" git commit -m x"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
-        self.assertEqual(self.bash("GIT_CONFIG_PARAMETERS=\"'color.ui'='auto' 'a.b'='c'\" git log"), 0)
+        # HARN-034 round 22 lists the keys git may be given inline: a meaningless key gave way to a listed one.
+        self.assertEqual(self.bash("GIT_CONFIG_PARAMETERS=\"'color.ui'='auto' 'user.name'='x'\" git log"), 0)
 
     def test_HARN_032_S2_a_lasting_setting_by_any_shell_form_is_refused(self):
         """Round 2: a setting that lasts past its segment behind a reserved word, a brace group, eval or builtin, a

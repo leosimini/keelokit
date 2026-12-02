@@ -29,6 +29,7 @@ if sys.version_info < (3, 11):
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
 import fnmatch  # noqa: E402
+import functools  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
@@ -928,8 +929,9 @@ HARNESS_WHY = ("QA-2: removing or moving .keelokit/ (or its bin/) as a whole tur
                "for this project; that is the person's call")
 
 
-PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`)(?=/|$)")
-HOME_FORMS = re.compile(r"^(?:~|\$HOME|\$\{HOME\})(?=/|$)")
+# `~+`, `~0`, `~+N`, `~-N`, `~N`: the directory stack, read as the current directory, toward refusing (HARN-034)
+PWD_FORMS = re.compile(r"^(?:\$PWD|\$\{PWD\}|\$\(pwd\)|`pwd`|~(?:[+-]\d*|\d+))(?=/|$)")
+HOME_FORMS = re.compile(r"^(?:~[A-Za-z_][\w.-]*|~|\$HOME|\$\{HOME\})(?=/|$)")  # `~user`: a home, toward refusing (HARN-034)
 
 
 def expand_word(word: str) -> str:
@@ -1157,9 +1159,12 @@ def alias_bypass(cmd: str) -> bool:
 
 def shell_scripts(words: list[str]) -> list[str]:
     """The scripts a command line hands to a shell (`bash -c "…"`, `script -c "…"`), to eval, or to env's -S."""
-    shell = next((i for i, w in enumerate(words) if Path(w).name in SHELLS | {"script", "su"}), None)
+    shell = next((i for i, w in enumerate(words) if Path(w).name in SHELLS | {"script", "su", "runuser", "sg"}), None)
     scripts = [words[i + 1] for i in range(len(words) - 1)
                if shell is not None and i > shell and re.fullmatch(r"-[a-z]*c[a-z]*", words[i])]
+    if shell is not None and Path(words[shell]).name == "sg" and shell + 2 < len(words) and \
+            not words[shell + 2].startswith("-"):
+        scripts.append(words[shell + 2])  # `sg group command` (HARN-034 round 24)
     env = next((i for i, w in enumerate(words) if Path(w).name == "env"), None)
     for i, w in enumerate(words):
         if env is None or i <= env:
@@ -1287,7 +1292,7 @@ def appends_path(op: str, value: str) -> bool:
     entry makes the current directory one."""
     if op == "+":
         added = value[1:] if value.startswith(":") else None
-    else:
+    else:  # `$PATH` as written: `$Path` is another, empty variable to bash and zsh (HARN-034, round 1)
         added = next((value[len(p):] for p in ("$PATH:", "${PATH}:") if value.startswith(p)), None)
         if value in ("$PATH", "${PATH}"):
             return True
@@ -1298,7 +1303,9 @@ def appends_path(op: str, value: str) -> bool:
 
 
 def risky_assignment(name: str, op: str, value: str | None) -> str | None:
-    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None."""
+    """Why setting this variable for a hook-running git is refused (value None: set by a loop or unset), or None. The
+    name in any case: Windows reads environment names so (`Path`), and zsh ties `path` to PATH (HARN-034)."""
+    name = name.upper()
     if name in CONFIG_FILE_VARS and not (name in NO_CONFIG_OK and value == os.devnull):
         return CONFIG_FILE_WHY
     if (name == "PATH" and (value is None or not appends_path(op, value))) or name in RUN_VARS or \
@@ -1457,7 +1464,7 @@ def env_problem(cmd: str) -> str | None:
         if words[:1] in (["for"], ["select"]) and len(words) > 1 and re.fullmatch(r"[A-Za-z_]\w*", words[1]):
             found.append((words[1], "", None))
             lasting = True
-        if words[:1] == ["unset"] and "PATH" in words[1:]:
+        if words[:1] == ["unset"] and any(w.upper() == "PATH" for w in words[1:]):
             found.append(("PATH", "", None))
             lasting = True
         for name, op, value in found:
@@ -1488,28 +1495,1097 @@ def hooked(target: str) -> bool:
     return (rel == ".githooks" or rel.startswith(".githooks/") or rel in HOOKED_FILES) and hooks_on()
 
 
-SETTINGS_FILE = re.compile(r"(?:^|/)\.claude/settings(?:\.local)?\.json$")
+# Claude Code's settings files (HARN-034): the project's and the user's, in any case (a case-insensitive disk reads
+# `.Claude/Settings.json` as the same file), and the managed file with its drop-ins, wherever they are.
+SETTINGS_FILE = re.compile(r"(?i)(?:^|/)(?:\.claude/settings(?:\.local)?\.json|managed-settings\.json"
+                           r"|managed-settings\.d/[^/]+\.json)$")
+SETTINGS_NAMES = {"settings.json", "settings.local.json"}
+MANAGED_DIRS = ("/etc/claude-code", "/Library/Application Support/ClaudeCode", "C:/Program Files/ClaudeCode")
+CONFIG_DIR_FORMS = re.compile(r"^(?:\$CLAUDE_CONFIG_DIR|\$\{CLAUDE_CONFIG_DIR\})(?=/|$)")
 SETTINGS_WHY = ("QA-2: Claude Code's settings decide whether Keelokit's hooks and plugin run; turning them off is the "
                 "person's call")
 
 
+def settings_word(word: str) -> str:
+    """A path as the guard reads it for the settings (HARN-034): $PWD, ~ and $HOME expanded (expand_word),
+    CLAUDE_CONFIG_DIR as written in the command, a backslash read as a separator (Windows)."""
+    w = expand_word(word.lstrip(">")).replace("\\", "/")
+    if os.environ.get("CLAUDE_CONFIG_DIR"):
+        w = CONFIG_DIR_FORMS.sub(lambda m: os.environ["CLAUDE_CONFIG_DIR"], w)
+    return w
+
+
+def full_path(word: str) -> str:
+    w = settings_word(word)
+    return posixpath.normpath(w if posixpath.isabs(w) else posixpath.join(ROOT.as_posix(), w))
+
+
+def fold(text: str) -> str:
+    """Case folding as a case-insensitive disk does it (`ſ` is `s`), not only lower case."""
+    return text.casefold()
+
+
+def known_settings() -> list[Path]:
+    """The settings files Claude Code reads by a path of their own: the project's, the user's, and the ones in the
+    directory CLAUDE_CONFIG_DIR names (HARN-034)."""
+    return [d / name for d in user_settings_dirs() for name in sorted(SETTINGS_NAMES)]
+
+
+@functools.lru_cache(maxsize=4)
+def known_forms(config_dir: str, home: str) -> tuple[list[Path], set[str], set[str]]:
+    """known_settings, by name and resolved, case-folded: once per hook run (round 3: resolved again for every word,
+    a long command ran far slower than main)."""
+    known = known_settings()
+    return known, {fold(posixpath.normpath(k.as_posix())) for k in known}, {fold(k.resolve().as_posix()) for k in known}
+
+
+def user_settings_dirs() -> list[Path]:
+    home = Path(os.path.expanduser("~"))
+    return [ROOT / ".claude", home / ".claude"] + ([Path(os.environ["CLAUDE_CONFIG_DIR"])]
+                                                  if os.environ.get("CLAUDE_CONFIG_DIR") else [])
+
+
+def lands_as_settings(directory: str, pattern: str) -> bool:
+    """A file of this name (or glob) in a settings directory is one Claude Code reads: a settings name, the managed
+    file's, or any `.json` drop-in in managed-settings.d."""
+    pattern = fold(pattern)
+    names = SETTINGS_NAMES | {"managed-settings.json"}
+    if fold(posixpath.basename(directory)) == "managed-settings.d":
+        return pattern.endswith(".json") or any(c in pattern for c in WILDCARDS)
+    return any(fnmatch.fnmatchcase(n, pattern) for n in names)
+
+
 def claude_settings(target: str) -> bool:
-    """Claude Code's settings by the name given, or by what it reaches through a link (round 9 of HARN-032: a directory
-    link to .claude, or a link to the file, gave the settings another name)."""
-    word = expand_word(target.lstrip(">"))
-    if SETTINGS_FILE.search(posixpath.normpath(word)):
+    """Claude Code's settings by the name given, in any case, or a glob over their names, or by what it reaches
+    through a link (round 9 of HARN-032: a directory link to .claude, or a link to the file, gave the settings another
+    name; HARN-034: a case variant, the managed files, CLAUDE_CONFIG_DIR's, a glob)."""
+    word = settings_word(target)
+    if not word:
+        return False
+    if re.match(r"-{0,2}[A-Za-z][\w-]*=.", word) and claude_settings(word.split("=", 1)[1]):
+        return True  # an option's value: `of=.claude/settings.json` (round 2)
+    if SETTINGS_FILE.search(fold(posixpath.normpath(word))):
         return True
     try:
-        real = ((ROOT / word) if not os.path.isabs(word) else Path(word)).resolve()
-        if SETTINGS_FILE.search(real.as_posix()):
+        full = full_path(target)
+        parent, base = posixpath.split(full)
+        if any(c in base for c in WILDCARDS) and settings_dir(parent, True) and lands_as_settings(parent, base):
+            return True
+        known, named, resolved = known_forms(os.environ.get("CLAUDE_CONFIG_DIR", ""), os.path.expanduser("~"))
+        if fold(full) in named:
+            return True
+        real = Path(full).resolve()
+        if SETTINGS_FILE.search(fold(real.as_posix())) or fold(real.as_posix()) in resolved:
             return True
         if real.is_file():
-            for known in (ROOT / ".claude/settings.json", ROOT / ".claude/settings.local.json",
-                          Path(os.path.expanduser("~")) / ".claude/settings.json"):
-                if known.is_file() and os.path.samefile(real, known):
+            for k in known:
+                if k.is_file() and os.path.samefile(real, k):
                     return True
     except (OSError, RuntimeError, ValueError):
         return False
+    return False
+
+
+def claude_dir(word: str, moved: bool = False) -> bool:
+    """The word names the project's `.claude` directory as a whole, in any case, as a glob the shell expands to it or
+    through a link; once the shell may be elsewhere (moved), any `.claude` (HARN-034; round 1: another project's,
+    named with no `cd` on the line, is not the project's)."""
+    w = settings_word(word)
+    if not w:
+        return False
+    full = full_path(word)
+    parent, base = posixpath.split(full)
+    base = fold(base)
+    named = base == ".claude" or (any(c in base for c in WILDCARDS) and base[:1] in (".", "[")
+                                   and fnmatch.fnmatchcase(".claude", base))
+    if named and (moved or fold(parent) == fold(posixpath.normpath(ROOT.as_posix()))):
+        return True
+    try:
+        target = (ROOT / ".claude").resolve()
+        if named and fold(Path(parent).resolve().as_posix()) == fold(target.parent.as_posix()):
+            return True
+        real = Path(full).resolve()
+        return real == target or (real.exists() and target.exists() and os.path.samefile(real, target))
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def settings_dir(word: str, moved: bool = False) -> bool:
+    """A directory whose files Claude Code reads as settings: the project's `.claude` (claude_dir), the user's and
+    CLAUDE_CONFIG_DIR's, a managed-settings.d, and the managed file's own directory (HARN-034, round 1)."""
+    if claude_dir(word, moved):
+        return True
+    full = fold(full_path(word))
+    dirs = [d for d in user_settings_dirs()[1:]] + [Path(d) for d in MANAGED_DIRS]
+    return fold(posixpath.basename(full)) == "managed-settings.d" or \
+        full in {fold(posixpath.normpath(d.as_posix())) for d in dirs}
+
+
+SETTINGS_REMOVERS = {"rm", "rmdir", "unlink", "shred", "trash", "trash-put", "srm", "grm", "grmdir", "gunlink",
+                     "gshred"}
+SETTINGS_WRITERS = {"cp", "mv", "install", "ln", "link", "rsync", "scp", "ditto", "gcp", "gmv", "gln", "ginstall"}
+CLAUDE_MENTION = re.compile(r"\.claude(?![\w.-])")
+SETTINGS_BARE = SETTINGS_NAMES | {"managed-settings.json"}
+
+
+def option_values(word: str) -> list[str]:
+    """The paths a word may give: itself, an option's value after `=`, and a short option's attached value (`-t.claude`,
+    `-rt/dir`), whichever letter takes it."""
+    values = [word]
+    if word.startswith("-"):
+        if "=" in word:
+            values.append(word.split("=", 1)[1])
+        if not word.startswith("--"):
+            values += [word[k:] for k in range(2, min(len(word), 12))]
+    return [v for v in values if v]
+
+
+def mentions_settings(word: str, moved: bool) -> bool:
+    """A word that mentions a `.claude` anywhere (any case, an option's value included), or gives a settings file or
+    a settings directory (round 5: a conservative token rule, no option parsing)."""
+    w = settings_word(word)
+    if CLAUDE_MENTION.search(fold(w)):
+        return True
+    return any(claude_settings(v) or settings_dir(v, moved) for v in option_values(w))
+
+
+def bare_settings_name(word: str) -> bool:
+    """After a move of the shell: a word that may give a settings file on its own, joined to shell characters (`)`,
+    an attached redirect) or as an option's value (`of=`), its name starting like one (round 6: a backup suffix can
+    complete it)."""
+    for part in re.split(r"[()<>;&|`{}]", settings_word(word)):
+        for v in option_values(part) + ([part.split("=", 1)[1]] if "=" in part else []):
+            name = fold(posixpath.basename(posixpath.normpath(v)))
+            if name.startswith(("settings", "managed-settings")):
+                return True
+    return False
+
+
+CONTENTS = re.compile(r"(?:^|/)\.\.?/*$")  # `dir/.`, `dir/.//`, `dir/..`: a directory's contents
+
+
+def contents_into_home(head: str, args: list[str], away: bool, changed: bool) -> bool:
+    """A copy of a directory's contents (`dir/.`, `dir/..`, rsync's `dir/`, -T, ditto) or an rsync --delete into the
+    project's root or the home, where a `.claude` is read: refused once the shell may be elsewhere (away), when an
+    earlier command of the line may have changed the source (changed), or unless every source is an existing
+    directory with no `.claude` now. The root counts as the destination only after the first operand or as an
+    option's value (round 6: a copy from the root, a deploy, is none into it)."""
+    plain = [a for a in args if not a.startswith("-")]
+    deletes = head == "rsync" and any(a.startswith("--del") for a in args)
+    contents = head == "ditto" or any(CONTENTS.search(a) for a in plain) or \
+        (head == "rsync" and any(a.endswith("/") for a in plain)) or \
+        any(re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", a) or a.startswith("--no-t") for a in args)
+    if not (contents or deletes):
+        return False
+    if away:
+        return True
+    roots = {os.path.realpath(ROOT), os.path.realpath(os.path.expanduser("~"))}
+
+    def is_root(v: str) -> bool:
+        try:
+            return ":" not in v and os.path.realpath(full_path(v)) in roots  # host:path is remote
+        except (OSError, ValueError):
+            return False
+    into = any(is_root(a) for a in plain[1:]) or \
+        any(is_root(v) for a in args if a.startswith("-") for v in option_values(a)[1:]) or \
+        any((args[i] == "-t" or (args[i].startswith("--t") and "=" not in args[i])) and is_root(args[i + 1])
+            for i in range(len(args) - 1))
+    if not into:
+        return False
+    return deletes or changed or not all(
+        os.path.isdir(full_path(a)) and not os.path.lexists(posixpath.join(full_path(a), ".claude"))
+        for a in plain if not is_root(a))
+
+
+def parse_spec(spec: str) -> tuple[str, bool, bool, bool]:
+    """(pattern, top, exclude, unknown) of a git pathspec's magic, long (`:(top,exclude)x`) or short (`:/!:x`, the
+    signs `/`, `!`, `^` and an optional `:` after them; round 2)."""
+    if not spec.startswith(":"):
+        return spec, False, False, False
+    if spec.startswith(":("):
+        end = spec.find(")")
+        if end < 0:
+            return spec, False, False, True
+        words = [w.strip().split(":")[0] for w in spec[2:end].split(",")]
+        unknown = any(w not in ("top", "glob", "icase", "literal", "exclude", "") for w in words)
+        return spec[end + 1:], "top" in words, "exclude" in words, unknown
+    i = 1
+    while i < len(spec) and spec[i] in "/!^":
+        i += 1
+    magic = spec[1:i]
+    i += 1 if spec[i:i + 1] == ":" else 0
+    return spec[i:], "/" in magic, "!" in magic or "^" in magic, False
+
+
+def excludes(spec: str) -> bool:
+    return parse_spec(spec)[2]
+
+
+def covers_settings(spec: str, base: str, moved: bool, whole: bool = True) -> bool:
+    """A git pathspec, read from `base`, that takes in `.claude` or its settings: the root or `.claude` itself, a glob
+    matching them, a magic or expanded one the guard can't read; once the shell may be elsewhere, any `.` or `..`.
+    An exclusion takes in nothing itself (git_restores_settings reads a list of exclusions alone as the tree).
+    whole=False: the whole tree itself doesn't count (`git clean .` is a whole-tree operation, a residual)."""
+    spec, top, _, unknown = parse_spec(spec)
+    if unknown:
+        return True
+    base = ROOT.as_posix() if top else base
+    if any(c in spec for c in "$`") or spec.startswith("~"):
+        return True
+    full = posixpath.normpath(spec if posixpath.isabs(spec) else posixpath.join(base, spec or "."))
+    rel = posixpath.relpath(full, posixpath.normpath(ROOT.as_posix()))
+    if not whole and rel == ".":
+        return False
+    if moved and posixpath.basename(posixpath.normpath(spec or ".")) in (".", ".."):
+        return True
+    if rel == "." or rel.startswith("../") or rel == ".." or claude_dir(full) or claude_settings(full):
+        return True
+    rel = fold(rel)
+    return any(c in rel for c in WILDCARDS) and any(
+        fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
+
+
+def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False) -> bool:
+    """A git command that writes or removes `.claude` or its settings: a work-tree writer naming them, a checkout or
+    restore from another commit whose pathspecs cover them (a list of exclusions alone is the whole tree; pathspecs
+    read from a file can't be checked), rm or stash pathspecs that cover them, any `git clean` that can remove ignored
+    files, names them or runs from anywhere but the root (round 5: token rules, no dry run read), and, once the line
+    moved the shell, a settings file named on its own."""
+    rest, base, away = list(args), ROOT.as_posix(), elsewhere or moved
+    if any("{" in w for w in rest[:1]):
+        return True  # a brace where git names its subcommand (round 11)
+    i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
+    while i < n and rest[i].startswith("-"):
+        w = rest[i]
+        if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \
+                (n - i > 1 and w in GIT_OPTION_TAKES and n - i > 2 and "{" in rest[i + 2]):
+            return True
+        if w == "-C" and n - i > 1:
+            base = posixpath.normpath(posixpath.join(base, expand_word(rest[i + 1])))
+        # Config before the subcommand can change what clean ignores (round 6), as -C or a work tree moves it.
+        away = away or w in ("-C", "--work-tree", "--git-dir", "-c", "--config-env") or \
+            w.startswith(("--work-tree=", "--git-dir=", "--config-env=", "-c"))
+        i += 2 if w in GIT_OPTION_TAKES else 1
+    rest = rest[i:]
+    if not rest:
+        return False
+    sub, tail = rest[0], rest[1:]
+    if sub not in GIT_WRITES | {"checkout-index", "clean"}:
+        return False
+    if moved and any(bare_settings_name(w) for w in tail):
+        return True
+    if sub == "clean" and (away or any(w.startswith("-") and not w.startswith("--") and ("x" in w or "X" in w)
+                                       for w in tail) or any("!" in w for w in tail)  # `-e '!…'` un-ignores
+                           or any(mentions_settings(w, moved) for w in tail)):
+        return True
+
+    def at(w: str) -> str:  # a path as git reads it, from where `-C` put it (round 3)
+        word = settings_word(w)
+        return w if posixpath.isabs(word) or w.startswith(("~", "$", ":")) else posixpath.join(base, w)
+    if any(claude_dir(at(w), moved) or claude_settings(at(w)) for w in tail if not w.startswith("-")):
+        return True
+    from_file = any(w.startswith("--pathspec-from-file") for w in tail)
+    if sub in ("clean", "rm", "stash"):  # what they remove or put back, by pathspec (rounds 2 and 3); with none, or
+        specs = []                     # the whole tree, a residual
+        words = tail[tail.index("--") + 1:] if sub == "stash" and "--" in tail else tail
+        for w in words:  # an option's value is read as a pathspec too (round 8: no value-skip a piece can flip)
+            if not w.startswith("-") and not (sub == "stash" and w in ("push", "save")):
+                specs.append(w)
+        if sub == "stash" and "--" not in tail and tail[:1] != ["push"]:
+            return False
+        return from_file or any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
+    if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
+        if "--" in tail:
+            k = tail.index("--")
+            source = any(not w.startswith("-") for w in tail[:k])
+            specs = tail[k + 1:]
+        else:
+            plain = [w for i, w in enumerate(tail) if not w.startswith("-") and tail[i - 1:i] != ["--pathspec-from-file"]]
+            source, specs = len(plain) >= 2 or (from_file and bool(plain)), plain[1:]
+    elif sub == "restore":
+        source, specs, i = False, [], 0
+        while i < len(tail):
+            w = tail[i]
+            name = w.split("=", 1)[0]
+            if w == "-s" or (len(name) >= 4 and "--source".startswith(name) and "=" not in w):  # `--so`: git's abbreviation
+                source, i = True, i + 2
+                continue
+            if (len(name) >= 4 and "--source".startswith(name)) or \
+                    (not w.startswith("--") and re.fullmatch(r"-[a-zA-Z]*s\S*", w)):
+                source = True
+            elif not w.startswith("-") or w == "--":
+                specs += [] if w == "--" else [w]
+            i += 1
+    else:
+        return False
+    if not source:
+        return False
+    if from_file or (specs and all(excludes(s) for s in specs)):
+        return True
+    return any(covers_settings(spec, base, moved) for spec in specs if not excludes(spec))
+
+
+EXPANSION = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)")  # kept whole by the pieces (round 8)
+BRACE_CAP = 64
+
+
+PIECE_TOKEN = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|[()<>;&|`{}]|[^()<>;&|`{}$]+|\$")
+# A positional or special parameter is one character (`$9aude` is `$9` then `aude`; round 10).
+STRIPPED = re.compile(r"\$\{[^}]*\}|\$\([^)]*\)|`[^`]*`|\$(?:[A-Za-z_]\w*|\d|[@*#?$!-])")
+
+
+def with_pieces(words: list[str]) -> list[str]:
+    """The words, each followed by its pieces when a shell character is glued to it (round 7: a subshell's `)` or a
+    redirection made `.)` or `.claude>/dev/null` of the last word), and by itself with its expansions emptied
+    (round 9: `${X}.claude` is `.claude` when X is empty). Words are only added, never dropped: every rule refuses on
+    more words, never less. A word holding a blank is another command's argument. `${…}` and `$(…)` stay whole within
+    a piece, and a pathspec's long magic (`:(top)x`) is split only after it (round 8)."""
+    out = []
+    for w in words:
+        out.append(w)
+        if any(c.isspace() for c in w):
+            continue
+        magic = ""
+        if w.startswith(":(") and ")" in w:
+            magic, w = w[:w.index(")") + 1], w[w.index(")") + 1:]
+        pieces, cur = [], ""
+        for m in PIECE_TOKEN.finditer(w):
+            tok = m.group(0)
+            if len(tok) == 1 and tok in "()<>;&|`{}":
+                if cur:
+                    pieces.append(cur)
+                cur = ""
+            else:
+                cur += tok
+        if cur:
+            pieces.append(cur)
+        if magic:
+            out += [magic + (pieces[0] if pieces else "")] + pieces[1:]
+        elif pieces != [OPENERS.sub("", w)]:
+            out += pieces
+        out += [e for p in pieces if (e := STRIPPED.sub("", p)) != p and e]
+    return out
+
+
+def brace_expanded(word: str, cap: int = BRACE_CAP) -> list[str] | None:
+    """The words bash makes of `{a,b}` and `{x..y}` (round 8), or None past the cap. `${` is no brace expansion."""
+    m = None
+    for found in re.finditer(r"(?<!\$)\{([^{}]*)\}", word):
+        body = found.group(1)
+        if "," in body or re.fullmatch(r"-?\w+\.\.-?\w+(?:\.\.-?\d+)?", body):
+            m = found
+            break
+    if m is None:
+        return [word]
+    body = m.group(1)
+    if "," in body:
+        alts = body.split(",")
+    else:
+        lo, hi = body.split("..")[:2]
+        if lo.lstrip("-").isdigit() and hi.lstrip("-").isdigit():
+            a, b = int(lo), int(hi)
+            if abs(b - a) > cap:
+                return None
+            alts = [str(i) for i in (range(a, b + 1) if a <= b else range(a, b - 1, -1))]
+        elif len(lo) == 1 and len(hi) == 1:
+            a, b = ord(lo), ord(hi)
+            if abs(b - a) > cap:
+                return None
+            alts = [chr(i) for i in (range(a, b + 1) if a <= b else range(a, b - 1, -1))]
+        else:
+            return [word]
+    out = []
+    for alt in alts:
+        more = brace_expanded(word[:m.start()] + alt + word[m.end():], cap)
+        if more is None or len(out) + len(more) > cap:
+            return None
+        out += more
+    return out
+
+
+COMMAND_RUNNERS = {"sudo", "doas", "env", "nice", "nohup", "time", "exec", "command", "builtin", "timeout", "gtimeout",
+                   "stdbuf", "ionice", "setsid", "flock", "taskset", "chronic", "unbuffer", "busybox", "coreutils",
+                   "toybox", "xargs", "gio", "strace", "ltrace", "chrt", "unshare", "watch", "systemd-run", "nsenter",
+                   "firejail", "fakeroot", "proot", "valgrind", "sg"}
+
+
+def shell_words(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment, posix=True)
+    except ValueError:
+        return segment.split()
+
+
+def raw_words(segment: str) -> list[str]:
+    """The segment's words with their quotes kept (where bash's `$'…'` is can still be seen)."""
+    words, cur, quote, i = [], "", "", 0  # split at blanks outside quotes; quotes and escapes kept as written
+    while i < len(segment):
+        c = segment[i]
+        if c == "\\" and quote != "'":
+            cur += segment[i:i + 2]
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c.isspace():
+            if cur:
+                words.append(cur)
+            cur, i = "", i + 1
+            continue
+        cur += c
+        i += 1
+    return [*words, cur] if cur else words
+
+
+def has_ansi(word: str) -> bool:
+    """The word holds bash's `$'…'` or `$"…"` outside other quotes (`m$'v'`; not the `$` closing `'fix$'`)."""
+    quote, i = "", 0
+    while i < len(word):
+        c = word[i]
+        if c == "\\" and quote != "'":
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c == "$" and word[i + 1:i + 2] in ("'", '"'):
+            return True
+        elif c in "'\"":
+            quote = c
+        i += 1
+    return False
+
+
+def ansi_c_command(segment: str) -> bool:
+    """Bash's `$'…'` or `$"…"` anywhere in a command word (rounds 10 and 11, the coordinator's tightening): the
+    first word after assignments, reserved words and openers, any word after a command runner, git's options and
+    subcommand. What such a word runs can't be read."""
+    raw = raw_words(segment)
+
+    def plain_name(w: str) -> str:
+        return Path(OPENERS.sub("", w).strip("'\"")).name
+
+    def git_slot(rest: list[str]) -> bool:
+        i = 0
+        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i]):
+            if has_ansi(rest[i]) or (rest[i] in GIT_OPTION_TAKES and i + 1 < len(rest) and has_ansi(rest[i + 1])):
+                return True
+            i += 2 if rest[i] in GIT_OPTION_TAKES else 1
+        return i < len(rest) and has_ansi(rest[i])
+    at_command, seen_runner = True, False
+    for i, w in enumerate(raw):
+        bare = OPENERS.sub("", w)
+        if at_command and (bare == "" or bare in LEADING or bare == "coproc" or
+                           re.fullmatch(r"[A-Za-z_]\w*\+?=.*", bare, re.S)):
+            continue
+        if (at_command or seen_runner) and has_ansi(w):
+            return True
+        at_command = False
+        name = plain_name(w)
+        if name == "git" and git_slot(raw[i + 1:]):
+            return True
+        seen_runner = seen_runner or name in COMMAND_RUNNERS
+    return False
+
+
+ALIAS_SAFE = {"commit"}  # what HARN-001's tests set inline: subcommands that write no work tree or settings
+
+
+def raw_tokens(segment: str) -> list[str] | None:
+    """The segment's words as written, quotes and escapes kept, split at blanks outside quotes; None when a quote is
+    left open."""
+    out, cur, quote, i = [], "", "", 0
+    while i < len(segment):
+        c = segment[i]
+        if c == "\\" and quote != "'" and i + 1 < len(segment):
+            cur += segment[i:i + 2]
+            i += 2
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c in " \t\n":  # bash's blanks only (round 23: Python's isspace split words bash keeps whole)
+            if cur:
+                out.append(cur)
+            cur = ""
+            i += 1
+            continue
+        cur += c
+        i += 1
+    if quote:
+        return None
+    return [*out, cur] if cur else out
+
+
+# Keys whose value can't change what runs or writes: the only ones that may take a variable ("$NAME") inline, as
+# HARN-032's tests set them (the coordinator's call).
+VARIABLE_KEYS = {"user.name", "user.email"}
+VARIABLE = r'"\$[A-Za-z_][A-Za-z0-9_]*"'
+
+
+def inline_config_unplain(segment: str, words: list[str]) -> bool:
+    """A segment setting git config inline (`-c`, `--config-env`, git's config environment) that isn't plain: a
+    redirection, an expansion, an escape other than an escaped blank, a glob, a brace or a comment anywhere in it, or a
+    setting whose key isn't letter-first and quote-free or whose value is quoted other than whole in one pair of
+    matching quotes holding neither quote. Rounds 20 and 21 found the shell's own reading around `-c` hiding the key,
+    so such a line is refused whole rather than read (the coordinator's call); it covers every config key, not only an
+    alias. Plain inline config, as HARN-001's tests set it (`alias.c='commit'` included), passes, and so does a
+    variable that is the whole value of a key in VARIABLE_KEYS, as HARN-032's do."""
+    raw = raw_tokens(segment)
+    config = any(w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w)
+                 for w in words + (raw or [])) or bool(re.search(r"(?i)GIT_CONFIG_\w*=", segment))
+    if not config:
+        return False
+    if raw is None or re.search(r"[^\S \t\n]|[\x00-\x08\x0b-\x1f\x7f]", segment):
+        return True  # round 23: a blank or control character bash doesn't split at, which a reader may
+    keys = {m.group(1): m.group(2).lower() for w in raw if (m := re.fullmatch(r"GIT_CONFIG_KEY_(\d+)=([A-Za-z][\w.-]*)", w))}
+    counted = any(re.match(r"(?i)GIT_CONFIG_(?:COUNT|KEY_)", w) for w in raw)
+    settings: set[int] = set()  # a set: a line of many settings stays linear (ESC-279)
+    for k, w in enumerate(raw):
+        if re.search(r"['\"\\]", w) and re.sub(r"['\"\\]", "", w).startswith(("-c", "--config-env")):
+            return True  # a quoted or escaped `-c`: what follows isn't read as its setting here
+        if w in ("-c", "--config-env"):
+            settings.add(k + 1)
+    for k, w in enumerate(raw):
+        variable = False
+        if k in settings or (w.startswith(("-c", "--config-env")) and w not in ("-c", "--config-env")):
+            setting = w if k in settings else w[len("--config-env"):].removeprefix("=") if w.startswith(
+                "--config-env") else w[2:]
+            key, _, value = setting.partition("=")
+            if not re.fullmatch(r"[A-Za-z][^'\"\\$`]*", key):
+                return True
+            variable = key.lower() in VARIABLE_KEYS and bool(re.fullmatch(VARIABLE, value)) and \
+                not w.startswith("--config-env") and raw[k - 1:k] != ["--config-env"]
+            if not variable and re.search(r"['\"]", value) and not re.fullmatch(r"'[^'\"]+'|\"[^'\"]+\"", value):
+                return True
+        elif m := re.fullmatch(r"GIT_CONFIG_VALUE_(\d+)=(" + VARIABLE + ")", w):
+            # its key named on this line must be one that may take a variable; with none named, git reads no pair
+            # from this line (the residual of config set in another segment)
+            variable = keys.get(m.group(1)) in VARIABLE_KEYS if m.group(1) in keys else not counted
+        rest = re.sub(VARIABLE + "$", "", w) if variable else w
+        if re.search(r"[<>$`*?\[{}#]", rest) or re.search(r"\\(?! )", rest):
+            return True
+    return False
+
+
+# Round 22, the coordinator's call: the only keys git may be given inline, as HARN-001's, HARN-032's and LOG-4's tests
+# set them. SAFE_KEYS take any plain value; RUN_KEYS run what they name, so only a value from their set; alias.* is
+# judged by inline_alias_writes; every other key is refused, whatever its value.
+SAFE_KEYS = {"user.name", "user.email", "color.ui"}
+RUN_KEYS = {"core.editor": {"vi", "vim"}, "core.pager": {"cat"}}
+GIT_GLOBAL_WITH_ARG = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path",
+                       "--super-prefix", "--list-cmds", "--attr-source"}
+
+
+def config_key(key: str) -> str | None:
+    """A config key as git compares it (section and name lowercased; a subsection kept), or None when git's grammar
+    refuses it."""
+    parts = key.split(".")
+    if len(parts) < 2 or not re.fullmatch(r"[A-Za-z0-9-]+", parts[0]) or \
+            not re.fullmatch(r"[A-Za-z][A-Za-z0-9-]*", parts[-1]):
+        return None  # git's own grammar: it refuses such a key and runs nothing
+    return ".".join([parts[0].lower(), *parts[1:-1], parts[-1].lower()])
+
+
+def config_key_allowed(key: str, value: str | None, from_env: bool) -> bool:
+    """Whether git may be given this key inline: a value None is a bare key (true), from_env a value git reads from
+    the environment (--config-env, git's config environment), which is never judged."""
+    name = config_key(key)
+    if name is None:
+        return True  # git dies on it (exit 128) before running anything; later rules still speak
+    if name.startswith("alias.") and len(name.split(".")) == 2:
+        return True  # inline_alias_writes judges it
+    if name in SAFE_KEYS:
+        return True
+    if name in RUN_KEYS:
+        return not from_env and value is not None and value.strip("'\"") in RUN_KEYS[name] and \
+            value in (value.strip("'\""), f"'{value.strip(chr(39))}'", f'"{value.strip(chr(34))}"')
+    return False
+
+
+def sq_step(text: str, i: int) -> tuple[str, int] | None:
+    """One single-quoted string of git's own quoting (`'\\''` and `'\\!'` for a quote and a bang) at i: its text and
+    where it ends, or None when there is none."""
+    if text[i:i + 1] != "'":
+        return None
+    out, i = "", i + 1
+    while True:
+        j = text.find("'", i)
+        if j < 0:
+            return None
+        out, i = out + text[i:j], j + 1
+        if text[i:i + 1] == "\\" and text[i + 1:i + 2] in ("'", "!") and text[i + 2:i + 3] == "'":
+            out, i = out + text[i + 1], i + 3
+            continue
+        return out, i
+
+
+def config_parameters(text: str) -> list[tuple[str, str | None]] | None:
+    """GIT_CONFIG_PARAMETERS read as git reads it: `'key'='value'` or `'key=value'` entries apart by blanks; None when
+    git couldn't parse it."""
+    out, i = [], 0
+    while True:
+        while i < len(text) and text[i] in " \t\n\r":  # git's isspace
+            i += 1
+        if i >= len(text):
+            return out
+        step = sq_step(text, i)
+        if step is None:
+            return None
+        key, i = step
+        if text[i:i + 1] == "=":
+            step = sq_step(text, i + 1)
+            if step is None:
+                return None
+            value, i = step
+            out.append((key, value))
+        else:
+            key, eq, value = key.partition("=")
+            out.append((key.strip(" \t\n\r"), value if eq else None))  # git trims an old-style key (round 23)
+        if i < len(text) and text[i] not in " \t\n\r":
+            return None
+
+
+CONFIG_TEXT = re.compile(r"(?i)(?:^|\s)-c|--config-env|GIT_CONFIG_")
+GIT_NAMED = re.compile(r"(?:^|[\s;&|(){}!=`])(?:\S*/)?git(?=$|[\s;&|(){}`])")
+# Programs after which the next command word is again a command (exec-style wrappers and shells), and programs known
+# not to be git: a command word that is neither, or is built by an expansion, a glob or a brace, may be git.
+EXEC_WRAPPERS = {"env", "sudo", "doas", "su", "runuser", "sg", "newgrp", "capsh", "flock", "watch", "xargs", "eval",
+                 "nice", "ionice", "chrt", "taskset", "timeout", "command", "builtin", "exec", "nohup", "setsid",
+                 "stdbuf", "unbuffer", "chronic", "chroot", "unshare", "nsenter", "script", "time", "busybox", "strace",
+                 "pkexec", "setpriv", "firejail", "systemd-run", "parallel", "then", "do", "else", "if", "while",
+                 "until", "coproc"} | SHELLS | {"ash", "mksh", "fish", "tcsh", "csh"}
+NOT_GIT = {"python", "python3", "node", "deno", "perl", "ruby", "php", "lua", "awk", "gawk", "sed", "grep",
+           "egrep", "rg", "jq", "yq", "echo", "printf", "cat", "head", "tail", "make", "npx",
+           "uv", "uvx", "pip", "pip3", "pytest", "cargo", "go", "java", "gh", "curl", "wget",            "psql", "sqlite3", "mysql", "true", "false", "test", "[", "ls", "find", "cd", "mkdir", "touch", "cp", "mv",
+           "rm", "chmod", "tar", "zip", "unzip", "diff", "sort", "uniq", "wc", "cut", "tr", "tee", "xxd", "base64",
+           "openssl", "scp", "rsync", "code", "claude", "ruff", "mypy", "black", "eslint", "prettier",
+           "tsc", "vitest", "jest", "playwright", "copier", "mutmut", "export", "declare", "local", "readonly", "set",
+           "unset", "source", ".", "read", "exit", "return", "shift", "trap", "wait", "kill", "sleep", "date", "pwd"}
+
+
+STRING_RUNNERS = SHELLS | {"ash", "mksh", "fish", "tcsh", "csh", "su", "runuser", "sg", "newgrp", "eval", "capsh",
+                            "flock", "watch", "script", "tmux", "screen", "ssh", "env", "sudo", "doas", "pkexec",
+                            "xargs", "parallel", "busybox", "nsenter", "unshare", "chroot", "systemd-run", "docker",
+                            "kubectl", "machinectl", "setpriv", "firejail"}
+SHELL_KEYWORDS = {"for", "select", "case", "in", "done", "fi", "esac", "{", "}", "function"}
+STANDARD_BINS = {"/bin", "/usr/bin", "/usr/local/bin", "/sbin", "/usr/sbin"}
+
+
+def git_could_run(cmd: str) -> bool:
+    """The coordinator's trigger for config_text_refused: the text (quotes and escapes removed) names git or sets git's
+    config environment, or a command word, read as bash splits the line, may be git: built by an expansion, a glob or
+    a brace, a PATH set for it, or a program neither a wrapper nor known not to be git (a known name at a path off the
+    standard ones counts as unknown). A string handed to a program that runs it is read the same way, to a bounded
+    depth (round 27)."""
+    text = re.sub(r"['\"\\]", "", cmd)
+    return bool(re.search(r"(?i)GIT_CONFIG_", text) or GIT_NAMED.search(text) or
+                re.search(r"(?i)(?:^|[^\w])PATH\+?=", text) or  # a search path set, exported or not (round 28)
+                re.search(r"(?:^|\s)(?:-I\S*|-i|--replace\S*)(?=\s|$)", text) and re.search(r"\bxargs\b", text) or
+                any(pattern_names_git(w) for w in re.split(r"[\s;&|()<>`,]+", text) if w)) or hidden_command(cmd, 0)
+
+
+def pattern_names_git(word: str) -> bool:
+    """Whether a word anywhere on the line is a pattern (a glob or a brace) whose last part can be git (round 28: a
+    pattern given to another program, find's -exec, make's eval or an interpreter's system call, is expanded by a
+    shell all the same)."""
+    if not re.search(r"[*?\[{]", word):
+        return False
+    base = word.rstrip("/").rsplit("/", 1)[-1]
+    for alt in brace_expanded(base) or [base]:
+        try:
+            if fnmatch.fnmatchcase("git", alt):
+                return True
+        except re.error:
+            return True
+    return False
+
+
+def hidden_command(cmd: str, depth: int) -> bool:
+    if depth > 3:
+        return True
+    for segment in segments(cmd):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = segment.split()
+        if words and Path(words[0]).name in {"for", "select", "case"}:
+            continue  # a loop or case header: its words aren't run
+        command, wrapped = True, False
+        for w in words:
+            if not command:
+                break
+            if re.search(r"[$`*?\[{]", w) and w not in ("{", "[", "[["):
+                return True
+            if m := re.fullmatch(r"(\w+)=.*", w, re.S):
+                if m.group(1).upper() == "PATH":
+                    return True  # a search path set for the command: a known name may be git
+                continue
+            if wrapped and re.search(r"[ \t\n]", w):
+                if hidden_command(w, depth + 1):
+                    return True
+                continue
+            if re.fullmatch(r"-.*|\d[\w.]*", w, re.S) or w in SHELL_KEYWORDS or "=" in w:
+                continue  # an option, a number, a keyword, or a word bash can't find as a program
+            if w in {"then", "do", "else", "if", "while", "until", "time", "!", "coproc"}:
+                continue  # a keyword before a command, not a wrapper with options
+            name = Path(w).name
+            if name in STRING_RUNNERS or name in EXEC_WRAPPERS:
+                wrapped = True
+                continue
+            if "/" in w and str(Path(w).parent) not in STANDARD_BINS:
+                return True  # a known name at another path may be a copy of git
+            if name in NOT_GIT or re.fullmatch(r"python[\d.]*|pip[\d.]*|node\d*", name):
+                command = wrapped  # after a wrapper, it may be an option's argument: keep reading
+                continue
+            return True
+    return False
+
+
+DOTTED_KEY = re.compile(r"(?<![\w.-])(?:-c|--config-env=?)?([A-Za-z0-9][A-Za-z0-9-]*(?:\.[^\s=.]+)*\.[A-Za-z][A-Za-z0-9-]*)"
+                        r"=(\S*)")  # subsections never hold a dot here: no backtracking blowup (round 27)
+
+
+def config_text_refused(cmd: str) -> bool:
+    """Round 26: a line whose text, quotes and escapes removed, sets config (`-c`, `--config-env`, git's config
+    environment) anywhere, a command string at any depth included, has every `section.key=value` in that text checked
+    against the list, and a key built by an expansion, a glob or a brace refused, where git_could_run says git may
+    read it. One pass over the text: git's name however spelled (or not named: a variable, a glob, xargs), a string
+    however deep.
+    Over-block by design: such text naming an unlisted key, in a message or another program's string, is refused."""
+    cmd = re.sub(r"\\\r?\n", "", cmd)  # bash joins a continued line (round 27)
+    kept = [i for i, c in enumerate(cmd) if c not in "'\"\\"]  # where each character of `text` sits in `cmd`
+    open_at = quote_open(cmd)
+    text = "".join(cmd[i] for i in kept)
+    if not CONFIG_TEXT.search(text) or not git_could_run(cmd):
+        return False
+    for word in text.split():
+        head = word.split("=", 1)[0]
+        if "=" in word and "." in head and re.search(r"[$`*?\[{]", head):
+            return True
+    for m in re.finditer(r"(?i)GIT_CONFIG_KEY_\d+=(\S+)", text):
+        name = config_key(m.group(1))
+        if name is not None and name not in SAFE_KEYS:
+            return True  # its value comes from the environment: only a key that takes any value
+    for m in DOTTED_KEY.finditer(text):
+        key, value = m.group(1), m.group(2)
+        name = config_key(key)
+        if name is None:
+            continue  # git refuses it and runs nothing
+        # Round 30: judged where it is written (a count per key let a plain one elsewhere vouch for this one).
+        alone = written_alone(cmd, kept[m.start(1)], key, value, open_at)
+        if name.startswith("alias.") and len(name.split(".")) == 2:
+            if value not in ALIAS_SAFE or not alone:
+                return True
+        elif not config_key_allowed(key, value, False) or (name in RUN_KEYS and not alone):
+            return True
+    return False
+
+
+def quote_open(cmd: str) -> list[str]:
+    """For each position of the line, the quote the shell has open there ("" outside quotes). One pass."""
+    state, out, i = "", [], 0
+    while i < len(cmd):
+        out.append(state)
+        c = cmd[i]
+        if c == "\\" and state != "'" and i + 1 < len(cmd):
+            out.append(state)
+            i += 2
+            continue
+        if state:
+            state = "" if c == state else state
+        elif c in "'\"":
+            state = c
+        i += 1
+    return out
+
+
+def written_alone(cmd: str, at: int, key: str, value: str, open_at: list[str]) -> bool:
+    """Whether the setting whose key starts at `at` is written with this value alone: its blank-delimited stretch of
+    the line, as written, is the key and the value, bare or quoted whole (the setting or the value, or git's own
+    `'key'='value'`), behind an optional `-c`, `--config-env=` or `NAME=`, and every quote it opens it closes, so no
+    quote carries a longer value past it, at whatever depth of command string it sits (round 30)."""
+    start, end = at, at
+    while start > 0 and cmd[start - 1] not in " \t\n":
+        start -= 1
+    while end < len(cmd) and cmd[end] not in " \t\n":
+        end += 1  # the stretch's own length: a line of many settings stays linear
+    word = cmd[start:end]
+    k, v = re.escape(key), re.escape(value)
+    m = re.fullmatch(rf"(?i)(?:[A-Za-z_]\w*=)?(['\"]*)(?:-c|--config-env=?)?(?:{k}=(?:{v}|'{v}'|\"{v}\")|'{k}'='{v}'|"
+                     rf"\"{k}\"=\"{v}\")(['\"]*)[;&|)]*", word)
+    if not value or m is None:
+        return False
+    lead, trail = m.group(1), m.group(2)
+    # The quotes after it close, in order, those it opened and then at most the one open where it starts (round 31:
+    # an extra quote opened there carried the rest of the line into the value).
+    closes = trail[:len(lead)] == lead[::-1]
+    extra = re.sub(r"''|\"\"", "", trail[len(lead):])  # an empty pair adds nothing
+    return closes and extra in ("", open_at[start] if start < len(open_at) else "")
+
+
+def inline_config_refused(segment: str, words: list[str], git_head: bool = False) -> bool:
+    """A segment that runs git with inline config not plain or not of listed keys (rounds 20 to 25); the line's text
+    at any depth is config_text_refused's (round 26)."""
+    return (git_head or any(is_git_word(w) for w in raw_tokens(segment) or [])) and \
+        (inline_config_unplain(segment, words) or inline_config_key_refused(segment))
+
+
+def is_git_word(word: str) -> bool:
+    """Whether a word as written runs git: its last piece after a glued opener or operator (a subshell's `(`, `!(`, a
+    background `&`, which segments() doesn't split at), quotes removed, names git (rounds 23 and 24)."""
+    return Path(re.split(r"[&|;(!{]", re.sub(r"['\"]", "", word))[-1]).name == "git"
+
+
+def inline_config_key_refused(segment: str) -> bool:
+    """Inline config of a key off the list (round 22): any key that isn't in SAFE_KEYS, RUN_KEYS (with a listed value)
+    or alias.*, set by `-c` or `--config-env` among git's own options (a `-c` after the subcommand is the subcommand's,
+    as LOG-4's `commit -cn`), or through git's config environment (GIT_CONFIG_PARAMETERS read as git reads it; the
+    config files GIT_CONFIG_GLOBAL and GIT_CONFIG_SYSTEM name are HARN-032's, a residual here). Run on a segment
+    inline_config_unplain passed."""
+    raw = raw_tokens(segment) or []
+    for w in raw:
+        try:
+            word = shlex.split(w, posix=True)[0] if w else ""
+        except (ValueError, IndexError):
+            return True
+        m = re.search(r"(?i)(?:^|[&|;(!{])(GIT_CONFIG_\w*)=(.*)", word, re.S)  # behind a glued opener (rounds 23, 24)
+        if not m:
+            continue
+        name, text = m.group(1), m.group(2)
+        if re.fullmatch(r"GIT_CONFIG_KEY_\d+", name):
+            if not config_key_allowed(text, None, True) or config_key(text) in RUN_KEYS or \
+                    (config_key(text) or "").startswith("alias."):
+                return True  # its value comes from the environment, so only a key that takes any value
+        elif name.upper() == "GIT_CONFIG_PARAMETERS":
+            pairs = config_parameters(text)
+            if pairs is None or any(not config_key_allowed(key, value, False) or (
+                    (config_key(key) or "").startswith("alias.") and value is not None and value not in ALIAS_SAFE)
+                    for key, value in pairs):
+                return True  # read as git reads it, by the same list (the coordinator's call)
+    for k, w in enumerate(raw):
+        if not is_git_word(w):
+            continue
+        j = k + 1
+        while j < len(raw) and raw[j].startswith("-"):
+            opt = raw[j]
+            if opt in ("-c", "--config-env"):
+                setting = raw[j + 1] if j + 1 < len(raw) else ""
+                j += 2
+            elif opt.startswith("--config-env="):
+                setting, j = opt[len("--config-env="):], j + 1
+            elif opt.startswith("-c"):
+                setting, j = opt[2:], j + 1
+            else:
+                j += 2 if opt in GIT_GLOBAL_WITH_ARG else 1
+                continue
+            env = opt.startswith("--config-env")
+            key, eq, value = setting.partition("=")
+            if not config_key_allowed(key, value if eq else None, env) or (env and not eq):
+                return True
+    return False
+
+
+def inline_alias_writes(word: str, before: list[str]) -> bool:
+    """An alias set for this command that isn't on the allowlist (round 6, narrowed after the merge with HARN-001 and
+    round 17, the coordinator's call): through git's config environment or --config-env always (its value isn't on
+    the line); with `-c`, unless the value, as the shell hands it to git, is one lowercase ASCII word in ALIAS_SAFE.
+    `-c alias.x` with no value keeps HARN-001's contract."""
+    if re.match(r"(?i)GIT_CONFIG_\w*=", word) or word.startswith("--config-env") or before == ["--config-env"]:
+        return True
+    if not (word.startswith("-c") or before == ["-c"]):
+        return False
+    setting = word[2:] if word.startswith("-c") else word
+    if "=" not in setting:
+        return False
+    value = setting.split("=", 1)[1]
+    return not (re.fullmatch(r"[a-z][a-z-]*", value, re.ASCII) and value in ALIAS_SAFE)
+
+
+def guarded_git(args: list[str]) -> bool:
+    """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
+    subcommand a brace hides (round 11)."""
+    i = 0  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
+    while i < len(args) and args[i].startswith("-"):
+        if "{" in args[i]:
+            return True
+        i += 2 if args[i] in GIT_OPTION_TAKES else 1
+    return i < len(args) and ("{" in args[i] or args[i] in GIT_WRITES | {"checkout-index", "clean"})
+
+
+GIO_VERBS = {"move": "mv", "copy": "cp", "rename": "mv", "trash": "rm", "remove": "rm"}
+SETTINGS_HEADS = SETTINGS_WRITERS | SETTINGS_REMOVERS | {"git"}
+
+
+def moves_shell(word: str) -> bool:
+    """A word that is, or holds, cd, pushd or popd: as written, through its brace expansions (a cap passed counts),
+    and in each piece between shell characters glued to it (round 14: `(cd`, `true&cd`)."""
+    more = brace_expanded(word) if "{" in word else [word]
+    if more is None:
+        return True
+    for x in [word, *more]:
+        for piece in re.split(r"[()<>;&|`{}!]", x):
+            if piece.lstrip("$\\") in ("cd", "pushd", "popd"):
+                return True
+    return False
+
+
+def env_chdir(word: str) -> bool:
+    """env's chdir option however GNU reads it: `-C`, a cluster holding C, `--chdir` abbreviated to `--c` (round 14)."""
+    name = word.split("=", 1)[0]
+    return (len(name) >= 3 and "--chdir".startswith(name)) or \
+        (word.startswith("-") and not word.startswith("--") and "C" in word.split("=", 1)[0][1:])
+
+
+def without_substitutions(cmd: str) -> str:
+    """The command with every `$( … )` and backtick substitution removed, read as bash nests them (quotes inside
+    count): a name built around one that holds a blank or a `;` (round 11) is read whole."""
+    out, i, n = [], 0, len(cmd)
+    while i < n:
+        if cmd.startswith("$(", i):
+            depth, j, quote = 1, i + 2, ""
+            while j < n and depth:
+                c = cmd[j]
+                if c == "\\" and quote != "'":
+                    j += 2
+                    continue
+                if quote:
+                    quote = "" if c == quote else quote
+                elif c in "'\"":
+                    quote = c
+                elif c == "(":
+                    depth += 1
+                elif c == ")":
+                    depth -= 1
+                j += 1
+            i = j
+            continue
+        if cmd[i] == "`":
+            j = cmd.find("`", i + 1)
+            i = n if j < 0 else j + 1
+            continue
+        out.append(cmd[i])
+        i += 1
+    return "".join(out)
+
+
+def settings_replaced(cmd: str) -> bool:
+    """settings_replaced_as_written, and the same with substitutions removed (round 11)."""
+    if settings_replaced_as_written(cmd):
+        return True
+    emptied = without_substitutions(cmd) if ("$(" in cmd or "`" in cmd) else cmd
+    return emptied != cmd and settings_replaced_as_written(emptied)
+
+
+def settings_replaced_as_written(cmd: str) -> bool:
+    """HARN-034: a shell command that puts other settings in place or takes them away without naming a write the
+    other checks read. Conservative token rules (rounds 5 and 6: every round found an option spelling that defeated a
+    parser of cp's, git's or a wrapper's options): a writer, remover or git found at any word of a segment is judged
+    from there, whatever runs it; a copy, move, link or install that mentions a `.claude`, a settings file or a
+    settings directory in any word; a contents copy into the root or the home; a removal of a settings directory or
+    file; the git routes of git_restores_settings and any alias set on the line; and, once the line moved the shell
+    (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
+    bare = unquoted(cmd)
+    moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
+        any(moves_shell(w) for seg in segments(cmd) for w in shell_words(seg))  # rounds 10, 13 and 14
+    if config_text_refused(cmd):
+        return True  # the whole line, so a pipe or an earlier segment feeding git is read with it (round 26)
+    changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
+    for segment in segments(cmd):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = segment.split()
+        if not words:
+            continue
+        # Braces holding a quote or an escape (a quoted `}` and a blank) aren't expanded here either (round 10).
+        braces, too_many = [], bool(re.search(r"\{[^}]*['\"\\]", segment))
+        for w in words:
+            more = brace_expanded(w) if "{" in w else [w]
+            # Braces holding a comma or `..` that the guard can't expand (a brace nested inside, a quoted or escaped
+            # one) count as past the cap (round 9).
+            too_many = too_many or more is None or (more == [w] and re.search(r"\{[^ ]*(?:,|\.\.)[^ ]*\}", w))
+            # The word as written and, after it, its non-empty expansions (round 11 dropped empty ones; round 12:
+            # bash doesn't expand braces in quotes, so the word as written may be what runs). A brace left in git's
+            # subcommand slot is refused there.
+            braces += [w] + [x for x in (more or []) if x and x != w]
+        words = with_pieces(braces)
+        names = [w.split("=", 1)[1] if w.startswith("--coreutils-prog=") else Path(OPENERS.sub("", w)).name
+                 for w in words]  # GNU's multi-call binary names its program in an option
+        elsewhere = "env" in names and any(env_chdir(w) for w in words)
+        away = moved or elsewhere
+        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
+            return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
+        if away and WRITE_CMD.search(unquoted(segment)) and any(bare_settings_name(w) for w in words[1:]):
+            return True
+        positions = []
+        for k, name in enumerate(names):
+            if name in SETTINGS_HEADS:
+                positions.append((k, name))
+            elif name == "gio" and k + 1 < len(words) and words[k + 1] in GIO_VERBS:
+                positions.append((k + 1, GIO_VERBS[words[k + 1]]))
+        if re.search(r"\$['\"]", segment) and ansi_c_command(segment):
+            return True  # `$'…'` where a command is named: what runs can't be read (round 10)
+        if inline_config_refused(segment, words, any(head == "git" for _, head in positions)):
+            return True  # rounds 20 to 25, the coordinator's call: inline config on a plain line, of listed keys only
+        if not positions:
+            continue
+        gits = [k for k, head in positions if head == "git"][:8]  # bounded: `git git git …` stays linear
+        guarded = any(head != "git" for _, head in positions) or any(guarded_git(words[k + 1:]) for k in gits)
+        if too_many and guarded:  # on git, only one that writes the work tree (round 10, the coordinator's call)
+            return True  # braces past the cap, or that the guard can't expand, name paths it doesn't read
+        if re.search(r"\$['\"]", segment) and guarded:
+            return True  # `$'…'`/`$"…"` on a guarded command: bash's quoting, not decoded here (round 9)
+        # Every word of the segment, as before round 18 (round 19: reading git's options only stopped at a redirection
+        # or an empty expansion before `-c`); a subcommand's `-c` naming such config is an intended over-block.
+        config = [(w, [w]) for w in words if re.match(r"(?i)GIT_CONFIG_\w*=", w)] + \
+            [(w, words[k - 1:k]) for k, w in enumerate(words) if words[k - 1:k] in (["-c"], ["--config-env"]) or
+             w.startswith(("-c", "--config-env"))]
+        # Round 20: a redirection bash drops can sit between `-c` and its value, so once the segment holds such a word,
+        # every word naming an alias or help.autocorrect is read as a value of it (`--config-env` the stricter).
+        sets = ["--config-env"] if any(w.startswith("--config-env") for w in words) else \
+            ["-c"] if any(w.startswith("-c") for w in words) else None
+        if sets:
+            config += [(w, sets) for w in words if "alias." in fold(w) or "help.autocorrect" in fold(w)]
+        if any(("alias." in fold(w) and inline_alias_writes(w, before)) or
+               ("help.autocorrect" in fold(w) and (before in (["-c"], ["--config-env"]) or before == [w] or
+                                                   w.startswith(("-c", "--config-env"))))
+               for w, before in config):  # help.autocorrect turns a misspelled subcommand into one (round 17)
+            return True  # an alias set for the command that can write the work tree hides its subcommand (round 6)
+        # Each word judged once; a position looks at the words after it (linear in the segment).
+        n = len(words)
+        after_bare, after_mention, after_removes = [False] * (n + 1), [False] * (n + 1), [False] * (n + 1)
+        judged: dict[str, tuple[bool, bool, bool]] = {}  # a repeated word is judged once (each resolves paths)
+        for k in range(n - 1, -1, -1):
+            w = words[k]
+            if w not in judged:
+                judged[w] = (away and bare_settings_name(w), mentions_settings(w, moved),
+                             not w.startswith("-") and (settings_dir(w, moved) or claude_settings(w)))
+            bare_w, mention_w, removes_w = judged[w]
+            after_bare[k] = after_bare[k + 1] or bare_w
+            after_mention[k] = after_mention[k + 1] or mention_w
+            after_removes[k] = after_removes[k + 1] or removes_w
+        gits, copied = 0, False
+        for k, head in positions:
+            if head == "git":
+                gits += 1
+                if gits <= 8 and git_restores_settings(words[k + 1:], moved, elsewhere):
+                    return True
+                continue
+            if after_bare[k + 1]:
+                return True
+            if head in SETTINGS_REMOVERS and after_removes[k + 1]:
+                return True
+            if head in SETTINGS_WRITERS:
+                if after_mention[k + 1]:
+                    return True
+                if not copied:  # the first writer's words hold every later one's
+                    copied = True
+                    if contents_into_home(head, words[k + 1:], away, changed):
+                        return True
+        changed = changed or any(head != "git" for _, head in positions)
     return False
 
 
@@ -1659,6 +2735,7 @@ def strip_message_heredocs(cmd: str) -> str:
 
 
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
+    written = cmd  # as written, for config_text_refused, which joins continuations as bash does (HARN-034 round 27)
     cmd = re.sub(r"\\\r?\n", " ", cmd)  # a line continuation is a blank to the shell (ESC-293)
     cmd = strip_message_heredocs(cmd)
     allow = committed_registry() if allow is None else allow
@@ -1690,6 +2767,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                     return why
     if harness_removal(cmd) or interpreter_removal(cmd):
         return HARNESS_WHY
+    if settings_replaced(cmd) or config_text_refused(written):
+        return SETTINGS_WHY
     if names_marker(cmd):
         return MARKER_WHY
     if plugin_command(cmd):
@@ -1765,21 +2844,68 @@ def real_rel(path: str) -> str | None:
     return norm
 
 
+def strict_settings(text: str) -> dict | None:
+    """The settings as Claude Code reads them (HARN-034): strict JSON, an object, or nothing (it drops the whole file).
+    Python's reader also takes NaN and Infinity, which JSON.parse rejects; a byte-order mark is no JSON either."""
+    def constant(name: str):
+        raise ValueError(name)
+    try:
+        data = json.loads(text, parse_constant=constant)
+    except (ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def plugin_markets(data: dict) -> set[str]:
+    """The marketplaces Keelokit's plugin comes from: `keelokit`, and the `@marketplace` of every keelokit entry in
+    these settings or in the settings files Claude Code reads (round 3: a plugin installed from a marketplace of
+    another name)."""
+    names = {"keelokit"}
+    texts = [data]
+    for k in known_settings():
+        try:
+            texts.append(strict_settings(read_data(k).decode("utf-8", "replace").lstrip("\ufeff")) or {})
+        except OSError:
+            continue
+    for d in texts:
+        plugins = d.get("enabledPlugins") if isinstance(d.get("enabledPlugins"), dict) else {}
+        names |= {fold(str(k).split("@", 1)[1]) for k in plugins if "keelokit" in fold(str(k)) and "@" in str(k)}
+    return names
+
+
+def keelokit_market(name: object, markets: set[str]) -> bool:
+    return "keelokit" in fold(str(name)) or fold(str(name)) in markets
+
+
+def keelokit_entries(text: str, lenient: bool = False) -> set[tuple[str, str]]:
+    """The keelokit plugin entries the settings enable, and the keelokit marketplaces they know (HARN-034); lenient:
+    as the file is now, a byte-order mark stripped, so that a mark the person's file has doesn't hide what it holds."""
+    data = strict_settings(text.lstrip("\ufeff") if lenient else text) or {}
+    plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+    markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
+    names = plugin_markets(data)
+    return {("plugin", str(k)) for k, v in plugins.items() if v is True and "keelokit" in str(k).lower()} | \
+        {("marketplace", str(k)) for k in markets if keelokit_market(k, names)}
+
+
 def settings_risks(text: str) -> set[tuple]:
     """What in Claude Code's settings turns hooks or the plugin off or changes what the hooks run or git reads: each
-    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled. Text that is no strict JSON is
-    read for the keys it names (a lenient reader may still take it)."""
-    try:
-        data = json.loads(text.lstrip("\ufeff"))
-    except ValueError:
-        data = None
-    if isinstance(data, dict):
+    counted `env` entry with its value, disableAllHooks, a keelokit plugin not enabled, the keelokit marketplace's
+    entry (where the plugin comes from, HARN-034). Text that is no strict JSON counts as unreadable (Claude Code
+    drops it whole) and is read for the keys it names (a lenient reader may still take it)."""
+    data = strict_settings(text)
+    if data is not None:
         env = data.get("env") if isinstance(data.get("env"), dict) else {}
         plugins = data.get("enabledPlugins") if isinstance(data.get("enabledPlugins"), dict) else {}
+        markets = data.get("extraKnownMarketplaces") if isinstance(data.get("extraKnownMarketplaces"), dict) else {}
+        names = plugin_markets(data) if markets else set()
         return ({("env", str(k), json.dumps(v)) for k, v in env.items() if settings_env_risky(str(k))}
                 | ({("disableAllHooks",)} if data.get("disableAllHooks") else set())
-                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True})
+                | {("plugin", str(k), json.dumps(v)) for k, v in plugins.items() if "keelokit" in str(k).lower() and v is not True}
+                | {("marketplace", str(k), json.dumps(v, sort_keys=True)) for k, v in markets.items()
+                   if keelokit_market(k, names)})
     found = {("env", k) for k in (json_unescape(k) for k in SETTINGS_ENV_KEY.findall(text)) if settings_env_risky(k)}
+    found.add(("unreadable",))
     if "disableAllHooks" in text:
         found.add(("disableAllHooks",))
     if "enabledPlugins" in text and "keelokit" in text.lower():
@@ -1790,8 +2916,8 @@ def settings_risks(text: str) -> set[tuple]:
 def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) -> bool:
     """A call that adds or changes what counts in Claude Code's settings (settings_risks), judged as the whole file it
     leaves against the file as it is (rounds 6 and 9: each new piece alone is no JSON, and a counted key the person
-    already has must not refuse every other edit). A call whose result can't be read counts as a change; one that only
-    removes what counts is fine."""
+    already has must not refuse every other edit). A call whose result can't be read counts as a change, and so does
+    one that drops a keelokit plugin entry the file enables or a keelokit marketplace it knows (HARN-034); one that only removes what counts is fine."""
     if tool not in ("Write", "Edit", "MultiEdit"):
         return any(turns_hooks_off(x) for x in parts)
     try:
@@ -1800,7 +2926,8 @@ def settings_change_problem(tool: str, args: dict, path: str, parts: list[str]) 
     except OSError:
         current = ""
     after = state_after(tool, args, expand_word(path))
-    return after is None or not settings_risks(after) <= settings_risks(current)
+    return after is None or not settings_risks(after) <= settings_risks(current) or \
+        bool(keelokit_entries(current, lenient=True) - keelokit_entries(after))
 
 
 def tool_problem(tool: str, args: dict) -> str | None:
