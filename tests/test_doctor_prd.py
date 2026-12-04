@@ -1,0 +1,522 @@
+"""PLAN-001: the PRD's lines have ids (SC, JRN, MET) and the doctor checks the link from the PRD to the stories (PRD-1).
+Run: python3 -m unittest tests.test_doctor_prd -q"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import tomllib
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DOCTOR = REPO / "template/.keelokit/bin/doctor.py"
+LEDGER = DOCTOR.with_name("ledger.py")
+
+CI = """\
+name: CI
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pnpm lint
+"""
+
+PRD_RULE = """\
+[[rule]]
+id = "PRD-1"
+level = "MUST"
+rule = "r"
+why = "w"
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
+"""
+
+# A PRD in the format of skills/project-new/references/prd-template.md (PLAN-001, Context).
+PRD = """\
+# Shop — PRD
+
+Status: approved · Owner: Ana
+
+## Success metrics
+| Id | Metric | Target | By | How it is measured |
+|---|---|---|---|---|
+| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |
+
+## Key journeys
+- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder (SC-001, SC-002)
+
+## Scope
+**In (MVP):**
+- [SC-001] (must) Book a slot — for the client
+- [SC-002] (should) Reminder the day before — for the client
+- [SC-003] (could) Cancel from the reminder — for the client
+
+**Later:**
+- [SC-010] Online payment — after the first 100 bookings
+
+**Out (explicitly):**
+- [SC-020] Several branches — one shop only
+"""
+
+PRD_ES = """\
+# Peluquería — PRD
+
+## Métricas de éxito
+| Id | Métrica | Meta | Para | Cómo se mide |
+|---|---|---|---|---|
+| MET-001 | Turnos tomados en la app | 30 por semana | 2030-03-31 | un evento por turno, consulta semanal |
+
+## Recorridos clave
+- [JRN-001] Cliente: reservar desde el teléfono — abre el link → elige un turno → confirma (SC-001)
+
+## Alcance
+**Dentro (MVP):**
+- [SC-001] (must) Reservar un turno — para el cliente
+- [SC-002] (should) Recordatorio el día anterior — para el cliente
+
+**Después:**
+- [SC-010] Pago en línea — después de los primeros 100 turnos
+
+**Más adelante:**
+- [SC-011] Programa de puntos — cuando haya clientes que vuelven
+
+**Fuera (explícitamente):**
+- [SC-020] Varias sucursales — un solo local
+"""
+
+# The PRD as the template wrote it before PLAN-001: no ids.
+PRD_OLD = """\
+# Shop — PRD
+
+## Success metrics
+| Metric | Target | By | How it is measured |
+|---|---|---|---|
+| Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |
+
+## Scope
+**In (MVP):**
+- Book a slot — for the client
+
+**Out (explicitly):**
+- Several branches — one shop only
+"""
+
+STORY = """\
++++
+id = "{id}"
+epic = "{epic}"
+title = "t"
+wave = 1
+depends_on = []
+touches = ["apps/api/{slug}/"]
+dimensions = ["logic"]
+{extra}+++
+```gherkin
+Scenario: [S1] works
+```
+"""
+
+# What each story of the healthy backlog serves: every In line, the journey and the metric are served.
+SERVES = {
+    "BOOK-001": '["SC-001", "JRN-001", "MET-001"]',
+    "BOOK-002": '["SC-002"]',
+    "BOOK-003": '["SC-003"]',
+}
+
+UPKEEP = ('+++\nid = "COR-001"\nepic = "COR"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
+          'touches = ["backlog/ledger-corrections.toml"]\ndimensions = ["logic"]\ninvariants = []\n'
+          'risky = true\nupkeep = "ledger-correction"\n+++\nx\n\n## Breaker rounds\n')
+
+
+def clean_env() -> dict:
+    """No GIT_* from a hook that runs these tests (stable-tests rule 7)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def sh(cwd: Path, *cmd: str) -> str:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=clean_env()).stdout
+
+
+def errors_in(out: str) -> list[str]:
+    return [ln.strip()[len("ERROR "):] for ln in out.splitlines() if ln.strip().startswith("ERROR ")]
+
+
+def warnings_in(out: str) -> list[str]:
+    return [ln.strip()[len("warn "):].strip() for ln in out.splitlines() if ln.strip().startswith("warn ")]
+
+
+class PrdDoctorTest(unittest.TestCase):
+    """A tiny project as tests/test_doctor.py's DoctorTest builds it, plus docs/prd.md and stories that serve it."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.write(".keelokit/bin/doctor.py", DOCTOR.read_text())
+        self.write(".keelokit/bin/ledger.py", LEDGER.read_text())
+        self.write(".github/workflows/ci.yml", CI)
+        self.write("eslint.config.mjs", "rules: { 'no-explicit-any': 'error', 'no-console': 'off' }")
+        for f in ("product", "domain", "constraints", "environments"):
+            self.write(f"docs/context/{f}.md", f"# {f}\n")
+        self.write("docs/context/gaps.md",
+                   "| Id | File | Missing | Owner | Question | Blocking |\n|---|---|---|---|---|---|\n")
+        self.write(".keelokit/harness/rules.toml", PRD_RULE)
+        sh(self.root, "git", "init", "-q", "-b", "main")
+        sh(self.root, "git", "config", "user.email", "t@example.com")
+        sh(self.root, "git", "config", "user.name", "T")
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text))
+
+    def commit(self, message: str) -> None:
+        sh(self.root, "git", "add", "-A")
+        sh(self.root, "git", "commit", "-qm", message, "--allow-empty")
+
+    def doctor(self) -> str:
+        return sh(self.root, "python3", ".keelokit/bin/doctor.py")
+
+    def story(self, sid: str, serves: str | None, extra: str = "") -> None:
+        """An open story; `serves` is the TOML value written as is, None for no serves at all."""
+        line = "" if serves is None else f"serves = {serves}\n"
+        epic, slug = sid.split("-")[0], sid.lower()
+        self.write(f"backlog/stories/{sid}-x.md", STORY.format(id=sid, epic=epic, slug=slug, extra=line + extra))
+
+    def backlog(self, **override: str | None) -> None:
+        """The healthy backlog, a story's serves replaced by `override` (BOOK_002=None: no serves)."""
+        serves = {**SERVES, **{k.replace("_", "-"): v for k, v in override.items()}}
+        for sid, value in serves.items():
+            self.story(sid, value)
+
+    def prd(self, text: str = PRD, old: str | None = None, new: str | None = None) -> None:
+        if old is not None:
+            self.assertIn(old, text, "fixture: the line to change is in the PRD")
+            text = text.replace(old, new, 1)
+        self.write("docs/prd.md", text)
+
+    def healthy(self, out: str) -> None:
+        self.assertEqual(errors_in(out), [], out)
+        self.assertIn("harness healthy", out)
+
+    def error_naming(self, out: str, *words: str) -> str:
+        """The ERROR line that names every word, or a failure that shows the output."""
+        hit = [e for e in errors_in(out) if all(w in e for w in words)]
+        self.assertTrue(hit, f"no ERROR naming {', '.join(words)} in:\n{out}")
+        return hit[0]
+
+    def no_error_naming(self, out: str, word: str) -> None:
+        self.assertEqual([e for e in errors_in(out) if word in e], [], out)
+
+    def base(self, text: str = PRD) -> str:
+        """The healthy project committed (stories open), and the doctor's output on it."""
+        self.prd(text)
+        self.backlog()
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        self.healthy(out)
+        return out
+
+    # ── S1: the PRD's ids are well formed ──
+
+    def test_PLAN_001_S1_an_id_defined_twice_is_an_error(self):
+        self.base()
+        lines = {
+            "SC-002": "- [SC-002] (should) Reminder the day before — for the client\n",
+            "JRN-001": "- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → "
+                       "get the reminder (SC-001, SC-002)\n",
+            "MET-001": "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, "
+                       "weekly query |\n",
+        }
+        for iid, line in lines.items():
+            with self.subTest(iid):
+                self.prd(old=line, new=line + line.replace("Reminder", "Reminder again")
+                         .replace("Client:", "Owner:").replace("Bookings", "Bookings again"))
+                self.error_naming(self.doctor(), iid)
+
+    def test_PLAN_001_S1_an_in_line_needs_must_should_or_could(self):
+        self.base()
+        for case, new in (("no priority", "- [SC-002] Reminder the day before"),
+                          ("unknown priority", "- [SC-002] (nice) Reminder the day before")):
+            with self.subTest(case):
+                self.prd(old="- [SC-002] (should) Reminder the day before", new=new)
+                self.error_naming(self.doctor(), "SC-002")
+
+    def test_PLAN_001_S1_a_scope_id_under_no_bucket_heading_is_an_error(self):
+        self.base()
+        self.backlog(BOOK_003=None)
+        self.story("BOOK-003", '["SC-001"]')  # nothing serves SC-003: only the bucket check can name it
+        text = PRD.replace("- [SC-003] (could) Cancel from the reminder — for the client\n", "")
+        text = text.replace("## Scope\n", "## Scope\n- [SC-003] (could) Cancel from the reminder — for the client\n\n")
+        self.prd(text)
+        self.error_naming(self.doctor(), "SC-003")
+
+    def test_PLAN_001_S1_a_journey_walks_only_known_in_scope_lines(self):
+        self.base()
+        old = "get the reminder (SC-001, SC-002)"
+        for case, new in (("names no line", "get the reminder"),
+                          ("names an unknown line", "get the reminder (SC-001, SC-099)"),
+                          ("names a Later line", "get the reminder (SC-001, SC-010)"),
+                          ("names an Out line", "get the reminder (SC-001, SC-020)")):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                self.error_naming(self.doctor(), "JRN-001")
+
+    def test_PLAN_001_S1_a_metric_needs_a_number_a_date_and_how_it_is_measured(self):
+        self.base()
+        old = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |"
+        for case, new in (
+            ("target without a digit", "| MET-001 | Bookings made through the app | many | 2030-03-31 | one event per booking, weekly query |"),
+            ("date without a digit", "| MET-001 | Bookings made through the app | 30 a week | soon | one event per booking, weekly query |"),
+            ("how it is measured empty", "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 |  |"),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                self.error_naming(self.doctor(), "MET-001")
+
+    def test_PLAN_001_S1_bucket_headings_are_read_in_spanish(self):
+        """Dentro, Después, Más adelante and Fuera are buckets: the healthy Spanish PRD has no line under no heading,
+        a Dentro line needs its priority, and a story may not serve a Después, Más adelante or Fuera line."""
+        self.prd(PRD_ES)
+        self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+        self.story("BOOK-002", '["SC-002"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.healthy(self.doctor())
+        self.prd(PRD_ES, "- [SC-002] (should) Recordatorio", "- [SC-002] Recordatorio")
+        self.error_naming(self.doctor(), "SC-002")
+        self.prd(PRD_ES)
+        for iid in ("SC-010", "SC-011", "SC-020"):
+            with self.subTest(iid):
+                self.story("BOOK-002", f'["SC-002", "{iid}"]')
+                self.error_naming(self.doctor(), iid)
+
+    # ── S2: every open story serves something real and in scope ──
+
+    def test_PLAN_001_S2_an_open_story_without_serves_is_an_error(self):
+        self.base()
+        self.backlog(BOOK_002=None)
+        self.story("BOOK-004", '["SC-002"]')  # SC-002 stays served: only the missing serves is wrong
+        self.error_naming(self.doctor(), "BOOK-002", "serves")
+
+    def test_PLAN_001_S2_serves_must_be_a_list_of_ids(self):
+        self.base()
+        self.story("BOOK-004", '["SC-002"]')
+        for case, value in (("a text, not a list", '"SC-002"'),
+                            ("a list of numbers", "[1, 2]"),
+                            ("a list of words, not ids", '["the reminder"]'),
+                            ("a table", '{ id = "SC-002" }')):
+            with self.subTest(case):
+                self.backlog(BOOK_002=value)
+                out = self.doctor()
+                self.assertNotIn("Traceback", out)
+                self.error_naming(out, "BOOK-002")
+
+    def test_PLAN_001_S2_a_serves_id_the_prd_does_not_define_is_an_error(self):
+        self.base()
+        for iid in ("SC-099", "JRN-099", "MET-099"):
+            with self.subTest(iid):
+                self.backlog(BOOK_002=f'["SC-002", "{iid}"]')
+                self.error_naming(self.doctor(), iid)
+
+    def test_PLAN_001_S2_serving_a_later_or_out_line_is_an_error_naming_the_bucket(self):
+        self.base()
+        for iid, bucket in (("SC-010", "Later"), ("SC-020", "Out")):
+            with self.subTest(iid):
+                self.backlog(BOOK_002=f'["SC-002", "{iid}"]')
+                self.error_naming(self.doctor(), iid, bucket)
+
+    def test_PLAN_001_S2_an_upkeep_story_is_exempt(self):
+        """An open upkeep story (HARN-024, held valid by the ledger) serves nothing and is no error; a plain story
+        without serves next to it still is."""
+        self.prd()
+        self.backlog(BOOK_002=None)
+        self.story("BOOK-004", '["SC-002"]')
+        self.commit("chore: base\n\nNo-story: harness")
+        self.write("backlog/stories/COR-001-ledger-corrections.md", UPKEEP)
+        self.commit("chore(ledger): delegated review\n\nPart-of: COR-001")
+        out = self.doctor()
+        self.no_error_naming(out, "COR-001")
+        self.error_naming(out, "BOOK-002", "serves")
+
+    # ── S3: every in-scope line and journey is served ──
+
+    def test_PLAN_001_S3_an_in_line_served_by_no_story_is_an_error_naming_its_priority(self):
+        self.prd()
+        self.commit("docs: prd\n\nNo-story: docs")
+        out = self.doctor()  # no story yet: nothing to cover the PRD with
+        for iid in ("SC-001", "JRN-001", "MET-001"):
+            self.no_error_naming(out, iid)
+        self.base()
+        for sid, iid, priority in (("BOOK-002", "SC-002", "should"), ("BOOK-003", "SC-003", "could")):
+            with self.subTest(iid):
+                self.backlog(**{sid.replace("-", "_"): '["SC-001"]'})
+                self.error_naming(self.doctor(), iid, priority)
+        self.backlog(BOOK_001='["JRN-001", "MET-001"]', BOOK_002='["SC-002"]', BOOK_003='["SC-003"]')
+        self.error_naming(self.doctor(), "SC-001", "must")
+
+    def test_PLAN_001_S3_a_journey_served_by_no_story_is_an_error(self):
+        self.base()
+        self.backlog(BOOK_001='["SC-001", "MET-001"]')
+        self.error_naming(self.doctor(), "JRN-001")
+
+    def test_PLAN_001_S3_a_metric_served_by_no_story_is_a_warning_not_an_error(self):
+        self.base()
+        self.backlog(BOOK_001='["SC-001", "JRN-001"]')
+        out = self.doctor()
+        self.healthy(out)
+        self.assertTrue([w for w in warnings_in(out) if "MET-001" in w], out)
+
+    # ── S4: done stories and old PRDs never turn red ──
+
+    def done(self, sid: str) -> None:
+        self.write(f"apps/api/{sid.lower()}.test.ts", f"it('{sid}.S1 works', () => {{}})\n")  # TRACE-1
+        self.commit(f"feat: {sid}\n\nStory: {sid}")
+
+    def test_PLAN_001_S4_a_done_story_without_serves_is_at_most_a_warning(self):
+        self.prd()
+        self.backlog()
+        self.story("BOOK-004", None)  # built before the PRD had ids
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.error_naming(self.doctor(), "BOOK-004", "serves")  # open: an error
+        self.done("BOOK-004")
+        out = self.doctor()
+        self.assertIn("Backlog: 1/4 done", out)
+        self.no_error_naming(out, "BOOK-004")
+        self.healthy(out)
+
+    def test_PLAN_001_S4_a_done_story_serving_a_line_since_moved_out_of_scope_is_at_most_a_warning(self):
+        self.prd()
+        self.backlog()
+        self.story("BOOK-004", '["SC-004"]')
+        moved = "- [SC-004] (must) Pick the hairdresser — for the client\n"
+        self.prd(old="\n**Later:**\n", new=moved + "\n**Later:**\n")
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.healthy(self.doctor())
+        self.done("BOOK-004")
+        self.healthy(self.doctor())
+        for bucket, after in (("Later", "**Later:**\n"), ("Out", "**Out (explicitly):**\n")):
+            with self.subTest(bucket):
+                text = PRD.replace(after, after + moved.replace("(must) ", ""), 1)
+                self.prd(text)
+                self.commit(f"docs: SC-004 moves to {bucket}\n\nNo-story: docs")
+                out = self.doctor()
+                self.no_error_naming(out, "BOOK-004")
+                self.healthy(out)
+        self.story("BOOK-005", '["SC-004"]')  # an open story serving the same line is still an error
+        self.error_naming(self.doctor(), "BOOK-005", "SC-004")
+
+    def test_PLAN_001_S4_an_old_prd_warns_once_that_prd_1_is_off_and_no_prd_gives_nothing(self):
+        self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()  # no docs/prd.md: PRD-1 says nothing
+        self.assertNotIn("PRD-1", out)
+        self.assertNotIn("serves", out)
+        self.healthy(out)
+        self.prd(PRD_OLD)
+        self.commit("docs: prd\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertEqual(len([w for w in warnings_in(out) if "PRD-1" in w]), 1, out)
+        self.assertEqual([e for e in errors_in(out) if "PRD-1" in e or "serves" in e], [], out)
+        self.healthy(out)
+
+    def test_PLAN_001_S4_INV_006_doctor_ci_exits_1_on_a_prd_1_error_and_0_on_its_warnings(self):
+        """INV-006 both ways: a PRD-1 error (an open story serving an Out line) makes `doctor --ci` exit 1; PRD-1's
+        warnings alone (an unserved metric, an old PRD) leave it at 0."""
+        def ci() -> subprocess.CompletedProcess:
+            return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
+                                  text=True, env=clean_env())
+
+        self.base()
+        self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning
+        run = ci()
+        self.assertTrue([w for w in warnings_in(run.stdout) if "MET-001" in w], run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.backlog(BOOK_002='["SC-002", "SC-020"]')
+        run = ci()
+        self.error_naming(run.stdout, "SC-020")
+        self.assertEqual(run.returncode, 1, "INV-006: an error means a non-zero exit\n" + run.stdout)
+        self.prd(PRD_OLD)
+        run = ci()
+        self.assertTrue([w for w in warnings_in(run.stdout) if "PRD-1" in w], run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    # ── S5: vague words don't pass in the PRD ──
+
+    def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
+        self.base()
+        for phrase in ("user-friendly", "best practices", "amigable"):
+            with self.subTest(phrase):
+                self.prd(old="Book a slot — for the client", new=f"Book a slot, {phrase} — for the client")
+                self.error_naming(self.doctor(), "docs/prd.md", phrase)
+        self.prd(old="## Scope\n", new="## Scope\n<!-- not user-friendly yet: a comment -->\n")
+        self.healthy(self.doctor())
+
+
+class PrdProcessTextTest(unittest.TestCase):
+    """S6: the rule, the PRD template and the skills write and use the ids."""
+
+    @staticmethod
+    def text(rel: str) -> str:
+        return (REPO / rel).read_text()
+
+    @staticmethod
+    def section(text: str, heading: str) -> str:
+        """The text under a `## ` heading that starts with `heading`, up to the next `## ` heading."""
+        m = re.search(rf"(?ms)^## {re.escape(heading)}[^\n]*\n(.*?)(?=^## |\Z)", text)
+        return m.group(1) if m else ""
+
+    def test_PLAN_001_S6_rules_toml_has_prd_1(self):
+        rules = tomllib.loads(self.text("template/.keelokit/harness/rules.toml"))["rule"]
+        prd = [r for r in rules if r.get("id") == "PRD-1"]
+        self.assertEqual(len(prd), 1, "one PRD-1 rule")
+        rule = prd[0]
+        self.assertEqual(rule.get("level"), "MUST")
+        self.assertIn("script:.keelokit/bin/doctor.py", rule.get("enforced_by", []))
+        self.assertIn("ci:checks", rule.get("enforced_by", []))
+        when = rule.get("when")
+        self.assertIn("docs/prd.md", [when] if isinstance(when, str) else when or [])
+
+    def test_PLAN_001_S6_the_prd_template_has_ids_journeys_and_three_buckets(self):
+        text = self.text("skills/project-new/references/prd-template.md")
+        metrics = self.section(text, "Success metrics")
+        self.assertRegex(metrics, r"(?m)^\|\s*Id\s*\|", "Success metrics: a table whose first column is Id")
+        self.assertIn("MET-", metrics)
+        journeys = self.section(text, "Key journeys")
+        self.assertIn("[JRN-", journeys)
+        scope = self.section(text, "Scope")
+        for heading in ("**In (MVP):**", "**Later:**", "**Out (explicitly):**"):
+            self.assertIn(heading, scope)
+        self.assertLess(scope.index("**In (MVP):**"), scope.index("**Later:**"))
+        self.assertLess(scope.index("**Later:**"), scope.index("**Out (explicitly):**"))
+        self.assertIn("[SC-", scope)
+        self.assertIn("(must)", scope)
+
+    def test_PLAN_001_S6_project_new_gate_2_shows_journeys_and_priorities(self):
+        gate = self.section(self.text("skills/project-new/SKILL.md"), "2. Product")
+        self.assertTrue(gate, "skills/project-new/SKILL.md has a '## 2. Product' section")
+        self.assertRegex(gate, r"(?i)journey")
+        self.assertRegex(gate, r"(?i)priorit|\bmust\b.*\bshould\b.*\bcould\b")
+
+    def test_PLAN_001_S6_plan_intake_sends_wishes_to_later(self):
+        text = self.text("skills/plan-intake/SKILL.md")
+        self.assertRegex(text, r"Wish(?:es)?[^\n]*\bLater\b", "wishes go to the PRD's Later bucket, by name")
+
+    def test_PLAN_001_S6_plan_backlog_writes_serves_orders_by_priority_and_instruments_metrics(self):
+        text = self.text("skills/plan-backlog/SKILL.md")
+        self.assertIn("serves", text)
+        self.assertRegex(text, r"(?is)\bmust\b.{0,40}\bshould\b.{0,40}\bcould\b",
+                         "waves ordered must before should before could")
+        self.assertRegex(text, r"(?is)instrument.{0,200}metric|metric.{0,200}instrument",
+                         "every metric measured in the product gets a story that instruments it")
+
+    def test_PLAN_001_S6_backlog_readme_shows_serves_in_the_front_matter(self):
+        text = self.text("template/backlog/README.md")
+        block = re.search(r"(?s)```\n\+\+\+\n(.*?)\n\+\+\+\n```", text)
+        self.assertTrue(block, "template/backlog/README.md has a front matter example")
+        self.assertRegex(block.group(1), r"(?m)^serves\s*=\s*\[")
+
+
+if __name__ == "__main__":
+    unittest.main()
