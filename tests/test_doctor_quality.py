@@ -834,6 +834,88 @@ class QualityDoctorTest(unittest.TestCase):
              "def test_NFR_001_the_day_list_pages_within_800_ms(op):\n    assert op\n"),
         ))
 
+    # ── Breaker round 5 ──
+
+    def test_PLAN_002_S4_r5_a_class_skipped_by_its_pytestmark_or_by_setup_after_super_proves_nothing(self):
+        """Breaker round 5 (ESC-917): a pytest class skipped by a class-level `pytestmark` (plain or in a list), and a
+        unittest class whose `setUp` calls `super().setUp()` before `self.skipTest(…)`, read as active, so QUAL-1 and
+        JRN-1 passed on tests that never run. A class `pytestmark` that is no skip leaves its tests active."""
+        tests = ("    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        assert True\n\n"
+                 "    def test_JRN_001_a_client_books_a_slot_and_gets_the_reminder(self):\n        assert True\n")
+        cases = (
+            ("class pytestmark", "import pytest\n\n\nclass TestBooking:\n"
+                                 "    pytestmark = pytest.mark.skip(reason='flaky')\n\n" + tests),
+            ("class pytestmark in a list", "import pytest\n\n\nclass TestBooking:\n"
+                                           "    pytestmark = [pytest.mark.skip(reason='flaky')]\n\n" + tests),
+            ("setUp: super().setUp() then self.skipTest", "import unittest\n\n\nclass T(unittest.TestCase):\n"
+                                                          "    def setUp(self):\n        super().setUp()\n"
+                                                          "        self.skipTest('later')\n\n" + tests),
+        )
+        self.base()
+        self.done("BOOK-001")
+        for case, body in cases:
+            with self.subTest(case):
+                self.write("tests/test_book.py", body)
+                try:
+                    code, out = self.ci()
+                    self.error_naming(out, "NFR-001", "QUAL-1")
+                    self.error_naming(out, "JRN-001", "JRN-1")
+                    self.assertEqual(code, 1, out)
+                finally:
+                    (self.root / "tests/test_book.py").unlink()
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
+        self.active_citations_count((
+            ("a class pytestmark that is no skip", "tests/test_book.py",
+             "import pytest\n\n\nclass TestBooking:\n    pytestmark = pytest.mark.slow\n\n"
+             "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        assert True\n"),
+            ("a setUp that calls super().setUp() and no skip", "tests/test_book.py",
+             "import unittest\n\n\nclass T(unittest.TestCase):\n    def setUp(self):\n        super().setUp()\n"
+             "        self.rows = []\n\n"
+             "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        self.assertEqual(self.rows, [])\n"),
+        ))
+
+    def test_PLAN_002_S2_r5_a_line_with_an_nfr_token_not_read_as_a_target_is_an_error(self):
+        """Breaker round 5 (ESC-918): under Quality targets a line holding an NFR id in any other shape than a target
+        (no bullet, a task box, a heading, the level before the id with a colon, a malformed id with no bullet) passed
+        silently. Each is an error naming the token and saying to write a list item in the format."""
+        self.base()
+        for token, line in (
+                ("NFR-004", "[NFR-004] [MUST] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-004", "- [ ] [NFR-004] [MUST] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-004", "### [NFR-004] The list answers within 800 ms\n"),
+                ("NFR-004", "- MUST: [NFR-004] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-04", "[NFR-04] The list is quick\n")):
+            with self.subTest(line.strip()):
+                self.constraints(old=NFR_3, new=NFR_3 + line)
+                out = self.doctor()
+                hit = self.error_naming(out, token)
+                self.assertIn("list item", hit.lower(), out)
+
+    def test_PLAN_002_S4_r5_a_slash_star_that_does_not_close_its_line_hides_no_title(self):
+        """Breaker round 5 (ESC-919): a template literal holding a line that starts with `/*` (an ignore-file
+        fixture), then a later `'src/**/*.ts'` glob, read as one block comment, so every title between them was lost
+        (false TRACE-1, QUAL-1 and JRN-1). A block hides titles only when its `*/` ends its line; a line-start
+        `/* it(…) */` and a block over lines still hide theirs."""
+        titles = "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST + JRN_TEST
+        fixture = ("import { writeFileSync } from 'node:fs'\n\n"
+                   "beforeEach(() => {\n  writeFileSync('.gitignore', `\n/*\n!/src\n`)\n})\n\n" + titles +
+                   "it('lints only sources', () => { expect(lint('src/**/*.ts')).toEqual([]) })\n")
+        self.base()
+        self.done("BOOK-001", QUAL_TEST + JRN_TEST)
+        self.write("apps/api/book-001.test.ts", "")
+        self.write("apps/api/q.test.ts", fixture)
+        out = self.doctor()
+        for rule in ("TRACE-1", "QUAL-1", "JRN-1"):
+            self.no_error_naming(out, rule)
+        self.healthy(out)
+        (self.root / "apps/api/q.test.ts").unlink()
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
+        call = "it('NFR-001 the day list answers within 800 ms', () => {})"
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("a line-start /* it(...) */", "apps/api/q.test.ts", f"/* {call} */\n"),
+            ("a block over lines", "apps/api/q.test.ts", f"/*\n{call}\n*/\n"),
+        ])
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
@@ -890,6 +972,20 @@ class QualityProcessTextTest(unittest.TestCase):
                          "an example target: `- [NFR-001] [MUST] <a number> — check: test`")
         for check in ("monitor", "review"):
             self.assertIn(check, targets)
+
+    def test_PLAN_002_S1_r5_an_answer_with_no_number_is_a_fact_or_a_gap_not_a_target(self):
+        """Breaker round 5 (ESC-920): the question bank told the intake to write short answers with no number
+        ("nobody is told", "none" for accessibility) as targets, and the doctor then failed each for its missing number.
+        Such an answer is written as a fact or a gap, not as an NFR line."""
+        text = self.text("skills/plan-intake/references/question-bank.md")
+        self.assertFalse("still write them as targets" in text, "the question bank still says to write them as targets")
+        rules = self.section(text, "Adaptive rules")
+        self.assertTrue(rules, "question-bank.md has '## Adaptive rules'")
+        bullets = [re.sub(r"\s+", " ", b) for b in re.split(r"(?m)^- ", rules) if b.strip()]
+        hit = [b for b in bullets if ('"none"' in b or "nobody is told" in b) and re.search(r"(?i)\b(fact|gap)\b", b)
+               and re.search(r"(?i)\b(not|never|no)\b[^.;]{0,40}\b(NFR|target)", b)]
+        self.assertTrue(hit, "an Adaptive rules line says an answer with no number (\"none\", \"nobody is told\") is "
+                             "written as a fact or a gap, not as a target:\n" + rules)
 
     def test_PLAN_002_S1_the_prd_template_points_at_the_nfr_ids(self):
         text = self.text("skills/project-new/references/prd-template.md")
