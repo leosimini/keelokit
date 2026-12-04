@@ -1613,7 +1613,8 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 9 (ESC-836): `**[JRN-002] Owner: see the day — … (SC-001)**` (a fully bold line) or
         `**[JRN-002]** Owner: …` without a bullet was never read, so a journey nobody serves passed. Ids are found after
         stripping emphasis: a line starting [JRN-nnn], bold or not, bulleted or not, defines a journey or gets the
-        usual journey error; the same for SC lines."""
+        usual journey error; the same for SC lines. Only bold (`**`, `__`) is stripped: an italic line starting with
+        an id stays a reference (test_PLAN_001_S1_r6_an_id_cited_in_a_change_row_or_a_note_is_a_reference)."""
         self.base()
         jrn = "get the reminder (SC-001, SC-002)\n"
         for case, line in (
@@ -1630,6 +1631,13 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("a bold id, no bullet, in a list of bold lines"):
             self.prd(old="\n**Later:**", new="\n**[SC-004]** (must) Owner sees today's bookings\n\n**Later:**")
             self.error_naming(self.doctor(), "SC-004", "(must)", "no story")
+        with self.subTest("only bold is stripped: an italic id line is a reference, a bold one a definition"):
+            self.prd(old="\n**Later:**", new="\n_[SC-003] only if time allows._\n\n**Later:**")
+            out = self.doctor()
+            self.assertNotIn("twice", out)
+            self.healthy(out)
+            self.prd(old="\n**Later:**", new="\n**[SC-003] Login works**\n\n**Later:**")
+            self.error_naming(self.doctor(), "SC-003", "twice")
 
     def test_PLAN_001_S1_r9_a_group_line_in_scope_is_an_unknown_bucket_label(self):
         """Breaker round 9 (ESC-837): a bold group line (`**For the owner:**`) or a plain one (`For the owner:` with list
@@ -1714,6 +1722,21 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(item):
                 self.prd(old=table, new=item)
                 self.error_naming(self.doctor(), "docs/prd.md", "MET-001", "a metric is a row of the metrics table")
+
+    def test_PLAN_001_S1_r9_a_metric_id_cell_with_emphasis_or_code_is_read(self):
+        """Breaker round 9, part of ESC-839: a metrics row whose id cell is bold, italic or code (`| **MET-001** |`,
+        `| _MET-001_ |`, `| `MET-001` |`) got "metric row without an id", and a story serving MET-001 was told the PRD
+        doesn't define it. The id cell is read with bold, italics and backticks stripped."""
+        self.base()
+        row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |"
+        for cell in ("**MET-001**", "__MET-001__", "_MET-001_", "*MET-001*", "`MET-001`"):
+            with self.subTest(cell):
+                self.prd(old=row, new=row.replace("| MET-001 |", f"| {cell} |"))
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(old=row, new=f"| {cell} | Bookings made through the app | lots | soon |  |")
+                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
+                self.error_naming(self.doctor(), "metric MET-001")
 
     def test_PLAN_001_S2_r9_serving_a_metric_written_as_a_list_item_says_what_to_write(self):
         """Breaker round 9 (ESC-839): a story serving MET-001, written as a list item instead of a table row, was told
