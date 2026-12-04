@@ -11,14 +11,22 @@ wrote it believes each story delivers what it cites. You check.
 Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context/` (invariants in
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
-project has any. Judge every story file under `backlog/stories/` on disk, except the ones
-`python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
-stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
-`defined` or `ready`, a draft it doesn't list, or one it marks `unknown` is judged. A story
+project has any. First run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone
+doesn't read every story as `unknown`. Then judge every story file under `backlog/stories/` on
+disk, except the ones `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The
+ledger lists only stories on the trunk, so a draft plan-backlog just wrote is not in it. A story
+the ledger says is `defined` or `ready`, or a draft it doesn't list, is judged. A story
 `in-progress` or `delivered` is work an agent is building or has built, and one `on-trunk`,
 `in-version`, `in-staging` or `in-production` is done: count what they deliver, but never ask the
-planner to change them. A finding on a story the ledger lists past `ready` goes to the person as
-a note; notes don't count toward the verdict.
+planner to change them. Only a finding about a past-ready story's own content goes to the person
+as a note; notes don't count toward the verdict.
+
+A story still `unknown` after `history --ensure` may be done, as plan-backlog treats it: a finding
+on it is a note, never a fix, and it doesn't block the verdict.
+
+Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
+counts toward the verdict even when the only story that cites it is past `ready` (a must line
+makes the verdict NOT READY); the fix is a new story, never an edit to the started one.
 
 The doctor checks the shape (ids, sections, sizes, `serves`, coverage by id, wave clashes, a
 critical area without its dimension); you leave that to it and keep the judgement it can't make.
@@ -26,8 +34,9 @@ critical area without its dimension); you leave that to it and keep the judgemen
 Process:
 1. Run `python3 .keelokit/bin/doctor.py` first. It is the floor, not the ceiling: each backlog
    error it reports is a finding as it stands, and a clean doctor proves only the shape. A backlog
-   error is a doctor error under PRD-1, STORY-1, QUAL-1, JRN-1 or TRACE-1, or one on a file under
-   `backlog/`.
+   error is any doctor error that names a story id or a `backlog/` path (wave clashes, missing
+   dimensions, missing scenario ids included), or one under PRD-1, STORY-1, QUAL-1, JRN-1 or
+   TRACE-1.
 2. Read the PRD, then every story you judge in full: front matter, scenarios, Does NOT do.
 3. Delivery. For each In line (`SC-nnn`), journey (`JRN-nnn`) and metric (`MET-nnn`), read its
    text, then the scenarios of the stories that serve it, and name the scenario that delivers it.
@@ -52,7 +61,9 @@ Process:
    migration); a screen with no `ux`, `ui`, `a11y`; an endpoint with no `api`, `contract`, `auth`.
    Only for the lenses the project gets: the profile decides, as `dimensions.md` says under "Which
    lenses a project gets". A project with no `i18n` trait owes no `i18n`, and checks 7 and 8 skip
-   the lenses it doesn't get.
+   the lenses it doesn't get, unless a story introduces one: the story whose scenarios add the
+   first table declares `data`, and the one that adds the first screen `ui` and `ux`, even before
+   the profile has the trait (build-story adds the trait when it builds the story).
 9. Hidden dependencies: a story that uses a table, an endpoint, a screen or a job another story
    creates, while that story is in the same or a later wave, or missing from `depends_on`. Grep the
    other stories' scenarios and touches for the name.

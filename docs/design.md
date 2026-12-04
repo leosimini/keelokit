@@ -391,21 +391,24 @@ Two read-only agents read it cold before each approval. The `context-auditor` re
 the end of every intake and the PRD before gate 2: invention, contradictions, gaps without an owner,
 In lines that trace to nothing in the context, metrics whose way of measuring can't count them,
 users with an In line and no journey. It answers as four readers (builder, tester, operator,
-planner) and gives `READY` (no findings), `READY WITH GAPS` (only honest, non-blocking gaps) or `NOT
-READY`. The `backlog-auditor` reads the backlog before gate 5: it runs the doctor first, then checks
-what the doctor can't see — a story that cites an In line its scenarios don't deliver, a dependency
-on something a later wave creates, touches that miss a path, a dimension its scenarios imply but it
-doesn't declare, a declared dimension with only the happy path, a wave order that puts a could
-before a must. It judges only the lenses the project's profile gets and every story file on disk,
-drafts included, except those the ledger lists past `ready` (a finding on one of those is a note for
-the person), and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or `NOT
-READY`. Both auditors leave the shape to the doctor. After the fixes, `plan-intake` and
+planner) and gives `READY` (no findings), `READY WITH GAPS` (only honest, non-blocking gaps) or
+`NOT READY`. The `backlog-auditor` reads the backlog before gate 5: it runs the doctor first, then
+checks what the doctor can't see — a story that cites an In line its scenarios don't deliver, a
+dependency on something a later wave creates, touches that miss a path, a dimension its scenarios
+imply but it doesn't declare, a declared dimension with only the happy path, a wave order that puts
+a could before a must. It judges only the lenses the project's profile gets (a story that introduces
+one, with the first table or screen, declares it) and every story file on disk, drafts included,
+except those the ledger lists past `ready` (a finding on one of those, or on one still `unknown`
+after the ledger completes its history, is a note for the person; a line no story delivers still
+counts), and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or
+`NOT READY`. Both auditors leave the shape to the doctor. After the fixes, `plan-intake` and
 `plan-backlog` run their auditor once more, never a third time, per round: a round starts at the
 draft, at a change the person asks for and at a resume. The latest verdict is the one shown and
 acted on. The person sees it at the gate; on `NOT READY` or open findings, they accept each finding
 by name, never with a bare yes. Automatic mode approves the context only with no blocking gap open
 and on `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no blocking gap open; any
-other verdict waits for the person. The verdicts are judgement, so no doctor check enforces them.
+other verdict waits for the person, and the stop is recorded so a resume waits for them too. The
+verdicts are judgement, so no doctor check enforces them.
 
 ## Workflows: where the shape of the work is code
 

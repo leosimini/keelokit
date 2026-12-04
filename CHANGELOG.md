@@ -31,20 +31,24 @@
   story that cites an In line its scenarios don't deliver, a story that needs a table, endpoint or screen a later wave
   creates, touches that miss a path, dimensions the touches, scenarios or context imply, a declared dimension with not
   one uncomfortable case, a wave order that puts a could before a must or leaves unknowns late. It judges only the
-  lenses the project's profile gets and sizes stories as the doctor's STORY-1 does (12 scenarios, 10 touches). It
+  lenses the project's profile gets (a story that introduces a lens, with the first table or screen, declares it) and
+  sizes stories as the doctor's STORY-1 does (12 scenarios, 10 touches). It completes the ledger's history first, then
   judges every story file on disk, drafts included, except those the ledger lists past `ready`: a finding on one of
-  those is a note for the person, and `plan-backlog` never edits it. It answers `READY`, `READY WITH FIXES` or `NOT READY` with each
-  finding's story id and fix. The `context-auditor` is no longer optional: every intake ends with it, and it now
-  checks the PRD's ids too (each In line traces to the context, each metric's way of measuring can count it, the
-  journeys cover every user with an In line, each quality target's check can see it fail), reading as the planner as
-  well; `READY` means no findings and an open blocking gap is never `READY`. Both auditors leave the shape to the
-  doctor. `plan-intake` and `plan-backlog` fix what their auditor finds and run it once more, never a third time, per
-  round: a round starts at the draft, at a change the person asks for (made, audited again and asked again) and at a
-  resume. `project-new` and `project-adopt` show the latest verdict at the gate, and on `NOT READY` or open findings
-  the person accepts each finding by name, recorded with the approval, never with a bare yes. Automatic mode acts on
-  the latest verdict: it approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, the
-  backlog only on `READY` with no blocking gap open, and stops for the person on any other verdict; on a resume it
-  runs the auditor again first.
+  those, or on one still `unknown`, is a note for the person, and `plan-backlog` never edits it. A line no story
+  delivers still counts toward the verdict when only a started story cites it. A backlog error is any doctor error
+  that names a story or a `backlog/` path. It answers `READY`, `READY WITH FIXES` or `NOT READY` with each finding's
+  story id and fix. The `context-auditor` is no longer optional: every intake ends with it, and it now checks the
+  PRD's ids too (each In line traces to the context, each metric's way of measuring can count it, the journeys cover
+  every user with an In line, each quality target's check can see it fail), reading as the planner as well; `READY`
+  means no findings and an open blocking gap is never `READY`. Both auditors leave the shape to the doctor.
+  `plan-intake` and `plan-backlog` fix what their auditor finds and run it once more, never a third time, per round: a
+  round starts at the draft, at a change the person asks for (made, audited again and asked again) and at a resume.
+  `project-new` and `project-adopt` show the latest verdict at the gate, and on `NOT READY` or open findings the
+  person accepts each finding by name, recorded with the approval, never with a bare yes. Automatic mode acts on the
+  latest verdict: it approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, the
+  backlog only on `READY` with no blocking gap open, and stops for the person on any other verdict, recording the stop
+  in `state.toml`; on a resume it runs the auditor again first, or after a recorded stop waits for the person. Feature
+  mode audits a PRD not yet approved before asking the person to approve it.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in

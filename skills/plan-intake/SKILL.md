@@ -89,7 +89,8 @@ Resumable: the files on disk are the state. On a new session, read `docs/context
 When `docs/prd.md` exists and is approved, a new feature amends what is there; it does not start
 over. The PRD counts as approved when its `Status:` line says `approved (<date>)`, or when
 `.keelokit/state.toml` has a date for gate 2 (`product = "<date>"` under `[gates]`). Otherwise (a
-draft, no Status line, a new or an adopted project), approve it first: show the person the scope by
+draft, no Status line, a new or an adopted project), approve it first: run the `context-auditor`
+on it in full, with its rounds as in step 5, then show the person its latest verdict, the scope by
 bucket, the key journeys and the metrics, get their yes, and write `Status: approved (<date>)` on
 the PRD's Status line. Then go on with step 1.
 
