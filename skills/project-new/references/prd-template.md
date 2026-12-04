@@ -36,7 +36,8 @@ right after its id. Stories name the ids they deliver in `serves`; the doctor ch
 
 ## Requirements beyond features
 <From docs/context/constraints.md: regulation, budget ceiling, dates, integrations, platforms.
-Each one measurable.>
+Each one measurable. Quality targets stay there with their ids: name them, don't copy them, e.g.
+"NFR-001 to NFR-003 in docs/context/constraints.md (response time, data loss, accessibility).">
 
 ## Risks
 | Risk | Likelihood | Impact | Mitigation |

@@ -7,7 +7,7 @@ description: Interview the user in their language (and read what already exists)
 
 The house harness (stack, coding, testing, security, CI, agent protocol) is already decided and
 inherited. This interview covers **only the product**: why it exists, who uses it, its domain,
-its hard limits and its environments. Target: 15–25 questions, fewer when documents exist.
+its hard limits, how big, fast and safe it must be, and its environments. Target: 15–25 questions, fewer when documents exist.
 
 Read before starting: `references/question-bank.md` and `references/context-format.md`.
 
@@ -53,6 +53,11 @@ Write the five files exactly as `references/context-format.md` shows:
   `class: <class>` and the source. Ask how it breaks to pick the class; two ways → two
   invariants. Ids never change or get reused. Money, one-time side effects, limits and other
   people's data are where the worst bugs live: don't close the domain block without asking.
+- Quality targets (block Q: volume, peak, response time, downtime, data loss and restore, retention,
+  accessibility, who is told) go in `constraints.md` under `## Quality targets`: `[NFR-nnn]`, `[MUST]` or
+  `[SHOULD]`, the target with its number, `check: test|monitor|review` and the source. Ids never change or get
+  reused. "Fast" or "always up" with no number is a gap, not a target. Don't close the constraints block
+  without the quality-targets block.
 - No vague phrases ("robust", "user-friendly", "best practices"…) — `python3 .keelokit/bin/doctor.py` rejects them.
 - No secrets, no personal data of real people; accounts are named by owner, never with values.
 

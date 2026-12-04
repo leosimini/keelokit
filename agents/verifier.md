@@ -23,6 +23,12 @@ You verify one story. You did not write its code.
    `limit`, a replay test (twice, and twice at once) for `once`, the full transition table with
    the forbidden rows for `transition`, a fixed clock at each edge for `time`. These tests are
    the point: a limit tested with one request passes on the buggy code too.
+   For every quality target the story lists (`nfrs`) whose check is `test`, write a test titled with
+   its id that measures the number on seeded volume (`NFR-001 the day list answers within 800 ms at
+   p95 with 50 people at once`); a `monitor` or `review` target needs no test. When the story
+   finishes a journey (no other open story serves that `JRN-nnn`), write the end-to-end test that
+   walks it from first step to last, titled with its id (`JRN-001 a client books a slot from the
+   phone and gets the reminder`).
    Tests that stay green — the causes of most reds that weren't bugs, in full with their
    arch-specs in `${CLAUDE_PLUGIN_ROOT}/references/stable-tests.md`:
    - only your own data: read and assert the rows this test created, never "all rows" or a count of

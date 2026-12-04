@@ -29,7 +29,8 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   `docs/context/domain.md` the story must keep; listing any means declaring `integrity`, and
   touching a critical area from `.keelokit/critical.toml` means both), and `serves` (the PRD ids
   it delivers: In lines `SC-nnn`, journeys `JRN-nnn`, metrics `MET-nnn`; never a Later or Out
-  line). No `status`. Optional
+  line), and `nfrs` (the quality targets, `NFR-nnn` in `docs/context/constraints.md`, the story
+  can break; listing any means declaring `nfr`). No `status`. Optional
   `origin` when the story comes from somewhere other than the first plan:
   `"bugbash:<date> <finding id>"` or `"feature:<date>"` (a later feature intake).
 - Body sections, in order:
@@ -62,9 +63,16 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   lines, keep the buckets, and add `serves` to every open story.
 - Every metric measured in the product (a count of bookings, not a survey) gets a story that
   instruments it — an event, a query or a report — and serves its `MET-nnn`.
-- `python3 .keelokit/bin/doctor.py` checks all of this (rule PRD-1): an open story without
-  `serves`, an id the PRD doesn't define, a Later or Out line served, an In line or journey no
-  story serves.
+- Every quality target (`NFR-nnn` under `## Quality targets` in `docs/context/constraints.md`) is
+  assigned to the stories that can break it: each one lists it in `nfrs` and declares the `nfr`
+  dimension (the day list's response time → every story that changes that list or its query). A
+  `check: test` target no story lists is a warning; a story that lists one proves it with a test
+  titled with its id once done (QUAL-1).
+- The story that finishes a journey (the last of its serving stories in wave order) walks it end to
+  end in a test titled with its `JRN-nnn` (JRN-1): say so in its acceptance criteria.
+- `python3 .keelokit/bin/doctor.py` checks all of this (rules PRD-1, QUAL-1, JRN-1): an open story
+  without `serves`, an id the PRD doesn't define, a Later or Out line served, an In line or journey
+  no story serves, `nfrs` naming a target constraints.md doesn't define or without `nfr`.
 
 ## 4. Prioritise and wave
 
