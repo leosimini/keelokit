@@ -522,8 +522,10 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(old="**Out (explicitly):**\n",
                          new=f"{heading}\n- [SC-004] (must) Pay at the door\n\n**Out (explicitly):**\n")
                 self.error_naming(self.doctor(), "SC-004")
-        with self.subTest("a bold line naming no bucket"):
+        with self.subTest("a bold group line is an unknown bucket label (ESC-837); a ### subheading groups"):
             self.prd(old="- [SC-003] (could)", new="**For the client:**\n- [SC-003] (could)")
+            self.error_naming(self.doctor(), 'unknown bucket label "For the client', "use a ### subheading")
+            self.prd(old="- [SC-003] (could)", new="### For the client\n- [SC-003] (could)")
             out = self.doctor()
             self.no_error_naming(out, "SC-003")
             self.healthy(out)
@@ -1353,27 +1355,22 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertEqual(len(errors_in(out)), 1, out)
                 self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
 
-    def test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above(self):
-        """Breaker round 8 (ESC-628, ESC-617): a bold line alone inside a scope region that names no bucket, no note
-        area and has no bucket-like word (`**For the owner:**`, `**Booking:**`) is a group line, in any bucket: its list
-        items are lines of the bucket above and get that bucket's checks. So an In line under it needs its priority,
-        and a story serving a line under it is told the bucket it is in. A bold line with a bucket-like word stays the
-        ESC-824 error (test_PLAN_001_S1_r7_an_unknown_bucket_label_is_one_error_and_closes_the_region)."""
+    def test_PLAN_001_S1_r7_a_bold_group_line_is_an_unknown_bucket_label(self):
+        """Breaker round 7 (ESC-824), then rounds 8 (ESC-628) and 9 (ESC-837): a bold line alone inside Scope that is
+        no recognised label (`**For the owner:**`, `**Booking:**`) is no group line. It is one unknown bucket label error
+        that says to group lines with a ### subheading, and it closes the region: the lines under it get no In or
+        priority error. A ### subheading keeps the bucket (ESC-659)."""
         self.base()
-        with self.subTest("**For the owner:** inside In"):
-            self.prd(PRD.replace("**Later:**", "**For the owner:**"))  # SC-010, no priority, is now an In line
-            out = self.doctor()
-            self.no_error_naming(out, "unknown bucket label")
-            self.error_naming(out, "SC-010", "(must), (should) or (could)")
-        for label in ("**Booking:**", "**For the owner:**"):
-            with self.subTest(f"{label} inside Later"):
-                self.prd(PRD.replace("**Out (explicitly):**", label))  # SC-020 is now a Later line
-                self.backlog()
+        for old, label, name in (("**Later:**", "**For the owner:**", "For the owner"),
+                                 ("**Out (explicitly):**", "**Booking:**", "Booking")):
+            with self.subTest(label):
+                self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
                 out = self.doctor()
-                self.no_error_naming(out, "unknown bucket label")
-                self.healthy(out)
-                self.backlog(BOOK_003='["SC-003", "SC-020"]')
-                self.error_naming(self.doctor(), "SC-020", "puts in Later")
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.error_naming(out, f'unknown bucket label "{name}', "use a ### subheading")
+        with self.subTest("guard: ### For the owner inside In keeps In"):
+            self.prd(PRD.replace("**Later:**", "### For the owner"))
+            self.error_naming(self.doctor(), "SC-010", "(must), (should) or (could)")
 
     def test_PLAN_001_S1_r7_bullets_under_a_subheading_with_no_id_are_notes(self):
         """Breaker round 7 (ESC-825): `### Notes` after the Out lines (or under In) with plain bullets read each one as
@@ -1439,7 +1436,8 @@ class PrdDoctorTest(unittest.TestCase):
         so whole groups of scope lines were never planned. Inside a bucket region every list item is a scope line and
         needs an id. The exception is a note area: a subheading or bold line whose text is a note word (Notes, Notas,
         Changes, Cambios, Comments, Comentarios, Open questions, Preguntas abiertas, Context, Contexto, Assumptions,
-        Supuestos; any case, a colon allowed), until the next heading of its level or higher, or the next label."""
+        Supuestos; any case, a colon allowed), until the next heading of its level or higher, or the next label. Since
+        round 9 (ESC-837) a bold group line is an unknown bucket label: the groups here are ### or #### subheadings."""
         self.base()
         later = "- [SC-010] Online payment — after the first 100 bookings\n"
         for case, text, line in (
@@ -1448,21 +1446,22 @@ class PrdDoctorTest(unittest.TestCase):
             ("#### under ### In", PRD.replace("**In (MVP):**\n", "### In (MVP)\n#### Must have\n")
              .replace("\n**Later:**", "\n#### Should have\n- Owner sees today's bookings\n\n**Later:**"),
              "Owner sees today's bookings"),
-            ("a bold group line under In", PRD.replace("\n**Later:**", "\n**For the owner:**\n- See today's bookings\n"
-                                                                       "\n**Later:**"), "See today's bookings"),
+            ("a #### group under In", PRD.replace("\n**Later:**", "\n#### For the owner\n- See today's bookings\n"
+                                                                  "\n**Later:**"), "See today's bookings"),
             ("### after Out", PRD + "\n### For the record\n- One shop only until 2028.\n", "One shop only"),
-            ("a bold group line in Later", PRD.replace(later, later + "\n**Gift ideas:**\n- Gift cards for regulars\n"),
+            ("a ### group in Later", PRD.replace(later, later + "\n### Gift ideas\n- Gift cards for regulars\n"),
              "Gift cards for regulars"),
             ("a subheading after a note area", PRD.replace("\n**Later:**", "\n### Notes\n- Reminders go out by SMS.\n\n"
                                                            "### For the owner\n- See today's bookings\n\n**Later:**"),
-             "See today's bookings"),
-            ("a bold line after a note area", PRD.replace("\n**Later:**", "\n### Notes\n- Reminders go out by SMS.\n\n"
-                                                          "**For the owner:**\n- See today's bookings\n\n**Later:**"),
              "See today's bookings"),
         ):
             with self.subTest(case):
                 self.prd(text)
                 self.error_naming(self.doctor(), "without an id", line)
+        with self.subTest("a bold line after a note area ends it: an unknown bucket label (ESC-837)"):
+            self.prd(old="\n**Later:**", new="\n### Notes\n- Reminders go out by SMS.\n\n**For the owner:**\n"
+                                             "- See today's bookings\n\n**Later:**")
+            self.error_naming(self.doctor(), 'unknown bucket label "For the owner')
         for note in ("### Notes", "### Notas", "### NOTES:", "**Changes:**", "**Cambios:**", "### Comments",
                      "**Comentarios:**", "### Open questions", "**Preguntas abiertas:**", "### Context", "### Contexto",
                      "### Assumptions", "**Supuestos:**"):
@@ -1527,18 +1526,18 @@ class PrdDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "unknown bucket label")
                 self.healthy(out)
 
-    def test_PLAN_001_S2_r8_a_bold_group_line_keeps_the_region_in_every_bucket(self):
-        """Breaker round 8 (ESC-628): `**For the client:**` under `**Later:**`, or under `**Out (explicitly):**`, was an
-        unknown bucket label; a bold group line kept the region only in In. It keeps the region in any bucket: the
-        lines under it are Later or Out lines, and a story serving one is told so. A bold line with a bucket-like word
-        (`**Won't do:**`) stays one unknown bucket label error (ESC-824)."""
+    def test_PLAN_001_S2_r8_a_group_subheading_keeps_the_region_in_every_bucket(self):
+        """Breaker round 8 (ESC-628): a group under `**Later:**` or `**Out (explicitly):**` was an unknown bucket label;
+        a group kept the region only in In. Since round 9 (ESC-837) a group is a ### subheading, and it keeps the region
+        in any bucket: the lines under it are Later or Out lines, and a story serving one is told so. A bold group line
+        (`**For the client:**`) is one unknown bucket label error, and so is `**Won't do:**` (ESC-824)."""
         self.base()
         later = "- [SC-010] Online payment — after the first 100 bookings\n"
         for case, text, iid, bucket in (
-            ("right after **Later:**", PRD.replace("**Later:**\n", "**Later:**\n**For the client:**\n"), "SC-010", "Later"),
+            ("right after **Later:**", PRD.replace("**Later:**\n", "**Later:**\n### For the client\n"), "SC-010", "Later"),
             ("right after **Out (explicitly):**",
-             PRD.replace("**Out (explicitly):**\n", "**Out (explicitly):**\n**For the owner:**\n"), "SC-020", "Out"),
-            ("after Later lines", PRD.replace(later, later + "\n**Gift ideas:**\n- [SC-011] Gift cards for regulars\n"),
+             PRD.replace("**Out (explicitly):**\n", "**Out (explicitly):**\n### For the owner\n"), "SC-020", "Out"),
+            ("after Later lines", PRD.replace(later, later + "\n### Gift ideas\n- [SC-011] Gift cards for regulars\n"),
              "SC-011", "Later"),
         ):
             with self.subTest(case):
@@ -1549,12 +1548,13 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(out)
                 self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
                 self.error_naming(self.doctor(), iid, f"puts in {bucket}")
-        with self.subTest("guard: **Won't do:** after the Later lines is one unknown bucket label"):
-            self.prd(PRD.replace("**Out (explicitly):**", "**Won't do:**"))
-            self.backlog()
-            out = self.doctor()
-            self.assertEqual(len(errors_in(out)), 1, out)
-            self.error_naming(out, 'unknown bucket label "Won\'t do', "use In, Later or Out")
+        for label, name in (("**For the client:**", "For the client"), ("**Won't do:**", "Won't do")):
+            with self.subTest(f"{label} after the Later lines is one unknown bucket label"):
+                self.prd(PRD.replace("**Out (explicitly):**", label))
+                self.backlog()
+                out = self.doctor()
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out")
 
     def test_PLAN_001_S2_r8_a_plain_bucket_label_alone_on_its_line_is_read(self):
         """Breaker round 8 (ESC-629): `Later:` or `Out (explicitly):` written as plain text alone on its line named no
