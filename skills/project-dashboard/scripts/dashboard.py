@@ -24,14 +24,17 @@ if sys.version_info < (3, 11):
 import argparse  # noqa: E402
 import base64  # noqa: E402
 import bisect  # noqa: E402
+import contextlib  # noqa: E402
 import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
 import html  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import tomllib  # noqa: E402
+import types  # noqa: E402
 import unicodedata  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -744,27 +747,103 @@ def table_rows(text: str) -> list[list[str]]:
     return rows
 
 
-# The PRD's ids (PLAN-001, read as doctor.py's PRD-1 reads them): `- [SC-001] (must) …` scope lines under a
-# bold In, Later or Out label, `- [JRN-001] …` journeys and `| MET-001 | …` rows of the metrics table.
+# The PRD's ids (PLAN-001): `- [SC-001] (must) …` scope lines under an In, Later or Out label, `- [JRN-001] …`
+# journeys and `| MET-001 | …` rows of a metrics table. Where they are is the doctor's call: when the project's
+# .keelokit/bin/doctor.py has read_prd (PRD-1), coverage() takes its ids, buckets and priorities (doctor_prd), so the
+# page and the doctor never disagree on what the PRD defines. The regexes below are the fallback for a project whose
+# doctor predates read_prd: the PRD format of PLAN-001's first version (bold labels, one section per kind).
 PRD_LINE_RE = re.compile(r"^\s*[-*]\s*\[((?:SC|JRN)-\d{3})\]\s*(.*)$")
 PRD_MET_RE = re.compile(r"^\s*\|\s*(MET-\d{3})\s*\|")
 PRD_BOLD_RE = re.compile(r"^\s*\*\*([^*]+)\*\*\s*:?\s*$")
+# What the text of an id the doctor placed is: the rest of the first list item or line that starts with it
+# (`**[SC-004]** …` too), or for a metric the cell under its table's metric header, as the doctor names that header.
+PRD_TEXT_RE = re.compile(r"^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?)?(?:\*\*)?\[((?:SC|JRN)-\d{3})\](?:\*\*)?\s*(.*)$")
 PRIORITIES = ("must", "should", "could")
 BUCKETS = ("in", "later", "out")
 
 
-def coverage(prd: str, stories: list[dict]) -> list[dict]:
-    """One row per SC, JRN and MET id of the PRD (scope lines, then journeys, then metrics, each in PRD
-    order; an id defined twice counts once): its text, its bucket and priority (a scope line's), the
-    stories whose `serves` names it as {id, status}, and whether it is uncovered (an In line or a
-    journey no story serves). A `serves` that is not a list serves nothing."""
+def doctor_prd(root: Path) -> dict | None:
+    """docs/prd.md as the project's own doctor reads it: the result of read_prd() in .keelokit/bin/doctor.py, or
+    None when there is no such function (an older project), it fails, or it returns another shape. The doctor is run
+    in this process without its main(): its source compiled and executed in a fresh module (no __pycache__ left in
+    the project), with sys.argv set to its own path while it loads, since it takes a leading `--root DIR` out of
+    sys.argv at import, and whatever it prints discarded. Its ROOT is then set to `root`. The dashboard already runs
+    that same file (doctor.py --brief), so this trusts nothing more. The result also carries "metric_header": the
+    doctor's pattern for a metrics table's metric column (the first of its PRD_METRIC_COLUMNS), or None."""
+    path = root / ".keelokit/bin/doctor.py"
+    source = read(path)
+    if "def read_prd(" not in source:
+        return None
+    module = types.ModuleType("keelokit_doctor")
+    module.__file__ = str(path)
+    argv = sys.argv
+    try:
+        sys.argv = [str(path)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            exec(compile(source, str(path), "exec"), module.__dict__)
+            module.ROOT = root.resolve()
+            prd = module.read_prd()
+    except (Exception, SystemExit):
+        return None
+    finally:
+        sys.argv = argv
+    if not isinstance(prd, dict) or not all(isinstance(prd.get(k), dict) for k in ("scope", "journeys", "metrics")):
+        return None
+    columns = getattr(module, "PRD_METRIC_COLUMNS", None)
+    head = columns[0][-1] if isinstance(columns, tuple) and columns and isinstance(columns[0], tuple) else None
+    return {**prd, "metric_header": head if isinstance(head, re.Pattern) else None}
+
+
+def prd_texts(prd: str, header: re.Pattern | None) -> dict[str, str]:
+    """Each id's text, as coverage() shows it: SC and JRN, the rest of the first line that starts with the id; MET,
+    the first row whose Id cell is it, its cell under the table's metric header (`header` names it; the second cell
+    without one). Comments and fenced code blocks left out, as the doctor reads the PRD."""
+    texts: dict[str, str] = {}
+    fence, metric, in_table = "", 1, False
+    for line in re.sub(r"(?s)<!--.*?-->", "", prd).splitlines():
+        mark = line.lstrip()[:3]
+        if fence or mark in ("```", "~~~"):
+            fence = "" if mark == fence else (fence or mark)
+            continue
+        if "|" not in line:
+            in_table = False
+            if m := PRD_TEXT_RE.match(line):
+                texts.setdefault(m.group(1), m.group(2).strip())
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if not in_table:  # a table's first row is its header
+            in_table = True
+            metric = next((i for i, c in enumerate(cells) if i and header and header.search(c)), 1)
+            continue
+        iid = cells[0][1:-1] if cells[0].startswith("[") and cells[0].endswith("]") else cells[0]
+        if re.fullmatch(r"MET-\d{3}", iid):
+            texts.setdefault(iid, cells[metric] if metric < len(cells) else "")
+    return texts
+
+
+def prd_rows(prd: str, doctor: dict | None) -> dict[str, dict]:
+    """The PRD's ids before the stories are matched: id → {id, kind, text, bucket, priority}. With the doctor's
+    read_prd result, its ids in its order, their bucket and priority its own; else the fallback regexes."""
     rows: dict[str, dict] = {}
+    if doctor is not None:
+        texts = prd_texts(prd, doctor.get("metric_header"))
+        for iid, value in doctor["scope"].items():
+            bucket, priority = value if isinstance(value, tuple) and len(value) == 2 else ("", "")
+            text = texts.get(iid, "")
+            if (p := re.match(r"\((\w+)\)\s*", text)) and p.group(1) in PRIORITIES:
+                text = text[p.end():]
+            rows[iid] = {"id": iid, "kind": "SC", "text": text, "bucket": str(bucket or "").lower(),
+                         "priority": priority if priority in PRIORITIES else ""}
+        for kind, ids in (("JRN", doctor["journeys"]), ("MET", doctor["metrics"])):
+            for iid in ids:
+                rows[iid] = {"id": iid, "kind": kind, "text": texts.get(iid, ""), "bucket": "", "priority": ""}
+        return rows
     bucket = ""
     for line in re.sub(r"(?s)<!--.*?-->", "", prd).splitlines():
         if line.startswith("#"):
             bucket = ""
             continue
-        if m := PRD_BOLD_RE.match(line):  # another bold label leaves its lines in no bucket, as PRD-1 reads it
+        if m := PRD_BOLD_RE.match(line):  # another bold label leaves its lines in no bucket
             bucket = next((b for b in BUCKETS if is_named(m.group(1).strip(), b)), "")
             continue
         if m := PRD_LINE_RE.match(line):
@@ -780,7 +859,19 @@ def coverage(prd: str, stories: list[dict]) -> list[dict]:
         if kind == "SC" and (p := re.match(r"\((\w+)\)\s*", text)) and p.group(1) in PRIORITIES:
             priority, text = p.group(1), text[p.end():]
         rows[iid] = {"id": iid, "kind": kind, "text": text, "bucket": bucket if kind == "SC" else "",
-                     "priority": priority, "stories": []}
+                     "priority": priority}
+    return rows
+
+
+def coverage(prd: str, stories: list[dict], doctor: dict | None = None) -> list[dict]:
+    """One row per SC, JRN and MET id of the PRD (scope lines, then journeys, then metrics, each in PRD
+    order; an id defined twice counts once): its text, its bucket and priority (a scope line's), the
+    stories whose `serves` names it as {id, status}, and whether it is uncovered (an In line or a
+    journey no story serves). A `serves` that is not a list serves nothing. `doctor`: the project
+    doctor's read_prd() result (doctor_prd), which decides the ids when given."""
+    rows = prd_rows(prd, doctor)
+    for r in rows.values():
+        r["stories"] = []
     for st in stories:
         serves = st.get("serves")
         ids = {i for i in serves if isinstance(i, str)} if isinstance(serves, list) else set()
@@ -1174,6 +1265,14 @@ def collect(root: Path) -> dict:
         **{b: len(re.findall(r"(?m)^\s*[-*]\s", md_section(scope, b))) for b in BUCKETS},
         "exceptions": len(re.findall(r"(?m)^\s*\[\[exception\]\]", read(root / ".keelokit/exceptions.toml"))),
     }
+    # A PRD with ids is counted as the project's doctor reads it (a renamed Scope section, a `## KPIs` table); one
+    # without ids, or a project whose doctor has no read_prd, as before.
+    prd_read = doctor_prd(root) if prd else None
+    cov = coverage(prd, stories, prd_read) if prd else []
+    if prd_read is not None and any(r["kind"] == "SC" for r in cov):
+        counts.update({b: sum(r["kind"] == "SC" and r["bucket"] == b for r in cov) for b in BUCKETS})
+    if prd_read is not None and any(r["kind"] == "MET" for r in cov):
+        counts["metrics"] = sum(r["kind"] == "MET" for r in cov)
 
     return {
         "root": root, "name": name, "layout": layout, "gates": gates, "pending": pending,
@@ -1181,7 +1280,7 @@ def collect(root: Path) -> dict:
         "invariants": invariants, "decisions": [d.relative_to(root).as_posix() for d in decisions],
         "stack_doc": read(root / "docs/stack.md"), "diagnosis": read(root / "docs/diagnosis.md"),
         "stories": stories, "by_id": by_id, "epics": epics, "done": done,
-        "coverage": coverage(prd, stories) if prd else [],
+        "coverage": cov,
         "has_commits": has_commits, "first_commit": first_commit, "github": github_base(root),
         "doctor": doctor, "errors": errors, "run": run, "counts": counts,
         "adrs": adrs, "bugbashes": bugbashes, "history": history, "security": security,
