@@ -402,7 +402,7 @@ class PlanningAuditsTest(unittest.TestCase):
     # 9. (reviewer 5) the auditors leave the doctor's shape checks to the doctor
     def test_PLAN_004_S1_r1_auditors_leave_shape_checks_to_the_doctor(self):
         shape = {CONTEXT_AUDITOR: [r"(?i)\bnumber\b[^.;]{0,40}\bdate\b", r"(?i)walks? a Later",
-                                   r"(?i)check: ?test|`monitor`|\bnumber with its unit\b"],
+                                   r"(?i)check: ?test|`monitor`"],
                  BACKLOG_AUDITOR: [r"(?i)\bcritical\b[^;]{0,80}\bintegrity\b"]}
         for rel, patterns in shape.items():
             with self.subTest(file=rel):
@@ -432,6 +432,76 @@ class PlanningAuditsTest(unittest.TestCase):
     def test_PLAN_004_S4_r1_project_adopt_automatic_mode_names_both_clean_verdicts(self):
         self.assertParagraph(text(PROJECT_ADOPT), [r"(?i)automatic", r"\bREADY\b(?! WITH)", r"READY WITH GAPS"],
                              "project-adopt's automatic mode names READY and READY WITH GAPS")
+    # Breaker round 2 and the review's second pass (head a6fc3eb)
+
+    def flat(self, rel: str) -> str:
+        return re.sub(r"\s+", " ", text(rel))
+
+    # ESC-766: the backlog auditor judges only stories not yet started; plan-backlog never edits started ones
+    def test_PLAN_004_S1_r2_backlog_auditor_judges_only_stories_not_yet_started(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertSentence(body, [r"(?i)\bjudge", r"`defined`", r"`ready`"],
+                            "it judges only stories the ledger says are defined or ready")
+        self.assertParagraph(body, [r"`in-progress`", r"`delivered`", r"\bnote\b|\bthe person\b"],
+                             "a finding on a story in progress or delivered goes to the person as a note")
+
+    def test_PLAN_004_S1_r2_plan_backlog_never_edits_a_story_in_progress_or_delivered(self):
+        self.assertParagraph(text(PLAN_BACKLOG), [r"`in-progress`", r"`delivered`",
+                                                  r"\bnever\b[^.]{0,30}\bedit|\bnot\b[^.]{0,20}\bedit", r"\bnote\b"],
+                             "plan-backlog never edits a story in progress or delivered; the finding is a note for the person")
+
+    # ESC-767: the run count is per round; a change the person asks for or a resume starts a new round
+    def test_PLAN_004_S3_r2_a_round_starts_at_the_draft_a_requested_change_and_a_resume(self):
+        for rel in (PROJECT_NEW, PLAN_BACKLOG, PLAN_INTAKE):
+            with self.subTest(file=rel):
+                self.assertParagraph(text(rel), [r"\brounds?\b", r"\bdraft", r"\bchange", r"\bresum"],
+                                     "the auditor's run count is per round: the draft, a change the person asks for, a resume")
+
+    def test_PLAN_004_S3_r2_after_a_requested_change_the_auditor_runs_again_and_the_person_is_asked_again(self):
+        for rel in (PROJECT_NEW, PLAN_BACKLOG):
+            with self.subTest(file=rel):
+                self.assertParagraph(text(rel), [r"what to change|asks? for a change|a change the person",
+                                                 r"\bonce more\b|\bagain\b|\b(new|fresh) round\b",
+                                                 r"\bverdict\b", r"\bask\w*\b[^.]{0,20}\bagain\b"],
+                                     "make the change, run the auditor once more, show that verdict and ask again")
+
+    def test_PLAN_004_S4_r2_on_resume_automatic_mode_runs_the_auditor(self):
+        self.assertParagraph(text(PROJECT_NEW), [r"\bresum", r"\bautomatic", r"\bauditor\b",
+                                                 r"\b(new|fresh) round\b|\bruns? the (\w+[ -])?auditor\b"],
+                             "on resume, automatic mode runs the auditor (a new round), never a verdict it doesn't have")
+
+    # ESC-768: a user with no In line needs no journey; the context auditor and the CHANGELOG agree
+    def test_PLAN_004_S2_r2_only_users_with_an_in_line_need_a_journey(self):
+        for rel in (CONTEXT_AUDITOR, "CHANGELOG.md"):
+            with self.subTest(file=rel):
+                self.assertIn("every user with an In line", self.flat(rel), "the rule: every user with an In line")
+        _, body = self.agent(CONTEXT_AUDITOR)
+        self.assertParagraph(body, [r"journey", r"\bno In line\b|\bwith an In line\b", r"\bLater\b", r"\bOut\b"],
+                             "a user whose lines are all Later, all Out, or none needs no journey")
+
+    # ESC-769: project-adopt's intake gate follows its backlog gate's rules
+    def test_PLAN_004_S3_r2_project_adopt_intake_gate_takes_no_bare_yes(self):
+        sec = section(text(PROJECT_ADOPT), r"^3\.\s*Intake")
+        self.assertTrue(sec.strip(), f"{PROJECT_ADOPT} has its '## 3. Intake' section")
+        self.assertRegex(sec, r"NOT READY", "the intake gate says what happens on NOT READY")
+        self.assertRegex(sec, r"(?i)bare yes", "no bare yes")
+        self.assertRegex(sec, r"(?i)\bby name\b", "open findings accepted by name")
+        self.assertParagraph(sec, [r"blocking gap", r"\baccept", r"\bexplicit"], "a blocking gap is accepted explicitly")
+
+    # ESC-770: automatic mode approves the backlog only on READY with no blocking gap open
+    def test_PLAN_004_S4_r2_backlog_approval_needs_ready_and_no_blocking_gap(self):
+        self.assertSentence(self.automatic_mode(), [r"(?i)backlog", r"\bonly\b", r"\bREADY\b(?! WITH)", r"(?i)no blocking gap"],
+                            "project-new: the backlog only on READY with no blocking gap open", flags=0)
+        self.assertParagraph(text(PLAN_BACKLOG), [r"(?i)automatic", r"\bREADY\b(?! WITH)", r"(?i)no blocking gap"],
+                             "plan-backlog states the same automatic rule")
+
+    # Reviewer item 3: the doctor checks a target's number, not its unit
+    def test_PLAN_004_S2_r2_the_unit_is_the_auditors_judgement_not_the_doctors(self):
+        _, body = self.agent(CONTEXT_AUDITOR)
+        for s in sentences(prose(body)):
+            if re.search(r"(?i)\bdoctor\b", s):
+                self.assertNotRegex(s, r"(?i)\bunits?\b", f"the doctor doesn't check a unit: {s[:160]}")
+        self.assertParagraph(body, [r"NFR-|quality target", r"\bunit\b"], "the auditor judges that the number has its unit")
 
 
 if __name__ == "__main__":
