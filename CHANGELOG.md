@@ -8,6 +8,16 @@
   fails on a malformed id, a story serving a Later, Out or unknown line, and an In line or journey no story serves
   (a warning while a done story has no `serves`: it may be that story's work).
   `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
+- **Quality targets are asked, written with ids and proven; a finished journey is walked by a test (PLAN-002).** The
+  intake asks how many people use the product now and in 12 months, how many at once, how fast its main action answers,
+  how long it may be down, how much data may be lost and how soon it is back, how long data is kept, the accessibility
+  level and who is told when it breaks. Each answer becomes a quality target in `docs/context/constraints.md`:
+  `- [NFR-001] [MUST] … 800 ms … — check: test (S1)`, with `check: test`, `monitor` or `review`. A story lists the
+  targets it can break in `nfrs` (with the `nfr` dimension). New rule QUAL-1: the doctor fails on a malformed or
+  duplicated target, `nfrs` naming an unknown one, and a done story whose `check: test` target no active test title
+  cites; a tested target no story lists is a warning. New rule JRN-1: once every story that serves a journey is done,
+  an active test title cites its `JRN-nnn`. `build-story`, the verifier, `plan-backlog` and the bug bash's `nfr` lens
+  use the targets.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in
@@ -120,6 +130,10 @@ An existing `docs/prd.md` without ids gets one warning and PRD-1 stays off: noth
 `/keelokit:plan-backlog` to re-plan: it adds the ids to the PRD and `serves` to every open story. Stories already
 done need nothing: while one of them has no `serves`, an In line or journey no story serves is a warning, not an
 error, since it may be that done story's work.
+
+A project without quality targets gets nothing new: QUAL-1 has nothing to check. To add them, run
+`/keelokit:plan-intake`: it asks the quality-targets block and writes `## Quality targets` in `constraints.md`; then
+`/keelokit:plan-backlog` lists each target in `nfrs` on the open stories that can break it.
 
 ## 0.17.0 — 2026-11-29
 
