@@ -751,9 +751,12 @@ def py_test_titles(text: str) -> list[str]:
     takes its class, or its module when it is defined at the top (ESC-829). A skip is `raise SkipTest(…)`
     (`unittest.SkipTest` too, ESC-641), `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or `skip(…)` and
     `xfail(…)` imported from pytest: a `skip` or `xfail` method of another object (`self.player.skip()`,
-    `cursor.skip(5)`) is none (ESC-830). A file that doesn't parse (or nests too deep to) has none."""
+    `cursor.skip(5)`) is none (ESC-830). A skip marker saved under a name at module or class level
+    (`not_ready = pytest.mark.skip(…)`) skips what it decorates, and a test that takes a fixture from the same file
+    whose top level skips is inactive, autouse or not (ESC-834). A file that doesn't parse (or nests too deep to) has
+    none; a BOM is no code (ESC-833)."""
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(text.removeprefix("\ufeff"))  # read as utf-8-sig: a BOM is no code (ESC-833)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
     # What the file calls pytest and unittest, and the names it imports from them: `import pytest as pt`,
@@ -826,12 +829,35 @@ def py_test_titles(text: str) -> list[str]:
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
         return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value)
 
-    def skipped(node: ast.AST) -> bool:
-        if any(says_off(d) for d in getattr(node, "decorator_list", [])):
+    def named_marks(body: list[ast.stmt]) -> set[str]:
+        """The names a skip marker is saved under in `body`: `not_ready = pytest.mark.skip(…)` (ESC-834)."""
+        return {t.id for s in body if isinstance(s, (ast.Assign, ast.AnnAssign)) and s.value is not None
+                and says_off(s.value) for t in (s.targets if isinstance(s, ast.Assign) else [s.target])
+                if isinstance(t, ast.Name)}
+
+    def skipping_fixtures(body: list[ast.stmt]) -> set[str]:
+        """The pytest fixtures defined in `body` that skip among their top-level statements, by the name a test takes
+        them under (`@pytest.fixture(name=…)` too) (ESC-834)."""
+        found = set()
+        for s in body:
+            if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) or not any(skips(b) for b in s.body):
+                continue
+            for d in s.decorator_list:
+                if from_pytest(d.func if isinstance(d, ast.Call) else d, "fixture"):
+                    named = [k.value.value for k in getattr(d, "keywords", [])
+                             if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
+                    found.add(named[0] if named else s.name)
+        return found
+
+    def skipped(node: ast.AST, marks: set[str], fixtures: set[str]) -> bool:
+        if any(says_off(d) or (isinstance(d, ast.Name) and d.id in marks) for d in getattr(node, "decorator_list", [])):
             return True
         if isinstance(node, ast.ClassDef):
             hooks = ("setUp", "asyncSetUp", "setUpClass", "setup_method", "setup_class")
             return any(pytestmark_off(n) or hook_skips(n, hooks) for n in node.body)
+        args = node.args
+        if any(a.arg in fixtures for a in args.posonlyargs + args.args + args.kwonlyargs):
+            return True  # it takes a fixture that skips (ESC-834)
         return any(skips(s) for s in node.body)  # any top-level statement (ESC-828)
 
     def module_skip(stmt: ast.stmt) -> bool:
@@ -848,16 +874,16 @@ def py_test_titles(text: str) -> list[str]:
 
     titles: list[str] = []
 
-    def walk(nodes: list[ast.stmt]) -> None:
+    def walk(nodes: list[ast.stmt], marks: set[str], fixtures: set[str]) -> None:
         for node in nodes:
-            if isinstance(node, ast.ClassDef) and not skipped(node):
-                walk(node.body)
+            if isinstance(node, ast.ClassDef) and not skipped(node, marks, fixtures):
+                walk(node.body, marks | named_marks(node.body), fixtures | skipping_fixtures(node.body))
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test") \
-                    and not skipped(node):
+                    and not skipped(node, marks, fixtures):
                 cited = PY_CITE_RE.sub(lambda m: f"{m[1]}-{m[2]}" + (f".{m[3]}" if m[3] else ""), node.name)
                 titles.append(re.sub(r"_+", " ", cited).strip())
 
-    walk(tree.body)
+    walk(tree.body, named_marks(tree.body), skipping_fixtures(tree.body))
     return titles
 
 
@@ -2326,6 +2352,7 @@ NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:MUST|SHOULD)\
                          r"(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
 NFR_BULLET_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")  # any list item
+NFR_LEADS_RE = re.compile(r"(?i)^[ \t]*(?:\*\*)?\[?NFR[-_ \u2013\u2014]?\d")  # a line that starts with an NFR id
 # Under Quality targets, an NFR token on a line not read as a target: a table row (ESC-914), no bullet, a task box, a
 # heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
 NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
@@ -2345,9 +2372,11 @@ def check_quality_targets() -> dict[str, str]:
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
     ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
-    error naming it: targets are list items (ESC-914, ESC-918). The lines indented under a list item belong to it
-    (ESC-831): a target's wrapped text, up to a blank line or a sub-bullet, is read with it; a sub-bullet, and all else
-    indented under the item, is a note, whose ids are references: neither definitions nor errors.
+    error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
+    lines right under it up to a blank line, a list item, a heading, a fence or a table row, indented or not (lazy
+    continuation, ESC-835), but never a line that starts with an NFR id, which keeps the error above. What is indented
+    under a target (a sub-bullet, a later paragraph) is a note, whose ids are references: neither definitions nor
+    errors. Under any other list item (a category bullet, `- Performance`) a nested target is a target (ESC-832).
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
     an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
@@ -2364,16 +2393,23 @@ def check_quality_targets() -> dict[str, str]:
         return len(line) - len(line.lstrip(" \t"))
 
     section, i = 0, -1  # section: the level of the Quality targets heading, 0 outside it
-    item: int | None = None  # the indent of the list item the lines below may belong to, None outside a list
+    # The open list items above the line: (indent, a target or a note under one). Each line pushes and pops at most
+    # once (amortized): linear.
+    nest: list[tuple[int, bool]] = []
     while (i := i + 1) < len(lines):
         line = lines[i]
         if marks[i] in closer and (end := closer[marks[i]][i + 1]) != -1:
             i = end  # a fenced code block: examples
             continue
-        if line.strip() and item is not None and indent(line) > item and not line.startswith("#"):
-            continue  # under the list item above: its wrapped text, already read, or a note (ESC-831)
-        if line.strip():
-            item = indent(line) if NFR_BULLET_RE.match(line) else None
+        if not line.strip():
+            continue
+        bullet, at = NFR_BULLET_RE.match(line), indent(line)
+        while nest and (nest[-1][0] >= at or line.startswith("#")):
+            nest.pop()
+        if nest and nest[-1][1]:  # under a target, or a note under one: a note (ESC-831)
+            if bullet:
+                nest.append((at, True))
+            continue
         heading = line.startswith("#")
         if heading:
             depth = len(line) - len(line.lstrip("#"))
@@ -2382,6 +2418,8 @@ def check_quality_targets() -> dict[str, str]:
             elif depth <= section:
                 section = 0
         m = None if heading else NFR_ITEM_RE.match(line)
+        if bullet:
+            nest.append((at, bool(m and m.group(3)[:3].lower() == "nfr")))
         if not m or m.group(3)[:3].lower() != "nfr":
             if section and (token := NFR_TOKEN_RE.search(INLINE_CODE_RE.sub("", line))):
                 errors.append(f"{CONSTRAINTS_PATH}: '{token.group(0)}' under Quality targets is not read as a target: "
@@ -2389,11 +2427,13 @@ def check_quality_targets() -> dict[str, str]:
                               "test|monitor|review (S1)'")
             continue
         lead, opened, nid, closed, rest = m.groups()
-        j = i + 1  # the target's wrapped text: the indented lines under it, up to a blank line or a list item (ESC-831)
-        while j < len(lines) and lines[j].strip() and indent(lines[j]) > item and not NFR_BULLET_RE.match(lines[j]) \
-                and marks[j] not in closer and not lines[j].startswith("#"):
+        j = i + 1  # the target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835)
+        while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
+                and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
+                and not NFR_LEADS_RE.match(lines[j]):
             rest += " " + lines[j].strip()
             j += 1
+        i = j - 1
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
             if section:
                 errors.append(f"{CONSTRAINTS_PATH}: quality target '{opened}{nid}{closed}' has a malformed id: write "
