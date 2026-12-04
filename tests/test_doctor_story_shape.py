@@ -1,0 +1,352 @@
+"""PLAN-003: an open story has every section a builder needs (STORY-1), and one too big for a session is flagged.
+
+Run: python3 -m unittest tests.test_doctor_story_shape -q
+"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import tomllib
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+BIN = REPO / "template/.keelokit/bin"
+
+CI = """\
+name: CI
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: pnpm lint
+"""
+
+FRONT = """\
++++
+id = "{sid}"
+epic = "{epic}"
+title = "t"
+wave = 1
+depends_on = []
+touches = [{touches}]
+dimensions = ["api"]
++++
+"""
+
+# The five sections, English and Spanish, each a heading line and a body; Context carries the "Does NOT do" line.
+EN = {
+    "context": "## Context\nWhy this story exists.\n\nDoes NOT do:\n- Anything else.\n",
+    "user story": "## User story\nAs a user, I want x, so that y.\n",
+    "acceptance criteria": "## Acceptance criteria\n```gherkin\n{scenarios}```\n",
+    "testable units": "## Testable units\n| Unit | Test type | File |\n|---|---|---|\n| x | unit | tests/test_x.py |\n",
+    "definition of done": "## Definition of done\nverify green.\n",
+}
+ES = {
+    "context": "## Contexto\nPor qué existe.\n\nNo hace:\n- Otra cosa.\n",
+    "user story": "## Historia de usuario\nComo usuario, quiero x, para y.\n",
+    "acceptance criteria": "## Criterios de aceptación\n```gherkin\n{scenarios}```\n",
+    "testable units": "## Unidades testeables\n| Unidad | Tipo | Archivo |\n|---|---|---|\n| x | unit | tests/test_x.py |\n",
+    "definition of done": "## Definición de terminado\nverify en verde.\n",
+}
+SECTIONS = list(EN)
+SPANISH = {"context": "contexto", "user story": "historia de usuario", "acceptance criteria": "criterios de aceptaci",
+           "testable units": "unidades testeables", "definition of done": "definici"}
+
+
+def scenarios(n: int) -> str:
+    return "".join(f"Scenario: [S{i}] behaviour {i}\n" for i in range(1, n + 1))
+
+
+def body(sections: dict, skip=(), n: int = 1, swap: dict | None = None) -> str:
+    """The sections in order, without those in `skip`, with `swap` replacing a section's text."""
+    parts = []
+    for name in SECTIONS:
+        if name in skip:
+            if name == "acceptance criteria":  # keep the scenario ids: only the heading is missing
+                parts.append("```gherkin\n" + scenarios(n) + "```\n")
+            continue
+        text = (swap or {}).get(name, sections[name])
+        parts.append(text.replace("{scenarios}", scenarios(n)))
+    return "\n".join(parts)
+
+
+def touches(sid: str, n: int) -> str:
+    return ", ".join(f'"apps/{sid.lower()}/p{i}/"' for i in range(n))
+
+
+class StoryShapeTest(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_"))}
+        self.env.pop("CI", None)
+        self.write(".keelokit/bin/doctor.py", (BIN / "doctor.py").read_text())
+        self.write(".keelokit/bin/ledger.py", (BIN / "ledger.py").read_text())
+        self.write(".keelokit/harness/rules.toml", "")
+        self.write(".github/workflows/ci.yml", CI)
+        for f in ("product", "domain", "constraints", "environments"):
+            self.write(f"docs/context/{f}.md", f"# {f}\n")
+        self.write("docs/context/gaps.md", "| Id | File | Missing | Owner | Question | Blocking |\n|---|---|---|---|---|---|\n")
+        for cmd in (("init", "-q", "-b", "main"), ("config", "user.email", "t@example.com"), ("config", "user.name", "T")):
+            self.git(*cmd)
+
+    def tearDown(self):
+        shutil.rmtree(self.root)
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=self.env).stdout
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", message, "--allow-empty")
+
+    def story(self, sid: str, text: str, n_touches: int = 1) -> None:
+        epic = sid.split("-")[0]
+        self.write(f"backlog/stories/{sid}-s.md", FRONT.format(sid=sid, epic=epic, touches=touches(sid, n_touches)) + text)
+
+    def doctor(self) -> str:
+        return subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True, text=True,
+                              env=self.env).stdout
+
+    @staticmethod
+    def lines(out: str, kind: str, sid: str, *words: str) -> list[str]:
+        """Output lines of `kind` ("ERROR" or "warn") that name story `sid` and every word (case ignored)."""
+        found = []
+        for line in out.splitlines():
+            line = line.strip()
+            if not line.startswith(kind + " ") or not re.search(rf"\b{re.escape(sid)}\b", line):
+                continue
+            if all(w.lower() in line.lower() for w in words):
+                found.append(line)
+        return found
+
+    def story1(self, out: str, sid: str) -> list[str]:
+        """STORY-1 errors about one story."""
+        return self.lines(out, "ERROR", sid, "STORY-1")
+
+    @staticmethod
+    def names(line: str, section: str) -> bool:
+        low = line.lower()
+        return section in low or SPANISH[section] in low
+
+    # ── S1 ────────────────────────────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S1_each_missing_section_is_named_in_one_error(self):
+        """A story missing three sections gets ONE STORY-1 error naming all three; a story missing one section gets an
+        error naming that one; a complete story gets none."""
+        self.story("AUTH-001", body(EN, skip=("user story", "testable units", "definition of done")))
+        self.story("AUTH-002", body(EN))
+        for i, missing in enumerate(SECTIONS, start=3):
+            self.story(f"AUTH-00{i}", body(EN, skip=(missing,)))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        errs = self.story1(out, "AUTH-001")
+        self.assertEqual(len(errs), 1, out)
+        for section in ("user story", "testable units", "definition of done"):
+            self.assertTrue(self.names(errs[0], section), (section, errs[0]))
+        self.assertEqual(self.story1(out, "AUTH-002"), [], out)
+        for i, missing in enumerate(SECTIONS, start=3):
+            errs = self.story1(out, f"AUTH-00{i}")
+            self.assertTrue(errs, (missing, out))
+            self.assertTrue(any(self.names(e, missing) for e in errs), (missing, errs))
+        self.assertNotIn("harness healthy", out)
+
+    def test_PLAN_003_S1_spanish_headings_count_the_same(self):
+        """A story written with the Spanish headings and a `No hace` line passes; a Spanish one missing its testable
+        units is told so."""
+        self.story("AUTH-001", body(ES))
+        self.story("AUTH-002", body(ES, skip=("testable units",)))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        errs = self.story1(out, "AUTH-002")
+        self.assertEqual(len(errs), 1, out)
+        self.assertTrue(self.names(errs[0], "testable units"), errs)
+        for other in ("context", "user story", "definition of done"):
+            self.assertFalse(self.names(errs[0], other), (other, errs))
+
+    def test_PLAN_003_S1_case_and_accents_are_ignored(self):
+        """Upper case, lower case and headings without their accents count; a heading that says something else
+        doesn't."""
+        loose = {
+            "context": "## CONTEXTO\nPor qué.\n\nNO HACE:\n- Otra cosa.\n",
+            "user story": "## historia de USUARIO\nComo usuario, quiero x.\n",
+            "acceptance criteria": "## Criterios de aceptacion\n```gherkin\n{scenarios}```\n",
+            "testable units": "## UNIDADES TESTEABLES\n| x | unit | f |\n",
+            "definition of done": "## Definicion de Terminado\nverde.\n",
+        }
+        self.story("AUTH-001", body(loose))
+        self.story("AUTH-002", body(EN, swap={"user story": "## USER STORY\nAs a user.\n",
+                                              "definition of done": "## definition OF done\nverify green.\n"}))
+        self.story("AUTH-003", body(EN, swap={"definition of done": "## Definition of finished\nverify green.\n"}))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.assertEqual(self.story1(out, "AUTH-002"), [], out)
+        errs = self.story1(out, "AUTH-003")
+        self.assertEqual(len(errs), 1, out)
+        self.assertTrue(self.names(errs[0], "definition of done"), errs)
+
+    # ── S2 ────────────────────────────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_a_context_without_does_not_do_is_an_error(self):
+        """Every section there, but no `Does NOT do` / `No hace` line in the Context: an error that says so."""
+        self.story("AUTH-001", body(EN, swap={"context": "## Context\nWhy this story exists.\n"}))
+        self.story("AUTH-002", body(ES, swap={"context": "## Contexto\nPor qué existe.\n"}))
+        self.story("AUTH-003", body(EN))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        for sid in ("AUTH-001", "AUTH-002"):
+            errs = self.story1(out, sid)
+            self.assertTrue(errs, (sid, out))
+            self.assertTrue(any(re.search(r"does not do|no hace", e, re.I) for e in errs), (sid, errs))
+        self.assertEqual(self.story1(out, "AUTH-003"), [], out)
+
+    def test_PLAN_003_S2_a_does_not_do_line_outside_the_context_does_not_count(self):
+        """The line under another section, or a Context sentence that only contains the words, is no list."""
+        bare = "## Context\nWhy this story exists.\n"
+        self.story("AUTH-001", body(EN, swap={"context": bare,
+                                              "user story": "## User story\nAs a user.\n\nDoes NOT do:\n- Other.\n"}))
+        self.story("AUTH-002", body(EN, swap={"context": bare,
+                                              "definition of done": "## Definition of done\ngreen.\n\nDoes NOT do:\n- x\n"}))
+        self.story("AUTH-003", body(EN, swap={"context": "## Context\nThe service Does NOT do caching today.\n"}))
+        self.story("AUTH-004", "Does NOT do:\n- Before any heading.\n\n" + body(EN, swap={"context": bare}))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004"):
+            errs = self.story1(out, sid)
+            self.assertTrue(errs, (sid, out))
+            self.assertTrue(any(re.search(r"does not do|no hace", e, re.I) for e in errs), (sid, errs))
+
+    def test_PLAN_003_S2_bold_and_list_markers_before_the_line_are_allowed(self):
+        """`**Does NOT do:**`, `- Does NOT do`, `* no hace`, `does not do:` all count; their absence doesn't."""
+        variants = ["**Does NOT do:**\n- Other.\n", "- Does NOT do: other things.\n", "* no hace: otra cosa.\n",
+                    "does not do:\n- Other.\n", "**No hace**\n- Otra.\n"]
+        for i, line in enumerate(variants, start=1):
+            self.story(f"AUTH-00{i}", body(EN, swap={"context": f"## Context\nWhy.\n\n{line}"}))
+        self.story("AUTH-009", body(EN, swap={"context": "## Context\nWhy.\n\n- Other things.\n"}))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        for i, line in enumerate(variants, start=1):
+            self.assertEqual(self.story1(out, f"AUTH-00{i}"), [], (line, out))
+        self.assertTrue(self.story1(out, "AUTH-009"), out)
+
+    # ── S3 ────────────────────────────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S3_a_done_story_is_not_judged(self):
+        """A story done on main (its `Story:` commit) with no sections, 13 scenarios and 11 touches: neither STORY-1
+        nor the size warning say anything about it. An open one beside it, just as bare, is judged."""
+        bare = "```gherkin\n" + scenarios(13) + "```\n"
+        self.story("AUTH-001", bare, n_touches=11)
+        methods = "".join(f"    def test_AUTH_001_S{i}_works(self):\n        pass\n\n" for i in range(1, 14))
+        self.write("tests/test_auth.py", "import unittest\n\n\nclass T(unittest.TestCase):\n" + methods)
+        self.commit("feat: sign up\n\nStory: AUTH-001")
+        self.story("AUTH-002", "```gherkin\nScenario: [S1] works\n```\n")
+        self.commit("docs: plan AUTH-002\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertIn("Backlog: 1/2 done", out)
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.assertEqual(self.lines(out, "warn", "AUTH-001", "split"), [], out)
+        self.assertNotIn("AUTH-001", "\n".join(line for line in out.splitlines() if "ERROR" in line), out)
+        errs = self.story1(out, "AUTH-002")
+        self.assertEqual(len(errs), 1, out)
+        for section in SECTIONS:
+            self.assertTrue(self.names(errs[0], section), (section, errs))
+
+    def test_PLAN_003_S3_a_valid_upkeep_story_is_not_judged_but_a_label_alone_is(self):
+        """An open upkeep story the ledger holds valid (as tests/test_doctor.py's breaker round 2 builds it) has no
+        sections and STORY-1 says nothing; a story carrying the label without `risky = true` is judged."""
+        self.story("AUTH-001", "```gherkin\nScenario: [S1] works\n```\n")
+        self.write("backlog/stories/UPG-001-u.md",
+                   '+++\nid = "UPG-001"\nepic = "UPG"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
+                   'touches = [".keelokit"]\ndimensions = ["logic"]\nupkeep = "harness-upgrade"\n+++\n'
+                   "```gherkin\nScenario: [S1] works\n```\n")
+        self.commit("chore: base\n\nNo-story: harness")
+        self.write("backlog/stories/COR-001-ledger-corrections.md",
+                   '+++\nid = "COR-001"\nepic = "COR"\ntitle = "t"\nwave = 0\ndepends_on = []\n'
+                   'touches = ["backlog/ledger-corrections.toml"]\ndimensions = ["logic"]\ninvariants = []\n'
+                   'risky = true\nupkeep = "ledger-correction"\n+++\nx\n\n## Breaker rounds\n')
+        self.commit("chore(ledger): delegated review\n\nPart-of: COR-001")
+        out = self.doctor()
+        self.assertNotIn("story COR-001: not an upkeep story", out)  # the fixture is a valid upkeep story
+        self.assertEqual(self.story1(out, "COR-001"), [], out)
+        self.assertNotIn("COR-001", "\n".join(line for line in out.splitlines() if "ERROR" in line), out)
+        self.assertTrue(self.story1(out, "AUTH-001"), out)
+        self.assertTrue(self.story1(out, "UPG-001"), out)
+
+    # ── S4 ────────────────────────────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S4_more_than_12_scenarios_is_a_warning(self):
+        """13 scenarios: a warning that suggests splitting, never an error. 12: nothing."""
+        self.story("AUTH-001", body(EN, n=13))
+        self.story("AUTH-002", body(EN, n=12))
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        warns = self.lines(out, "warn", "AUTH-001", "split")
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("13", warns[0])
+        self.assertEqual(self.lines(out, "ERROR", "AUTH-001"), [], out)
+        self.assertEqual(self.lines(out, "warn", "AUTH-002"), [], out)
+        self.assertIn("harness healthy", out)
+
+    def test_PLAN_003_S4_more_than_10_touches_is_a_warning(self):
+        """11 entries in touches: a warning that suggests splitting, never an error. 10: nothing."""
+        self.story("AUTH-001", body(EN), n_touches=11)
+        self.story("AUTH-002", body(EN), n_touches=10)
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        warns = self.lines(out, "warn", "AUTH-001", "split")
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("11", warns[0])
+        self.assertEqual(self.lines(out, "ERROR", "AUTH-001"), [], out)
+        self.assertEqual(self.lines(out, "warn", "AUTH-002"), [], out)
+        self.assertIn("harness healthy", out)
+
+
+class StoryRuleShipsTest(unittest.TestCase):
+    """S5: the rule and the texts that tell a planner about it ship."""
+
+    @staticmethod
+    def says_checked(text: str) -> bool:
+        """STORY-1 by name, or one paragraph that says the doctor checks the sections."""
+        if "STORY-1" in text:
+            return True
+        return any(re.search(r"section", p, re.I) and re.search(r"\bdoctor\b", p) and re.search(r"\bcheck", p, re.I)
+                   for p in re.split(r"\n\s*\n", text))
+
+    @staticmethod
+    def says_limits(text: str) -> bool:
+        flat = re.sub(r"\s+", " ", text)
+        twelve = re.search(r"\b12\b[^.]{0,60}\bscenarios?\b|\bscenarios?\b[^.]{0,60}\b12\b", flat, re.I)
+        ten = re.search(r"\b10\b[^.]{0,60}\btouches\b|\btouches\b[^.]{0,60}\b10\b", flat, re.I)
+        return bool(twelve and ten)
+
+    def test_PLAN_003_S5_rules_toml_has_story_1(self):
+        rules = tomllib.loads((REPO / "template/.keelokit/harness/rules.toml").read_text())["rule"]
+        found = [r for r in rules if r.get("id") == "STORY-1"]
+        self.assertEqual(len(found), 1, "template/.keelokit/harness/rules.toml has no STORY-1 rule")
+        rule = found[0]
+        self.assertEqual(rule.get("level"), "MUST")
+        self.assertIn("script:.keelokit/bin/doctor.py", rule.get("enforced_by", []))
+        self.assertIn("ci:checks", rule.get("enforced_by", []))
+        self.assertEqual(rule.get("when"), "backlog/stories")
+        self.assertTrue(rule.get("rule") and rule.get("why"), rule)
+
+    def test_PLAN_003_S5_plan_backlog_says_the_sections_are_checked_and_the_limits(self):
+        text = (REPO / "skills/plan-backlog/SKILL.md").read_text()
+        self.assertTrue(self.says_checked(text), "plan-backlog does not say the sections are checked (STORY-1)")
+        self.assertTrue(self.says_limits(text), "plan-backlog does not give the size limits (12 scenarios, 10 touches)")
+
+    def test_PLAN_003_S5_backlog_readme_says_the_sections_are_checked_and_the_limits(self):
+        text = (REPO / "template/backlog/README.md").read_text()
+        self.assertTrue(self.says_checked(text), "backlog/README.md does not say the sections are checked (STORY-1)")
+        self.assertTrue(self.says_limits(text), "backlog/README.md does not give the size limits (12 scenarios, 10 touches)")
+
+
+if __name__ == "__main__":
+    unittest.main()
