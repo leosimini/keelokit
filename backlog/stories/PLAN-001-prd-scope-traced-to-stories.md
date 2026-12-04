@@ -125,3 +125,6 @@ alike, `## Unreleased` has the user-facing line and an `### Upgrading from 0.17.
 recorded below, `Story: PLAN-001` trailer on the completing commit.
 
 ## Breaker rounds
+- Round 1 · head e45fca763f548c4c7b6ed964cae8979fff0d8d5d · 5 findings: ESC-622, ESC-623, ESC-624, ESC-625, ESC-626 · fixed in 67ae54e (tests), b707617
+  - MEDIUM: an In line with a malformed id or another bullet was never read (ESC-622); a bold bucket heading with text after the bold kept the previous bucket (ESC-623). LOW: ids in fenced code blocks counted (ESC-624); a journey ending in punctuation lost its lines (ESC-625); two regexes took time with the square of odd input (ESC-626).
+  - Held: per-id errors, Spanish headings, CRLF and BOM, non-UTF-8, every malformed serves, vague phrases outside comments, 200k scope lines in 1 s, INV-006 on every probe, both copies alike.
