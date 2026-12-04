@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build data.json for the drill-down prototype from a Keelokit project's real files and git.
 
-    python3 prototypes/drilldown/build_data.py [--root DIR] [--out FILE] [--no-show] [--inline FILE]
+    python3 prototypes/drilldown/build_data.py [--root DIR] [--out FILE] [--no-show] [--inline FILE [--page PAGE]]
 
 Reads, never writes the project: .keelokit/state.toml, .keelokit/answers.yml, docs/context/*.md,
 docs/prd.md (the PLAN format when present: SC-, JRN-, MET-, NFR- ids), backlog/epics.md,
@@ -259,7 +259,8 @@ def main() -> int:
     ap.add_argument("--root", default=str(HERE.parents[1]))
     ap.add_argument("--out", default=str(HERE / "data.json"))
     ap.add_argument("--no-show", action="store_true")
-    ap.add_argument("--inline", metavar="FILE", help="also write index.html with the data embedded (works from file://)")
+    ap.add_argument("--inline", metavar="FILE", help="also write the page with the data embedded (works from file://)")
+    ap.add_argument("--page", default=str(HERE / "index.html"), help="the page --inline embeds into (v2: v2/index.html, with its demo.json)")
     a = ap.parse_args()
     root = Path(a.root).resolve()
     state = tomllib.loads(read(root / ".keelokit/state.toml"))
@@ -341,10 +342,18 @@ def main() -> int:
     }
     Path(a.out).write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     if a.inline:
-        page = read(HERE / "index.html")
-        blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
-        marker = '<script id="keelokit-data" type="application/json">null</script>'
-        Path(a.inline).write_text(page.replace(marker, marker.replace("null", blob)), encoding="utf-8")
+        page_path = Path(a.page)
+        page = read(page_path)
+        for name, value in (("keelokit-data", data), ("keelokit-demo", None)):
+            if value is None:
+                demo = page_path.parent / "demo.json"
+                if not demo.exists():
+                    continue
+                value = json.loads(read(demo))
+            blob = json.dumps(value, ensure_ascii=False).replace("</", "<\\/")
+            marker = f'<script id="{name}" type="application/json">null</script>'
+            page = page.replace(marker, marker.replace("null", blob))
+        Path(a.inline).write_text(page, encoding="utf-8")
     print(f"{a.out}: {len(stories)} stories, {len(ep)} epics, {esc['total']} escapes")
     return 0
 

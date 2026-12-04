@@ -1,0 +1,79 @@
+{
+ "note": "DEMO. Invented records in the formats of Harbor 0.6 (harbor/log) and Swarm (refs/heads/swarm/*), and the proposed run log and intents (docs/dashboard-agents.md). This repo has no logbook and no swarm; the prototype overlays these on the real data and marks them.",
+ "as_of": "2026-12-04T15:10:00Z",
+ "person": {"id": "person:leo", "name": "Leo", "role": "gatekeeper"},
+ "harbor": {
+  "watch": {"worker": "leo-a/mbp/session_01HMaster", "since": "2026-12-04T08:02:00Z", "last_control": "2026-12-04T14:58:00Z", "expires": "2026-12-04T17:58:00Z"},
+  "accounts": [
+   {"account": "leo-a", "max_sessions": 4, "watcher": "alive", "paused_until": null},
+   {"account": "leo-b", "max_sessions": 3, "watcher": "stale", "paused_until": null}
+  ],
+  "workers": [
+   {"id": "leo-a/mbp/session_01HMaster", "role": "harbormaster", "title": "harbormaster · leo-a · Keelokit", "model": "opus", "story": null, "convoy": null, "state": "active", "last_seen": "2026-12-04T14:58:00Z"},
+   {"id": "leo-a/mbp/session_01Disp", "role": "dispatcher", "title": "dispatcher · leo-a", "model": "haiku", "story": null, "convoy": null, "state": "active", "last_seen": "2026-12-04T15:09:00Z"},
+   {"id": "leo-b/cloud/session_01DispB", "role": "dispatcher", "title": "dispatcher · leo-b", "model": "haiku", "story": null, "convoy": null, "state": "active", "last_seen": "2026-12-04T13:21:00Z"},
+   {"id": "leo-a/cloud/session_01V023", "role": "vessel", "title": "vessel C12 · leo-a · Keelokit · wave 26 · HARN-023", "model": "sonnet", "story": "HARN-023", "convoy": 12, "branch": "claude/harn-023-low-residuals", "state": "active", "last_seen": "2026-12-04T15:07:00Z"},
+   {"id": "leo-b/cloud/session_01V039", "role": "vessel", "title": "vessel C12 · leo-b · Keelokit · wave 40 · HARN-039", "model": "sonnet", "story": "HARN-039", "convoy": 12, "branch": "claude/harn-039-guard-lexer", "state": "lost", "last_seen": "2026-12-04T11:40:00Z"},
+   {"id": "leo-a/cloud/session_01Skip12", "role": "skipper", "title": "skipper C12 · leo-a", "model": "sonnet", "story": null, "convoy": 12, "state": "active", "last_seen": "2026-12-04T15:01:00Z"}
+  ],
+  "convoys": [
+   {"number": 12, "title": "Guard and residuals", "state": "assembling", "skipper": "leo-a/cloud/session_01Skip12", "expected": ["HARN-023", "HARN-039"], "vessels": [
+     {"story": "HARN-023", "branch": "claude/harn-023-low-residuals", "head": "9c1e4a2", "sealed": false},
+     {"story": "HARN-039", "branch": "claude/harn-039-guard-lexer", "head": "77ab310", "sealed": true}
+   ], "events": [
+     {"at": "2026-12-04T09:10:00Z", "what": "new", "by": "harbormaster"},
+     {"at": "2026-12-04T11:02:00Z", "what": "add", "by": "leo-b/cloud/session_01V039", "detail": "HARN-039 sealed on 77ab310"}
+   ]}
+  ],
+  "inbox": [
+   {"id": "m-0041", "from": "leo-a/mbp/session_01HMaster", "to": "gatekeeper", "kind": "question", "text": "HARN-039's vessel is lost since 11:40 and its branch is sealed. Sail convoy 12 with HARN-023 only, or wait for a new vessel?", "state": "queued", "at": "2026-12-04T14:58:00Z"},
+   {"id": "m-0040", "from": "person:leo", "via": "dashboard", "to": "leo-a/cloud/session_01V023", "kind": "message", "text": "Keep the residual list short: record the rest under HARN-022's addendum.", "state": "done", "at": "2026-12-04T12:05:00Z", "delivered_at": "2026-12-04T12:06:00Z"},
+   {"id": "m-0042", "from": "leo-a/cloud/session_01V023", "to": "person:leo", "kind": "answer", "re": "m-0040", "text": "Done: three residuals kept, two moved to the addendum. Reviewer is reading the diff now.", "state": "delivered", "at": "2026-12-04T13:30:00Z"}
+  ],
+  "wanted": [
+   {"id": "w-0007", "role": "vessel", "story": "HARN-039", "convoy": 12, "model": "sonnet", "account": "any", "state": "open", "at": "2026-12-04T14:59:00Z", "requested_by": "harbormaster"}
+  ]
+ },
+ "swarm": {
+  "repo": "leosimini/keelokit-swarm",
+  "members": [
+   {"account": "ana", "name": "Ana", "agent": "codex", "provider": "openai", "state": "active", "sessions": 2, "seen_at": "2026-12-04T15:06:00Z", "accepts": ["review", "tests"]},
+   {"account": "leo-b", "name": "Leo (B)", "agent": "claude-code", "provider": "anthropic", "state": "resting", "sessions": 1, "seen_at": "2026-12-04T13:20:00Z", "accepts": ["any"]},
+   {"account": "marta", "name": "Marta", "agent": "claude-code", "provider": "anthropic", "state": "away", "sessions": 0, "seen_at": "2026-12-03T22:10:00Z", "accepts": ["docs"], "roles": ["router"]}
+  ],
+  "tasks": [
+   {"id": "t-20261204101500-a1f3", "title": "Mutation-test the residual parser of HARN-023", "ref": "keelokit:HARN-023", "from": "leo-a", "state": "claimed", "helper": "ana", "branch": "swarm/t-20261204101500-a1f3", "kind": "tests", "at": "2026-12-04T10:15:00Z"},
+   {"id": "t-20261204120000-c9d2", "title": "Spanish copy for the Crew panel (DASH-011)", "ref": "keelokit:DASH-011", "from": "leo-a", "state": "open", "helper": null, "kind": "docs", "at": "2026-12-04T12:00:00Z"}
+  ],
+  "inbox": [
+   {"id": "m-s-0017", "from": "ana", "to": "leo-a", "kind": "question", "text": "The residual parser has two entry points; mutate both or only the trailer one?", "state": "new", "at": "2026-12-04T14:40:00Z"}
+  ],
+  "room": [
+   {"thread": "r-dash-layout", "title": "Panels: cascade or list and detail?", "state": "decided", "decision": "List and detail with peeks; rails only on very wide screens.", "posts": 5}
+  ]
+ },
+ "runs": {
+  "HARN-023": [
+   {"step": "3", "role": "verifier", "mode": "A", "agent": "HARN-023 · verifier", "model": "sonnet", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T09:20:00Z", "ended": "2026-12-04T09:52:00Z", "verdict": "tests red for the right reason", "findings": []},
+   {"step": "4", "role": "builder", "agent": "HARN-023 · builder", "model": "sonnet", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T09:55:00Z", "ended": "2026-12-04T11:48:00Z", "verdict": "tests green", "findings": []},
+   {"step": "5", "role": "reviewer", "agent": "HARN-023 · reviewer", "model": "sonnet", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T11:55:00Z", "ended": "2026-12-04T12:31:00Z", "verdict": "CHANGES REQUESTED", "findings": [{"severity": "BLOCKING", "text": "A Decision line after a squash is read twice"}]},
+   {"step": "4", "role": "builder", "agent": "HARN-023 · builder", "model": "sonnet", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T12:35:00Z", "ended": "2026-12-04T13:25:00Z", "verdict": "tests green", "findings": []},
+   {"step": "5b", "role": "breaker", "mode": "C", "agent": "HARN-023 · cold breaker 1", "model": "opus", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T13:40:00Z", "ended": "2026-12-04T14:22:00Z", "verdict": "2 findings", "findings": [{"severity": "HIGH", "text": "str.splitlines splits on a form feed inside a trailer"}, {"severity": "LOW", "text": "Message names the wrong file"}]},
+   {"step": "5b", "role": "breaker", "mode": "C", "agent": "HARN-023 · cold breaker 2", "model": "opus", "session": "leo-a/cloud/session_01V023", "started": "2026-12-04T14:50:00Z", "ended": null, "verdict": null, "findings": []}
+  ]
+ },
+ "workstreams": [
+  {"id": "ws-build-023", "title": "Build HARN-023", "kind": "build", "stage": "build", "story": "HARN-023", "state": "working", "opened_from": "backlog", "updated": "2026-12-04T15:07:00Z", "actors": ["harbor:leo-a/cloud/session_01V023", "swarm:ana"]},
+  {"id": "ws-convoy-12", "title": "Convoy 12 · Guard and residuals", "kind": "land", "stage": "ship", "state": "waiting-for-you", "updated": "2026-12-04T14:58:00Z", "actors": ["harbor:leo-a/cloud/session_01Skip12", "harbor:leo-a/mbp/session_01HMaster"]},
+  {"id": "ws-dash", "title": "Reopen PRD: dashboard with agents (DASH)", "kind": "reopen", "stage": "prd", "state": "waiting-for-you", "opened_from": "prd", "updated": "2026-12-04T12:00:00Z", "actors": ["swarm:marta"], "steps": [
+    {"stage": "intake", "state": "done", "text": "Two new needs recorded: see agents, direct them"},
+    {"stage": "prd", "state": "waiting-for-you", "text": "SC-014..SC-016 proposed, waiting for approval"},
+    {"stage": "backlog", "state": "todo", "text": "DASH epic, 16 stories drafted in docs/dashboard-*.md"},
+    {"stage": "build", "state": "todo", "text": "—"}
+  ]},
+  {"id": "ws-bugbash", "title": "Bug bash before 0.18", "kind": "bugbash", "stage": "bugbash", "state": "todo", "updated": "2026-12-03T18:00:00Z", "actors": []}
+ ],
+ "intents": [
+  {"id": "i-0003", "at": "2026-12-04T12:05:00Z", "by": "person:leo", "kind": "tell", "target": "harbor:leo-a/cloud/session_01V023", "text": "Keep the residual list short: record the rest under HARN-022's addendum.", "state": "done", "record": "m-0040", "channel": "harbor"}
+ ]
+}

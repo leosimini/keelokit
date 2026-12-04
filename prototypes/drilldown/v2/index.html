@@ -1,0 +1,970 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keelokit tablero v2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Fragment+Mono&family=Karla:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ground: #F6F1E8; --paper: #FFFDF8; --sunk: #EFE8DA; --line: #E3DCCF; --line2: #D6CDBD;
+  --ink: #172126; --ink2: #4A5552; --ink3: #5F6661;
+  --accent: #114D96; --accent-bg: rgba(17,77,150,.08); --sel: rgba(17,77,150,.10);
+  --done: #1C7559; --done-bg: rgba(143,224,196,.38);
+  --wait: #9C4C0E; --wait-bg: rgba(238,123,36,.15);
+  --prog: #7A5C00; --prog-bg: rgba(251,200,42,.25);
+  --block: #AE3F2D; --block-bg: rgba(174,63,45,.10);
+  --todo: #5F6661; --todo-bg: #ECE5D8;
+  --demo: #6B3FA0; --demo-bg: rgba(107,63,160,.10);
+  --board: #FBC82A; --shadow: 0 1px 2px rgba(23,33,38,.05), 0 6px 18px rgba(23,33,38,.06);
+  --scrim: rgba(23,33,38,.28);
+  --display: "Cormorant Garamond", Georgia, serif;
+  --text: Karla, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.2);
+  --ink: #F6F1E8; --ink2: rgba(246,241,232,.78); --ink3: rgba(246,241,232,.62);
+  --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
+  --done: #8FE0C4; --done-bg: rgba(143,224,196,.13); --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
+  --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13); --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
+  --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08); --demo: #CDB2F5; --demo-bg: rgba(205,178,245,.12);
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.45); color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.2);
+  --ink: #F6F1E8; --ink2: rgba(246,241,232,.78); --ink3: rgba(246,241,232,.62);
+  --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
+  --done: #8FE0C4; --done-bg: rgba(143,224,196,.13); --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
+  --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13); --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
+  --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08); --demo: #CDB2F5; --demo-bg: rgba(205,178,245,.12);
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.45); color-scheme: dark; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--ground); color: var(--ink); font: 15px/1.55 var(--text); overflow: hidden; }
+button, input, textarea, select { font: inherit; color: inherit; }
+a { color: var(--accent); }
+code, .mono { font-family: var(--mono); font-size: .86em; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+h1:focus, h2:focus { outline: none; }
+
+/* ---------- shell: sidebar · main (list + focus) · crew ---------- */
+.app { display: grid; grid-template-columns: 264px minmax(0, 1fr) 360px; height: 100vh; }
+.app.crew-closed { grid-template-columns: 264px minmax(0, 1fr) 0; }
+.side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--ground); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+.mark { width: 26px; height: 26px; border-radius: 7px; flex: none; background: linear-gradient(180deg,#0B4CC4,#2F8FEF 55%,#0A2D74 56%,#051A4C); box-shadow: 0 2px 8px rgba(17,77,150,.35); position: relative; }
+.mark::after { content: ""; position: absolute; left: 7px; right: 7px; top: 11px; height: 4px; border-radius: 2px; background: #FBC82A; }
+.brand .pn { font: 600 21px/1 var(--display); }
+.brand .ver { margin-left: auto; font: 11px var(--mono); color: var(--ink3); }
+.snav { overflow-y: auto; padding: 4px 8px 16px; flex: 1; }
+.sgroup { margin-top: 14px; }
+.sgroup > h2 { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 8px 4px; display: flex; justify-content: space-between; align-items: center; }
+.sgroup > h2 button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12px; letter-spacing: 0; text-transform: none; padding: 2px 4px; }
+.nav { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-height: 36px; }
+.nav:hover { background: var(--sunk); }
+.nav[aria-current="page"] { background: var(--sel); font-weight: 600; }
+.nav .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav .sub { display: block; font-size: 12px; color: var(--ink3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.count { font: 11.5px var(--mono); min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; display: inline-grid; place-items: center; background: var(--sunk); color: var(--ink2); }
+.count.hot { background: var(--wait-bg); color: var(--wait); font-weight: 600; }
+.sfoot { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink3); }
+.sfoot .live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--done); margin-right: 6px; vertical-align: 1px; }
+.btn-ghost { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
+.btn-ghost:hover { border-color: var(--line2); }
+
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.mhead { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-height: 52px; }
+.crumbs { display: flex; gap: 2px; align-items: center; list-style: none; margin: 0; padding: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; flex: 1; }
+.crumbs::-webkit-scrollbar { display: none; }
+.crumbs li { display: flex; align-items: center; white-space: nowrap; }
+.crumbs li + li::before { content: "/"; color: var(--ink3); margin: 0 6px; }
+.crumbs button { border: 0; background: none; padding: 3px 6px; border-radius: 6px; cursor: pointer; color: var(--ink2); }
+.crumbs button:hover { background: var(--sunk); }
+.crumbs [aria-current] { color: var(--ink); font-weight: 600; }
+.work { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+.work.solo { grid-template-columns: minmax(0, 1fr); }
+.work.solo .list { display: none; }
+.list { border-right: 1px solid var(--line); overflow-y: auto; min-height: 0; padding: 10px 8px 24px; }
+.list.dim .lrow:not([aria-current="true"]) { opacity: .62; }
+.list.dim .lrow:hover { opacity: 1; }
+.focus { overflow-y: auto; min-height: 0; padding: 20px 28px 48px; scroll-behavior: smooth; }
+.focus-in { max-width: 860px; margin: 0 auto; animation: rise .18s ease-out; }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .focus-in, .peek .sheet { animation: none !important; } .focus { scroll-behavior: auto; } }
+
+/* list column */
+.lhead { padding: 4px 8px 8px; }
+.lhead h2 { font: 600 20px/1.2 var(--display); margin: 0 0 6px; }
+.search { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.chip { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; color: var(--ink2); }
+.chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.lgroup { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 14px 8px 4px; }
+.lrow { width: 100%; display: flex; gap: 9px; align-items: flex-start; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; transition: opacity .15s; }
+.lrow:hover { background: var(--sunk); }
+.lrow[aria-current="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
+.lrow .m { flex: 1; min-width: 0; }
+.lrow .t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.lrow .s { display: block; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lrow .id { font: 12px var(--mono); color: var(--ink2); }
+
+/* status atoms */
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 2px solid var(--todo); margin-top: 6px; }
+.dot.done { background: var(--done); border-color: var(--done); }
+.dot.prog { background: var(--board); border-color: var(--prog); }
+.dot.wait { background: var(--wait); border-color: var(--wait); }
+.dot.block { background: var(--block); border-color: var(--block); }
+.dot.skip { border-style: dashed; }
+.nav .dot { margin-top: 0; }
+.pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; white-space: nowrap; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.pill.done { color: var(--done); background: var(--done-bg); } .pill.prog { color: var(--prog); background: var(--prog-bg); }
+.pill.wait { color: var(--wait); background: var(--wait-bg); } .pill.block { color: var(--block); background: var(--block-bg); }
+.pill.todo { color: var(--todo); background: var(--todo-bg); } .pill.accent { color: var(--accent); background: var(--accent-bg); }
+.demo { font: 600 10px/1 var(--text); letter-spacing: .08em; color: var(--demo); background: var(--demo-bg); border-radius: 4px; padding: 3px 5px; text-transform: uppercase; }
+.sys { font: 600 10.5px/1 var(--mono); border-radius: 4px; padding: 3px 5px; border: 1px solid var(--line2); color: var(--ink2); }
+.av { width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 11px var(--text); flex: none; color: #fff; position: relative; }
+.av.keelokit { background: #114D96; } .av.harbor { background: #0B6B5A; } .av.swarm { background: #6B3FA0; } .av.person { background: #9C4C0E; }
+.av::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--paper); background: var(--todo); }
+.av.st-working::after { background: var(--board); } .av.st-idle::after, .av.st-active::after { background: var(--done); }
+.av.st-lost::after, .av.st-away::after { background: var(--block); } .av.st-done::after { background: var(--line2); } .av.st-waiting::after { background: var(--wait); }
+
+/* cards */
+.hero { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; box-shadow: var(--shadow); margin-bottom: 14px; }
+.hero .eyebrow, .card .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 0 4px; display: flex; gap: 8px; align-items: center; }
+.hero h1 { font: 600 30px/1.15 var(--display); margin: 0; overflow-wrap: anywhere; }
+.hero .lead { color: var(--ink2); margin: 6px 0 0; font-size: 15.5px; }
+.hero .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.next { margin-top: 14px; border-radius: 12px; background: var(--sunk); padding: 12px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.next .what { flex: 1; min-width: 200px; }
+.next .what b { display: block; }
+.next .what span { font-size: 13.5px; color: var(--ink2); }
+.btn { border: 0; border-radius: 99px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 14px; background: var(--accent); color: var(--paper); display: inline-flex; gap: 6px; align-items: center; }
+.btn.quiet { background: var(--paper); color: var(--ink); border: 1px solid var(--line2); font-weight: 500; }
+.btn.board { background: var(--board); color: #172126; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.stat { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; text-align: left; cursor: pointer; }
+.stat:hover { border-color: var(--line2); }
+.stat b { display: block; font: 600 22px/1.1 var(--display); }
+.stat span { font-size: 12.5px; color: var(--ink3); }
+.stat.warn b { color: var(--wait); }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 12px; }
+.card > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; border: 0; background: none; width: 100%; text-align: left; border-radius: 14px; }
+.card > header h3 { font: 600 18px/1.2 var(--display); margin: 0; flex: 1; }
+.card > header .sum { font-size: 13px; color: var(--ink3); }
+.card > header .tw { color: var(--ink3); transition: transform .15s; }
+.card[data-open="false"] > header .tw { transform: rotate(-90deg); }
+.card[data-open="false"] > .cbody { display: none; }
+.cbody { padding: 0 16px 14px; }
+.callout { padding: 10px 12px; border-radius: 10px; font-size: 13.5px; background: var(--sunk); color: var(--ink2); border-left: 3px solid var(--line2); margin: 8px 0; }
+.callout.gap { background: var(--wait-bg); border-left-color: var(--wait); color: var(--ink); }
+.callout.demo-c { background: var(--demo-bg); border-left-color: var(--demo); color: var(--ink); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+.kv dt { color: var(--ink3); } .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { font: 12px var(--mono); padding: 2px 7px; border-radius: 6px; background: var(--sunk); color: var(--ink2); border: 0; }
+button.tag { cursor: pointer; color: var(--accent); }
+.rows { list-style: none; margin: 0 -8px; padding: 0; }
+.irow { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; background: none; padding: 8px; border-radius: 9px; cursor: pointer; min-height: 40px; }
+.irow:hover { background: var(--sunk); }
+.irow .m { flex: 1; min-width: 0; }
+.irow .t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .s { display: block; font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow.static { cursor: default; } .irow.static:hover { background: none; }
+.more { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-size: 13.5px; }
+
+/* lifecycle */
+.life { display: flex; align-items: flex-start; gap: 0; overflow-x: auto; padding: 4px 0 6px; }
+.life .st { flex: 1; min-width: 78px; text-align: center; position: relative; font-size: 12px; color: var(--ink3); }
+.life .st::before { content: ""; position: absolute; top: 9px; left: -50%; right: 50%; height: 2px; background: var(--line2); }
+.life .st:first-child::before { display: none; }
+.life .st.done::before, .life .st.cur::before { background: var(--done); }
+.life .st i { position: relative; z-index: 1; display: block; width: 20px; height: 20px; margin: 0 auto 4px; border-radius: 50%; border: 2px solid var(--line2); background: var(--paper); }
+.life .st.done i { background: var(--done); border-color: var(--done); }
+.life .st.cur i { background: var(--board); border-color: var(--prog); box-shadow: 0 0 0 4px var(--prog-bg); }
+.life .st.cur { color: var(--ink); font-weight: 600; }
+.life .st small { display: block; font: 11px var(--mono); color: var(--ink3); font-weight: 400; }
+
+/* waterfall */
+.wf { position: relative; }
+.wf .wrow { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; min-height: 30px; }
+.wf .who { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf .who small { display: block; color: var(--ink3); font-size: 11.5px; }
+.wf .track { position: relative; height: 20px; background: var(--sunk); border-radius: 5px; }
+.wf .bar { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; border: 0; padding: 0; cursor: pointer; min-width: 6px; }
+.wf .bar.ok { background: var(--done); } .wf .bar.bad { background: var(--wait); } .wf .bar.run { background: var(--board); background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.35) 6px 12px); }
+.wf .axis { display: grid; grid-template-columns: 170px 1fr; gap: 10px; font: 11px var(--mono); color: var(--ink3); margin-top: 4px; }
+.wf .axis div:last-child { display: flex; justify-content: space-between; }
+
+.rounds { display: flex; gap: 3px; align-items: flex-end; height: 52px; }
+.rounds button { flex: 1; min-width: 5px; border: 0; padding: 0; border-radius: 3px 3px 0 0; cursor: pointer; background: var(--wait); opacity: .85; }
+.rounds button.clean { background: var(--done); height: 6px !important; border-radius: 3px; }
+.stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stg { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--paper); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.stg:hover { border-color: var(--line2); }
+.stg .n { font: 600 17px var(--display); display: flex; gap: 8px; align-items: center; }
+.stg .n .dot { margin: 0; }
+.stg span { font-size: 12.5px; color: var(--ink3); }
+
+/* crew drawer */
+.crew { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--paper); overflow: hidden; }
+.crew-closed .crew { border: 0; }
+.chead { padding: 12px 14px 8px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+.chead h2 { font: 600 19px/1.2 var(--display); margin: 0; flex: 1; }
+.cactors { padding: 8px 8px 4px; border-bottom: 1px solid var(--line); max-height: 38%; overflow-y: auto; }
+.arow { width: 100%; display: flex; gap: 10px; align-items: center; border: 0; background: none; text-align: left; padding: 6px; border-radius: 9px; cursor: pointer; }
+.arow:hover { background: var(--sunk); }
+.arow[aria-pressed="true"] { background: var(--sel); }
+.arow .m { flex: 1; min-width: 0; }
+.arow .t { display: block; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arow .s { display: block; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+.msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; background: var(--sunk); font-size: 13.5px; }
+.msg.me { align-self: flex-end; background: var(--accent-bg); }
+.msg .meta { font-size: 11.5px; color: var(--ink3); margin-bottom: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.msg .st { font-size: 11.5px; color: var(--ink3); margin-top: 4px; }
+.composer { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
+.composer .to { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink3); }
+.composer select { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 4px 6px; font-size: 13px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; }
+.seg button { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 2px 9px; font-size: 12.5px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.composer textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--ground); padding: 8px 10px; resize: none; min-height: 64px; font-size: 14px; }
+.preview { font-size: 12.5px; color: var(--ink2); background: var(--sunk); border-radius: 8px; padding: 7px 9px; }
+.preview code { overflow-wrap: anywhere; }
+.auth { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
+.auth.read { background: var(--todo-bg); color: var(--todo); } .auth.msg { background: var(--accent-bg); color: var(--accent); }
+.auth.proto { background: var(--prog-bg); color: var(--prog); } .auth.you { background: var(--wait-bg); color: var(--wait); } .auth.no { background: var(--block-bg); color: var(--block); }
+.crow { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+
+/* peek sheet */
+.peek { position: fixed; inset: 0; z-index: 20; display: none; }
+.peek.open { display: block; }
+.peek .scrim { position: absolute; inset: 0; background: var(--scrim); }
+.peek .sheet { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: flex; flex-direction: column; animation: slide .2s ease-out; }
+@keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
+.peek header { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
+.peek header .t { flex: 1; min-width: 0; }
+.peek header h2 { font: 600 24px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; }
+.peek .pb { overflow-y: auto; padding: 12px 18px 20px; }
+.x { border: 0; background: none; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; color: var(--ink3); font-size: 18px; flex: none; }
+.x:hover { background: var(--sunk); }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 10px; font-size: 14px; z-index: 30; max-width: calc(100vw - 32px); }
+.menu { position: relative; display: inline-block; }
+.tabs { display: none; }
+.mback { display: none; }
+
+/* medium: crew becomes an overlay */
+@media (max-width: 1279px) {
+  .app, .app.crew-closed { grid-template-columns: 240px minmax(0, 1fr); }
+  .crew { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; z-index: 15; box-shadow: -10px 0 40px rgba(0,0,0,.18); }
+  .crew-closed .crew { display: none; }
+}
+/* phone: one screen at a time, bottom tabs */
+@media (max-width: 759px) {
+  body { overflow: auto; }
+  .app, .app.crew-closed { display: block; height: auto; min-height: 100vh; padding-bottom: 64px; }
+  .side { display: none; }
+  .app.show-side .side { display: flex; position: fixed; inset: 0 0 64px 0; z-index: 12; }
+  .mhead { padding: 8px 12px; position: sticky; top: 0; background: var(--ground); z-index: 5; }
+  .work, .work.solo { display: block; }
+  .list { border: 0; padding: 8px; }
+  .work.has-focus .list { display: none; }
+  .work:not(.has-focus):not(.solo) .focus { display: none; }
+  .focus { padding: 12px 12px 32px; overflow: visible; }
+  .hero { padding: 16px; } .hero h1 { font-size: 26px; }
+  .crew { position: fixed; inset: 0 0 64px 0; width: auto; }
+  .peek .sheet { inset: auto 0 0 0; top: 8vh; width: 100%; border-radius: 16px 16px 0 0; }
+  .wf .wrow, .wf .axis { grid-template-columns: 110px 1fr; }
+  .mback { display: inline-flex; }
+  .tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: var(--paper); border-top: 1px solid var(--line); z-index: 16; }
+  .tabs button { flex: 1; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11.5px; color: var(--ink3); cursor: pointer; position: relative; }
+  .tabs button[aria-current="page"] { color: var(--accent); font-weight: 600; }
+  .tabs .ic { font-size: 18px; line-height: 1; }
+  .tabs .badge { position: absolute; top: 8px; left: calc(50% + 6px); font: 600 10px/16px var(--mono); min-width: 16px; height: 16px; border-radius: 8px; background: var(--wait); color: #fff; padding: 0 4px; }
+}
+</style>
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side" aria-label="Proyecto"></aside>
+  <div class="main">
+    <header class="mhead">
+      <button class="btn-ghost mback" id="mside" type="button" aria-label="Menú del proyecto">☰</button>
+      <ol class="crumbs" id="crumbs" aria-label="Ruta"></ol>
+      <button class="btn-ghost" id="crewbtn" type="button" aria-controls="crew" aria-expanded="true">Equipo</button>
+      <button class="btn-ghost" id="theme" type="button" aria-label="Cambiar entre tema claro y oscuro">Tema</button>
+    </header>
+    <div class="work" id="work">
+      <nav class="list" id="list" aria-label="Lista"></nav>
+      <main class="focus" id="focus" tabindex="-1"></main>
+    </div>
+  </div>
+  <aside class="crew" id="crew" aria-label="Equipo y conversación"></aside>
+</div>
+<div class="peek" id="peek" aria-hidden="true"><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="peek-h" id="sheet"></div></div>
+<nav class="tabs" id="tabs" aria-label="Secciones"></nav>
+<div class="sr" id="announce" aria-live="polite"></div>
+<script id="keelokit-data" type="application/json">null</script>
+<script id="keelokit-demo" type="application/json">null</script>
+<script>
+"use strict";
+let D = null, X = null;                // real data, demo overlay
+let R = { view: "home", id: "", sub: "", peek: null };
+let crew = { open: true, actor: null, kind: "ask", text: "" };
+let listFilter = { q: "", state: "all" };
+const local = { intents: [] };         // intents "sent" in this prototype (not sent anywhere)
+const $ = (s) => document.querySelector(s);
+const NB = " ";
+
+/* ---------- DOM helper: text always goes through textContent ---------- */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+const md = (s) => { const sp = h("span"); String(s || "").split(/(`[^`]+`)/).forEach((p) => sp.append(p.startsWith("`") && p.endsWith("`") && p.length > 1 ? h("code", {}, p.slice(1, -1)) : p)); return sp; };
+const plural = (n, a, b) => `${n}${NB}${n === 1 ? a : b}`;
+const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
+const NOW = () => (X && X.as_of ? new Date(X.as_of) : new Date());
+function ago(iso) {
+  if (!iso) return "";
+  const s = (NOW() - new Date(iso)) / 1000, a = Math.abs(s);
+  const [n, u] = a < 3600 ? [s / 60, "minute"] : a < 86400 ? [s / 3600, "hour"] : a < 86400 * 45 ? [s / 86400, "day"] : [s / 2592000, "month"];
+  return rtf.format(-Math.round(n), u);
+}
+const day = (iso) => iso ? new Date(iso).toLocaleDateString("es", { day: "numeric", month: "short" }) : "—";
+const hm = (iso) => iso ? new Date(iso).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) : "";
+const demoTag = () => h("span", { class: "demo", title: "Dato inventado en formato Harbor/Swarm: este repo no tiene bitácora ni enjambre" }, "demo");
+
+/* ---------- vocabulary ---------- */
+const STATE = { "defined": ["definida", "todo"], "ready": ["lista", "accent"], "in-progress": ["en curso", "prog"], "delivered": ["entregada", "prog"],
+  "on-trunk": ["en main", "done"], "in-version": ["en versión", "done"], "in-staging": ["en staging", "done"], "in-production": ["en producción", "done"], "unknown": ["desconocida", "block"] };
+const STAGES = [
+  { id: "intake", name: "Intake", what: "Qué problema, para quién, con qué límites" },
+  { id: "prd", name: "PRD", what: "Alcance, journeys, métricas" },
+  { id: "stack", name: "Stack", what: "Apps y decisiones técnicas" },
+  { id: "backlog", name: "Backlog", what: "Épicas, historias, olas" },
+  { id: "build", name: "Build", what: "Cada historia con roles separados" },
+  { id: "bugbash", name: "Bug bash", what: "Buscar lo que se escapó" },
+  { id: "ship", name: "Ship", what: "Convoyes, versiones, entornos" },
+];
+const ROLE_ES = { verifier: "verifier", builder: "builder", reviewer: "reviewer", breaker: "breaker", coordinator: "coordinador", harbormaster: "harbormaster",
+  dispatcher: "dispatcher", skipper: "skipper", vessel: "vessel", member: "miembro", helper: "helper", gatekeeper: "vos (gatekeeper)", session: "sesión" };
+const isDone = (s) => ["on-trunk", "in-version", "in-staging", "in-production"].includes(s.state);
+const pill = (t, c) => h("span", { class: "pill " + c }, t);
+const statePill = (s) => h("span", { class: "pill " + (STATE[s.state] || [, "todo"])[1] }, (STATE[s.state] || [s.state])[0], s.demo ? demoTag() : null);
+const dotOf = (s) => ({ todo: "", accent: "", prog: "prog", done: "done", block: "block", wait: "wait" })[(STATE[s.state] || [, "todo"])[1]];
+const story = (id) => D.stories.find((s) => s.id === id);
+
+/* ---------- actors: one model across Keelokit, Harbor and Swarm (docs/dashboard-agents.md §2) ---------- */
+let ACTORS = [];
+function buildActors() {
+  const A = [];
+  A.push({ id: X.person.id, kind: "person", system: "person", role: "gatekeeper", name: X.person.name + " (vos)", state: "active", demo: false, reach: ["none"] });
+  for (const w of X.harbor.workers) A.push({ id: "harbor:" + w.id, kind: "session", system: "harbor", role: w.role, name: w.title, short: w.role + (w.story ? " · " + w.story : w.convoy ? " · C" + w.convoy : " · " + w.id.split("/")[0]),
+    model: w.model, story: w.story, convoy: w.convoy, branch: w.branch, account: w.id.split("/")[0], state: w.state === "active" ? (w.story || w.convoy ? "working" : "active") : w.state,
+    last_seen: w.last_seen, demo: true, raw: w, reach: ["harbor"] });
+  for (const m of X.swarm.members) A.push({ id: "swarm:" + m.account, kind: "swarm-member", system: "swarm", role: "member", name: m.name + " · " + m.agent, short: m.name + " · " + m.agent,
+    model: m.agent, account: m.account, state: m.state === "active" ? "active" : m.state === "resting" ? "idle" : m.state, last_seen: m.seen_at, demo: true, raw: m, reach: ["swarm"] });
+  for (const [sid, runs] of Object.entries(X.runs)) for (const r of runs) {
+    if (A.some((a) => a.id === "kk:" + r.agent)) continue;
+    const last = runs.filter((x) => x.agent === r.agent).pop();
+    A.push({ id: "kk:" + r.agent, kind: "subagent", system: "keelokit", role: r.role, name: r.agent, short: r.role + (r.mode ? " " + r.mode : ""), model: r.model, story: sid,
+      parent: "harbor:" + r.session, state: last.ended ? "done" : "working", last_seen: last.ended || last.started, demo: true, reach: last.ended ? ["ended"] : ["orchestrator"] });
+  }
+  // historic sessions from the real ledger (Claude-Session: trailers)
+  for (const s of D.stories) for (const se of s.sessions) {
+    if (!se.session) continue;
+    const id = "kk:" + se.session.split("/").pop();
+    const ex = A.find((a) => a.id === id);
+    if (ex) { ex.stories.push(s.id); continue; }
+    A.push({ id, kind: "session", system: "keelokit", role: "session", name: "sesión …" + se.session.slice(-8), short: "sesión …" + se.session.slice(-8), stories: [s.id], url: se.session,
+      state: "done", last_seen: se.last, demo: false, reach: ["ended"] });
+  }
+  ACTORS = A;
+}
+const actor = (id) => ACTORS.find((a) => a.id === id);
+const initials = (a) => a.system === "person" ? "VOS" : a.system === "swarm" ? a.raw.name.slice(0, 2).toUpperCase() : (a.role || "?").slice(0, 2).toUpperCase();
+const av = (a) => h("span", { class: `av ${a.system} st-${a.state}`, "aria-hidden": "true", title: a.name }, initials(a));
+const sysTag = (a) => h("span", { class: "sys" }, { keelokit: "KK", harbor: "HARBOR", swarm: "SWARM", person: "VOS" }[a.system]);
+const stateEs = { working: "trabajando", active: "activo", idle: "en reposo", lost: "perdido", away: "ausente", done: "terminó", paused: "en pausa", waiting: "te espera" };
+
+function actorsFor(ctx) {
+  if (ctx.story) {
+    const ids = new Set();
+    ACTORS.forEach((a) => { if (a.story === ctx.story || (a.stories || []).includes(ctx.story)) ids.add(a.id); });
+    X.swarm.tasks.filter((t) => t.ref === "keelokit:" + ctx.story && t.helper).forEach((t) => ids.add("swarm:" + t.helper));
+    const conv = X.harbor.convoys.find((c) => c.expected.includes(ctx.story));
+    if (conv) ids.add("harbor:" + conv.skipper);
+    return [...ids].map(actor).filter(Boolean);
+  }
+  if (ctx.ws) return ctx.ws.actors.map(actor).filter(Boolean);
+  return ACTORS.filter((a) => a.demo && ["working", "active", "idle", "lost", "away"].includes(a.state) && a.kind !== "subagent");
+}
+
+/* ---------- what waits for the person: one inbox from every system ---------- */
+function inbox() {
+  const out = [];
+  X.harbor.inbox.filter((m) => m.to === "gatekeeper" && m.state !== "done").forEach((m) => out.push({ id: m.id, kind: "question", sys: "harbor", demo: true, title: m.text,
+    from: actor("harbor:" + m.from), at: m.at, action: "Responder", go: () => openPeek("msg", m.id) }));
+  X.swarm.inbox.filter((m) => m.state === "new").forEach((m) => out.push({ id: m.id, kind: "question", sys: "swarm", demo: true, title: m.text, from: actor("swarm:" + m.from), at: m.at,
+    action: "Responder", go: () => { crew.actor = "swarm:" + m.from; crew.kind = "answer"; crew.open = true; render(); } }));
+  X.workstreams.filter((w) => w.state === "waiting-for-you").forEach((w) => out.push({ id: w.id, kind: "approval", sys: "keelokit", demo: true,
+    title: w.title + " · " + (w.steps ? w.steps.find((s) => s.state === "waiting-for-you").text : "espera tu ok"), at: w.updated, action: "Abrir", go: () => nav("ws", w.id) }));
+  X.harbor.workers.filter((w) => w.state === "lost").forEach((w) => out.push({ id: "lost-" + w.id, kind: "alert", sys: "harbor", demo: true,
+    title: `${w.title}: sin señales desde ${hm(w.last_seen)}`, at: w.last_seen, action: "Ver", go: () => openPeek("actor", "harbor:" + w.id) }));
+  X.harbor.accounts.filter((a) => a.watcher !== "alive").forEach((a) => out.push({ id: "watch-" + a.account, kind: "alert", sys: "harbor", demo: true,
+    title: `La cuenta ${a.account} no tiene despachador vivo: sus mensajes quedan en cola`, at: X.as_of, action: "Ver", go: () => openPeek("actor", "harbor:leo-b/cloud/session_01DispB") }));
+  D.bugbashes.forEach((b) => b.pending.length && out.push({ id: "bb-" + b.date, kind: "decision", sys: "keelokit", demo: false,
+    title: `${plural(b.pending.length, "decisión pendiente", "decisiones pendientes")} del bug bash ${b.date}`, at: b.date + "T00:00:00Z", action: "Decidir", go: () => nav("stage", "bugbash") }));
+  return out;
+}
+
+/* ---------- routing: #/view/id/sub ~peekType:peekId ---------- */
+function parse() {
+  const [p, peek] = location.hash.replace(/^#\/?/, "").split("~");
+  const [view, id, sub] = (p || "home").split("/").map(decodeURIComponent);
+  const pk = peek ? { type: peek.split(":")[0], id: decodeURIComponent(peek.split(":").slice(1).join(":")) } : null;
+  return { view: view || "home", id: id || "", sub: sub || "", peek: pk };
+}
+function hashOf(r) {
+  let s = "#/" + [r.view, r.id, r.sub].filter(Boolean).map(encodeURIComponent).join("/");
+  if (r.peek) s += "~" + r.peek.type + ":" + encodeURIComponent(r.peek.id);
+  return s;
+}
+function nav(view, id = "", sub = "") { R = { view, id, sub, peek: null }; push(); }
+function openPeek(type, id) { R = { ...R, peek: { type, id } }; push(); }
+function closePeek() { R = { ...R, peek: null }; push(); }
+function push() { const u = hashOf(R); if (location.hash !== u) history.pushState(null, "", u); render(); }
+addEventListener("popstate", () => { R = parse(); render(); });
+
+/* ---------- small builders ---------- */
+const card = (id, title, sum, body, open = true) => h("section", { class: "card", id: "c-" + id, "data-open": String(open) },
+  h("header", { role: "button", tabindex: "0", "aria-expanded": String(open), onclick: toggleCard, onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggleCard(e)) },
+    h("h3", {}, title), sum ? h("span", { class: "sum" }, sum) : null, h("span", { class: "tw", "aria-hidden": "true" }, "▾")),
+  h("div", { class: "cbody" }, body));
+function toggleCard(e) { const c = e.currentTarget.closest(".card"); const o = c.dataset.open !== "true"; c.dataset.open = String(o); e.currentTarget.setAttribute("aria-expanded", String(o)); }
+const irow = (on, { t, s, left, right }) => h("li", {}, h("button", { class: "irow", type: "button", onclick: on }, left || null, h("span", { class: "m" }, h("span", { class: "t" }, t), s ? h("span", { class: "s" }, s) : null), right || null));
+const kv = (pairs) => h("dl", { class: "kv" }, pairs.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, typeof v === "string" ? md(v) : v)]));
+const callout = (cls, b, t) => h("div", { class: "callout " + cls }, b ? h("b", {}, b + " ") : null, md(t));
+function stat(n, label, target, warn) { return h("button", { class: "stat" + (warn ? " warn" : ""), type: "button", onclick: () => { const c = document.getElementById("c-" + target); if (c) { c.dataset.open = "true"; c.scrollIntoView({ block: "start" }); } } }, h("b", {}, String(n)), h("span", {}, label)); }
+
+/* ---------- sidebar ---------- */
+function stageStatus(id) {
+  const st = D.stages.find((s) => s.id === id);
+  if (id === "bugbash") return { status: D.bugbashes.some((b) => b.pending.length) ? "wait" : "done", sum: D.bugbashes.length ? "último " + D.bugbashes[D.bugbashes.length - 1].date : "" };
+  if (!st) return { status: "todo", sum: "" };
+  const reopened = X.workstreams.find((w) => w.kind === "reopen" && w.stage === id && w.state === "waiting-for-you");
+  if (reopened) return { status: "wait", sum: "reabierta: espera tu ok", demo: true };
+  const map = { done: "done", active: "prog", skipped: "skip", todo: "" };
+  const sums = { intake: `${D.context.files.length} docs · ${plural(D.context.gaps.length, "gap", "gaps")}`, prd: st.status === "skipped" ? "harness: se lee product.md" : "", stack: "no aplica (harness)",
+    backlog: `${D.epics.length} épicas · ${D.stories.length} historias`, build: `${D.stories.filter(isDone).length}/${D.stories.length} terminadas`, ship: `${D.versions.length} versiones` };
+  return { status: map[st.status], sum: sums[id] };
+}
+function renderSide() {
+  const ib = inbox();
+  const live = actorsFor({}).filter((a) => a.state === "working").length;
+  const navBtn = (cur, on, ...kids) => h("button", { class: "nav", type: "button", "aria-current": cur ? "page" : null, onclick: () => { $("#app").classList.remove("show-side"); on(); } }, ...kids);
+  $("#side").replaceChildren(
+    h("div", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "pn" }, D.project.name), h("span", { class: "ver" }, "v" + D.project.plugin_version)),
+    h("div", { class: "snav" },
+      navBtn(R.view === "home", () => nav("home"), h("span", { class: "lbl" }, "Inicio")),
+      navBtn(R.view === "inbox", () => nav("inbox"), h("span", { class: "lbl" }, "Te espera"), h("span", { class: "count" + (ib.length ? " hot" : "") }, String(ib.length))),
+      navBtn(R.view === "crew", () => nav("crew"), h("span", { class: "lbl" }, "Equipo en vivo"), h("span", { class: "count" }, String(live)), demoTag()),
+      h("div", { class: "sgroup" }, h("h2", {}, "Etapas", h("span", { class: "sr" }, "(se puede volver a cualquiera)")),
+        STAGES.map((s) => { const st = stageStatus(s.id); return navBtn(R.view === "stage" && R.id === s.id, () => nav("stage", s.id),
+          h("span", { class: "dot " + st.status, "aria-hidden": "true" }), h("span", { class: "lbl" }, s.name, h("span", { class: "sub" }, st.sum || s.what))); })),
+      h("div", { class: "sgroup" }, h("h2", {}, "Frentes de trabajo", h("button", { type: "button", onclick: () => openPeek("new-ws", R.view === "stage" ? R.id : "") }, "+ Nuevo")),
+        X.workstreams.map((w) => navBtn(R.view === "ws" && R.id === w.id, () => nav("ws", w.id),
+          h("span", { class: "dot " + ({ working: "prog", "waiting-for-you": "wait", todo: "", done: "done" }[w.state] || ""), "aria-hidden": "true" }),
+          h("span", { class: "lbl" }, w.title, h("span", { class: "sub" }, ({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar", done: "terminado" }[w.state]) + " · " + ago(w.updated))))))),
+    h("div", { class: "sfoot" }, h("span", { class: "live" }, "datos del " + day(D.generated_at) + " " + hm(D.generated_at) + " UTC"), h("span", {}, "·"), h("span", { class: "mono" }, D.project.trunk + "@" + D.project.trunk_sha.slice(0, 7))));
+}
+
+/* ---------- list column (siblings of the focus) ---------- */
+function renderList() {
+  const L = $("#list"); const work = $("#work");
+  const listViews = { stage: true, story: true };
+  const solo = !listViews[R.view] || (R.view === "stage" && ["stack"].includes(R.id));
+  work.classList.toggle("solo", solo);
+  work.classList.toggle("has-focus", R.view === "story" || (R.view === "stage" && !!R.sub));
+  if (solo) { L.replaceChildren(); return; }
+  const stageId = R.view === "story" ? "build" : R.id;
+  const selected = R.view === "story" ? R.id : R.sub;
+  L.classList.toggle("dim", !!selected);
+  const head = h("div", { class: "lhead" }, h("h2", {}, STAGES.find((s) => s.id === stageId)?.name || ""));
+  let rows = [];
+  if (stageId === "build" || stageId === "backlog") {
+    const q = h("input", { class: "search", type: "search", placeholder: "Buscar historia o id", value: listFilter.q, "aria-label": "Buscar historia",
+      oninput: (e) => { listFilter.q = e.target.value; renderList(); $("#list .search").focus(); } });
+    const chips = h("div", { class: "chips", role: "group", "aria-label": "Filtrar por estado" }, [["all", "Todas"], ["live", "En curso"], ["ready", "Listas"], ["done", "Terminadas"]].map(([k, t]) =>
+      h("button", { class: "chip", type: "button", "aria-pressed": String(listFilter.state === k), onclick: () => { listFilter.state = k; renderList(); } }, t)));
+    head.append(q, chips);
+    const match = (s) => (!listFilter.q || (s.id + " " + s.title).toLowerCase().includes(listFilter.q.toLowerCase())) &&
+      (listFilter.state === "all" || (listFilter.state === "live" && ["in-progress", "delivered"].includes(s.state)) || (listFilter.state === "ready" && s.state === "ready") || (listFilter.state === "done" && isDone(s)));
+    const order = (s) => ["in-progress", "delivered"].includes(s.state) ? 0 : s.state === "ready" ? 1 : 2;
+    for (const e of D.epics) {
+      const ss = e.stories.map(story).filter(match).sort((a, b) => order(a) - order(b) || (b.since || "").localeCompare(a.since || ""));
+      if (!ss.length) continue;
+      rows.push(h("div", { class: "lgroup" }, `${e.id} · ${e.done}/${e.stories.length}`));
+      ss.forEach((s) => rows.push(h("button", { class: "lrow", type: "button", "aria-current": selected === s.id ? "true" : null, onclick: () => nav("story", s.id) },
+        h("span", { class: "dot " + dotOf(s), "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, h("span", { class: "id" }, s.id), " ", s.title),
+          h("span", { class: "s" }, (STATE[s.state] || [s.state])[0] + (s.demo ? " (demo)" : "") + (s.since ? " · " + ago(s.since) : ""))))));
+    }
+    if (!rows.length) rows.push(h("p", { class: "callout" }, "Ninguna historia coincide."));
+  } else if (stageId === "intake") {
+    rows.push(h("div", { class: "lgroup" }, "Documentos"), ...D.context.files.map((f) => lrow("intake", "f:" + f.path, f.title, f.path, selected)));
+    rows.push(h("div", { class: "lgroup" }, "Gaps"), ...D.context.gaps.map((g) => lrow("intake", "g:" + g.id, g.id + " " + g.missing, "dueño " + g.owner, selected, g.blocking === "no" ? "" : "wait")));
+    rows.push(h("div", { class: "lgroup" }, "Invariantes"), ...D.context.invariants.map((i) => lrow("intake", "i:" + i.id, i.id + " " + i.text, i.level, selected)));
+  } else if (stageId === "prd") {
+    rows.push(h("div", { class: "lgroup" }, "Métricas"), ...D.prd.metrics.map((m, i) => lrow("prd", "m:" + i, m.text, m.target, selected)));
+    rows.push(h("div", { class: "lgroup" }, "Fuera de alcance"), ...D.prd.scope.map((m, i) => lrow("prd", "s:" + i, m.text, "Out", selected)));
+  } else if (stageId === "bugbash") {
+    D.bugbashes.forEach((b) => { rows.push(h("div", { class: "lgroup" }, "Bug bash " + b.date));
+      b.pending.forEach((p) => rows.push(lrow("bugbash", "p:" + p.id, p.id + " " + p.text, "decisión pendiente", selected, "wait"))); });
+  } else if (stageId === "ship") {
+    rows.push(h("div", { class: "lgroup" }, "Convoyes"), ...X.harbor.convoys.map((c) => lrow("ship", "c:" + c.number, "Convoy " + c.number + " · " + c.title, c.state + " (demo)", selected, "prog")));
+    rows.push(h("div", { class: "lgroup" }, "Versiones"), ...D.versions.slice().reverse().map((v) => lrow("ship", "v:" + v, v, plural(D.stories.filter((s) => s.version === v).length, "historia", "historias"), selected, "done")));
+  }
+  L.replaceChildren(head, ...rows);
+}
+const lrow = (stage, key, t, s, selected, dot = "") => h("button", { class: "lrow", type: "button", "aria-current": selected === key ? "true" : null, onclick: () => nav("stage", stage, key) },
+  h("span", { class: "dot " + dot, "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s" }, s)));
+
+/* ---------- focus views ---------- */
+const V = {};
+
+V.home = () => {
+  const ib = inbox(), live = actorsFor({});
+  const ready = D.stories.filter((s) => s.state === "ready");
+  const cur = D.stories.find((s) => s.state === "in-progress");
+  return [
+    h("section", { class: "hero" },
+      h("p", { class: "eyebrow" }, "Dónde estamos"),
+      h("h1", { tabindex: "-1" }, `Build · ${D.stories.filter(isDone).length} de ${D.stories.length} historias terminadas`),
+      h("p", { class: "lead" }, `${D.project.description}. Modo ${D.project.run.mode}, ${D.project.run.build === "serial" ? "una historia a la vez" : "en paralelo"}.`),
+      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, cur ? `${cur.id} se está construyendo` : "Próximo paso"),
+        h("span", {}, cur ? `${cur.title}. La sigue un vessel de Harbor y una helper de Swarm.` : ready.length ? `Construir ${ready[0].id}` : "Nada listo para construir")),
+        cur ? h("button", { class: "btn", type: "button", onclick: () => nav("story", cur.id) }, "Ver la historia") : null,
+        cur ? demoTag() : null)),
+    ib.length ? h("section", { class: "card", id: "c-inbox", "data-open": "true" }, h("header", { role: "button", tabindex: "0", onclick: () => nav("inbox") }, h("h3", {}, "Te espera"), h("span", { class: "sum" }, plural(ib.length, "cosa", "cosas")), h("span", { class: "tw" }, "›")),
+      h("div", { class: "cbody" }, h("ul", { class: "rows" }, ib.slice(0, 4).map(inboxRow)), ib.length > 4 ? h("button", { class: "more", type: "button", onclick: () => nav("inbox") }, `Ver las ${ib.length}`) : null)) : null,
+    card("stages", "Etapas", "podés volver a cualquiera", [h("div", { class: "stages" }, STAGES.map((s) => { const st = stageStatus(s.id);
+      return h("button", { class: "stg", type: "button", onclick: () => nav("stage", s.id) }, h("span", { class: "n" }, h("span", { class: "dot " + st.status }), s.name), h("span", {}, st.sum || s.what)); }))]),
+    card("now", "Ahora", plural(live.filter((a) => a.state === "working").length, "agente trabajando", "agentes trabajando"),
+      [h("ul", { class: "rows" }, live.map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.short, s: `${stateEs[a.state] || a.state} · ${ago(a.last_seen)}`, right: h("span", { class: "tags" }, sysTag(a), demoTag()) })))]),
+    card("ws", "Frentes de trabajo", "lo que avanza en paralelo", [h("ul", { class: "rows" }, X.workstreams.map((w) => irow(() => nav("ws", w.id), {
+      t: w.title, s: ({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar" }[w.state]) + " · " + ago(w.updated),
+      right: h("span", { class: "tags" }, w.actors.map(actor).filter(Boolean).slice(0, 3).map(av)) }))),
+      h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "") }, "+ Abrir un frente nuevo")]),
+  ];
+};
+function inboxRow(it) {
+  const icon = { question: "?", approval: "✓", alert: "!", decision: "◆" }[it.kind];
+  return h("li", {}, h("div", { class: "irow static" }, h("span", { class: "av " + (it.sys === "swarm" ? "swarm" : it.sys === "harbor" ? "harbor" : "keelokit"), "aria-hidden": "true" }, icon),
+    h("span", { class: "m" }, h("span", { class: "t" }, it.title), h("span", { class: "s" }, [it.from ? it.from.short : it.sys, ago(it.at)].join(" · "))),
+    it.demo ? demoTag() : null, h("button", { class: "btn quiet", type: "button", onclick: it.go }, it.action)));
+}
+
+V.inbox = () => {
+  const ib = inbox(), groups = { question: "Preguntas para vos", approval: "Aprobaciones", decision: "Decisiones", alert: "Alertas" };
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Te espera"), h("h1", { tabindex: "-1" }, plural(ib.length, "cosa necesita", "cosas necesitan") + " tu atención"),
+      h("p", { class: "lead" }, "De Keelokit, Harbor y Swarm, en un solo lugar. Lo que solo vos podés hacer, con su acción.")),
+    ...Object.entries(groups).map(([k, t]) => { const xs = ib.filter((i) => i.kind === k); return xs.length ? card("in-" + k, t, String(xs.length), [h("ul", { class: "rows" }, xs.map(inboxRow))]) : null; })];
+};
+
+V.crew = () => {
+  const live = ACTORS.filter((a) => a.demo && a.kind !== "subagent");
+  const by = {}; live.forEach((a) => (by[a.system] = by[a.system] || []).push(a));
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Equipo en vivo ", demoTag()), h("h1", { tabindex: "-1" }, "Quién está trabajando"),
+      h("p", { class: "lead" }, "Sesiones de Harbor, miembros de Swarm y los subagentes de cada historia. Tocá uno para ver qué hace y hablarle.")),
+    h("div", { class: "strip" }, stat(live.filter((a) => a.state === "working").length, "trabajando", "c-harbor"), stat(live.filter((a) => ["lost", "away"].includes(a.state)).length, "perdidos o ausentes", "c-harbor", true),
+      stat(X.harbor.inbox.filter((m) => m.state === "queued").length + X.swarm.inbox.filter((m) => m.state === "new").length, "mensajes sin leer", "c-harbor"), stat(X.harbor.accounts.length + X.swarm.members.length, "cuentas y miembros", "c-swarm")),
+    ...[["harbor", "Harbor · sesiones por cuenta"], ["swarm", "Swarm · miembros"]].map(([k, t]) => card(k, t, plural((by[k] || []).length, "agente", "agentes"),
+      [h("ul", { class: "rows" }, (by[k] || []).map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: `${ROLE_ES[a.role] || a.role} · ${stateEs[a.state] || a.state} · visto ${ago(a.last_seen)}${a.model ? " · " + a.model : ""}` }))),
+       k === "harbor" ? callout("", "Guardia:", `harbormaster ${X.harbor.watch.worker.split("/")[0]}, último control ${ago(X.harbor.watch.last_control)}, vence ${hm(X.harbor.watch.expires)} UTC.`) : null]))];
+};
+
+V.stage = () => {
+  const s = STAGES.find((x) => x.id === R.id); if (!s) return null;
+  if (R.sub) return stageItem(R.id, R.sub);
+  const st = stageStatus(s.id), ws = X.workstreams.filter((w) => w.stage === s.id);
+  const body = [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Etapa"), h("h1", { tabindex: "-1" }, s.name), h("p", { class: "lead" }, s.what + (st.sum ? " · " + st.sum : "")),
+    h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", s.id) }, "Reabrir esta etapa en un frente nuevo"),
+      s.id === "build" ? h("button", { class: "btn", type: "button", onclick: () => openPeek("intent-preview", "build-next") }, "Construir la próxima") : null))];
+  if (s.id === "prd" && !D.prd.has_ids) body.push(callout("", "Sin PRD propio.", "Proyecto harness: se lee `docs/context/product.md`. Con PLAN-001 cada línea tiene id (SC, JRN, MET) y cobertura."));
+  if (s.id === "stack") body.push(callout("", "No aplica.", "Un proyecto adoptado trae su stack. En uno nuevo, acá van las apps de `docs/stack.md`."));
+  if (ws.length) body.push(card("ws", "Frentes abiertos en esta etapa", String(ws.length), [h("ul", { class: "rows" }, ws.map((w) => irow(() => nav("ws", w.id), { t: w.title, s: w.state, right: demoTag() })))]));
+  if (s.id === "build" || s.id === "backlog") {
+    const by = {}; D.stories.forEach((x) => (by[x.state] = (by[x.state] || 0) + 1));
+    body.push(h("div", { class: "strip" }, Object.entries(by).map(([k, n]) => h("div", { class: "stat" }, h("b", {}, String(n)), h("span", {}, STATE[k][0])))));
+    body.push(card("epics", "Épicas", String(D.epics.length), [h("ul", { class: "rows" }, D.epics.map((e) => irow(() => { listFilter.q = e.id; renderList(); }, { t: e.id + " · " + e.goal, s: `${e.done} de ${e.stories.length} terminadas` })))]));
+  }
+  body.push(h("p", { class: "callout" }, "Elegí un elemento de la lista para verlo acá."));
+  return body;
+};
+
+function stageItem(stage, key) {
+  const [k, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
+  const back = h("button", { class: "btn quiet mback", type: "button", onclick: () => nav("stage", stage) }, "‹ " + STAGES.find((s) => s.id === stage).name);
+  if (stage === "intake" && k === "i") { const i = D.context.invariants.find((x) => x.id === id); const ss = D.stories.filter((s) => s.invariants.includes(id));
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Invariante · " + i.level), h("h1", { tabindex: "-1" }, i.id), h("p", { class: "lead" }, md(i.text))),
+      card("st", "Historias que lo cuidan", String(ss.length), [h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " " + s.title, right: statePill(s) })))])]; }
+  if (stage === "intake" && k === "g") { const g = D.context.gaps.find((x) => x.id === id);
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Gap · " + g.file), h("h1", { tabindex: "-1" }, g.id), h("p", { class: "lead" }, g.missing),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "answer"; crew.text = `Respuesta a ${g.id}: `; crew.open = true; render(); } }, "Responder"))),
+      card("q", "Pregunta", "", [h("p", {}, md(g.question)), kv([["Dueño", g.owner], ["Bloquea", g.blocking]])])]; }
+  if (stage === "intake" && k === "f") { const f = D.context.files.find((x) => x.path === id);
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Contexto"), h("h1", { tabindex: "-1" }, f.title), h("p", { class: "lead mono" }, f.path)),
+      card("sec", "Secciones", String(f.sections.length), [h("ul", { class: "rows" }, f.sections.map((s) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, s)))))]),
+      callout("gap", "No registrado hoy:", "la entrevista de intake (preguntas y respuestas) que produjo este documento (DASH-007).")]; }
+  if (stage === "prd") { const arr = k === "m" ? D.prd.metrics : D.prd.scope; const x = arr[+id];
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, k === "m" ? "Métrica" : "Fuera de alcance"), h("h1", { tabindex: "-1" }, x.text), x.target ? h("p", { class: "lead" }, x.target + " · " + x.by) : null),
+      callout("", "Sin cobertura todavía.", "Ninguna historia declara `serves`. Con PLAN-001 y PLAN-006 esta línea lista las historias que la sirven.")]; }
+  if (stage === "bugbash") { const b = D.bugbashes.find((x) => x.pending.some((p) => p.id === id)); const p = b.pending.find((x) => x.id === id);
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Decisión pendiente · bug bash " + b.date), h("h1", { tabindex: "-1" }, p.id), h("p", { class: "lead" }, md(p.text)),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "answer"; crew.text = `Sobre ${p.id} del bug bash ${b.date}: `; crew.open = true; render(); } }, "Decidir"),
+        h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "bugbash") }, "Convertir en historia")))]; }
+  if (stage === "ship" && k === "c") { const c = X.harbor.convoys.find((x) => String(x.number) === id);
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Convoy ", demoTag()), h("h1", { tabindex: "-1" }, `Convoy ${c.number} · ${c.title}`), h("p", { class: "lead" }, `${c.state} · skipper ${actor("harbor:" + c.skipper).short}`),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => openPeek("msg", "m-0041") }, "Responder al harbormaster"), h("span", { class: "auth you" }, "zarpar lo aprobás vos"))),
+      card("v", "Vessels", String(c.vessels.length), [h("ul", { class: "rows" }, c.vessels.map((v) => irow(() => nav("story", v.story), { t: v.story + " · " + v.branch, s: v.sealed ? "sellado en " + v.head : "sin sello todavía", right: pill(v.sealed ? "sellado" : "abierto", v.sealed ? "done" : "prog") })))]),
+      card("e", "Eventos", String(c.events.length), [h("ul", { class: "rows" }, c.events.map((e) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, h("span", { class: "t" }, e.what + (e.detail ? " · " + e.detail : "")), h("span", { class: "s" }, hm(e.at) + " · " + e.by))))))])]; }
+  if (stage === "ship" && k === "v") { const ss = D.stories.filter((s) => s.version === id);
+    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Versión"), h("h1", { tabindex: "-1" }, id), h("p", { class: "lead" }, plural(ss.length, "historia entró", "historias entraron"))),
+      card("s", "Historias", String(ss.length), [h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " " + s.title, s: day(s.since) })))])]; }
+  return [back, callout("", null, "No encontré ese elemento.")];
+}
+
+V.story = () => {
+  const s = story(R.id); if (!s) return [callout("", null, "No encontré la historia " + R.id)];
+  const runs = X.runs[s.id] || [];
+  const worker = X.harbor.workers.find((w) => w.story === s.id && w.state === "active");
+  const tasks = X.swarm.tasks.filter((t) => t.ref === "keelokit:" + s.id);
+  const conv = X.harbor.convoys.find((c) => c.expected.includes(s.id));
+  const tested = s.scenarios.filter((x) => x.tests.length).length;
+  const nxt = storyNext(s, runs, worker);
+  return [
+    h("button", { class: "btn quiet mback", type: "button", onclick: () => nav("stage", "build") }, "‹ Build"),
+    h("section", { class: "hero" },
+      h("p", { class: "eyebrow" }, `Historia · ${s.epic} · ola ${s.wave}`, statePill(s)),
+      h("h1", { tabindex: "-1" }, s.id), h("p", { class: "lead" }, s.title),
+      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, nxt.title), h("span", {}, nxt.text)), nxt.btn || null, nxt.demo ? demoTag() : null),
+      h("div", { class: "row" },
+        h("button", { class: "btn quiet", type: "button", onclick: () => { crew.open = true; crew.actor = worker ? "harbor:" + worker.id : "bridge"; render(); $("#crew textarea")?.focus(); } }, "Hablar con el equipo"),
+        h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "story:" + s.id) }, "Abrir una rama de trabajo"),
+        s.depends_on.map((d) => h("button", { class: "tag", type: "button", onclick: () => nav("story", d) }, "← " + d)))),
+    h("div", { class: "strip" }, stat(`${tested}/${s.scenarios.length}`, "escenarios con test", "scen", tested < s.scenarios.length), stat(s.rounds.length || runs.filter((r) => r.role === "breaker").length, "rondas de breaker", "rounds"),
+      stat(s.escapes.length, "escapes", "esc"), stat(actorsFor({ story: s.id }).length, "agentes", "who")),
+    card("life", "Ciclo", s.since ? "en main " + ago(s.since) : "", [lifecycle(s, runs)]),
+    card("who", "Quién trabajó", runs.length ? plural(runs.length, "corrida", "corridas") : plural(s.sessions.length, "sesión", "sesiones"), [whoWorked(s, runs, worker, tasks, conv)]),
+    card("contract", "Contrato de terminado", s.dimensions.join(" · "), [kv([
+      ["Dimensiones", h("span", { class: "tags" }, s.dimensions.map((d) => h("span", { class: "tag" }, d)))],
+      ["Invariantes", s.invariants.length ? h("span", { class: "tags" }, s.invariants.map((i) => h("button", { class: "tag", type: "button", onclick: () => nav("stage", "intake", "i:" + i) }, i))) : "—"],
+      ["Sirve a", s.serves.length ? s.serves.join(", ") : "— (llega con PLAN-001)"],
+      ["Toca", h("span", { class: "tags" }, s.touches.slice(0, 6).map((t) => h("span", { class: "tag" }, t)), s.touches.length > 6 ? h("span", { class: "tag" }, "+" + (s.touches.length - 6)) : null)],
+      s.does_not && ["No hace", s.does_not]])], false),
+    card("scen", "Escenarios", `${tested}/${s.scenarios.length} con test`, [h("ul", { class: "rows" }, s.scenarios.map((x) => irow(() => openPeek("scenario", s.id + "." + x.id), {
+      left: h("span", { class: "dot " + (x.tests.length ? "done" : "wait") }), t: x.id + " · " + x.title, s: x.tests.length ? x.tests.join(", ") : "sin test" })))], tested < s.scenarios.length),
+    s.rounds.length ? card("rounds", "Rondas de breaker", `${s.rounds.filter((r) => r.clean).length} limpias de ${s.rounds.length}`, [roundStrip(s)], false) : null,
+    s.escapes.length ? card("esc", "Escapes que la nombran", String(s.escapes.length), [h("ul", { class: "rows" }, s.escapes.slice(0, 5).map((e) => irow(() => openPeek("escape", e), { t: e + " · " + (D.escapes.rows[e]?.what || ""), s: D.escapes.rows[e]?.found_by }))),
+      s.escapes.length > 5 ? h("button", { class: "more", type: "button", onclick: () => openPeek("escapes", s.id) }, `Ver los ${s.escapes.length}`) : null], false) : null,
+    s.commits.length ? card("commits", "Commits", String(s.commits.length), [h("ul", { class: "rows" }, s.commits.slice(0, 12).map((c, i) => irow(() => openPeek("commit", s.id + "#" + i), { t: c.sha.slice(0, 7) + " · " + c.subject, s: day(c.date) })))], false) : null,
+  ];
+};
+function storyNext(s, runs, worker) {
+  if (worker) { const cur = runs.find((r) => !r.ended);
+    return { title: cur ? `${cur.agent} está trabajando` : "En curso", text: `Desde ${hm(cur?.started)} UTC, en la sesión del vessel. Podés preguntarle o indicarle algo; le llega como mensaje.`, demo: true,
+      btn: h("button", { class: "btn", type: "button", onclick: () => { crew.open = true; crew.actor = "harbor:" + worker.id; crew.kind = "ask"; render(); $("#crew textarea")?.focus(); } }, "Preguntar al vessel") }; }
+  if (s.state === "ready") return { title: "Lista para construir", text: "Nadie la tomó. El puente puede pedir una sesión a Harbor o una tarea a Swarm.",
+    btn: h("button", { class: "btn", type: "button", onclick: () => openPeek("intent-preview", "build:" + s.id) }, "Construirla") };
+  if (isDone(s)) return { title: "Terminada", text: `${(STATE[s.state] || [s.state])[0]} ${s.version ? "(" + s.version + ")" : ""} desde ${day(s.since)}. Si encontrás algo, abrí una rama: un fix o una historia nueva.` };
+  return { title: "Definida", text: "Espera a sus dependencias." };
+}
+function lifecycle(s, runs) {
+  const has = (role, mode) => runs.some((r) => r.role === role && (!mode || r.mode === mode) && r.ended);
+  const live = (role) => runs.some((r) => r.role === role && !r.ended);
+  const done = isDone(s);
+  const steps = [
+    ["Lista", done || s.state !== "defined", false],
+    ["Tests primero", done || has("verifier", "A"), live("verifier")],
+    ["Build", done || has("builder"), live("builder")],
+    ["Review", done || has("reviewer"), live("reviewer")],
+    ["Breaker", done || (has("breaker") && !live("breaker")), live("breaker"), s.rounds.length ? plural(s.rounds.length, "ronda", "rondas") : runs.filter((r) => r.role === "breaker").length ? plural(runs.filter((r) => r.role === "breaker").length, "ronda", "rondas") : ""],
+    ["Verifier B", done || has("verifier", "B"), false],
+    ["En main", done, false, s.since ? day(s.since) : ""],
+    ["Versión", !!s.version, false, s.version || ""],
+  ];
+  let curSet = false;
+  return h("div", { class: "life", role: "list", "aria-label": "Ciclo de la historia" }, steps.map(([t, d, l, small]) => {
+    const cls = l && !curSet ? (curSet = true, "cur") : d ? "done" : "";
+    return h("div", { class: "st " + cls, role: "listitem" }, h("i", { "aria-hidden": "true" }), t, small ? h("small", {}, small) : null, h("span", { class: "sr" }, cls === "cur" ? " (ahora)" : cls === "done" ? " (hecho)" : " (pendiente)"));
+  }));
+}
+function whoWorked(s, runs, worker, tasks, conv) {
+  const out = [];
+  if (runs.length) {
+    const t0 = Math.min(...runs.map((r) => +new Date(r.started))), t1 = Math.max(...runs.map((r) => +new Date(r.ended || X.as_of)));
+    const span = Math.max(1, t1 - t0);
+    out.push(h("div", { class: "wf" }, runs.map((r, i) => {
+      const a = actor("kk:" + r.agent), left = (100 * (new Date(r.started) - t0)) / span, w = (100 * (new Date(r.ended || X.as_of) - new Date(r.started))) / span;
+      const bad = r.findings.some((f) => ["BLOCKING", "HIGH"].includes(f.severity));
+      return h("div", { class: "wrow" }, h("button", { class: "who irow", type: "button", style: "padding:2px 0;min-height:0", onclick: () => openPeek("actor", a.id) }, h("span", { class: "m" }, h("span", { class: "t" }, ROLE_ES[r.role] + (r.mode ? " " + r.mode : "")), h("small", { class: "s" }, r.model + " · " + (r.verdict || "corriendo")))),
+        h("div", { class: "track" }, h("button", { type: "button", class: "bar " + (!r.ended ? "run" : bad ? "bad" : "ok"), style: `left:${left}%;width:${w}%`, title: `${r.agent}: ${r.verdict || "corriendo"}`,
+          "aria-label": `${r.agent}, ${hm(r.started)} a ${r.ended ? hm(r.ended) : "ahora"}, ${r.verdict || "corriendo"}`, onclick: () => openPeek("run", s.id + "#" + i) })));
+    }), h("div", { class: "axis" }, h("div", {}), h("div", {}, h("span", {}, hm(new Date(t0).toISOString())), h("span", {}, worker ? "ahora" : hm(new Date(t1).toISOString()))))));
+    out.push(h("p", { class: "callout demo-c" }, demoTag(), " Corridas del run log propuesto (DASH-001): rol, modelo, inicio, fin y veredicto de cada subagente."));
+  } else if (s.sessions.length) {
+    out.push(h("ul", { class: "rows" }, s.sessions.map((x) => { const a = actor("kk:" + (x.session || "").split("/").pop());
+      return irow(() => a && openPeek("actor", a.id), { left: a ? av(a) : null, t: x.session ? "sesión …" + x.session.slice(-8) : "commits sin sesión", s: `${plural(x.commits, "commit", "commits")} · ${day(x.first)} → ${day(x.last)} · roles inferidos: ` + Object.entries(x.roles).map(([r, n]) => `${ROLE_ES[r] || r} ${n}`).join(", ") }); })));
+    out.push(callout("gap", "No registrado hoy:", "qué subagente corrió cada rol, con qué modelo, cuánto tardó y su veredicto. Los roles se infieren del asunto de cada commit."));
+  }
+  const side = [];
+  if (worker) side.push(irow(() => openPeek("actor", "harbor:" + worker.id), { left: av(actor("harbor:" + worker.id)), t: "Vessel · " + worker.title, s: "Harbor · visto " + ago(worker.last_seen) }));
+  if (conv) side.push(irow(() => nav("stage", "ship", "c:" + conv.number), { t: `Convoy ${conv.number} · ${conv.state}`, s: "Harbor · " + plural(conv.vessels.length, "vessel", "vessels") }));
+  tasks.forEach((t) => side.push(irow(() => openPeek("task", t.id), { left: t.helper ? av(actor("swarm:" + t.helper)) : null, t: "Swarm · " + t.title, s: `${t.state}${t.helper ? " por " + actor("swarm:" + t.helper).short : ""} · ${t.branch || ""}` })));
+  if (side.length) out.push(h("div", { class: "lgroup", style: "margin-left:0" }, "Harbor y Swarm ", demoTag()), h("ul", { class: "rows" }, side));
+  return out;
+}
+function roundStrip(s) {
+  const maxF = Math.max(1, ...s.rounds.map((r) => r.findings || 1));
+  return h("div", { class: "rounds", role: "group", "aria-label": "Rondas de breaker" }, s.rounds.map((r) => h("button", { type: "button", class: r.clean ? "clean" : "", onclick: () => openPeek("round", s.id + "#" + r.n),
+    "aria-label": `Ronda ${r.n}: ${r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"}`, title: `Ronda ${r.n}`, style: r.clean ? "" : `height:${8 + (40 * (r.findings || 1)) / maxF}px` })));
+}
+
+V.ws = () => {
+  const w = X.workstreams.find((x) => x.id === R.id); if (!w) return [callout("", null, "No encontré ese frente.")];
+  const s = w.story ? story(w.story) : null;
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Frente de trabajo ", demoTag()), h("h1", { tabindex: "-1" }, w.title),
+      h("p", { class: "lead" }, `Abierto desde ${w.opened_from || w.stage} · ${({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar" }[w.state])} · ${ago(w.updated)}`),
+      h("div", { class: "row" }, s ? h("button", { class: "btn", type: "button", onclick: () => nav("story", s.id) }, "Ver " + s.id) : null,
+        w.state === "waiting-for-you" ? h("button", { class: "btn board", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "approve"; crew.text = `Apruebo "${w.title}".`; crew.open = true; render(); } }, "Aprobar") : null)),
+    w.steps ? card("steps", "Recorrido por etapas", "un frente vuelve a etapas anteriores sin perder lo hecho", [h("div", { class: "life" }, w.steps.map((st) => h("div", { class: "st " + (st.state === "done" ? "done" : st.state === "waiting-for-you" ? "cur" : ""), title: st.text },
+      h("i", {}), STAGES.find((x) => x.id === st.stage).name, h("small", {}, st.text))))]) : null,
+    card("actors", "Quiénes participan", String(w.actors.length), [w.actors.length ? h("ul", { class: "rows" }, w.actors.map(actor).filter(Boolean).map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: ROLE_ES[a.role] + " · " + (stateEs[a.state] || a.state) }))) :
+      h("p", { class: "callout" }, "Nadie todavía. Desde el compositor podés pedir una sesión a Harbor o una tarea a Swarm.")])];
+};
+
+/* ---------- peeks: leaves that open over the focus ---------- */
+const PK = {};
+PK.actor = (id) => {
+  const a = actor(id); if (!a) return null;
+  const runs = Object.values(X.runs).flat().filter((r) => "kk:" + r.agent === id || "harbor:" + r.session === id);
+  const msgs = threadOf(id);
+  const reach = reachOf(a);
+  return { eyebrow: [sysTag(a), " ", ROLE_ES[a.role] || a.role, a.demo ? demoTag() : null], title: a.name, body: [
+    kv([["Estado", `${stateEs[a.state] || a.state}${a.last_seen ? " · visto " + ago(a.last_seen) : ""}`], a.model && ["Modelo o agente", a.model], a.account && ["Cuenta", a.account],
+      a.story && ["Historia", h("button", { class: "tag", type: "button", onclick: () => nav("story", a.story) }, a.story)], a.stories && ["Historias", h("span", { class: "tags" }, a.stories.slice(0, 8).map((x) => h("button", { class: "tag", type: "button", onclick: () => nav("story", x) }, x)))],
+      a.convoy && ["Convoy", String(a.convoy)], a.branch && ["Rama", h("code", {}, a.branch)], a.parent && ["Lo lanzó", actor(a.parent)?.short || a.parent], a.url && ["Sesión", h("a", { href: a.url, target: "_blank", rel: "noopener" }, "abrir en claude.ai")],
+      ["Autoría", "sin verificar (ningún sistema firma todavía)"]]),
+    h("div", { class: "callout " + (reach.ok ? "" : "gap") }, h("b", {}, reach.ok ? "Cómo le llega un mensaje: " : "No se le puede escribir: "), reach.text),
+    reach.ok ? h("button", { class: "btn", type: "button", onclick: () => { crew.actor = id; crew.open = true; closePeek(); setTimeout(() => $("#crew textarea")?.focus(), 50); } }, "Escribirle") : null,
+    runs.length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Corridas"), h("ul", { class: "rows" }, runs.map((r) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, h("span", { class: "t" }, r.agent + " · " + (r.verdict || "corriendo")), h("span", { class: "s" }, `${hm(r.started)}–${r.ended ? hm(r.ended) : "ahora"} UTC · ${r.model}`))))))) : null,
+    msgs.length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Conversación"), msgs.map(msgEl)) : null] };
+};
+PK.msg = (id) => { const m = X.harbor.inbox.find((x) => x.id === id); if (!m) return null; const a = actor("harbor:" + m.from);
+  return { eyebrow: [h("span", { class: "sys" }, "HARBOR"), " ", m.kind === "question" ? "pregunta" : "mensaje", demoTag()], title: `${m.id} · de ${a ? a.short : m.from}`, body: [h("p", {}, m.text), kv([["Para", m.to], ["Estado", m.state], ["Enviado", hm(m.at) + " UTC"]]),
+    h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "harbor:" + m.from; crew.kind = "answer"; crew.re = m.id; crew.open = true; closePeek(); setTimeout(() => $("#crew textarea")?.focus(), 50); } }, "Responder")] }; };
+PK.scenario = (key) => { const [sid, sc] = key.split("."); const s = story(sid), x = s.scenarios.find((y) => y.id === sc);
+  return { eyebrow: "Escenario · " + sid, title: key, body: [h("p", {}, x.title), x.tests.length ? kv([["Tests", h("span", { class: "tags" }, x.tests.map((t) => h("span", { class: "tag" }, t)))]]) : callout("gap", "Sin test.", "TRACE-1 lo pide al terminar la historia."),
+    callout("gap", "No registrado hoy:", "si pasó o falló en cada corrida, y si el test existió antes que el código.")] }; };
+PK.escape = (id) => { const r = D.escapes.rows[id]; return r && { eyebrow: "Escape · " + r.date, title: id, body: [kv([["Encontrado por", r.found_by], ["Qué se escapó", r.what], ["Clase", r.class], ["Check que quedó", r.check]])] }; };
+PK.escapes = (sid) => { const s = story(sid); return { eyebrow: "Escapes · " + sid, title: plural(s.escapes.length, "escape", "escapes"), body: [h("ul", { class: "rows" }, s.escapes.map((e) => irow(() => openPeek("escape", e), { t: e + " · " + (D.escapes.rows[e]?.what || ""), s: D.escapes.rows[e]?.found_by })))] }; };
+PK.commit = (key) => { const [sid, i] = key.split("#"); const c = story(sid).commits[+i]; return c && { eyebrow: "Commit · " + sid, title: c.sha.slice(0, 7), body: [h("p", {}, h("b", {}, c.subject)), c.body ? h("p", {}, md(c.body)) : null, kv([["Fecha", day(c.date)], ["Trailer", c.kind + ": " + sid], ["Rol (inferido)", ROLE_ES[c.role] || c.role]])] }; };
+PK.round = (key) => { const [sid, n] = key.split("#"); const r = story(sid).rounds.find((x) => x.n === +n); return r && { eyebrow: "Ronda de breaker · " + sid, title: "Ronda " + r.n, body: [kv([["Head atacado", h("code", {}, r.head)], ["Resultado", r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"], ["Severidades", r.severities.join(", ") || "—"]]), h("p", {}, md(r.summary)),
+  callout("gap", "No registrado hoy:", "el breaker frío que la corrió y cada hallazgo como dato (DASH-001, DASH-002).")] }; };
+PK.run = (key) => { const [sid, i] = key.split("#"); const r = X.runs[sid][+i]; return r && { eyebrow: ["Corrida · " + sid, demoTag()], title: r.agent, body: [kv([["Paso", r.step + (r.mode ? " · modo " + r.mode : "")], ["Modelo", r.model], ["Inicio", hm(r.started) + " UTC"], ["Fin", r.ended ? hm(r.ended) + " UTC" : "corriendo"], ["Veredicto", r.verdict || "—"]]),
+  r.findings.length ? h("ul", { class: "rows" }, r.findings.map((f) => h("li", {}, h("div", { class: "irow static" }, pill(f.severity, ["BLOCKING", "HIGH"].includes(f.severity) ? "wait" : "todo"), h("span", { class: "m" }, f.text))))) : null] }; };
+PK.task = (id) => { const t = X.swarm.tasks.find((x) => x.id === id); return t && { eyebrow: [h("span", { class: "sys" }, "SWARM"), " tarea", demoTag()], title: t.title, body: [kv([["Id", h("code", {}, t.id)], ["Historia", t.ref], ["Estado", t.state], ["Helper", t.helper ? actor("swarm:" + t.helper).name : "nadie todavía"], ["Pidió", t.from], ["Rama", t.branch ? h("code", {}, t.branch) : "—"]])] }; };
+PK["new-ws"] = (from) => {
+  const opts = [["reopen", "Reabrir una etapa", "Cambiar alcance, contexto o stack. Lo hecho no se pierde: el frente vuelve a la etapa y baja hasta el backlog."],
+    ["feature", "Agregar una funcionalidad", "Intake corto → PRD → historias nuevas en el backlog."], ["fix", "Arreglar algo que se escapó", "Un fix con su escape y el check que lo cubre."],
+    ["bugbash", "Correr un bug bash", "Buscar lo que se escapó con lentes en paralelo."], ["release", "Preparar una versión", "Convoy, CHANGELOG, tag."]];
+  let pick = from.startsWith("story:") ? "fix" : from ? "reopen" : "feature";
+  const ta = h("textarea", { rows: "3", style: "width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--ground)", placeholder: "Qué querés lograr, en una o dos oraciones", "aria-label": "Qué querés lograr" });
+  const box = h("div", {});
+  const draw = () => box.replaceChildren(h("ul", { class: "rows" }, opts.map(([k, t, s]) => h("li", {}, h("button", { class: "irow", type: "button", "aria-pressed": String(pick === k), style: pick === k ? "background:var(--sel)" : "", onclick: () => { pick = k; draw(); } },
+    h("span", { class: "dot " + (pick === k ? "prog" : "") }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s" }, s)))))));
+  draw();
+  return { eyebrow: "Frente de trabajo nuevo", title: from.startsWith("story:") ? "Rama desde " + from.slice(6) : from ? "Desde " + STAGES.find((s) => s.id === from)?.name : "¿Qué querés hacer?", body: [box, ta,
+    h("p", { class: "callout" }, "El puente arma el pedido para la sesión que vigila el tablero (la que corre el skill correspondiente). Nada se ejecuta hasta que lo envíes."),
+    h("div", { class: "crow" }, h("button", { class: "btn", type: "button", onclick: () => { local.intents.push({ id: "i-local-" + (local.intents.length + 1), at: new Date().toISOString(), kind: "open-ws", target: "bridge", text: `${pick}: ${ta.value || "(sin detalle)"}`, state: "checked (demo)" }); closePeek(); toast("Pedido armado (demo): el puente abriría el frente."); } }, "Abrir el frente"))] };
+};
+PK["intent-preview"] = (what) => {
+  const sid = what.startsWith("build:") ? what.slice(6) : D.stories.find((s) => s.state === "ready")?.id;
+  return { eyebrow: "Qué va a pasar", title: "Construir " + sid, body: [h("ul", { class: "rows" },
+    irow(() => {}, { t: "Pedir un vessel a Harbor", s: "El puente le escribe al harbormaster para que haga `wanted add --role vessel --story " + sid + "`", right: h("span", { class: "auth proto" }, "protocolo") }),
+    irow(() => {}, { t: "Pedir una tarea a Swarm", s: "`swarm.py ask --ref keelokit:" + sid + "` · lo toma quien tenga capacidad", right: h("span", { class: "auth proto" }, "protocolo") }),
+    irow(() => {}, { t: "Construirla en esta sesión", s: "`/keelokit:build-story " + sid + "` en la sesión que vigila el tablero", right: h("span", { class: "auth msg" }, "pedido") })),
+    callout("demo-c", "Prototipo:", "nada se envía. En el plugin, cada opción es un intent que el puente valida y ejecuta (docs/dashboard-agents.md §4).")] };
+};
+
+function renderPeek() {
+  const P = $("#peek");
+  if (!R.peek || !PK[R.peek.type]) { P.classList.remove("open"); P.setAttribute("aria-hidden", "true"); return; }
+  const p = PK[R.peek.type](R.peek.id);
+  if (!p) { P.classList.remove("open"); return; }
+  $("#sheet").replaceChildren(h("header", {}, h("div", { class: "t" }, h("p", { class: "eyebrow", style: "font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--ink3);margin:0 0 4px" }, p.eyebrow), h("h2", { id: "peek-h", tabindex: "-1" }, p.title)),
+    h("button", { class: "x", type: "button", "aria-label": "Cerrar", onclick: closePeek }, "×")), h("div", { class: "pb" }, p.body));
+  P.classList.add("open"); P.setAttribute("aria-hidden", "false");
+  setTimeout(() => $("#peek-h")?.focus(), 30);
+}
+$("#peek").addEventListener("click", (e) => { if (e.target.dataset.close != null) closePeek(); });
+
+/* ---------- crew drawer: actors in context · thread · intent composer ---------- */
+function ctxOf() {
+  if (R.view === "story") return { story: R.id, label: R.id };
+  if (R.view === "ws") { const w = X.workstreams.find((x) => x.id === R.id); return { ws: w, label: w?.title }; }
+  return { label: "en vivo" };
+}
+function threadOf(id) {
+  const out = [];
+  const hid = id.startsWith("harbor:") ? id.slice(7) : null, sw = id.startsWith("swarm:") ? id.slice(6) : null;
+  if (hid) X.harbor.inbox.filter((m) => m.from === hid || m.to === hid || (m.to === "person:leo" && m.from === hid)).forEach((m) => out.push({ sys: "harbor", ...m, me: m.from.startsWith("person:") }));
+  if (sw) X.swarm.inbox.filter((m) => m.from === sw || m.to === sw).forEach((m) => out.push({ sys: "swarm", ...m, me: false }));
+  local.intents.filter((i) => i.target === id).forEach((i) => out.push({ sys: "puente", id: i.id, text: i.text, at: i.at, state: i.state, me: true, kind: i.kind }));
+  return out.sort((a, b) => a.at.localeCompare(b.at));
+}
+const msgEl = (m) => h("div", { class: "msg" + (m.me ? " me" : "") }, h("div", { class: "meta" }, h("span", { class: "sys" }, m.sys.toUpperCase()), m.me ? "vos" : (actor((m.sys === "swarm" ? "swarm:" : "harbor:") + m.from)?.short || m.from), "·", hm(m.at), m.kind && m.kind !== "message" ? "· " + m.kind : null, m.re ? "· re " + m.re : null),
+  h("div", {}, m.text), h("div", { class: "st" }, `${m.id} · ${m.state}`));
+
+function reachOf(a) {
+  if (!a) return { ok: false, text: "" };
+  if (a.id === "bridge") return { ok: true, text: "La sesión que vigila el tablero recibe el pedido como si lo escribieras vos." };
+  if (a.system === "person") return { ok: false, text: "Sos vos." };
+  if (a.kind === "subagent") return a.state === "done" ? { ok: false, text: `Un ${a.role} termina con su corrida. Escribile a la sesión que lo lanzó.` } : { ok: true, text: "Por su orquestador: el puente le escribe al vessel, que se lo pasa con SendMessage." };
+  if (a.system === "harbor") { const acc = X.harbor.accounts.find((x) => x.account === a.account);
+    if (a.state === "lost") return { ok: false, text: "Sesión perdida: no da señales desde " + hm(a.last_seen) + " UTC. Harbor ya pidió otra (w-0007)." };
+    return { ok: true, text: `Buzón de Harbor (harbor.py msg send). Lo entrega el despachador de ${a.account}${acc && acc.watcher !== "alive" ? ", que hoy no está vivo: quedará en cola" : ""}. Le llega como dato.` }; }
+  if (a.system === "swarm") return a.account === "leo-b" ? { ok: true, text: "Es tu agente: la nota atestiguada sale de swarm.keelokit.com. Desde acá, el puente usa swarm.py say (llega como dato)." } :
+    { ok: true, text: "Swarm: a otro miembro solo le llegan datos (say) o tareas (ask, route). No se le pueden dar órdenes por mensaje." };
+  if (a.system === "keelokit") return { ok: false, text: "Sesión histórica: ya terminó." };
+  return { ok: false, text: "" };
+}
+const KINDS = [["ask", "Preguntar"], ["tell", "Indicar"], ["assign", "Asignar"], ["session", "Pedir sesión"], ["pause", "Pausar"], ["approve", "Aprobar"], ["answer", "Responder"]];
+function preview(target, kind, text) {
+  const t = text || "…";
+  const q = JSON.stringify(t.length > 60 ? t.slice(0, 60) + "…" : t);
+  if (kind === "approve") {
+    if (target && target.startsWith("harbor:")) return { auth: ["you", "lo hacés vos"], cmd: "harbor.py convoy approve 12", how: "Zarpar un convoy lo aprueba una persona en su terminal; el puente no puede." };
+    return { auth: ["msg", "pedido"], cmd: "comentario en el tablero", how: "La sesión lo recibe como tu palabra y te pide confirmar en el chat si la acción es tuya." };
+  }
+  if (!target || target === "bridge") return { auth: ["msg", "pedido"], cmd: "comentario en el tablero", how: "Lo recibe la sesión que vigila el tablero." };
+  const a = actor(target), r = reachOf(a);
+  if (!r.ok) return { auth: ["no", "no llega"], cmd: "—", how: r.text };
+  if (target.startsWith("role:")) return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to <cada worker de ${target.split(" ")[1]}> ${q}`, how: "El puente resuelve el rol a las sesiones que tienen la historia." };
+  if (a.system === "harbor") {
+    if (kind === "session") return { auth: ["proto", "protocolo"], cmd: `harbor.py msg send --to harbormaster "pedido: vessel para ${a.story || "…"}"`, how: "Hoy solo el harbormaster puede hacer wanted add." };
+    if (kind === "pause") return { auth: ["proto", "protocolo"], cmd: `harbor.py account pause ${a.account}`, how: "Pausa la cuenta entera; Harbor no pausa una sola sesión." };
+    return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to ${a.raw.id}${kind === "ask" ? " --kind question" : kind === "answer" ? " --kind answer" + (crew.re ? " --re " + crew.re : "") : ""} ${q}`, how: r.text };
+  }
+  if (a.system === "swarm") {
+    if (kind === "assign") return { auth: ["proto", "protocolo"], cmd: `swarm.py ask --ref keelokit:${ctxOf().story || "<ID>"} --to ${a.account} ${q}`, how: "Una tarea: la reglas de reclamo de Swarm deciden." };
+    if (kind === "pause") return { auth: ["you", "lo hacés vos"], cmd: "swarm.keelokit.com → pausar", how: "Pausar un miembro lo hace su dueño desde la web de Swarm." };
+    return { auth: ["msg", "mensaje"], cmd: `swarm.py say --to ${a.account} ${q}`, how: r.text };
+  }
+  if (a.kind === "subagent") return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to ${a.parent.slice(7)} "para ${a.name}: …"`, how: r.text };
+  return { auth: ["no", "no llega"], cmd: "—", how: r.text };
+}
+function renderCrew() {
+  const app = $("#app"); app.classList.toggle("crew-closed", !crew.open);
+  $("#crewbtn").setAttribute("aria-expanded", String(crew.open));
+  if (!crew.open) { $("#crew").replaceChildren(); return; }
+  const ctx = ctxOf(), list = actorsFor(ctx);
+  if (!crew.actor || (crew.actor !== "bridge" && !actor(crew.actor) && !crew.actor.startsWith("role:"))) crew.actor = list.find((a) => reachOf(a).ok)?.id || "bridge";
+  const targets = [["bridge", "Puente (esta sesión)"], ...list.map((a) => [a.id, `${a.short} · ${a.system}`])];
+  if (ctx.story) targets.push(["role:vessel " + ctx.story, `Rol: vessel de ${ctx.story}`]);
+  if (!targets.some(([v]) => v === crew.actor)) { const a = actor(crew.actor); if (a) targets.push([a.id, `${a.short} · ${a.system}`]); }
+  const thread = crew.actor && crew.actor !== "bridge" && !crew.actor.startsWith("role:") ? threadOf(crew.actor) : local.intents.filter((i) => i.target === crew.actor).map((i) => ({ sys: "puente", id: i.id, text: i.text, at: i.at, state: i.state, me: true }));
+  const ta = h("textarea", { "aria-label": "Mensaje", placeholder: "Escribí qué querés que sepa o haga…", oninput: (e) => { crew.text = e.target.value; drawPrev(); } });
+  ta.value = crew.text || "";
+  const prevBox = h("div", { class: "preview", "aria-live": "polite" });
+  const drawPrev = () => { const p = preview(crew.actor, crew.kind, crew.text); prevBox.replaceChildren(h("div", { style: "display:flex;gap:6px;align-items:center;margin-bottom:3px" }, h("span", { class: "auth " + p.auth[0] }, p.auth[1]), h("span", {}, "el puente ejecuta:")), h("code", {}, p.cmd), h("div", { style: "margin-top:3px" }, p.how));
+    sendBtn.disabled = p.auth[0] === "no" || p.auth[0] === "you" || !crew.text.trim(); };
+  const sendBtn = h("button", { class: "btn", type: "button", onclick: () => {
+    const p = preview(crew.actor, crew.kind, crew.text);
+    local.intents.push({ id: "i-local-" + (local.intents.length + 1), at: new Date(X.as_of).toISOString(), kind: crew.kind, target: crew.actor, text: crew.text, state: "en cola (demo) · " + p.cmd.split(" ").slice(0, 3).join(" ") });
+    crew.text = ""; crew.re = null; renderCrew(); toast("Intent registrado (demo). En el plugin, el puente lo valida y lo ejecuta.");
+  } }, "Enviar");
+  $("#crew").replaceChildren(
+    h("div", { class: "chead" }, h("h2", {}, "Equipo · " + (ctx.label || "")), h("button", { class: "x", type: "button", "aria-label": "Cerrar el panel de equipo", onclick: () => { crew.open = false; render(); } }, "×")),
+    h("div", { class: "cactors" }, list.length ? list.map((a) => h("button", { class: "arow", type: "button", "aria-pressed": String(crew.actor === a.id), onclick: () => { crew.actor = a.id; renderCrew(); } },
+      av(a), h("span", { class: "m" }, h("span", { class: "t" }, a.short), h("span", { class: "s" }, `${a.system} · ${stateEs[a.state] || a.state}${a.last_seen ? " · " + ago(a.last_seen) : ""}`)), a.demo ? demoTag() : null)) :
+      h("p", { class: "callout" }, "Nadie trabaja en esto ahora. Escribile al puente para empezar.")),
+    h("div", { class: "thread", "aria-label": "Conversación" }, thread.length ? thread.map(msgEl) : h("p", { class: "callout" }, "Sin mensajes todavía.")),
+    h("div", { class: "composer" },
+      h("label", { class: "to" }, "Para", h("select", { onchange: (e) => { crew.actor = e.target.value; renderCrew(); } }, targets.map(([v, t]) => h("option", { value: v, selected: v === crew.actor ? "" : null }, t)))),
+      h("div", { class: "seg", role: "group", "aria-label": "Tipo de pedido" }, KINDS.map(([k, t]) => h("button", { type: "button", "aria-pressed": String(crew.kind === k), onclick: () => { crew.kind = k; renderCrew(); } }, t))),
+      ta, prevBox, h("div", { class: "crow" }, h("button", { class: "btn quiet", type: "button", onclick: () => { navigator.clipboard?.writeText(crew.text); toast("Copiado"); } }, "Copiar"), sendBtn)));
+  drawPrev();
+}
+
+/* ---------- breadcrumbs, tabs, render ---------- */
+function crumbs() {
+  const c = [["Inicio", () => nav("home")]];
+  if (R.view === "inbox") c.push(["Te espera"]);
+  if (R.view === "crew") c.push(["Equipo en vivo"]);
+  if (R.view === "stage") { const s = STAGES.find((x) => x.id === R.id); c.push([s?.name, () => nav("stage", R.id)]); if (R.sub) c.push([R.sub.split(":").slice(1).join(":").replace(/^docs\/context\//, "")]); }
+  if (R.view === "story") { const s = story(R.id); c.push(["Build", () => nav("stage", "build")], [s?.epic, () => { listFilter.q = s.epic; nav("stage", "build"); }], [R.id]); }
+  if (R.view === "ws") c.push(["Frentes"], [X.workstreams.find((w) => w.id === R.id)?.title]);
+  if (R.peek && PK[R.peek.type]) c.push([R.peek.id.split(/[#:]/).pop()]);
+  $("#crumbs").replaceChildren(...c.map(([t, on], i) => h("li", {}, h("button", { type: "button", "aria-current": i === c.length - 1 ? "page" : null, onclick: on || null }, t))));
+}
+function renderTabs() {
+  const ib = inbox().length;
+  const T = [["home", "⌂", "Inicio"], ["inbox", "!", "Te espera"], ["stages", "≡", "Etapas"], ["ws", "⑂", "Frentes"], ["crew", "◎", "Equipo"]];
+  $("#tabs").replaceChildren(...T.map(([k, ic, t]) => h("button", { type: "button", "aria-current": (R.view === k || (k === "stages" && ["stage", "story"].includes(R.view))) ? "page" : null,
+    onclick: () => { if (k === "stages" || k === "ws") { $("#app").classList.toggle("show-side"); } else { $("#app").classList.remove("show-side"); if (k === "crew" && innerWidth < 760) { crew.open = !crew.open; render(); } else nav(k); } } },
+    h("span", { class: "ic", "aria-hidden": "true" }, ic), t, k === "inbox" && ib ? h("span", { class: "badge" }, String(ib)) : null)));
+}
+function render() {
+  renderSide(); renderList(); crumbs(); renderTabs();
+  const f = (V[R.view] || V.home)() || [callout("", null, "No encontré esa vista.")];
+  $("#focus").replaceChildren(h("div", { class: "focus-in" }, f));
+  $("#focus").scrollTop = 0;
+  renderCrew(); renderPeek();
+  const t = document.querySelector("#focus h1"); $("#announce").textContent = t ? t.textContent : "";
+}
+function toast(t) { const el = h("div", { class: "toast", role: "status" }, t); document.body.append(el); setTimeout(() => el.remove(), 2800); }
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (R.peek) { closePeek(); e.preventDefault(); } else if (innerWidth < 1280 && crew.open) { crew.open = false; render(); } }
+  if (e.key === "/" && !e.target.closest("input,textarea,select")) { const s = $("#list .search"); if (s) { s.focus(); e.preventDefault(); } }
+});
+$("#crewbtn").addEventListener("click", () => { crew.open = !crew.open; render(); });
+$("#mside").addEventListener("click", () => $("#app").classList.toggle("show-side"));
+$("#theme").addEventListener("click", () => { const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.theme = dark ? "light" : "dark"; try { localStorage.setItem("kk-theme", r.dataset.theme); } catch (_) {} });
+try { const t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("kk-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+{ const t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t; }
+
+function applyDemo() {
+  // a Harbor worker holding a story makes it in-progress (docs/ledger.md, "Harbor and Swarm")
+  for (const w of X.harbor.workers) if (w.state === "active" && w.story) { const s = story(w.story); if (s && !isDone(s)) { s.state = "in-progress"; s.demo = true; } }
+  crew.open = innerWidth >= 1280;
+}
+function start(data, demo) { D = data; X = demo; applyDemo(); buildActors(); R = parse(); render(); }
+async function boot() {
+  $("#focus").replaceChildren(h("div", { class: "focus-in" }, h("section", { class: "hero", "aria-busy": "true" }, h("p", { class: "eyebrow" }, "Cargando"), h("h1", {}, "Leyendo el proyecto…"))));
+  const ed = JSON.parse(document.getElementById("keelokit-data").textContent), ex = JSON.parse(document.getElementById("keelokit-demo").textContent);
+  try {
+    const d = ed || await (await fetch("../data.json")).json();
+    const x = ex || await (await fetch("demo.json")).json();
+    start(d, x);
+  } catch (e) {
+    $("#focus").replaceChildren(h("div", { class: "focus-in" }, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Sin datos"), h("h1", {}, "No pude leer los datos"),
+      h("p", { class: "lead" }, md("Generá `prototypes/drilldown/data.json` con build_data.py y serví la carpeta con `python3 -m http.server`, o usá la versión con datos embebidos (`--inline`).")))));
+  }
+}
+boot();
+</script>
+</body>
+</html>
