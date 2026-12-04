@@ -1336,25 +1336,33 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog(BOOK_003='["SC-003", "SC-020"]')
                 self.error_naming(self.doctor(), "SC-020", "Out")
 
-    def test_PLAN_001_S1_r7_an_unknown_bucket_label_is_one_error_and_closes_the_region(self):
-        """Breaker round 7 (ESC-824): `**Won't do:**`, `**Non-goals:**` or `**Nice to have (later):**` named no bucket,
-        so the lines under them silently kept the bucket above. Inside a scope region a bold label line naming no
-        bucket, with id lines under it, is one error: unknown bucket label "…": use In, Later or Out (Dentro, Después,
-        Fuera). It closes the region: its id lines get no In or priority error."""
+    def test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above(self):
+        """Breaker round 7 (ESC-824) first made `**Won't do:**`, `**Non-goals:**` or `**Nice to have (later):**` inside
+        a scope region one "unknown bucket label" error that closed the region. Breaker round 8 (ESC-617, ESC-628)
+        replaced that guess with an explicit rule: a bold line alone that names no bucket and no note area is a group
+        line, in any bucket; its list items are lines of the bucket above and get that bucket's checks. So an In line
+        under it needs its priority, and a story serving a line under it is told the bucket it is in."""
         self.base()
-        for old, label, name in (("**Out (explicitly):**", "**Won't do:**", "Won't do"),
-                                 ("**Out (explicitly):**", "**Non-goals:**", "Non-goals"),
-                                 ("**Later:**", "**Nice to have (later):**", "Nice to have (later)")):
-            with self.subTest(label):
-                self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
+        with self.subTest("**Nice to have (later):** inside In"):
+            self.prd(PRD.replace("**Later:**", "**Nice to have (later):**"))  # SC-010, no priority, is now an In line
+            out = self.doctor()
+            self.no_error_naming(out, "unknown bucket label")
+            self.error_naming(out, "SC-010", "(must), (should) or (could)")
+        for label in ("**Won't do:**", "**Non-goals:**"):
+            with self.subTest(f"{label} inside Later"):
+                self.prd(PRD.replace("**Out (explicitly):**", label))  # SC-020 is now a Later line
+                self.backlog()
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
+                self.no_error_naming(out, "unknown bucket label")
+                self.healthy(out)
+                self.backlog(BOOK_003='["SC-003", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "puts in Later")
 
     def test_PLAN_001_S1_r7_bullets_under_a_subheading_with_no_id_are_notes(self):
         """Breaker round 7 (ESC-825): `### Notes` after the Out lines (or under In) with plain bullets read each one as
-        "scope line without an id". A `###` or deeper heading keeps the bucket (ESC-659), but when no bullet under it
-        has an id its bullets are notes. When one does, an id-less bullet there is still an error."""
+        "scope line without an id". A `###` or deeper heading keeps the bucket (ESC-659). Breaker round 8 (ESC-617)
+        replaced "no id under it means notes" with named note areas: `### Notes` is one, so its bullets are notes;
+        under any other subheading an id-less bullet is an error."""
         self.base()
         for case, text in (
             ("### Notes after Out", PRD + "\n### Notes\n- One shop only until 2028.\n- Payment provider not chosen yet.\n"),
