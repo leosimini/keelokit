@@ -705,8 +705,9 @@ ALWAYS = {v: rf"(?i:(?P<q>['\"]?)(?:{v}|\$\{{\{{\s*{v}\s*\}}\}})(?P=q))[ \t]*(?:
 
 def strip_js_comments(text: str) -> str:
     """JS/TS source without the comments that start a line (ESC-640, ESC-648): a line whose first characters, past
-    indentation and a BOM, are `//`, and a `/* … */` block whose `/*` starts a line and that a `*/` closes (a JSDoc
-    block too; what follows the `*/` on its line is kept). An unclosed `/*` hides nothing. No string, template or regex
+    indentation and a BOM, are `//`, and a `/* … */` block whose `/*` starts a line and whose first `*/` ends its line,
+    only blanks after it (a JSDoc block too). A `/*` whose first `*/` has more after it on its line (a glob in a later
+    string, `'src/**/*.ts'`, ESC-919; `/* old */ it(…)`) and an unclosed `/*` hide nothing. No string, template or regex
     literal is tracked, so none can change which titles count (`/\\/*$/`, JSX text `src/*.ts`, a title holding `//`).
     Known limit: a comment after code on its line (`run(); // it('…')`) is read as code, so a title there counts.
     One pass over the lines, and one back to know where each `*/` is: linear."""
@@ -720,10 +721,10 @@ def strip_js_comments(text: str) -> str:
         if head.startswith("//"):
             kept.append("")
         elif head.startswith("/*") and (end := head.find("*/", 2)) != -1:
-            kept.append(head[end + 2:])
-        elif head.startswith("/*") and (last := closing[i + 1]) != -1:
-            kept.extend([""] * (last - i))
-            kept.append(lines[last][lines[last].find("*/") + 2:])
+            kept.append("" if not head[end + 2:].strip() else lines[i])
+        elif head.startswith("/*") and (last := closing[i + 1]) != -1 \
+                and not lines[last][lines[last].find("*/") + 2:].strip():
+            kept.extend([""] * (last - i + 1))
             i = last
         else:
             kept.append(lines[i])
@@ -744,9 +745,10 @@ def py_test_titles(text: str) -> list[str]:
     them, never one that names skip or xfail in its arguments, as a parametrize case does, ESC-916), a module with a
     skipping `pytestmark` (annotated too), a test whose first statement, past a docstring, is `self.skipTest(…)`,
     `raise SkipTest(…)` (`unittest.SkipTest` too, ESC-641), `pytest.skip(…)`, `pytest.xfail(…)` or a bare `skip(…)`;
-    every test of a class whose `setUp`, `setUpClass`, `setup_method` or `setup_class` starts so, and of a module with a
-    top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or whose `setUpModule` or
-    `setup_module` starts so (ESC-916). A file that doesn't parse (or nests too deep to) has none."""
+    every test of a class with a skipping class-level `pytestmark` or whose `setUp`, `setUpClass`, `setup_method` or
+    `setup_class` skips in any of its top-level statements (after `super().setUp()` too, ESC-917), and of a module with
+    a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or whose `setUpModule` or
+    `setup_module` skips so (ESC-916). A file that doesn't parse (or nests too deep to) has none."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -783,23 +785,33 @@ def py_test_titles(text: str) -> list[str]:
             first = body[1]  # past the docstring
         return first
 
+    def setup_skips(stmt: ast.stmt, names: tuple[str, ...]) -> bool:
+        """A setup hook named in `names` that skips in any of its top-level statements (ESC-917)."""
+        return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in names \
+            and any(skips(s) for s in stmt.body)
+
+    def pytestmark_off(stmt: ast.stmt) -> bool:
+        """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917)."""
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            return False
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value)
+
     def skipped(node: ast.AST) -> bool:
         if any(says_off(d) for d in getattr(node, "decorator_list", [])):
             return True
         if isinstance(node, ast.ClassDef):
-            return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                       and n.name in ("setUp", "setUpClass", "setup_method", "setup_class")
-                       and skips(first_of(n)) for n in node.body)
+            return any(pytestmark_off(n) or setup_skips(n, ("setUp", "setUpClass", "setup_method", "setup_class"))
+                       for n in node.body)
         return skips(first_of(node))
 
     def module_skip(stmt: ast.stmt) -> bool:
         if isinstance(stmt, ast.Raise):
             return skips(stmt)
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
-            return stmt.name in ("setUpModule", "setup_module") and skips(first_of(stmt))
-        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):  # pytestmark, annotated too (ESC-916)
-            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-            return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value)
+            return setup_skips(stmt, ("setUpModule", "setup_module"))
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            return pytestmark_off(stmt)
         return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
 
     if any(module_skip(n) for n in tree.body):
@@ -2284,7 +2296,10 @@ CONSTRAINTS_PATH = "docs/context/constraints.md"
 NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:MUST|SHOULD)\][ \t]*)?"
                          r"(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
-NFR_ROW_RE = re.compile(r"^[ \t]*\|.*?\b(NFR[-_ \u2013\u2014]?\d+)", re.I)  # a table row naming an NFR id (ESC-914)
+# Under Quality targets, an NFR token on a line not read as a target: a table row (ESC-914), no bullet, a task box, a
+# heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
+NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
 NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
 NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*([a-z]*)")  # `Check: Test` too (ESC-647)
@@ -2298,8 +2313,9 @@ def check_quality_targets() -> dict[str, str]:
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
-    ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). A table row under
-    `## Quality targets` that names an NFR id is an error naming it: targets are list items (ESC-914).
+    ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
+    `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
+    error naming it: targets are list items (ESC-914, ESC-918).
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
     an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
@@ -2318,18 +2334,19 @@ def check_quality_targets() -> dict[str, str]:
         if marks[i] in closer and (end := closer[marks[i]][i + 1]) != -1:
             i = end  # a fenced code block: examples
             continue
-        if line.startswith("#"):
+        heading = line.startswith("#")
+        if heading:
             depth = len(line) - len(line.lstrip("#"))
             if line.lstrip("#").strip().lower().startswith("quality targets"):
                 section = depth
             elif depth <= section:
                 section = 0
-            continue
-        if section and (row := NFR_ROW_RE.match(line)):
-            errors.append(f"{CONSTRAINTS_PATH}: quality target {row.group(1)} is a table row: write targets as list "
-                          "items, e.g. '- [NFR-001] [MUST] The list answers within 800 ms — check: test (S1)'")
-            continue
-        if not (m := NFR_ITEM_RE.match(line)) or m.group(3)[:3].lower() != "nfr":
+        m = None if heading else NFR_ITEM_RE.match(line)
+        if not m or m.group(3)[:3].lower() != "nfr":
+            if section and (token := NFR_TOKEN_RE.search(INLINE_CODE_RE.sub("", line))):
+                errors.append(f"{CONSTRAINTS_PATH}: '{token.group(0)}' under Quality targets is not read as a target: "
+                              "write each target as a list item, '- [NFR-nnn] [MUST|SHOULD] … — check: "
+                              "test|monitor|review (S1)'")
             continue
         lead, opened, nid, closed, rest = m.groups()
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):

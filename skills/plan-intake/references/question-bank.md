@@ -45,8 +45,8 @@ Ask in the user's language, in your own words. **B** = blocking: unanswered → 
 
 ## Q — Quality targets → constraints.md (`## Quality targets`)
 
-How big, how fast and how safe the product must be. Each answer becomes a quality target with an `NFR-nnn` id
-(`references/context-format.md`).
+How big, how fast and how safe the product must be. Each answer with a number becomes a quality target with an
+`NFR-nnn` id (`references/context-format.md`); one with no number is a fact or a gap (see Adaptive rules).
 
 | Id | Question | Accept only if | B |
 |---|---|---|---|
@@ -75,12 +75,14 @@ How big, how fast and how safe the product must be. Each answer becomes a qualit
 - No money flows → P06 = "not monetised yet"; skip D05 if nothing is calculated.
 - No UI (an API, a CLI, a library) → skip Q07.
 - One person or a prototype → Q02, Q04 and Q08 can take one short answer each ("one at once", "down is fine
-  for a day", "nobody is told"); still write them as targets.
+  for a day", "nobody is told").
+- An answer with no number ("nobody is told" for Q08, "none" for Q07) is written as a fact in constraints.md, outside
+  `## Quality targets`, or as a gap, never as an NFR target: the doctor fails a target with no number.
 - A word instead of a number ("fast", "always up", "a lot") → offer a number to accept or change (e.g. 800 ms
   at p95 with the Q02 peak); no number → a gap, never the word.
-- Each Q answer becomes one quality target. Its check: `test` when a test can prove it (Q01–Q03 on seeded
-  volume, a deletion rule from Q06), `monitor` when only production shows it (Q04, Q05, Q08), `review` when a
-  person judges it (Q07).
+- Each Q answer with a number becomes one quality target. Its check: `test` when a test can prove it (Q01–Q03
+  on seeded volume, a deletion rule from Q06), `monitor` when only production shows it (Q04, Q05, Q08), `review`
+  when a person judges it (Q07).
 - Existing repo → confirm what it shows (stack, entities in the schema, environments in CI)
   instead of asking cold.
 - Always ask the blocking questions; everything else can wait as a non-blocking gap.
