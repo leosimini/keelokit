@@ -909,6 +909,40 @@ class StoryShapeTest(unittest.TestCase):
             with self.subTest(sid):
                 self.missing(out, sid, "does not do")
 
+    # ── Round 11: cold breaker 11 ─────────────────────────────────────────────────────────────────────────────
+    def label_counts(self, sections: dict, heading: str, labels: dict[str, str]) -> None:
+        """Each label, as the Context's only Does NOT do line, gives no STORY-1 error."""
+        out = self.judged({sid: body(sections, swap={"context": f"{heading}\nWhy.\n\n{label}\n- y\n"})
+                           for sid, label in labels.items()})
+        for sid in labels:
+            with self.subTest(sid):
+                self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r11_two_spaces_between_the_label_words_count_as_one(self):
+        """Breaker round 11 (ESC-665): `Does  NOT do:` renders as `Does NOT do:` but got a false STORY-1 error. A run
+        of spaces or tabs between the label's words is one space, as in heading names."""
+        self.label_counts(EN, "## Context", {"AUTH-001": "Does  NOT do:", "AUTH-002": "Does NOT   do:",
+                                             "AUTH-003": "Does\tNOT do:"})
+
+    def test_PLAN_003_S2_r11_an_nbsp_between_the_label_words_counts_as_a_space(self):
+        """Breaker round 11 (ESC-665): `Does<NBSP>NOT do:` shows as the label but got a false STORY-1 error."""
+        self.label_counts(EN, "## Context", {"AUTH-001": "Does NOT do:", "AUTH-002": "Does NOT  do:"})
+
+    def test_PLAN_003_S2_r11_extra_whitespace_in_the_spanish_label_counts(self):
+        """Breaker round 11 (ESC-665): `No  hace:` and `No<NBSP>hace:` count as `No hace:`."""
+        self.label_counts(ES, "## Contexto", {"AUTH-001": "No  hace:", "AUTH-002": "No hace:"})
+
+    def test_PLAN_003_S2_r11_no_space_between_the_label_words_is_still_no_label(self):
+        """Breaker round 11 (ESC-665), control: `DoesNOT do:` and `Nohace:` are no label; whitespace runs collapse,
+        but a missing space is not added."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\nDoesNOT do:\n- y\n"}),
+            "AUTH-002": body(ES, swap={"context": "## Contexto\nPor qué.\n\nNohace:\n- y\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
