@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -441,6 +442,132 @@ class PrdDoctorTest(unittest.TestCase):
         run = ci()
         self.assertTrue([w for w in warnings_in(run.stdout) if "PRD-1" in w], run.stdout)
         self.assertEqual(run.returncode, 0, run.stdout)
+
+    # ── Round 1 findings (reviewer, breaker round 1), reproduced ──
+
+    def test_PLAN_001_S4_r1_lines_only_a_done_story_without_serves_delivers_are_warnings(self):
+        """Reviewer R1 (ESC-620): a PRD re-planned with ids, whose done story has no serves and alone delivers SC-001
+        and JRN-001, got "served by no story" errors nobody can clear (done stories are never edited). While any done
+        story has no serves, an unserved In line or journey is a warning that says so; once every done story has
+        serves, it is an error again."""
+        self.prd()
+        self.story("BOOK-001", None)  # built before the ids: SC-001 and JRN-001 are its work
+        self.story("BOOK-002", '["SC-002"]')
+        self.story("BOOK-003", '["SC-003", "MET-001"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.done("BOOK-001")
+        out = self.doctor()
+        self.healthy(out)
+        for iid in ("SC-001", "JRN-001"):
+            self.assertTrue([w for w in warnings_in(out) if iid in w and "serves" in w], out)
+        self.story("BOOK-001", '["SC-001"]')  # every done story now says what it serves: JRN-001 is unplanned
+        self.error_naming(self.doctor(), "JRN-001")
+
+    def test_PLAN_001_S4_r2_done_state_unknown_makes_a_missing_or_wrong_serves_a_warning(self):
+        """Reviewer R2 (ESC-621): with a cut history (a shallow clone, outside CI) any story may be done, so a missing
+        or wrong serves is a warning naming the story, never an error; built as tests/test_doctor.py's LEDGER-001
+        cases cut it."""
+        self.prd()
+        self.backlog()
+        self.story("BOOK-004", None)
+        self.story("BOOK-005", '["SC-020"]')
+        self.story("BOOK-006", '["SC-099"]')
+        self.story("BOOK-007", '["the reminder"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.done("BOOK-001")
+        for n in range(3):
+            self.commit(f"chore: {n}\n\nNo-story: chore")
+        where = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, where)
+        clone = where / "clone"
+        subprocess.run(["git", "clone", "-q", "--depth=2", f"file://{self.root}", str(clone)], check=True,
+                       capture_output=True, env=clean_env())
+        self.assertEqual(sh(clone, "git", "rev-parse", "--is-shallow-repository").strip(), "true", "fixture: shallow")
+        env = {k: v for k, v in clean_env().items() if k not in ("CI", "GITHUB_ACTIONS")}
+        out = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=clone, env=env, capture_output=True,
+                             text=True).stdout
+        self.assertIn("done state unknown", out, "fixture: the history is cut")
+        for sid in ("BOOK-004", "BOOK-005", "BOOK-006", "BOOK-007"):
+            with self.subTest(sid):
+                self.no_error_naming(out, sid)
+                self.assertTrue([w for w in warnings_in(out) if sid in w and "serves" in w], out)
+        self.healthy(out)
+
+    def test_PLAN_001_S1_b1_a_malformed_scope_id_is_an_error(self):
+        """Breaker B1 (ESC-622): `[SC-0004]` and `[SC-04]` were never read, so a must line passed unplanned."""
+        self.base()
+        for bad in ("SC-0004", "SC-04"):
+            with self.subTest(bad):
+                self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n- [{bad}] (must) Pay at the door\n")
+                self.error_naming(self.doctor(), bad, "malformed")
+
+    def test_PLAN_001_S1_b1_a_scope_line_counts_whatever_its_bullet(self):
+        """Breaker B1 (ESC-622): a numbered, `+` or task-list line carrying [SC-nnn] in the Scope section is a scope
+        line: unserved and must, it is an error."""
+        self.base()
+        for case, line in (("numbered", "1. [SC-004] (must) Pay at the door"),
+                           ("plus bullet", "+ [SC-004] (must) Pay at the door"),
+                           ("task list", "- [ ] [SC-004] (must) Pay at the door"),
+                           ("checked task", "- [x] [SC-004] (must) Pay at the door")):
+            with self.subTest(case):
+                self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n{line}\n")
+                self.error_naming(self.doctor(), "SC-004")
+
+    def test_PLAN_001_S1_b2_a_bold_bucket_heading_with_text_after_the_bold_is_read(self):
+        """Breaker B2 (ESC-623): `**In** (MVP):` or `**In (MVP)** — first release` after a Later section kept Later, so
+        an unserved must line under it passed. A bold line that names no bucket keeps the bucket it is in."""
+        self.base()
+        for heading in ("**In** (MVP):", "**In (MVP)** — first release", "**Dentro** (MVP):"):
+            with self.subTest(heading):
+                self.prd(old="**Out (explicitly):**\n",
+                         new=f"{heading}\n- [SC-004] (must) Pay at the door\n\n**Out (explicitly):**\n")
+                self.error_naming(self.doctor(), "SC-004")
+        with self.subTest("a bold line naming no bucket"):
+            self.prd(old="- [SC-003] (could)", new="**For the client:**\n- [SC-003] (could)")
+            out = self.doctor()
+            self.no_error_naming(out, "SC-003")
+            self.healthy(out)
+
+    def test_PLAN_001_S1_b3_ids_in_a_fenced_code_block_are_not_read(self):
+        """Breaker B3 (ESC-624): an example in a fenced block was read as a definition: "defined twice" on a valid PRD,
+        and a new id in it asked for a story."""
+        self.base()
+        for fence in ("```", "~~~"):
+            with self.subTest(fence):
+                self.prd(PRD + f"\n## Notes\n{fence}markdown\n- [SC-001] (must) Book a slot\n"
+                               f"- [SC-005] (must) An example line\n- [JRN-001] x (SC-001)\n{fence}\n")
+                out = self.doctor()
+                self.healthy(out)
+                self.assertNotIn("SC-005", out)
+
+    def test_PLAN_001_S1_b4_a_journey_ending_with_punctuation_reads_its_lines(self):
+        """Breaker B4 (ESC-625): `(SC-001, SC-002).` read as a journey that names no in-scope line."""
+        self.base()
+        for end in (".", ";", " ."):
+            with self.subTest(end):
+                self.prd(old="(SC-001, SC-002)\n", new=f"(SC-001, SC-002){end}\n")
+                self.healthy(self.doctor())
+
+    def test_PLAN_001_S1_b5_the_prd_is_read_in_linear_time(self):
+        """Breaker B5 (ESC-626): the comment strip and the bold-heading match backtracked: 40k unclosed `<!--`
+        (160 KB) and `**x**`, 120k spaces, `y` took 27 to 43 s. A healthy run here takes about a second; the bound
+        is generous (as tests/test_guard.py bounds its ReDoS cases) and the run is cut at 60 s."""
+        self.base()
+        for case, tail in (("unclosed comments", "<!--" * 40000 + "\n"),
+                           ("bold then spaces", "\n**x**" + " " * 120000 + "y\n")):
+            with self.subTest(case):
+                self.prd(PRD + tail)
+                start = time.monotonic()
+                try:
+                    run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True,
+                                         text=True, env=clean_env(), timeout=60)
+                    out = run.stdout + run.stderr
+                except subprocess.TimeoutExpired:
+                    out = None
+                took = time.monotonic() - start
+                self.assertIsNotNone(out, "the doctor ran past 60 s")
+                self.assertNotIn("Traceback", out)
+                self.assertLess(took, 10, f"the doctor took {took:.1f}s on a {len(tail) // 1000} KB tail")
 
     # ── S5: vague words don't pass in the PRD ──
 
