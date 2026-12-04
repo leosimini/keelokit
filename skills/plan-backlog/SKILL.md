@@ -58,6 +58,10 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 - Stories already done (`on-trunk` or later in `python3 .keelokit/bin/ledger.py`) are never edited,
   renumbered or deleted; changes to done work become new stories. While the ledger says `unknown`,
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
+- After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
+  stories with `origin = "feature:<date>"`, each one serving their new ids.
+- A done story whose line moved to Out is never edited: propose a new story that removes the
+  capability, or moving the line back to In.
 - Every In line and every journey of the PRD is served by at least one story; every story
   `serves` at least one id. A PRD without ids (written before them) gets them now: number its
   lines, keep the buckets, and add `serves` to every open story.

@@ -79,3 +79,22 @@ say so to the user: it changes which rules apply and what the bug bash hunts.
 
 Resumable: the files on disk are the state. On a new session, read `docs/context/` and
 `gaps.md`, say what is covered and continue with the open gaps.
+
+## 6. Feature mode — a new feature after gate 2
+
+When `docs/prd.md` exists and gate 2 is approved, a new feature amends what is there; it does not
+start over.
+
+1. Read the request, `docs/context/` and the PRD. Show what they already answer, as in step 1.
+2. Ask only the delta: new users, new rules and invariants, new quality targets, new gaps. The rules
+   of step 2 hold: measurable answers, at most 4 questions per turn.
+   Wishes go to the PRD's Later bucket, as in a first intake.
+3. Write the new facts in `docs/context/` as step 3 says. New `INV-nnn`, `NFR-nnn` and `GAP-nnn` ids
+   go after the highest one in their file; never renumber an existing id.
+4. Amend the PRD. New `SC-nnn`, `JRN-nnn` and `MET-nnn` lines take ids after the highest one of
+   their kind, never reusing an id, not even one whose line was deleted. A line that moves between
+   In, Later and Out keeps its id and gets a row in `## Changes` with the date and the reason why,
+   in one sentence. A new line gets a Changes row too.
+5. Show the amendment to the person: the new lines, the moved lines and their Changes rows. Get
+   their approval and write their name in `Approved by`. No story is planned before the amendment
+   is approved; then hand over to `/keelokit:plan-backlog`.

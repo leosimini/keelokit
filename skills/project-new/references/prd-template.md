@@ -45,3 +45,12 @@ Each one measurable. Quality targets stay there with their ids: name them, don't
 
 ## Open questions
 <Links to GAP ids in docs/context/gaps.md.>
+
+## Changes
+| Date | Change | Why | Approved by |
+|---|---|---|---|
+| <date> | <SC-030 added to In (should) / SC-002 moved from In to Later> | <one sentence> | <name> |
+<Empty until the first amendment after approval. A feature adds its lines with ids after the highest one
+of their kind (SC, JRN, MET), never reusing an id, even a deleted line's. A line that moves between In,
+Later and Out keeps its id and gets a Changes row with the reason why. No story is planned for a
+change before the person approves it.>
