@@ -2466,13 +2466,15 @@ PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, wo
 PRD_BUCKETS = (("In", "in|dentro"),
                ("Later", "later|later releases|next|después|despues|más adelante|mas adelante|más tarde|mas tarde|"
                          r"future|futuro|post[- ]?mvp|(?:phase|fase) (?:[2-9]|[1-9]\d+)"),  # ESC-824
-               ("Out", "out|fuera"))
+               ("Out", r"out|fuera|not in (?:the )?mvp|no entra en (?:el )?mvp"))  # natural Out labels
 # A bucket label, bold or heading, its whitespace collapsed: after optional numbering, the bucket's word, maybe
 # `scope` / `of scope` / `alcance` / `del alcance` / `de alcance`, then the end, a parenthetical, or a colon, comma or
 # dash and free text: `**In scope (MVP):**`, `### 5. Out of scope`, `**Later — after the first 100 bookings:**`,
 # `**Later: after …**`, `**Later, once …:**` (ESC-681, ESC-696). `**Out of hours:**` is a note (ESC-680). Fullmatched
-# on text with single spaces: linear.
-PRD_LABEL_TAIL = r"(?: (?:of scope|scope|del alcance|de alcance|alcance))?(?: ?\([^()]*\))? ?(?:[:,—–].*| - .*| -)?"
+# on text with single spaces: linear. After a scope word, a short release phrase too: `**Out of scope for v1:**`,
+# `**In scope for the pilot:**`; `**Not in the MVP:**` and `**No entra en el MVP:**` are Out.
+PRD_LABEL_TAIL = (r"(?: (?:of scope|scope|del alcance|de alcance|alcance)(?: (?:for|in|para|en) [^:()]{1,40})?)?"
+                  r"(?: ?\([^()]*\))? ?(?:[:,—–].*| - .*| -)?")
 PRD_BUCKET_LABEL_RES = tuple((name, re.compile(rf"(?i)(?:\d+(?:\.\d+)*[.)]? ?)?(?:{words}){PRD_LABEL_TAIL}"))
                              for name, words in PRD_BUCKETS)
 # A metrics table is known by its header (a metric column and a target column), by its section (a metrics heading),
