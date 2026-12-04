@@ -680,30 +680,32 @@ SETUP_STEPS = re.compile(r"(checkout|setup-node|action-setup|setup-uv|setup-pyth
 ALWAYS = {v: rf"(?i:(?P<q>['\"]?)(?:{v}|\$\{{\{{\s*{v}\s*\}}\}})(?P=q))[ \t]*(?:#.*)?$" for v in ("true", "false")}
 
 
-# A JS/TS string literal or comment, from its first character: strings end at their quote or, but for template
-# literals, at the end of the line; a `/* … */` comment at its `*/` (or the end of the text: unclosed). A comment starts
-# only at a token boundary, the start of a line or after whitespace or one of `;{}(),=:`, never right after `\`, `[`,
-# `/` or a word character: `/\/*$/`, `/[/*]/` and JSX text `src/*.ts` are no comment (ESC-645). Every alternative
-# matches from where it starts, so one `sub` reads the text once (ESC-640).
-JS_STRING = r"""'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?|`(?:[^`\\]|\\.)*`?"""
-JS_SKIP_RE = re.compile(JS_STRING + r"|(?<![^\s;{}(),=:])(?://[^\n]*|/\*.*?(?:\*/|\Z))", re.S)
-JS_TAIL_RE = re.compile(JS_STRING + r"|(?<![^\s;{}(),=:])//[^\n]*", re.S)  # past an unclosed `/*`: no `*/` is left
-
-
 def strip_js_comments(text: str) -> str:
-    """JS/TS source without its `//` and `/* … */` comments (a JSDoc block too), in one linear pass that steps over
-    string literals, so `// it('…')` is no test and a title holding `//` or `/*` keeps it (ESC-640). A comment
-    becomes one space. An unclosed `/*` hides nothing, as an unclosed `<!--` (ESC-645): what follows it is read, its
-    line comments left out."""
-    def skip(m: "re.Match[str]") -> str:
-        token = m.group()
-        if not token.startswith("/"):
-            return token
-        if token.startswith("//") or (len(token) >= 4 and token.endswith("*/")):
-            return " "
-        return "/*" + JS_TAIL_RE.sub(skip, token[2:])  # unclosed: the rest of the text, read once more, without it
-
-    return JS_SKIP_RE.sub(skip, text)
+    """JS/TS source without the comments that start a line (ESC-640, ESC-648): a line whose first characters, past
+    indentation and a BOM, are `//`, and a `/* … */` block whose `/*` starts a line and that a `*/` closes (a JSDoc
+    block too; what follows the `*/` on its line is kept). An unclosed `/*` hides nothing. No string, template or regex
+    literal is tracked, so none can change which titles count (`/\\/*$/`, JSX text `src/*.ts`, a title holding `//`).
+    Known limit: a comment after code on its line (`run(); // it('…')`) is read as code, so a title there counts.
+    One pass over the lines, and one back to know where each `*/` is: linear."""
+    lines = text.split("\n")
+    closing = [-1] * (len(lines) + 1)  # closing[i]: the first line from i on holding `*/`, or -1
+    for i in range(len(lines) - 1, -1, -1):
+        closing[i] = i if "*/" in lines[i] else closing[i + 1]
+    kept, i = [], 0
+    while i < len(lines):
+        head = lines[i].lstrip(" \t\ufeff")
+        if head.startswith("//"):
+            kept.append("")
+        elif head.startswith("/*") and (end := head.find("*/", 2)) != -1:
+            kept.append(head[end + 2:])
+        elif head.startswith("/*") and (last := closing[i + 1]) != -1:
+            kept.extend([""] * (last - i))
+            kept.append(lines[last][lines[last].find("*/") + 2:])
+            i = last
+        else:
+            kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
 
 
 def test_titles(text: str, path: str = "") -> list[str]:
@@ -716,8 +718,10 @@ def py_test_titles(text: str) -> list[str]:
     """Active Python tests (`def test_*`, in a class or not), as titles that cite like the JS ones. Like
     `it.skip` and `it.failing`, these don't count: a test or class under a skip or expected-failure decorator
     (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail), a module with a
-    skipping `pytestmark`, a test whose first statement is `self.skipTest(…)` or `raise SkipTest(…)`
-    (`unittest.SkipTest` too, ESC-641), past a docstring. A file that doesn't parse
+    skipping `pytestmark`, a test whose first statement, past a docstring, is `self.skipTest(…)`, `raise SkipTest(…)`
+    (`unittest.SkipTest` too, ESC-641) or a bare `skip(…)`; every test of a class whose `setUp` or `setUpClass` starts
+    so, and of a module with a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910). A file
+    that doesn't parse
     (or nests too deep to) has none."""
     try:
         tree = ast.parse(text)
@@ -731,21 +735,39 @@ def py_test_titles(text: str) -> list[str]:
         except RecursionError:
             return True
 
+    def skips(stmt: ast.AST | None) -> bool:
+        """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)` or a bare `skip(…)`."""
+        if isinstance(stmt, ast.Raise) and stmt.exc is not None:
+            exc = stmt.exc.func if isinstance(stmt.exc, ast.Call) else stmt.exc
+            return getattr(exc, "attr", getattr(exc, "id", None)) == "SkipTest"
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            return False
+        func = stmt.value.func
+        return ((isinstance(func, ast.Attribute) and func.attr in ("skipTest", "skip"))
+                or (isinstance(func, ast.Name) and func.id == "skip"))
+
+    def first_of(node: ast.AST) -> ast.AST | None:
+        body = node.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
+        first = body[0] if body else None
+        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and len(body) > 1:
+            first = body[1]  # past the docstring
+        return first
+
     def skipped(node: ast.AST) -> bool:
         if any(says_off(d) for d in getattr(node, "decorator_list", [])):
             return True
-        body = getattr(node, "body", None)
-        first = body[0] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and body else None
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and len(body) > 1:
-            first = body[1]  # past the docstring
-        if isinstance(first, ast.Raise) and first.exc is not None:
-            exc = first.exc.func if isinstance(first.exc, ast.Call) else first.exc
-            return getattr(exc, "attr", getattr(exc, "id", None)) == "SkipTest"
-        return (isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
-                and isinstance(first.value.func, ast.Attribute) and first.value.func.attr in ("skipTest", "skip"))
+        if isinstance(node, ast.ClassDef):
+            return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ("setUp", "setUpClass")
+                       and skips(first_of(n)) for n in node.body)
+        return skips(first_of(node))
 
-    if any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
-           and says_off(n.value) for n in tree.body):
+    def module_skip(stmt: ast.stmt) -> bool:
+        if isinstance(stmt, ast.Raise):
+            return skips(stmt)
+        return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
+
+    if any((isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
+            and says_off(n.value)) or module_skip(n) for n in tree.body):
         return []
 
     titles: list[str] = []
@@ -2218,10 +2240,10 @@ def check_invariants() -> dict[str, str]:
 CONSTRAINTS_PATH = "docs/context/constraints.md"
 # A list item (`-`, `*`, `+`, `1.`) whose first word, bold or not, bracketed or not, reads as an NFR id: a target when
 # it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643).
-NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(\[?)([A-Za-z]{3}[-_]?\d+)(\]?)(?:\*\*)?(.*)$")
+NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
 NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*([a-z]*)")  # `Check: Test` too (ESC-647)
-NFR_SOURCE_RE = re.compile(r"\(S\d+\)")  # the source note, `(S1)`: no number of the target's
+NFR_SOURCE_RE = re.compile(r"\(S\d+(?:[ \t]*,[ \t]*S\d+)*\)")  # the source note, `(S1)`, `(S1, S2)` (ESC-912)
 NFR_CHECKS = ("test", "monitor", "review")
 
 
@@ -2231,22 +2253,30 @@ def check_quality_targets() -> dict[str, str]:
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644).
-    A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624)."""
+    A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
+    an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
-    section, fence = False, ""
-    for line in strip_comments(text).splitlines():
-        mark = line.strip()[:3]
-        if fence:  # inside a fenced code block: an example
-            fence = "" if mark == fence else fence
-            continue
-        if mark in ("```", "~~~"):
-            fence = mark
+    lines = strip_comments(text).splitlines()
+    marks = [line.strip()[:3] for line in lines]
+    closer = {m: [-1] * (len(lines) + 1) for m in ("```", "~~~")}  # closer[m][i]: the first line from i on marked m
+    for i in range(len(lines) - 1, -1, -1):
+        for m, at in closer.items():
+            at[i] = i if marks[i] == m else at[i + 1]
+    section, i = 0, -1  # section: the level of the Quality targets heading, 0 outside it
+    while (i := i + 1) < len(lines):
+        line = lines[i]
+        if marks[i] in closer and (end := closer[marks[i]][i + 1]) != -1:
+            i = end  # a fenced code block: examples
             continue
         if line.startswith("#"):
-            section = line.lstrip("#").strip().lower().startswith("quality targets")
+            depth = len(line) - len(line.lstrip("#"))
+            if line.lstrip("#").strip().lower().startswith("quality targets"):
+                section = depth
+            elif depth <= section:
+                section = 0
             continue
         if not (m := NFR_ITEM_RE.match(line)) or m.group(2)[:3].lower() != "nfr":
             continue
