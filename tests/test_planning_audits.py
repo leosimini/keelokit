@@ -848,6 +848,15 @@ class PlanningAuditsTest(unittest.TestCase):
                 self.assertTrue(sec.strip(), f"{rel} has the section {heading}")
                 self.assertSentence(sec, [r"(?i)\bshow", r"`READ:|\bREAD line\b"],
                                     "the gate that shows the backlog auditor's verdict shows its `READ:` line too", flags=0)
+    # Breaker round 13 (head 5518097)
+
+    # ESC-666: `ledger.py history` runs on every path, no origin included; anything but silence is partial
+    def test_PLAN_004_S1_r13_ledger_history_runs_on_every_path(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertSentence(body, [r"ledger\.py history(?! --ensure)", r"(?i)\balways\b|\bevery path\b|\beven with no `?origin`?",
+                                   r"(?i)\bpartial\b"],
+                            "`ledger.py history` always runs as the last read step, no origin included; "
+                            "anything but exit 0 with no output is READ: partial", flags=0)
 
 
 if __name__ == "__main__":
