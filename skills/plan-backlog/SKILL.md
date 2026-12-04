@@ -47,8 +47,9 @@ Anything in the PRD's "out" list never becomes a story.
      last round decides, whatever its number; the cap in `.keelokit/risky.toml` is where the build
      must stop and ask a person, whose `Decision` line is recorded there.
 - The doctor checks the first five sections of every open story by heading, in English or Spanish, and
-  the Context's line starting with `Does NOT do` (STORY-1): a missing one is an error. A story with more than
-  12 scenarios or more than 10 touches gets a warning to split it: it is likely more than one session.
+  the Context's line starting with `Does NOT do` or `No hace`, followed by a colon or the end of the line
+  (STORY-1): a missing one is an error. A story with more than 12 scenarios or more than 10 touches gets a
+  warning to split it: it is likely more than one session.
 - A story that needs an unknown fact gets the `[GAP-nnn]` reference and depends on answering it
   (record the gap in `docs/context/gaps.md`); never fill the hole with a guess.
 

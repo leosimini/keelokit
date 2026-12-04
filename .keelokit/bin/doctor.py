@@ -160,9 +160,11 @@ STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story
                   "Testable units": ("testable units", "unidades testeables"),
                   "Definition of done": ("definition of done", "definicion de terminado")}
 # Matched on a line without its leading blanks: an optional quote, bullet (-, *, +, 1., 1)) and task box, then
-# emphasis. Separate character classes in a row: linear time on any line (ESC-630).
+# emphasis (asterisks or underscores, ESC-675). The phrase is a label: after it and its closing emphasis comes a colon
+# or the line's end, so "No hace falta…" is a sentence, not the list (ESC-676). Separate character classes in a row:
+# linear time on any line (ESC-630).
 NOT_DO_RE = re.compile(r"(?i)(?:>[ \t]*)?(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ x]\][ \t]+)?[*_]{0,3}"
-                       r"(?:does not do|no hace)\b")
+                       r"(?:does not do|no hace)[*_]{0,3}[ \t]*(?::|$)")
 STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
@@ -2441,7 +2443,8 @@ def story_shape(body: str) -> list[str]:
             found[current] = True
     missing = [s for s in STORY_SECTIONS if s not in found]
     if found.get("Context") is False:
-        missing.append('a line starting with "Does NOT do" or "No hace" in its Context')
+        missing.append('a line starting with "Does NOT do" or "No hace", followed by a colon or the end of the line, '
+                       'in its Context')
     return missing
 
 
