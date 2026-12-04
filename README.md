@@ -38,8 +38,8 @@ gaps instead of guesses, and the agent that writes the code isn't the one that s
 | `/keelokit:project-dashboard` | The page you work from, kept live: where the project is, the next step with its command to copy, what waits for you, the development waves with every story, health and environments |
 | `/keelokit:project-report` | The complete status, read-only: every stage with its documents, bug bashes, security reviews, decisions and history, to share or export as a file |
 | **Plan** | |
-| `/keelokit:plan-intake` | Reads what you already have, then asks only what's missing; what nobody knows yet is written down as an open question |
-| `/keelokit:plan-backlog` | Epics and stories with acceptance scenarios, the PRD lines they serve and the invariants they keep, grouped so parallel work doesn't touch the same files or the same critical area |
+| `/keelokit:plan-intake` | Reads what you already have, then asks only what's missing; what nobody knows yet is written down as an open question. Before you approve it, an agent that didn't write the context reads it cold |
+| `/keelokit:plan-backlog` | Epics and stories with acceptance scenarios, the PRD lines they serve and the invariants they keep, grouped so parallel work doesn't touch the same files or the same critical area. Before you approve the order, an agent that didn't write the backlog checks that each story delivers what it serves and that the waves come in the right order |
 | **Build** | |
 | `/keelokit:build-story` | One story: a verifier writes the acceptance tests first, a builder makes them pass, a reviewer reads the diff, a breaker tries to break it (again after rebasing if main moved; for a risky story, a new cold breaker per round, each round recorded in the story and checked by the ledger), the verifier walks it in the running app |
 | **Run** | |

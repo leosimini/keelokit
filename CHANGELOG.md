@@ -26,6 +26,18 @@
   the approved lines with `origin = "feature:<date>"`. A done story whose line moved to Out is never edited:
   `plan-backlog` proposes a new story that removes the capability (it serves an In line the amendment adds for the
   removal), or moving the line back.
+- **An agent that didn't write the plan audits it before each approval (PLAN-004).** A new read-only
+  `backlog-auditor` agent reads the backlog cold before gate 5: it runs the doctor first, then checks what the doctor
+  can't see — a story that cites an In line its scenarios don't deliver, a story that needs a table, endpoint or
+  screen a later wave creates, touches that miss a path, dimensions the touches imply, a declared dimension with only
+  the happy path, a wave order that puts a could before a must or leaves unknowns late. It answers `READY`,
+  `READY WITH FIXES` or `NOT READY` with each finding's story id and fix. `plan-backlog` runs it before asking for
+  approval, fixes what it finds and runs it again at most once. The `context-auditor` is no longer optional: every
+  intake ends with it, and it now checks the PRD's ids too (each In line traces to the context, each metric says how
+  it is measured, the journeys cover every user, each quality target names its check), reading as the planner as
+  well. `project-new` and `project-adopt` show each verdict at the gate; automatic mode approves the context only on
+  `READY`, or `READY WITH GAPS` with no blocking gap, and the backlog only on `READY`, and stops for the person on
+  any other verdict.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in

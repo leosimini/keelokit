@@ -41,8 +41,8 @@ código no es el que dice que está terminado.
 | `/keelokit:project-dashboard` | La página desde la que trabajás, siempre al día: dónde está el proyecto, el próximo paso con su comando para copiar, lo que te espera, las olas de desarrollo con cada historia, la salud y los entornos |
 | `/keelokit:project-report` | El estado completo, de solo lectura: cada etapa con sus documentos, los bug bashes, las revisiones de seguridad, las decisiones y el historial, para compartir o exportar como archivo |
 | **Planificar** | |
-| `/keelokit:plan-intake` | Lee lo que ya tenés y pregunta solo lo que falta; lo que nadie sabe todavía queda como pregunta abierta |
-| `/keelokit:plan-backlog` | Épicas e historias con escenarios de aceptación, las líneas del PRD que cubren y los invariantes que cuidan, agrupadas para que el trabajo en paralelo no toque los mismos archivos ni la misma área crítica |
+| `/keelokit:plan-intake` | Lee lo que ya tenés y pregunta solo lo que falta; lo que nadie sabe todavía queda como pregunta abierta. Antes de que lo apruebes, un agente que no escribió el contexto lo lee en frío |
+| `/keelokit:plan-backlog` | Épicas e historias con escenarios de aceptación, las líneas del PRD que cubren y los invariantes que cuidan, agrupadas para que el trabajo en paralelo no toque los mismos archivos ni la misma área crítica. Antes de que apruebes el orden, un agente que no escribió el backlog revisa que cada historia entregue lo que cubre y que las olas vayan en el orden correcto |
 | **Construir** | |
 | `/keelokit:build-story` | Una historia: un verificador escribe primero los tests de aceptación, un builder los hace pasar, un revisor lee el diff, un breaker intenta romperla (de nuevo después del rebase si main avanzó; en una historia riesgosa, un breaker en frío nuevo por ronda, cada ronda registrada en la historia y verificada por el ledger) y el verificador la recorre en la app corriendo |
 | **Ejecutar** | |

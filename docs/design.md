@@ -376,8 +376,8 @@ beneath it. A revert counts only when its change is the reverted commit's invert
 
 | Stage | Skill | Human decides |
 |---|---|---|
-| New product | `project-new`: intake → PRD → stack → skeleton → backlog | context, scope, stack deviations, story order |
-| Existing repo | `project-adopt`: intake → `.keelokit/` + rule mapping → diagnosis → backlog | each exception |
+| New product | `project-new`: intake → context auditor → PRD → context auditor → stack → skeleton → backlog → backlog auditor | context, scope, stack deviations, story order |
+| Existing repo | `project-adopt`: intake → context auditor → `.keelokit/` + rule mapping → diagnosis → backlog → backlog auditor | each exception |
 | Build | `build-story`: contract → verifier's tests → builder → reviewer + breaker → verifier walks the app → rebase, breaker again if main moved → land | product rules the story doesn't define, new invariants |
 | Quality | `check-bugbash`: lenses per dimension → validation → root-cause fixes → a new check per escape | pending product decisions |
 | Security | `check-security`: data map → privacy law per market → threat model → scans → root-cause fixes → a check per class | privacy choices, legal questions |
@@ -385,6 +385,21 @@ beneath it. A revert counts only when its change is the reverted commit's invert
 | Keep up | `harness-upgrade`, `check-health` | rule changes, exceptions |
 
 Reserved for the human always: production deploys, money, legal, deleting data.
+
+Planning has separate roles too, as building does: the agent that wrote a plan doesn't grade it.
+Two read-only agents read it cold before each approval. The `context-auditor` reads the context at
+the end of every intake and the PRD before gate 2: invention, contradictions, gaps without an
+owner, In lines that trace to nothing in the context, metrics with no way to be measured, users
+with no journey. It answers as four readers (builder, tester, operator, planner) and gives
+`READY`, `READY WITH GAPS` or `NOT READY`. The `backlog-auditor` reads the backlog before gate 5:
+it runs the doctor first, then checks what the doctor can't see — a story that cites an In line
+its scenarios don't deliver, a dependency on something a later wave creates, touches that miss a
+path, a declared dimension with only the happy path, a wave order that puts a could before a
+must. It gives `READY`, `READY WITH FIXES` or `NOT READY`; `plan-backlog` fixes what it finds and
+runs it again at most once. The person sees each verdict at the gate. Automatic mode approves the
+context only on `READY`, or `READY WITH GAPS` with no blocking gap, and the backlog only on
+`READY`; any other verdict waits for the person. The verdicts are judgement, so no doctor check
+enforces them.
 
 ## Workflows: where the shape of the work is code
 
