@@ -2362,19 +2362,28 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
 
 def strip_comments(text: str) -> str:
     """The text without its HTML comments, in one pass over its marks; `<!--` and `-->` in a code span (backticks
-    closed by as many on the same line) are text (ESC-671), and an unclosed `<!--` hides nothing (ESC-632)."""
+    closed by as many in the same paragraph, ESC-690) are text (ESC-671), and an unclosed `<!--` hides nothing
+    (ESC-632)."""
     return comments(text)[0]
 
 
 def comments(text: str) -> tuple[str, int | None]:
     """strip_comments' text, and where the `<!--` it left unclosed starts in `text` (None when every one closes)."""
     marks = list(re.finditer(r"`+|<!--|-->|\n", text))
-    closer: dict[int, int] = {}  # a backtick run -> the next run as long on its line, which closes the code span
-    later: dict[int, int] = {}  # run length -> the nearest run of that length after this point on the line
+    # A code span runs within one paragraph: a blank line, a heading or a fence line ends it, on both of its sides
+    ends, prev = set(), -1  # ends: the line breaks (indexes in marks) next to such a line
+    for i in [j for j, m in enumerate(marks) if m.group() == "\n"] + [len(marks)]:
+        line = text[marks[prev].end() if prev >= 0 else 0:marks[i].start() if i < len(marks) else len(text)]
+        if not line.strip() or re.match(r" {0,3}(?:#{1,6}(?:[ \t]|\r?$)|```|~~~)", line):
+            ends.update({prev, i})
+        prev = i
+    closer: dict[int, int] = {}  # a backtick run -> the next run as long in its paragraph, which closes the code span
+    later: dict[int, int] = {}  # run length -> the nearest run of that length after this point in the paragraph
     for i in range(len(marks) - 1, -1, -1):
         mark = marks[i].group()
         if mark == "\n":
-            later = {}
+            if i in ends:
+                later = {}
         elif mark[0] == "`":
             if len(mark) in later:
                 closer[i] = later[len(mark)]
@@ -2409,7 +2418,7 @@ def story_shape(body: str, unclosed: int | None = None, delta: int = 0) -> tuple
     `delta` turns a line index of `body` there into the file's line number."""
     found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
     current, fence = None, None  # fence: (its character, its length, in a quote, its list item's indent)
-    listing, hidden, end = False, None, 0  # listing: the last line read was a list item (or nested under one)
+    listing, hidden, end = False, None, 0  # listing: a list is open (no plain paragraph since its last item)
     for n, line in enumerate(body.split("\n")):
         end += len(line) + 1  # where the next line starts
         line = line.removesuffix("\r")
@@ -2439,7 +2448,7 @@ def story_shape(body: str, unclosed: int | None = None, delta: int = 0) -> tuple
         ind = len(line) - len(line.lstrip(" \t"))
         text = line[ind:]
         if ind > 3 or "\t" in line[:ind]:  # an indented code block (ESC-672), or a list nested under an item (ESC-678)
-            if listing and LIST_RE.match(text).end() and current and NOT_DO_RE.match(text):
+            if listing and current and NOT_DO_RE.match(text):  # an item or paragraph of the open list (ESC-679)
                 found[current] = True
             continue
         listing = LIST_RE.match(text).end() > 0
