@@ -1,6 +1,9 @@
 # <Product> — PRD
 
 Status: draft | approved (<date>) · Owner: <name>
+<`approved (<date>)` once the person approves the scope, journeys and metrics: at gate 2, or in
+plan-intake's feature mode for a PRD still in draft. A later amendment keeps it: its approval is a
+row in Changes.>
 
 ## Problem
 <Who has which problem, how often, what it costs them today. From docs/context/product.md.>

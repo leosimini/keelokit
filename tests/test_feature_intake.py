@@ -156,6 +156,21 @@ class FeatureIntakeTest(unittest.TestCase):
         self.assertRegex(router, r"(?i)\bapprov\w*\b[^.|\n]{0,60}\bfirst\b|\bfirst\b[^.|\n]{0,60}\bapprov",
                          f"{ROUTER} says what to do when the PRD is not approved: approve it first")
 
+    def test_PLAN_005_S1_r7_the_prd_counts_as_approved_by_its_status_line_or_the_gate_2_date(self):
+        sec = feature_mode(self)
+        router_rows = [line for line in text(ROUTER).splitlines() if re.search(r"(?i)feature mode", line)]
+        for where, body in (("plan-intake's feature mode", sec), (ROUTER, "\n".join(router_rows))):
+            with self.subTest(where):
+                self.assertIn("approved (<date>)", body, f"{where}: the Status line's `approved (<date>)` counts")
+                self.assertIn(".keelokit/state.toml", body, f"{where}: a gate 2 date in state.toml counts too")
+                self.assertRegex(body, r"(?i)gate 2", f"{where}: the state.toml date is gate 2's")
+        self.assertIn("Status: approved (<date>)", sec,
+                      "feature mode writes `Status: approved (<date>)` once the person approves a draft PRD")
+        self.assertRegex(sec, r"(?is)\byes\b.{0,80}\bwrite\b.{0,20}Status: approved",
+                         "the Status line is written after the person's yes, not before")
+        self.assertNotIn("project-new", "\n".join(router_rows),
+                         f"{ROUTER}: the feature route approves a draft PRD itself, it doesn't send to project-new")
+
     def test_PLAN_005_S3_r1_a_move_to_out_of_a_built_line_adds_an_in_line_for_the_removal(self):
         def says_it(body: str) -> bool:
             return any(re.search(r"\bOut\b", p) and re.search(r"(?i)\b(built|done)\b", p)

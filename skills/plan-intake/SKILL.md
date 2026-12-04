@@ -82,10 +82,12 @@ Resumable: the files on disk are the state. On a new session, read `docs/context
 
 ## 6. Feature mode — a new feature after gate 2
 
-When `docs/prd.md` exists and its `Status:` line says approved, a new feature amends what is there;
-it does not start over. While the Status line says draft, approve the PRD first: gate 2 of
-`/keelokit:project-new`, or, on an adopted project, the person reads it and approves its scope and
-metrics.
+When `docs/prd.md` exists and is approved, a new feature amends what is there; it does not start
+over. The PRD counts as approved when its `Status:` line says `approved (<date>)`, or when
+`.keelokit/state.toml` has a date for gate 2 (`product = "<date>"` under `[gates]`). Otherwise (a
+draft, no Status line, a new or an adopted project), approve it first: show the person the scope by
+bucket, the key journeys and the metrics, get their yes, and write `Status: approved (<date>)` on
+the PRD's Status line. Then go on with step 1.
 
 1. Read the request, `docs/context/` and the PRD. Show what they already answer, as in step 1.
 2. Ask only the delta: new users, new rules and invariants, new quality targets, new gaps. The rules
