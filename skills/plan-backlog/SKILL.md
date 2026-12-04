@@ -135,11 +135,13 @@ verdict, or each open finding accepted by name, approves the order. Talking to t
 Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch the same
 files, so they can be built at the same time).
 
-In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by
-itself only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for
-the person. Run on its own (a re-plan after a feature intake), automatic mode records that stop as
+In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by itself
+only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for the
+person. Run on its own (a re-plan after a feature intake), automatic mode records that stop as
 project-new does: a comment under `[gates]` in `.keelokit/state.toml`
-(`# backlog stopped <date>: NOT READY`). A failed fetch the auditor reports is a stop too. A
-recorded stop stays open until the person approves: on their approval, write the new
-`backlog = "<date>"` and remove the stop's comment line. Automatic mode never removes a stop: with
-an open stop under `[gates]`, on a resume or a new run, it waits for the person.
+(`# backlog stopped <date>: NOT READY`). A `READ: partial` line from the auditor (a partial read of
+the ledger) is a stop too, whatever the verdict. A recorded stop stays open until the person
+approves. On their approval, write the new `backlog = "<date>"` and remove the stop's comment line.
+After a feature intake, commit the amendment and its stories in that same step. Automatic mode never
+removes a stop: with an open stop under `[gates]`, on a resume or a new run, it waits for the
+person.

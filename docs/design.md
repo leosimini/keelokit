@@ -395,7 +395,9 @@ looks for invention, contradictions and gaps without an owner. It also looks for
 trace to nothing in the context, metrics whose way of measuring can't count them, and users with
 an In line and no journey. It answers as four readers: builder, tester, operator and planner. Its
 verdict is `READY` when there are no findings, `READY WITH GAPS` when the only findings are
-honest, non-blocking gaps, and `NOT READY` otherwise.
+honest, non-blocking gaps, and `NOT READY` otherwise. `READY` also needs every reader to have
+nothing left unanswered. A question a reader can't answer is a gap to log, or `NOT READY` when it
+is essential and no gap holds it.
 
 The `backlog-auditor` reads the backlog before gate 5. It runs the doctor first, then checks what
 the doctor can't see:
@@ -410,14 +412,16 @@ the doctor can't see:
 It judges only the lenses the project's profile gets. A story that introduces anything
 build-story adds a trait for, such as the first table, screen or API app, declares those lenses.
 It sizes stories by the doctor's STORY-1. Its verdict is `READY`, `READY WITH FIXES` or
-`NOT READY`.
+`NOT READY`. The next line says how it read the ledger: `READ: complete` or
+`READ: partial — <reason>`. With no `docs/prd.md`, as in an adopted project, it skips the checks
+that need the PRD and says "no PRD: coverage not judged".
 
 Which stories it judges, and how it treats the started ones:
 
 - Before it reads the ledger, it completes the history and fetches the pushed branches. With no
   `origin`, it reads the local branches and says so. If the fetch fails, or `ledger.py history`
-  then doesn't say the history is complete, the verdict says the read is partial and automatic
-  mode stops.
+  then doesn't say the history is complete, the output says `READ: partial`. Automatic mode stops
+  on any `READ: partial`, whatever the verdict.
 - It judges every story file on disk, drafts included, except those the ledger lists past `ready`.
 - A finding on the content of a story past `ready`, or of one still `unknown`, is a note for the
   person.
@@ -440,7 +444,8 @@ Automatic mode approves the context only with no blocking gap open and on `READY
 verdict waits for the person. `project-new` and `project-adopt` record that stop in
 `.keelokit/state.toml`, and so does `plan-backlog` when it runs on its own. A resume then waits
 for the person too. The stop stays open until the person approves, and automatic mode never
-removes it.
+removes it. When the person approves after a stop in a feature intake, `plan-backlog` commits the
+amendment and its stories in the same step.
 
 ## Workflows: where the shape of the work is code
 

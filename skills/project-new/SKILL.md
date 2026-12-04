@@ -86,19 +86,18 @@ road before the first question.
 
 **Automatic mode** approves, by itself, the gates no rule reserves for a person — context, stack
 (only with no deviation from the house stack), skeleton and backlog — records them as
-`"<date> auto"`, refreshes the dashboard, reports in one line and goes on. It acts on each
-auditor's latest verdict, from its run after the fixes. It approves the context only with no
-blocking gap open, and only on the context auditor's `READY` or `READY WITH GAPS`. It approves
-the backlog only on the backlog auditor's `READY`, with no blocking gap open. Any other verdict
-stops for the person: show the verdict and its findings, and wait for their answer. Automatic
-mode records the stop as a comment under `[gates]` in `.keelokit/state.toml`, where the gate's
-line goes (`# backlog stopped <date>: NOT READY`); a failed fetch the backlog auditor reports is a
-stop too. A recorded stop stays open until the person approves: on their approval, write the
-gate's date and remove the stop's comment line. Automatic mode never removes a stop: on a resume
-with an open stop it waits for the person and never reruns the auditor to approve the gate by
-itself. The PRD is always the
-user's approval. After the backlog it continues straight into `/keelokit:build-story` with the
-recorded build mode.
+`"<date> auto"`, refreshes the dashboard, reports in one line and goes on. It acts on each auditor's
+latest verdict, from its run after the fixes. It approves the context only with no blocking gap
+open, and only on the context auditor's `READY` or `READY WITH GAPS`. It approves the backlog only
+on the backlog auditor's `READY`, with no blocking gap open. Any other verdict stops for the person:
+show the verdict and its findings, and wait for their answer. Automatic mode records the stop as a
+comment under `[gates]` in `.keelokit/state.toml`, where the gate's line goes
+(`# backlog stopped <date>: NOT READY`). A `READ: partial` line from the backlog auditor (a partial
+read of the ledger) is a stop too, whatever the verdict. A recorded stop stays open until the person
+approves: on their approval, write the gate's date and remove the stop's comment line. Automatic
+mode never removes a stop: on a resume with an open stop it waits for the person and never reruns
+the auditor to approve the gate by itself. The PRD is always the user's approval. After the backlog
+it continues straight into `/keelokit:build-story` with the recorded build mode.
 
 ## 1. Intake
 

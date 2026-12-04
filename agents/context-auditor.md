@@ -45,7 +45,10 @@ Process:
 Verdict: READY when there are no findings. READY WITH GAPS when the only findings are gaps
 recorded honestly in `gaps.md`, none of them blocking, with nothing under BLOCKERS, INVENTION or
 CONTRADICTIONS and no finding on a PRD id. Anything else is NOT READY. An open blocking gap is
-never READY or READY WITH GAPS: it makes the verdict NOT READY.
+never READY or READY WITH GAPS: it makes the verdict NOT READY. READY also needs every reader's
+UNANSWERABLE line to be none. An unanswerable question about something essential, with no gap
+logged for it, makes the verdict NOT READY. Any other unanswerable question is a gap to log: the
+verdict is READY WITH GAPS, never READY.
 
 Output:
 

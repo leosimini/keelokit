@@ -22,16 +22,19 @@ below and read the local branches; say in the verdict that there was no `origin`
 Otherwise run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone doesn't read
 every story as `unknown`, and `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, so in a
 shallow or single-branch clone a story built on a pushed branch reads `in-progress`. If `origin`
-exists but the fetch fails (offline, unreachable), say in the verdict that the ledger's read is
-partial: a story built on a pushed branch may read `ready`. Automatic mode then stops for the
-person, recorded like any stop, and never approves on that read.
+exists but the fetch fails (offline, unreachable), the ledger's read is partial: a story built on
+a pushed branch may read `ready`. Automatic mode then stops for the person, recorded like any
+stop, and never approves on that read.
 
 `history --ensure` can stop at its time cap or fail: any line other than `history completed` (or
 no line at all) makes the read partial too. After the fetch, run
 `python3 .keelokit/bin/ledger.py history` again and trust only its answer: it is complete when it
 exits 0 and prints nothing, and anything else is partial. Never trust the history field of
-`--json` on its own. A partial read is handled as a failed fetch: the verdict says so, and
-automatic mode stops.
+`--json` on its own. A partial read is handled as a failed fetch, and automatic mode stops.
+
+The output says how the ledger was read, on the line after VERDICT: `READ: complete`, or
+`READ: partial — <reason>` (a capped or failed history, a failed fetch, a `ledger.py history`
+that isn't complete).
 
 Judge every story file under `backlog/stories/` on disk, except the ones
 `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
@@ -62,6 +65,10 @@ makes the verdict NOT READY); the fix is a new story, never an edit to the start
 
 The doctor checks the shape (ids, sections, sizes, `serves`, coverage by id, wave clashes, a
 critical area without its dimension); you leave that to it and keep the judgement it can't make.
+
+With no `docs/prd.md` (an adopted project), skip the checks that need the PRD: the delivery of
+In lines, journeys and metrics, and the value order of the waves. Say "no PRD: coverage not
+judged" in the verdict. That alone doesn't change the verdict.
 
 Process:
 1. Run `python3 .keelokit/bin/doctor.py` first. It is the floor, not the ceiling: each backlog
@@ -128,6 +135,7 @@ Output:
 
 ```
 VERDICT: READY | READY WITH FIXES | NOT READY
+READ: complete | partial — <reason>
 DOCTOR        - clean | <each backlog error>
 UNDELIVERED   - <SC/JRN/MET id> · <story id> · what its scenarios do instead · <fix>
 FINDINGS      - <story id> · <check number> · <what is wrong> · <fix>
