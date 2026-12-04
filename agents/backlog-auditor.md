@@ -47,18 +47,23 @@ planner to change them. Only a finding about a past-ready story's own content go
 as a note; notes don't count toward the verdict.
 
 A story still `unknown` after `history --ensure` may be done, as plan-backlog treats it: a finding
-on it is a note, never a fix, and it doesn't block the verdict.
+on its content is a note, never a fix, and it doesn't make the verdict NOT READY.
+
+On `READ: partial` the verdict is never `READY`: at best it is READY WITH FIXES. Each doctor
+warning that says a story's done state is unknown becomes a finding, and the person accepts it by
+name like any other.
 
 A doctor backlog error on a story past `ready` is never a note: it counts toward the verdict and
 makes it NOT READY (an `in-progress` story that serves a line an amendment moved to Later is one).
 
-For every story the ledger lists past `ready`, check that its file on disk is unchanged since the
-round's base: `git diff --quiet <base> -- <file>`. A change, or a deletion (a listed story whose
-file is missing from disk), makes the verdict NOT READY: the planner edited started work. A
-missing file counts as deleted only if it was in the base (`git cat-file -e <base>:<file>`).
-Otherwise the checkout is behind origin and must be pulled: the verdict is NOT READY with that
-cause, and a checkout behind origin is never called a deletion. Never compare a file with the
-story's branch copy: build-story writes its Breaker rounds lines and addenda there.
+For every story the ledger lists past `ready`, and every story that reads `unknown`, check that its
+file on disk is unchanged since the round's base: `git diff --quiet <base> -- <file>`. A change, or
+a deletion (a listed story whose file is missing from disk), makes the verdict NOT READY: the
+planner edited started work. A missing file counts as deleted only if it was in the base
+(`git cat-file -e <base>:<file>`). Otherwise the checkout is behind origin and must be pulled: the
+verdict is NOT READY with that cause, and a checkout behind origin is never called a deletion. Never
+compare a file with the story's branch copy: build-story writes its Breaker rounds lines and addenda
+there.
 
 Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
 counts toward the verdict even when the only story that cites it is past `ready` (a must line
