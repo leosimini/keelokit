@@ -12,10 +12,12 @@ Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
 project has any. First run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone
-doesn't read every story as `unknown`. Then judge every story file under `backlog/stories/` on
-disk, except the ones `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The
-ledger lists only stories on the trunk, so a draft plan-backlog just wrote is not in it. A story
-the ledger says is `defined` or `ready`, or a draft it doesn't list, is judged. A story
+doesn't read every story as `unknown`, and `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`,
+so in a shallow or single-branch clone a story built on a pushed branch reads `in-progress`. Then
+judge every story file under `backlog/stories/` on disk, except the ones
+`python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
+stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
+`defined` or `ready`, or a draft it doesn't list, is judged. A story
 `in-progress` or `delivered` is work an agent is building or has built, and one `on-trunk`,
 `in-version`, `in-staging` or `in-production` is done: count what they deliver, but never ask the
 planner to change them. Only a finding about a past-ready story's own content goes to the person
@@ -23,6 +25,9 @@ as a note; notes don't count toward the verdict.
 
 A story still `unknown` after `history --ensure` may be done, as plan-backlog treats it: a finding
 on it is a note, never a fix, and it doesn't block the verdict.
+
+A doctor backlog error on a story past `ready` is never a note: it counts toward the verdict and
+makes it NOT READY (an `in-progress` story that serves a line an amendment moved to Later is one).
 
 Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
 counts toward the verdict even when the only story that cites it is past `ready` (a must line
@@ -63,7 +68,10 @@ Process:
    lenses a project gets". A project with no `i18n` trait owes no `i18n`, and checks 7 and 8 skip
    the lenses it doesn't get, unless a story introduces one: the story whose scenarios add the
    first table declares `data`, and the one that adds the first screen `ui` and `ux`, even before
-   the profile has the trait (build-story adds the trait when it builds the story).
+   the profile has the trait (build-story adds the trait when it builds the story). These are
+   examples, not the list: a story that introduces anything build-story adds a trait for declares
+   that trait's lenses, as `dimensions.md` maps them. The first API app declares `api`, `contract`
+   and `auth`.
 9. Hidden dependencies: a story that uses a table, an endpoint, a screen or a job another story
    creates, while that story is in the same or a later wave, or missing from `depends_on`. Grep the
    other stories' scenarios and touches for the name.

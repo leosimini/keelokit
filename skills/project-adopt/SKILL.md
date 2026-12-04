@@ -32,7 +32,9 @@ Settle the run decisions once, as project-new's step 0 does, and record them in 
 automatic mode the intake and backlog gates can be approved automatically (`"<date> auto"`), on
 the same clean latest verdicts as project-new (with no blocking gap open: the context auditor's
 `READY` or `READY WITH GAPS`, the backlog auditor's `READY`), but the adopt gate never is: every
-exception needs the user's own yes.
+exception needs the user's own yes. On any other verdict automatic mode stops and records the stop
+in `.keelokit/state.toml`, as project-new does; on a resume after a recorded stop it waits for the
+person.
 
 ## 1. Survey (read-only)
 

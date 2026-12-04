@@ -91,8 +91,10 @@ over. The PRD counts as approved when its `Status:` line says `approved (<date>)
 `.keelokit/state.toml` has a date for gate 2 (`product = "<date>"` under `[gates]`). Otherwise (a
 draft, no Status line, a new or an adopted project), approve it first: run the `context-auditor`
 on it in full, with its rounds as in step 5, then show the person its latest verdict, the scope by
-bucket, the key journeys and the metrics, get their yes, and write `Status: approved (<date>)` on
-the PRD's Status line. Then go on with step 1.
+bucket, the key journeys and the metrics, and get their yes. On `NOT READY`, or findings still
+open, a bare yes doesn't approve it: the person answers, says what to change, or accepts each open
+finding by name. With their yes, write `Status: approved (<date>)` on the PRD's Status line. Then
+go on with step 1.
 
 1. Read the request, `docs/context/` and the PRD. Show what they already answer, as in step 1.
 2. Ask only the delta: new users, new rules and invariants, new quality targets, new gaps. The rules
@@ -108,10 +110,11 @@ the PRD's Status line. Then go on with step 1.
    with its own Changes row; the removal story serves that line.
 5. Run the `context-auditor` on the delta: the new facts in `docs/context/` and the new and moved
    PRD lines. Fix what it finds as in section 5.
-6. Show the amendment to the person for approval, with the auditor's verdict: the new lines, the moved lines and their
-   Changes rows. For each line moved to Out, list the done stories that serve it (done: `on-trunk`
-   or later in `python3 .keelokit/bin/ledger.py`) and say a removal story will follow. Once they
-   approve, write their name in `Approved by`. No story is planned before the amendment is
-   approved; then hand over to `/keelokit:plan-backlog`.
+6. Show the amendment to the person for approval, with the auditor's latest verdict: the new
+   lines, the moved lines and their Changes rows. On `NOT READY`, or findings still open, no bare
+   yes approves it: each open finding is accepted by name. For each line moved to Out, list the
+   done stories that serve it (done: `on-trunk` or later in `python3 .keelokit/bin/ledger.py`) and
+   say a removal story will follow. Once they approve, write their name in `Approved by`. No story
+   is planned before the amendment is approved; then hand over to `/keelokit:plan-backlog`.
 7. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
    new In lines have no story yet and the doctor fails (PRD-1).

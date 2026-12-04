@@ -60,7 +60,9 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
 - A story `in-progress` or `delivered` in the ledger is never edited here either: an agent is
   building it or has built it. A finding the auditor gives on one is a note for the person, shown
-  with the verdict.
+  with the verdict. A doctor backlog error on a story past `ready` is not a note: it makes the
+  verdict NOT READY, and the story is still never edited here. Show the person the error and the
+  ways out: take the line back through feature mode, or stop or re-scope the story.
 - After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
   stories with `origin = "feature:<date>"`, each one serving their new ids.
 - A done story whose line moved to Out is never edited. The amendment added an In line for the
@@ -116,6 +118,7 @@ missing touches, and checks the wave order. Fix what it finds and run the doctor
 auditor again, once more, never a third time. A fix that needs a fact nobody has becomes a gap,
 not a guess. Findings still open after the second run go to the person as they are. The runs are
 counted per round: a round starts at your draft, at a change the person asks for, and at a resume.
+On a resume after a recorded stop (automatic mode stopped on this gate), wait for the person.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
 Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
