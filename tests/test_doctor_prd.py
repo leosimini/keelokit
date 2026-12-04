@@ -1319,6 +1319,23 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog(BOOK_002='["SC-002", "SC-010"]')
                 self.error_naming(self.doctor(), "SC-010", "Later")
 
+    def test_PLAN_001_S1_r7_natural_out_labels_are_read(self):
+        """Breaker round 7, coordinator's follow-up: `**Out of scope for v1:**`, `**Not in the MVP:**`,
+        `**Out of scope:**`, `**Fuera del alcance:**` and `**No entra en el MVP:**` are natural Out labels, the family
+        ESC-681 and ESC-696 accepted for In and Later. They are read as Out, not as an unknown bucket label: a story
+        serving the line under them is told it is Out."""
+        self.base()
+        for label in ("**Out of scope for v1:**", "**Not in the MVP:**", "**Out of scope:**", "**Fuera del alcance:**",
+                      "**No entra en el MVP:**"):
+            with self.subTest(label):
+                self.prd(old="**Out (explicitly):**", new=label)
+                self.backlog()
+                out = self.doctor()
+                self.no_error_naming(out, "unknown bucket label")
+                self.healthy(out)
+                self.backlog(BOOK_003='["SC-003", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+
     def test_PLAN_001_S1_r7_an_unknown_bucket_label_is_one_error_and_closes_the_region(self):
         """Breaker round 7 (ESC-824): `**Won't do:**`, `**Non-goals:**` or `**Nice to have (later):**` named no bucket,
         so the lines under them silently kept the bucket above. Inside a scope region a bold label line naming no
