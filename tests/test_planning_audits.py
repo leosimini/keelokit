@@ -502,6 +502,25 @@ class PlanningAuditsTest(unittest.TestCase):
             if re.search(r"(?i)\bdoctor\b", s):
                 self.assertNotRegex(s, r"(?i)\bunits?\b", f"the doctor doesn't check a unit: {s[:160]}")
         self.assertParagraph(body, [r"NFR-|quality target", r"\bunit\b"], "the auditor judges that the number has its unit")
+    # Breaker round 3 (head 26b1c42)
+
+    # ESC-771: drafts plan-backlog just wrote are not in the ledger; the auditor judges every story file on disk
+    def test_PLAN_004_S1_r3_backlog_auditor_judges_every_story_file_on_disk(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\bjudge", r"backlog/stories/", r"\bon disk\b|\bevery story file\b"],
+                             "it judges every story file under backlog/stories/ on disk")
+        self.assertParagraph(body, [r"past `?ready`?|`in-progress`[^.]{0,80}`delivered`[^.]{0,80}`on-trunk`",
+                                    r"\bnote\b"], "a story the ledger lists past ready gets a note, not a judgement")
+        self.assertSentence(body, [r"(?i)\bdraft", r"(?i)doesn't list|does not list|not list|isn't listed|not listed|no row",
+                                   r"`unknown`", r"(?i)\bjudged\b|\bjudge\b"],
+                            "a story the ledger doesn't list (a draft) or marks unknown is judged", flags=0)
+        self.assertNotRegex(re.sub(r"\s+", " ", body), r"(?i)\bonly\b[^.]{0,60}`defined` or `ready`",
+                            "not 'judge only the stories the ledger says are defined or ready': drafts aren't listed")
+
+    def test_PLAN_004_S1_r3_plan_backlog_says_the_auditor_judges_the_drafts_on_disk(self):
+        sec = section(text(PLAN_BACKLOG), r"^\d+\.\s*Check\b")
+        self.assertParagraph(sec, [r"backlog-auditor", r"\bdrafts?\b", r"backlog/stories/|\bon disk\b"],
+                             "where plan-backlog runs the auditor, it says the auditor judges the story files on disk, drafts included")
 
 
 if __name__ == "__main__":
