@@ -11,9 +11,12 @@ wrote it believes each story delivers what it cites. You check.
 Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context/` (invariants in
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
-project has any. First run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone
-doesn't read every story as `unknown`, and `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`,
-so in a shallow or single-branch clone a story built on a pushed branch reads `in-progress`. Then
+project has any. First run `git remote get-url origin`. With no `origin` (a repo never pushed),
+skip the two steps below and read the local branches; say in the verdict that there was no
+`origin`, and go on. Otherwise run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow
+clone doesn't read every story as `unknown`, and
+`git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, so in a shallow or single-branch clone a
+story built on a pushed branch reads `in-progress`. Then
 judge every story file under `backlog/stories/` on disk, except the ones
 `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
 stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
@@ -28,6 +31,11 @@ on it is a note, never a fix, and it doesn't block the verdict.
 
 A doctor backlog error on a story past `ready` is never a note: it counts toward the verdict and
 makes it NOT READY (an `in-progress` story that serves a line an amendment moved to Later is one).
+
+For every story the ledger lists past `ready`, check that its file on disk is the committed one:
+`git diff --quiet <ref> -- <file>`, where `<ref>` is the trunk for a story on it and the story's
+branch otherwise. A changed file, or a listed story whose file is missing from disk (deleted),
+makes the verdict NOT READY: someone edited started work.
 
 Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
 counts toward the verdict even when the only story that cites it is past `ready` (a must line

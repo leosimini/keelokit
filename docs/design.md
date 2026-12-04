@@ -400,19 +400,22 @@ a could before a must. It judges only the lenses the project's profile gets (a s
 anything build-story adds a trait for, such as the first table, screen or API app, declares its
 lenses) and every story file on disk, drafts included, except those the ledger lists past `ready` (a
 finding on the content of one of those, or of one still `unknown` after the ledger completes its
-history and the pushed branches are fetched, is a note for the person; a doctor error on a story
-past `ready` makes the verdict `NOT READY`, never a note, and a line no story delivers still
-counts), and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or
-`NOT READY`. Both auditors leave the shape to the doctor. After the fixes, `plan-intake` and
-`plan-backlog` run their auditor once more, never a third time, per round: a round starts at the
-draft, at a change the person asks for and at a resume. The latest verdict is the one shown and
-acted on. The person sees it at the gate; on `NOT READY` or open findings, they accept each finding
-by name, never with a bare yes. Automatic mode approves the context only with no blocking gap open
-and on `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no blocking gap open; any
-other verdict waits for the person, and the stop is recorded so a resume waits for them too, in
-`project-new`, `project-adopt` and `plan-backlog`. `plan-backlog` never edits a story past `ready`:
-for a doctor error on one it shows the ways out (feature mode, or stopping or re-scoping the story).
-The verdicts are judgement, so no doctor check enforces them.
+history and the pushed branches are fetched (with no `origin`, the auditor reads the local branches
+and says so), is a note for the person; a doctor error on a story past `ready` makes the verdict
+`NOT READY`, never a note, and a line no story delivers still counts), and sizes stories by the
+doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or `NOT READY`. Both auditors leave the shape
+to the doctor. After the fixes, `plan-intake` and `plan-backlog` run their auditor once more, never
+a third time, per round: a round starts at the draft, at a change the person asks for and at a
+resume. The latest verdict is the one shown and acted on. The person sees it at the gate; on
+`NOT READY` or open findings, they accept each finding by name, never with a bare yes. Automatic
+mode approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, and
+the backlog only on `READY` with no blocking gap open; any other verdict waits for the person.
+`project-new`, `project-adopt` and `plan-backlog` (run on its own) record that stop in
+`.keelokit/state.toml`, so a resume waits for the person too. `plan-backlog` never drops, deletes or
+edits a story past `ready`, and the auditor checks that its file on disk matches the committed copy
+(a changed or missing file makes the verdict `NOT READY`); for a doctor error on one, `plan-backlog`
+shows the ways out (feature mode, or stopping or re-scoping the story). The verdicts are judgement,
+so no doctor check enforces them.
 
 ## Workflows: where the shape of the work is code
 

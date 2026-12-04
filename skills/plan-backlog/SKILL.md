@@ -70,8 +70,10 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   and serves that line, or moving the line back to In.
 - Moving a line back to In goes through plan-intake's feature mode, never here: a Changes row and
   the person's approval come first, then the stories.
-- An open story whose line moved to Later or Out is dropped (its id is never reused), or re-pointed
-  to In ids in `serves` when it still delivers one.
+- An open story not past `ready` whose line moved to Later or Out is dropped (its id is never
+  reused), or re-pointed to In ids in `serves` when it still delivers one. A story the ledger lists
+  past `ready` is never dropped, deleted or edited: its PRD-1 error stays and makes the verdict
+  NOT READY, with the ways out above (feature mode, stop, re-scope).
 - Every In line and every journey of the PRD is served by at least one story; every story
   `serves` at least one id. A PRD without ids (written before them) gets them now: number its
   lines, keep the buckets, and add `serves` to every open story.
@@ -132,4 +134,6 @@ files, so they can be built at the same time).
 
 In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by
 itself only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for
-the person.
+the person. Run on its own (a re-plan after a feature intake), automatic mode records that stop as
+project-new does: a comment under `[gates]` in `.keelokit/state.toml`
+(`# backlog stopped <date>: NOT READY`). On a resume after it, wait for the person.
