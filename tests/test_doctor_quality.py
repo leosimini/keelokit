@@ -1374,6 +1374,51 @@ class QualityDoctorTest(unittest.TestCase):
                                             "with 50 people\n  using it at once — check: test (S1)\n")
             self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
+    # ── Breaker round 10 ──
+
+    def wrapped_check(self, first: str, rest: str, indent: str) -> str:
+        """NFR_1 with its check list wrapped: `— check: {first}` ends line one, `{rest}` is the next line."""
+        return NFR_1.replace(" — check: test (S1)\n", f" — check:{first}\n{indent}{rest}\n")
+
+    def test_PLAN_002_S2_r10_a_check_list_wrapped_after_a_joiner_or_the_colon_is_read_whole(self):
+        """Breaker round 10 (ESC-669): a check list wrapped onto the next line lost its rest: right after `check:` it
+        was a false "needs check" error. A continuation line joins a target while its text has no `check:` or its check
+        list is unfinished (it ends at `check:` or at a joiner `,`, `and`, `y`, `&`, `/` or `+`); each word joined
+        that way is checked as usual."""
+        self.base()
+        for indent in ("  ", ""):
+            for case, first, rest in (("after check:", "", "test (S1)"), ("after a comma", " monitor,", "test (S1)"),
+                                      ("after and", " monitor and", "test (S1)"), ("after &", " monitor &", "test (S1)"),
+                                      ("after check: with trailing space", " ", "test (S1)")):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+            with self.subTest("an unknown word after the wrap is the usual error", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor,", "hope (S1)", indent))
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+
+    def test_PLAN_002_S4_r10_a_check_list_wrapped_after_a_joiner_keeps_its_test(self):
+        """Breaker round 10 (ESC-669): `— check: monitor,` or `— check: monitor and` with `test (S1)` on the next
+        line read as monitor only, so QUAL-1 passed with no test. The wrapped list is monitor and test; a list
+        finished on its first line still takes no check from a note under it (ESC-667)."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for indent in ("  ", ""):
+            for case, first in (("after a comma", " monitor,"), ("after and", " monitor and"), ("after check:", "")):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(first, "test (S1)", indent))
+                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("guard: a note after check: test names monitor", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("monitor, then review: no test needed", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor,", "review (S1)", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "QUAL-1")
+                self.healthy(out)
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
