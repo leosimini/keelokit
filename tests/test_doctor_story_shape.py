@@ -877,6 +877,38 @@ class StoryShapeTest(unittest.TestCase):
         out = self.judged({"AUTH-001": body(EN, swap={"context": self.P2_CONTEXT.replace("\t", "    ")})})
         self.assertEqual(self.story1(out, "AUTH-001"), [], out)
 
+    # ── Round 10: cold breaker 10 ─────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r10_emphasis_on_not_inside_the_label_counts(self):
+        """Breaker round 10 (ESC-615): `Does **NOT** do:` and `Does *NOT* do:` render as the label, but STORY-1 said it
+        was missing. Emphasis marks inside the label phrase are ignored."""
+        labels = {"AUTH-001": "Does **NOT** do:", "AUTH-002": "Does *NOT* do:", "AUTH-003": "Does __NOT__ do:",
+                  "AUTH-004": "- Does **NOT** do: x"}
+        out = self.judged({sid: body(EN, swap={"context": f"## Context\nWhy.\n\n{label}\n- y\n"})
+                           for sid, label in labels.items()})
+        for sid in labels:
+            with self.subTest(sid):
+                self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r10_emphasis_inside_the_spanish_label_counts(self):
+        """Breaker round 10 (ESC-615): `No **hace**:` renders as `No hace:` and counts; `No _hace_:` too."""
+        labels = {"AUTH-001": "No **hace**:", "AUTH-002": "No _hace_:"}
+        out = self.judged({sid: body(ES, swap={"context": f"## Contexto\nPor qué.\n\n{label}\n- y\n"})
+                           for sid, label in labels.items()})
+        for sid in labels:
+            with self.subTest(sid):
+                self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r10_another_word_inside_the_label_is_still_no_label(self):
+        """Breaker round 10 (ESC-615), control: `Does NOT really do:` and `Does **NOT really** do:` are no label;
+        ignoring emphasis does not loosen the phrase."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\nDoes NOT really do:\n- y\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\nDoes **NOT really** do:\n- y\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
