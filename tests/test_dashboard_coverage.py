@@ -6,13 +6,16 @@ story's front matter. The tests expect:
 - `coverage(prd, stories)` in dashboard.py: one row per SC, JRN and MET id of the PRD, a dict with
   "id", "kind" ("SC" | "JRN" | "MET"), "text", "bucket" ("in" | "later" | "out"; empty for JRN and MET),
   "priority" ("must" | "should" | "could"; empty otherwise), "stories" (a list of {"id", "status"} for
-  each story whose serves names the id) and "uncovered" (True for an In line or a journey no story
-  serves). `stories` are the collected story dicts ("id", "status", "serves").
+  each story whose serves names the id; an upkeep story serves nothing, as for the doctor) and "uncovered"
+  (True for an In line, a journey or a metric no story serves). `stories` are the collected story dicts
+  ("id", "status", "serves", "upkeep").
 - collect() keeps each story's "serves" and puts coverage(...) at state "coverage" (so --json shows it),
   and counts Later lines at state counts "later".
 - The backlog stage renders the rows as a table with a <caption> (T "cov_caption"), header cells
-  (T "cov_cols"), each row's bucket (T "cov_buckets"[bucket]) and, on an uncovered row, the text
-  T "cov_uncovered"; the product stage's summary formats T "sum_product" with {later}.
+  (T "cov_cols"), the id as a row header, each row's bucket (T "cov_buckets"[bucket]) or kind
+  (T "cov_kinds"["JRN" | "MET"]), each serving story linked as #story-<id>, a muted "—" where a Later or
+  Out line has none and, on an uncovered row, the text T "cov_uncovered"; the product stage's summary
+  formats T "sum_product" with {later}, in the table's bucket words.
 Run: python3 -m unittest tests.test_dashboard_coverage -q
 """
 import re
@@ -111,9 +114,15 @@ NEW_PRD = """\
 | MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |
 | MET-002 | Reminders opened | 50 % | 2030-03-31 | one event per opened reminder |
 
+## Risks
+- [JRN-001] breaks if the SMS provider is down
+
 ## User flows
 - [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm (SC-001, SC-002)
 - [JRN-002] Owner: see the day's bookings — open the app → read the list (SC-003)
+
+## Changes since v1
+- [SC-002] moved here from Later after the pilot
 
 ## What we build
 ### In scope (MVP)
@@ -137,6 +146,18 @@ Note: [SC-002] needs SMS credits before launch.
 """
 
 BUCKETS = {"SC-001": "in", "SC-002": "in", "SC-003": "in", "SC-010": "later", "SC-020": "out"}
+# What the page shows for each id of NEW_PRD: its definition's text, never a line that only cites it.
+NEW_TEXTS = {
+    "SC-001": "Book a slot — for the client",
+    "SC-002": "Reminder the day before — for the client",
+    "SC-003": "Day list — for the owner",
+    "SC-010": "Online payment",
+    "SC-020": "Several branches — one shop only",
+    "JRN-001": "Client: book a slot from the phone — open the link → pick a slot → confirm (SC-001, SC-002)",
+    "JRN-002": "Owner: see the day's bookings — open the app → read the list (SC-003)",
+    "MET-001": "Bookings made through the app",
+    "MET-002": "Reminders opened",
+}
 
 
 class CoverageProject(unittest.TestCase):
@@ -382,6 +403,48 @@ class CoverageCountsTest(CoverageProject):
         self.assertNotIn(dash.esc(self.d.T["en"]["cov_caption"]), html)
 
 
+class CoverageReviewTest(CoverageProject):
+    """The reviewer's pass: the summary speaks the table's words, the cells say what they hold, upkeep serves nothing."""
+
+    def test_PLAN_006_S3_the_summary_uses_the_table_s_bucket_words(self):
+        for lang in ("en", "es"):
+            with self.subTest(lang=lang):
+                t = self.d.T[lang]
+                summary = t["sum_product"].format(metrics="", inn=3, later=1, out=1).lower()
+                for bucket, word in (("in", 3), ("later", 1), ("out", 1)):
+                    self.assertRegex(summary, rf"{word} {re.escape(t['cov_buckets'][bucket].lower())}(?: ·|$)", bucket)
+
+    def test_PLAN_006_S3_rows_name_their_kind_link_stories_and_mark_empty_cells(self):
+        for lang in ("en", "es"):
+            with self.subTest(lang=lang):
+                self.project(lang)
+                (self.root / "backlog/stories/SHOP-003-x.md").unlink()  # nothing serves MET-002 now
+                t = self.d.T[lang]
+                self.assertEqual(set(t["cov_kinds"]), {"JRN", "MET"})
+                self.assertNotEqual(self.d.T["en"]["cov_kinds"], self.d.T["es"]["cov_kinds"])
+                table = coverage_table(self.page(lang))
+                self.assertIn(t["cov_kinds"]["JRN"], row_text(table, "JRN-001"))
+                self.assertIn(t["cov_kinds"]["MET"], row_text(table, "MET-001"))
+                self.assertIn(t["cov_uncovered"], row_text(table, "MET-002"), "an unserved metric says so")
+                self.assertNotIn(t["cov_uncovered"], row_text(table, "MET-001"))
+                for i in ("SC-010", "SC-020"):
+                    self.assertIn("—", row_text(table, i).split(t["cov_buckets"]["later" if i == "SC-010" else "out"])[-1], i)
+                self.assertIn('href="#story-SHOP-001"', table)
+                self.assertNotIn("#story-wave-", table, "a link to a view's copy switches the saved view")
+                for row in re.findall(r"<tr\b.*?</tr>", table.split("</thead>", 1)[1], re.S):
+                    self.assertRegex(row, r'^<tr\b[^>]*>\s*<th scope="row"', "the id cell is the row's header")
+
+    def test_PLAN_006_S1_an_upkeep_story_serves_nothing(self):
+        self.project()
+        self.write("backlog/stories/COR-001-x.md", '+++\nid = "COR-001"\nepic = "COR"\ntitle = "t"\nwave = 0\n'
+                   'depends_on = []\ntouches = ["backlog/ledger-corrections.toml"]\ndimensions = ["logic"]\n'
+                   'risky = true\nupkeep = "ledger-correction"\nserves = ["SC-003", "JRN-002"]\n+++\nx\n')
+        rows = by_id(self.state()["coverage"])
+        for i in ("SC-003", "JRN-002"):
+            self.assertEqual(rows[i]["stories"], [], i)
+            self.assertTrue(rows[i]["uncovered"], i)
+
+
 class CoverageLabelsTest(CoverageProject):
     KEYS = ("cov_caption", "cov_cols", "cov_buckets", "cov_uncovered")
 
@@ -445,10 +508,9 @@ class CoverageDoctorTest(CoverageProject):
         self.assertEqual({i: rows[i]["priority"] for i in ("SC-001", "SC-002", "SC-003", "SC-010")},
                          {"SC-001": "must", "SC-002": "should", "SC-003": "could", "SC-010": ""})
         self.assertEqual([r["kind"] for r in s["coverage"]], ["SC"] * 5 + ["JRN"] * 2 + ["MET"] * 2)
-        self.assertEqual(rows["SC-003"]["text"], "Day list — for the owner")
-        self.assertEqual(rows["SC-002"]["text"], "Reminder the day before — for the client")  # not the note citing it
-        self.assertEqual(rows["MET-001"]["text"], "Bookings made through the app")  # the KPI column, by its header
-        self.assertIn("see the day's bookings", rows["JRN-002"]["text"])
+        # Not the change line or the note citing SC-002, not the risk citing JRN-001; a metric's text is its KPI
+        # column, known by its header.
+        self.assertEqual({i: r["text"] for i, r in rows.items()}, NEW_TEXTS)
         self.assertEqual({i for i, r in rows.items() if r["uncovered"]}, {"SC-003", "JRN-002"})
         self.assertEqual({k: s["counts"][k] for k in ("metrics", "in", "later", "out")},
                          {"metrics": 2, "in": 3, "later": 1, "out": 1})

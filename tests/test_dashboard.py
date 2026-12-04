@@ -61,7 +61,9 @@ def dead_links(html: str) -> list[str]:
     """UX-1, the class: every in-page link (the next step, each waiting item, the stage strip, the
     decisions card, the sections' own links) must land on an element the same page renders."""
     ids = set(re.findall(r'\bid="([^"]+)"', html))
-    return sorted({h for h in re.findall(r'\bhref="#([^"]*)"', html) if html_lib.unescape(h) not in ids})
+    # #story-X lands on the copy of the story in the backlog view showing, story-wave-X or story-epic-X (UI-2).
+    lands = ids | {f"story-{i[len('story-wave-'):]}" for i in ids if i.startswith("story-wave-")}
+    return sorted({h for h in re.findall(r'\bhref="#([^"]*)"', html) if html_lib.unescape(h) not in lands})
 
 
 def duplicate_ids(html: str) -> list[str]:
@@ -1315,9 +1317,9 @@ def load_dashboard():
 # COPY-1 for the dashboard's own copy (the I18N-1 idea: no "1 items"). A number followed by a word
 # needs a singular, so it lives in a (one, other) pair rendered by plural(). Placeholders that are
 # text, not numbers, may sit before a word, and so may a number before a word that doesn't agree
-# with it ("up to {n} at once", "{inn} in scope", "{later} later", "{later} para después").
+# with it ("up to {n} at once", "{inn} in", "{later} later", "{inn} dentro", "{later} más adelante").
 TEXT_PLACEHOLDERS = {"name", "when", "new", "date"}
-NOT_A_NOUN = {"a", "at", "de", "en", "in", "of", "out", "afuera", "later", "para"}
+NOT_A_NOUN = {"a", "at", "de", "en", "in", "of", "out", "afuera", "later", "dentro", "más", "fuera"}
 PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
