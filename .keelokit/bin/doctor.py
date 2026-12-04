@@ -2376,7 +2376,9 @@ INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
 # `Check: Test` too (ESC-647); its words run up to the source note, or the next `check:` (ESC-644)
 NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*((?:(?!\bcheck:)[^(\n])*)")
-NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
+NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|&|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
+# A check list left open at the end of a line, at `check:` or a joiner: it goes on on the next line (ESC-669)
+NFR_CHECK_OPEN_RE = re.compile(r"(?i)(?:\bcheck:|,|\+|/|&|\band|\by)\s*$")
 NFR_SOURCE_RE = re.compile(r"\(S\d+(?:[ \t]*,[ \t]*S\d+)*\)")  # the source note, `(S1)`, `(S1, S2)` (ESC-912)
 NFR_CHECKS = ("test", "monitor", "review")
 
@@ -2388,13 +2390,14 @@ def check_quality_targets() -> dict[str, str]:
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
     ids left out (ESC-915). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
-    `test` among them makes the target tested (ESC-639). A sub-bullet that starts with an NFR id is a target, even
+    `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
+    `check:` goes on on the next line (ESC-669). A sub-bullet that starts with an NFR id is a target, even
     under another (ESC-698). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
     error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
     lines right under it up to a blank line, a list item, a heading, a fence or a table row, indented or not (lazy
     continuation, ESC-835), but never a line that starts with an NFR id, which keeps the error above, and only until
-    its text holds its `check:`: the lines after that are a note, never read for checks (ESC-667). What is indented
+    its text holds its finished check list: the lines after that are a note, never read for checks (ESC-667). What is indented
     under a target (a sub-bullet, a later paragraph) is a note, whose ids are references: neither definitions nor
     errors. Under any other list item (a category bullet, `- Performance`) a nested target is a target (ESC-832).
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
@@ -2449,14 +2452,17 @@ def check_quality_targets() -> dict[str, str]:
             continue
         lead, opened, nid, closed, rest = m.groups()
         # The target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835), until it holds its
-        # `check:`: the lines after that are a note, never read for checks (ESC-667).
+        # `check:` and the check list is finished, not left open at `check:` or a joiner (ESC-669): the lines after
+        # that are a note, never read for checks (ESC-667). Each line is searched once: linear.
         j, checked = i + 1, bool(NFR_CHECK_RE.search(rest))
+        reading = not checked or bool(NFR_CHECK_OPEN_RE.search(rest))
         while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
                 and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
                 and not NFR_LEADS_RE.match(lines[j]):
-            if not checked:
+            if reading:
                 rest += " " + lines[j].strip()
-                checked = bool(NFR_CHECK_RE.search(lines[j]))
+                checked = checked or bool(NFR_CHECK_RE.search(lines[j]))
+                reading = not checked or bool(NFR_CHECK_OPEN_RE.search(lines[j]))
             j += 1
         i = j - 1
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
