@@ -60,8 +60,13 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
 - After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
   stories with `origin = "feature:<date>"`, each one serving their new ids.
-- A done story whose line moved to Out is never edited: propose a new story that removes the
-  capability, or moving the line back to In.
+- A done story whose line moved to Out is never edited. The amendment added an In line for the
+  removal (`[SC-031] (must) Remove <capability>`): propose a new story that removes the capability
+  and serves that line, or moving the line back to In.
+- Moving a line back to In goes through plan-intake's feature mode, never here: a Changes row and
+  the person's approval come first, then the stories.
+- An open story whose line moved to Later or Out is dropped (its id is never reused), or re-pointed
+  to In ids in `serves` when it still delivers one.
 - Every In line and every journey of the PRD is served by at least one story; every story
   `serves` at least one id. A PRD without ids (written before them) gets them now: number its
   lines, keep the buckets, and add `serves` to every open story.

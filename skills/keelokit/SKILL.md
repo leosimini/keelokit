@@ -38,7 +38,7 @@ Answer three things, in this order, in at most ten lines:
    | A wave is done and its bug bash is clean | Propose `/keelokit:ship-release` (and `/keelokit:check-security` before the first production release) |
    | The skeleton exists but `docs/deploy.md` doesn't, or an environment's checklist has open steps | Propose `/keelokit:ship-setup` |
    | Nothing ready, backlog not empty | Show which dependency blocks the next wave, and what is in progress (`ledger.py`) |
-   | The user asks for a new feature and `docs/prd.md` exists | `/keelokit:plan-intake` in feature mode: it amends the PRD, the person approves it, then `/keelokit:plan-backlog` |
+   | The user asks for a new feature and `docs/prd.md` exists | If the PRD's Status line says approved, `/keelokit:plan-intake` in feature mode: it amends the PRD, the person approves it, then `/keelokit:plan-backlog`. If it says draft, approve the PRD first (gate 2 of `/keelokit:project-new`) |
    | Backlog empty or done | Offer `/keelokit:plan-backlog` for the next slice, or a new feature intake |
 4. If the user already said what they want, skip the report and do it.
 5. Offer the dashboard (`/keelokit:project-dashboard`) with the answer, and open it without asking when

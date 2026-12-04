@@ -82,8 +82,10 @@ Resumable: the files on disk are the state. On a new session, read `docs/context
 
 ## 6. Feature mode — a new feature after gate 2
 
-When `docs/prd.md` exists and gate 2 is approved, a new feature amends what is there; it does not
-start over.
+When `docs/prd.md` exists and its `Status:` line says approved, a new feature amends what is there;
+it does not start over. While the Status line says draft, approve the PRD first: gate 2 of
+`/keelokit:project-new`, or, on an adopted project, the person reads it and approves its scope and
+metrics.
 
 1. Read the request, `docs/context/` and the PRD. Show what they already answer, as in step 1.
 2. Ask only the delta: new users, new rules and invariants, new quality targets, new gaps. The rules
@@ -94,7 +96,13 @@ start over.
 4. Amend the PRD. New `SC-nnn`, `JRN-nnn` and `MET-nnn` lines take ids after the highest one of
    their kind, never reusing an id, not even one whose line was deleted. A line that moves between
    In, Later and Out keeps its id and gets a row in `## Changes` with the date and the reason why,
-   in one sentence. A new line gets a Changes row too.
-5. Show the amendment to the person: the new lines, the moved lines and their Changes rows. Get
-   their approval and write their name in `Approved by`. No story is planned before the amendment
-   is approved; then hand over to `/keelokit:plan-backlog`.
+   in one sentence. A new line gets a Changes row too. A built line (a done story serves it) that
+   moves to Out also adds an In line for the removal, e.g. `[SC-031] (must) Remove <capability>`,
+   with its own Changes row; the removal story serves that line.
+5. Show the amendment to the person for approval: the new lines, the moved lines and their
+   Changes rows. For each line moved to Out, list the done stories that serve it (done: `on-trunk`
+   or later in `python3 .keelokit/bin/ledger.py`) and say a removal story will follow. Once they
+   approve, write their name in `Approved by`. No story is planned before the amendment is
+   approved; then hand over to `/keelokit:plan-backlog`.
+6. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
+   new In lines have no story yet and the doctor fails (PRD-1).

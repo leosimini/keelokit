@@ -23,8 +23,9 @@
   what is new (users, rules, invariants, quality targets, gaps) and adds ids after the highest, never renumbering one.
   The PRD gets new `SC`, `JRN` and `MET` lines the same way, and a `## Changes` table (date, change, why, approved
   by): a line that moves between In, Later and Out keeps its id and gets a row with the reason. `plan-backlog` plans
-  the approved lines with `origin = "feature:<date>"`. A done story whose line moved to Out is never edited: it
-  proposes a new story that removes the capability, or moving the line back.
+  the approved lines with `origin = "feature:<date>"`. A done story whose line moved to Out is never edited:
+  `plan-backlog` proposes a new story that removes the capability (it serves an In line the amendment adds for the
+  removal), or moving the line back.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in
