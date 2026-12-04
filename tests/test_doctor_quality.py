@@ -1195,6 +1195,139 @@ class QualityDoctorTest(unittest.TestCase):
                 self.assertIn("list item", hit.lower(), out)
                 self.no_error_naming(out, "NFR-003")
 
+    # ── Breaker round 8 ──
+
+    def test_PLAN_002_S2_r8_a_target_may_name_several_checks_each_one_known(self):
+        """Breaker round 8 (ESC-639): `— check: monitor, test` and the like were an error, so a target checked two ways
+        had to drop one. A target may name several checks joined by `,`, `and`, `y`, `+` or `/`; each word must be
+        test, monitor or review, else the usual error names the target."""
+        self.base()
+        for joined in ("monitor, test", "monitor and test", "review + test", "test / monitor", "monitor y test",
+                       "monitor, review"):
+            with self.subTest(joined):
+                self.constraints(old="— check: test (S1)", new=f"— check: {joined} (S1)")
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for bad in ("monitor, hope", "load test", "test and someday"):
+            with self.subTest(bad):
+                self.constraints(old="— check: test (S1)", new=f"— check: {bad} (S1)")
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+
+    def test_PLAN_002_S4_r8_a_target_whose_checks_include_test_needs_a_test(self):
+        """Breaker round 8 (ESC-639): with several checks named, QUAL-1 needs a test when `test` is among them,
+        whatever order the words are in; with no `test` among them it needs none."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for joined in ("monitor, test", "test and review", "review + test", "monitor / test", "monitor y test"):
+            with self.subTest(joined):
+                self.constraints(old="— check: test (S1)", new=f"— check: {joined} (S1)")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("monitor, review: no test needed"):
+            self.constraints(old="— check: test (S1)", new="— check: monitor, review (S1)")
+            out = self.doctor()
+            self.no_error_naming(out, "QUAL-1")
+            self.healthy(out)
+        with self.subTest("a test citing it proves it"):
+            self.constraints(old="— check: test (S1)", new="— check: monitor, test (S1)")
+            self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST + QUAL_TEST)
+            self.healthy(self.doctor())
+
+    def test_PLAN_002_S2_r8_a_sub_bullet_starting_with_an_nfr_id_is_a_target(self):
+        """Breaker round 8 (ESC-698): a sub-bullet under a target that starts with an NFR id was read as a note, so a
+        target nested there with no number passed and a story could not list it. A sub-bullet that starts with an NFR
+        id (after optional bold or brackets) is a target, even under another target: defined, checked and reported.
+        Other sub-bullets under a target stay notes."""
+        good = "  - [NFR-004] [MUST] The week list answers within 800 ms — check: test (S3)\n"
+        self.base()
+        for case, nested in (
+                ("no number", "  - [NFR-004] [MUST] The week list answers fast — check: test (S3)\n"),
+                ("no check", "  - [NFR-004] [MUST] The week list answers within 800 ms (S3)\n"),
+                ("bold, no level", "  - **[NFR-004]** The week list answers within 800 ms — check: test (S3)\n"),
+                ("no brackets, no level or check", "  - NFR-004 the week list answers within 800 ms\n"),
+                ("deeper, no number", "    - [NFR-004] [SHOULD] The week list answers fast — check: review (S3)\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=NFR_1 + nested)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-004")
+        with self.subTest("the parent's id again is defined twice"):
+            self.constraints(old=NFR_1, new=NFR_1 + "  - [NFR-001] [MUST] The week list answers within 800 ms "
+                                                    "— check: test (S3)\n")
+            self.error_naming(self.doctor(), "NFR-001")
+        with self.subTest("a well formed nested target is defined"):
+            self.constraints(old=NFR_1, new=NFR_1 + good)
+            self.backlog(BOOK_002='["NFR-004"]')
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-004")
+            self.healthy(out)
+        with self.subTest("a tested nested target no story lists is the warning"):
+            self.constraints(old=NFR_1, new=NFR_1 + good)
+            self.backlog()
+            out = self.doctor()
+            self.assertTrue([w for w in warnings_in(out) if "NFR-004" in w], out)
+        with self.subTest("a sub-bullet citing the id later is still a note"):
+            self.constraints(old=NFR_1, new=NFR_1 + "  - Measured on 10k seeded bookings, as NFR-001 says\n")
+            self.healthy(self.doctor())
+
+    def test_PLAN_002_S4_r8_a_skip_the_test_reaches_indirectly_proves_nothing(self):
+        """Breaker round 8 (ESC-699): a test reaching a skip in the same file only indirectly read as active: a
+        skipping fixture taken through `@pytest.mark.usefixtures(…)` or through another fixture, a skip mark added by
+        `pytestmark.append(…)` or `pytestmark += […]` at module or class level, and a subclass of a unittest base
+        decorated with `@unittest.skip` or whose setUp or setUpClass skips. A skip outside the file, or no skip on the
+        way, leaves the test active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        gpu = "import pytest\n\n\n@pytest.fixture\ndef gpu():\n    pytest.skip('no gpu runner yet')\n\n\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("@pytest.mark.usefixtures naming a skipping fixture", "tests/test_q.py",
+             gpu + f"@pytest.mark.usefixtures('gpu')\ndef {name}():\n    pass\n"),
+            ("a fixture taking a skipping fixture", "tests/test_q.py",
+             gpu + f"@pytest.fixture\ndef model(gpu):\n    return gpu\n\n\ndef {name}(model):\n    assert model\n"),
+            ("module pytestmark.append(skip)", "tests/test_q.py",
+             "import pytest\n\npytestmark = []\npytestmark.append(pytest.mark.skip(reason='later'))\n\n\n"
+             f"def {name}():\n    pass\n"),
+            ("module pytestmark += [skip]", "tests/test_q.py",
+             "import pytest\n\npytestmark = [pytest.mark.slow]\npytestmark += [pytest.mark.skip(reason='later')]\n\n\n"
+             f"def {name}():\n    pass\n"),
+            ("class pytestmark.append(skip)", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    pytestmark = []\n"
+             f"    pytestmark.append(pytest.mark.skip(reason='later'))\n\n    def {name}(self):\n        assert True\n"),
+            ("class pytestmark += [skip]", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    pytestmark = [pytest.mark.slow]\n"
+             f"    pytestmark += [pytest.mark.skip(reason='later')]\n\n    def {name}(self):\n        assert True\n"),
+            ("a subclass of a base decorated @unittest.skip", "tests/test_q.py",
+             "import unittest\n\n\n@unittest.skip('base class, run through subclasses')\n"
+             "class ApiCase(unittest.TestCase):\n    pass\n\n\n"
+             f"class TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
+            ("a subclass of a base whose setUp skips", "tests/test_q.py",
+             "import unittest\n\n\nclass ApiCase(unittest.TestCase):\n    def setUp(self):\n"
+             f"        self.skipTest('no db')\n\n\nclass TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
+            ("a subclass of a base whose setUpClass skips", "tests/test_q.py",
+             "import unittest\n\n\nclass ApiCase(unittest.TestCase):\n    @classmethod\n    def setUpClass(cls):\n"
+             "        raise unittest.SkipTest('no db')\n\n\n"
+             f"class TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
+        ])
+        self.active_citations_count((
+            ("@pytest.mark.usefixtures naming a fixture that does not skip", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture\ndef db():\n    return object()\n\n\n"
+             f"@pytest.mark.usefixtures('db')\ndef {name}():\n    pass\n"),
+            ("@pytest.mark.usefixtures naming a fixture from another file", "tests/test_q.py",
+             f"import pytest\n\n\n@pytest.mark.usefixtures('gpu')\ndef {name}():\n    pass\n"),
+            ("a fixture taking a fixture that skips inside an if", "tests/test_q.py",
+             "import os\n\nimport pytest\n\n\n@pytest.fixture\ndef gpu():\n    if not os.environ.get('GPU'):\n"
+             "        pytest.skip('set GPU')\n    return object()\n\n\n@pytest.fixture\ndef model(gpu):\n    return gpu\n\n\n"
+             f"def {name}(model):\n    assert model\n"),
+            ("module pytestmark.append of a mark that is no skip", "tests/test_q.py",
+             "import pytest\n\npytestmark = []\npytestmark.append(pytest.mark.slow)\n\n\n"
+             f"def {name}():\n    pass\n"),
+            ("a subclass of a base with no skip", "tests/test_q.py",
+             "import unittest\n\n\nclass ApiCase(unittest.TestCase):\n    def setUp(self):\n        self.rows = []\n\n\n"
+             f"class TestDayList(ApiCase):\n    def {name}(self):\n        self.assertEqual(self.rows, [])\n"),
+            ("a subclass of a base from another file", "tests/test_q.py",
+             "from tests.helpers import ApiCase\n\n\n"
+             f"class TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
+        ))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
