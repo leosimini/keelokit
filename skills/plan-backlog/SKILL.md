@@ -113,15 +113,17 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 Run `python3 .keelokit/bin/doctor.py` and fix every backlog error (ids, file names, unknown
 dependencies, stray `status`).
 
-At the start of each round, record `git rev-parse HEAD` as the round's base and pass it to the
-auditor. Then run the `backlog-auditor` agent. It judges every story file under `backlog/stories/`
-on disk, your drafts included, except the ones the ledger lists past `ready`. It didn't write the
-backlog: it checks that each story delivers the PRD lines it serves, finds hidden dependencies and
-missing touches, and checks the wave order. Fix what it finds and run the doctor, then run the
-auditor again, once more, never a third time. A fix that needs a fact nobody has becomes a gap, not
-a guess. Findings still open after the second run go to the person as they are. The runs are counted
-per round: a round starts at your draft, at a change the person asks for, and at a resume. On a
-resume after a recorded stop (automatic mode stopped on this gate), wait for the person.
+At the start of each round, when `origin` is reachable, bring the trunk up to date with
+`git pull --ff-only`; if it fails (local commits, a diverged trunk), stop for the person. Then
+record `git rev-parse HEAD` as the round's base and pass it to the auditor. Then run the
+`backlog-auditor` agent. It judges every story file under `backlog/stories/` on disk, your drafts
+included, except the ones the ledger lists past `ready`. It didn't write the backlog: it checks that
+each story delivers the PRD lines it serves, finds hidden dependencies and missing touches, and
+checks the wave order. Fix what it finds and run the doctor, then run the auditor again, once more,
+never a third time. A fix that needs a fact nobody has becomes a gap, not a guess. Findings still
+open after the second run go to the person as they are. The runs are counted per round: a round
+starts at your draft, at a change the person asks for, and at a resume. On a resume after a recorded
+stop (automatic mode stopped on this gate), wait for the person.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
 Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the

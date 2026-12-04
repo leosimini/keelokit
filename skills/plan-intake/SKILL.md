@@ -116,5 +116,7 @@ go on with step 1.
    done stories that serve it (done: `on-trunk` or later in `python3 .keelokit/bin/ledger.py`) and
    say a removal story will follow. Once they approve, write their name in `Approved by`. No story
    is planned before the amendment is approved; then hand over to `/keelokit:plan-backlog`.
-7. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
-   new In lines have no story yet and the doctor fails (PRD-1).
+7. Commit the amendment together with its stories, and only once the backlog order is approved:
+   by the person, or by automatic mode on a clean verdict. While a stop is open they stay on disk,
+   uncommitted, so no build picks them up. Alone, the new In lines have no story yet and the
+   doctor fails (PRD-1).

@@ -37,27 +37,30 @@
   judges every story file on disk, drafts included, except those the ledger lists past `ready`: a finding on the
   content of one of those, or of one still `unknown`, is a note for the person, and `plan-backlog` never edits it. A
   started story is never dropped, even when its line moves to Later or Out, and its file on disk must be unchanged
-  since the round's base (`git rev-parse HEAD` when the round starts), never compared with the story's branch: a
-  change or a deletion makes the verdict `NOT READY`. With no `origin` the auditor reads the local branches and says
-  so; when `origin` exists but the fetch fails, the verdict says the ledger's read is partial and automatic mode
-  stops. A doctor error on a story past `ready` is never a note: it makes the verdict `NOT READY`, and `plan-backlog`
-  shows the ways out (the line back through feature mode, or stopping or re-scoping the story). A line no story
-  delivers still counts toward the verdict when only a started story cites it. A backlog error is any doctor error
-  that names a story or a `backlog/` path. It answers `READY`, `READY WITH FIXES` or `NOT READY` with each finding's
-  story id and fix. The `context-auditor` is no longer optional: every intake ends with it, and it now checks the
-  PRD's ids too (each In line traces to the context, each metric's way of measuring can count it, the journeys cover
-  every user with an In line, each quality target's check can see it fail), reading as the planner as well; `READY`
-  means no findings and an open blocking gap is never `READY`. Both auditors leave the shape to the doctor.
-  `plan-intake` and `plan-backlog` fix what their auditor finds and run it once more, never a third time, per round: a
-  round starts at the draft, at a change the person asks for (made, audited again and asked again) and at a resume.
-  `project-new` and `project-adopt` show the latest verdict at the gate, and on `NOT READY` or open findings the
-  person accepts each finding by name, recorded with the approval, never with a bare yes. Automatic mode acts on the
-  latest verdict: it approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, the
+  since the round's base (`git rev-parse HEAD` when the round starts, after `plan-backlog` fast-forwards the trunk
+  with `git pull --ff-only`), never compared with the story's branch: a change or a deletion makes the verdict
+  `NOT READY`, and a file missing that was never in the base means the checkout is behind origin, never a deletion.
+  With no `origin` the auditor reads the local branches and says so; when `origin` exists but the fetch fails, or
+  `ledger.py history` run after it doesn't say the history is complete, the verdict says the ledger's read is partial
+  and automatic mode stops. A doctor error on a story past `ready` is never a note: it makes the verdict `NOT READY`,
+  and `plan-backlog` shows the ways out (the line back through feature mode, or stopping or re-scoping the story). A
+  line no story delivers still counts toward the verdict when only a started story cites it. A backlog error is any
+  doctor error that names a story or a `backlog/` path. It answers `READY`, `READY WITH FIXES` or `NOT READY` with
+  each finding's story id and fix. The `context-auditor` is no longer optional: every intake ends with it, and it now
+  checks the PRD's ids too (each In line traces to the context, each metric's way of measuring can count it, the
+  journeys cover every user with an In line, each quality target's check can see it fail), reading as the planner as
+  well; `READY` means no findings and an open blocking gap is never `READY`. Both auditors leave the shape to the
+  doctor. `plan-intake` and `plan-backlog` fix what their auditor finds and run it once more, never a third time, per
+  round: a round starts at the draft, at a change the person asks for (made, audited again and asked again) and at a
+  resume. `project-new` and `project-adopt` show the latest verdict at the gate, and on `NOT READY` or open findings
+  the person accepts each finding by name, recorded with the approval, never with a bare yes. Automatic mode acts on
+  the latest verdict: it approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, the
   backlog only on `READY` with no blocking gap open, and stops for the person on any other verdict, and `project-new`,
   `project-adopt` and `plan-backlog` (run on its own) each record that stop in `state.toml`, and it stays open until
   the person approves, which writes the gate's date and removes it; on a resume it runs the auditor again first, or
   after a recorded stop waits for the person. Feature mode audits a PRD not yet approved before asking the person to
-  approve it, and takes no bare yes on `NOT READY`, for that PRD or for an amendment.
+  approve it, and takes no bare yes on `NOT READY`, for that PRD or for an amendment; the amendment and its stories
+  are committed only once the backlog order is approved.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in

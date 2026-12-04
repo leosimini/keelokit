@@ -26,6 +26,13 @@ exists but the fetch fails (offline, unreachable), say in the verdict that the l
 partial: a story built on a pushed branch may read `ready`. Automatic mode then stops for the
 person, recorded like any stop, and never approves on that read.
 
+`history --ensure` can stop at its time cap or fail: any line other than `history completed` (or
+no line at all) makes the read partial too. After the fetch, run
+`python3 .keelokit/bin/ledger.py history` again and trust only its answer: it is complete when it
+exits 0 and prints nothing, and anything else is partial. Never trust the history field of
+`--json` on its own. A partial read is handled as a failed fetch: the verdict says so, and
+automatic mode stops.
+
 Judge every story file under `backlog/stories/` on disk, except the ones
 `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
 stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
@@ -43,9 +50,11 @@ makes it NOT READY (an `in-progress` story that serves a line an amendment moved
 
 For every story the ledger lists past `ready`, check that its file on disk is unchanged since the
 round's base: `git diff --quiet <base> -- <file>`. A change, or a deletion (a listed story whose
-file is missing from disk), makes the verdict NOT READY: the planner edited started work. Never
-compare it with the story's branch copy: build-story writes its Breaker rounds lines and addenda
-there.
+file is missing from disk), makes the verdict NOT READY: the planner edited started work. A
+missing file counts as deleted only if it was in the base (`git cat-file -e <base>:<file>`).
+Otherwise the checkout is behind origin and must be pulled: the verdict is NOT READY with that
+cause, and a checkout behind origin is never called a deletion. Never compare a file with the
+story's branch copy: build-story writes its Breaker rounds lines and addenda there.
 
 Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
 counts toward the verdict even when the only story that cites it is past `ready` (a must line
