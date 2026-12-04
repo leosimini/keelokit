@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The guard reads a line continuation as bash does (HARN-039).** A backslash at the end of a line joins the two
+  lines into one word, as bash runs it, so a word split over lines is judged whole; continuations in single quotes,
+  comments and quoted heredocs stay as bash keeps them. Long commands split over lines pass as before.
+
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in

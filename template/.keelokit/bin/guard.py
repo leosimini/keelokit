@@ -2734,11 +2734,173 @@ def strip_message_heredocs(cmd: str) -> str:
     return "\n".join(out)
 
 
+COMMENT_AFTER = " \t\n;&|()<>"  # a `#` after one of these, or first, starts a comment
+WORD_END = " \t\n;&|()<>"
+
+
+def heredoc_word(cmd: str, i: int) -> tuple[int, str, bool]:
+    """The delimiter word of a heredoc starting at cmd[i]: (where it ends, the delimiter, whether it is quoted)."""
+    word, quoted, n = [], False, len(cmd)
+    while i < n and cmd[i] not in WORD_END:
+        c = cmd[i]
+        if c == "\\" and i + 1 < n:
+            quoted = True
+            if cmd[i + 1] != "\n":
+                word.append(cmd[i + 1])
+            i += 2
+        elif c in "'\"":
+            quoted = True
+            end = cmd.find(c, i + 1)
+            end = n if end < 0 else end
+            word.append(cmd[i + 1:end])
+            i = end + 1
+        else:
+            word.append(c)
+            i += 1
+    return min(i, n), "".join(word), quoted
+
+
+def heredoc_body(cmd: str, i: int, out: list[str], delimiter: str, quoted: bool, tabs: bool) -> int:
+    """Copies the body of one heredoc from cmd[i] to its delimiter line, included, and returns where it ends. An
+    unquoted body has its continuations removed, as bash does before it looks for the delimiter; a quoted one keeps
+    its text, but a backslash ending a line is dropped so the newline stays a newline to the rules."""
+    n = len(cmd)
+    while i < n:
+        end = cmd.find("\n", i)
+        end = n if end < 0 else end
+        line = cmd[i:end]
+        if not quoted:
+            while line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 and end < n:
+                nxt = cmd.find("\n", end + 1)
+                nxt = n if nxt < 0 else nxt
+                line, end = line[:-1] + cmd[end + 1:nxt], nxt
+        elif line.endswith("\\") and end < n:
+            line = line[:-1]
+        out.append(line)
+        i = end
+        if i < n:
+            out.append("\n")
+            i += 1
+        if (line.lstrip("\t") if tabs else line) == delimiter:
+            break
+    return i
+
+
+def join_continuations(cmd: str) -> str:
+    """HARN-039: the command with its line continuations read as bash reads them. A backslash-newline is removed
+    outside quotes, in double quotes and in backticks, joining what it splits into one word (`gi\\<newline>t` is git);
+    it is kept in single quotes and `$'…'`, and a comment or a quoted heredoc's line ends at the newline (the backslash
+    is dropped there, so the next line stays a line of its own). A backslash ending the command is dropped. One pass."""
+    out: list[str] = []
+    stack: list[str] = []  # what is open: ' $' " ` ( and A (arithmetic, where << is a shift)
+    heredocs: list[tuple[str, bool, bool]] = []  # read once the line ends: (delimiter, quoted, tabs stripped)
+    prev, i, n = "\n", 0, len(cmd)
+    while i < n:
+        top, c = stack[-1] if stack else "", cmd[i]
+        if top in ("'", "$'"):
+            if c == "\\" and top == "$'" and i + 1 < n:
+                piece = cmd[i:i + 2]
+            else:
+                piece = c
+                if c == "'":
+                    stack.pop()
+        elif c == "\\":
+            if i + 1 == n:
+                break  # nothing follows: dropped
+            if cmd[i + 1] == "\n":
+                i += 2
+                continue
+            piece = cmd[i:i + 2]
+        elif top == "`":
+            piece = c
+            if c == "`":
+                stack.pop()
+        elif c == "`":
+            stack.append("`")
+            piece = c
+        elif cmd.startswith("$((", i):
+            stack.append("A")
+            piece = "$(("
+        elif cmd.startswith("$(", i):
+            stack.append("(")
+            piece = "$("
+        elif top == '"':
+            piece = c
+            if c == '"':
+                stack.pop()
+        elif cmd.startswith("$'", i):
+            stack.append("$'")
+            piece = "$'"
+        elif c in "'\"":
+            stack.append(c)
+            piece = c
+        elif top == "A":
+            piece = c
+            if cmd.startswith("))", i):
+                stack.pop()
+                piece = "))"
+            elif c == "(":
+                stack.append("(")
+        elif c == "(":
+            stack.append("A" if cmd.startswith("((", i) else "(")
+            piece = "((" if stack[-1] == "A" else "("
+        elif c == ")":
+            if top == "(":
+                stack.pop()
+            piece = c
+        elif c == "#" and prev in COMMENT_AFTER:
+            end = cmd.find("\n", i)
+            end = n if end < 0 else end
+            piece = cmd[i:end]
+            if piece.endswith("\\"):
+                piece = piece[:-1]
+            out.append(piece)
+            prev, i = "#", end
+            continue
+        elif cmd.startswith("<<", i) and not cmd.startswith("<<<", i):
+            j = i + 2
+            tabs = cmd.startswith("-", j)
+            j += tabs
+            while j < n and cmd[j] in " \t":
+                j += 1
+            end, delimiter, quoted = heredoc_word(cmd, j)
+            if delimiter or quoted:
+                heredocs.append((delimiter, quoted, tabs))
+            out.append(cmd[i:end])
+            prev, i = (cmd[end - 1] if end > i else prev), end
+            continue
+        elif c == "\n" and heredocs:
+            out.append(c)
+            i += 1
+            for delimiter, quoted, tabs in heredocs:
+                i = heredoc_body(cmd, i, out, delimiter, quoted, tabs)
+            heredocs, prev = [], "\n"
+            continue
+        else:
+            piece = c
+        out.append(piece)
+        prev = piece[-1]
+        i += len(piece)
+    return "".join(out)
+
+
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
-    written = cmd  # as written, for config_text_refused, which joins continuations as bash does (HARN-034 round 27)
-    cmd = re.sub(r"\\\r?\n", " ", cmd)  # a line continuation is a blank to the shell (ESC-293)
-    cmd = strip_message_heredocs(cmd)
+    """Why the guard refuses a shell command, or None. HARN-039: the command is read with its continuations as bash
+    reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293): a
+    line the lexer misreads (a `case` pattern in `$(…)`, quotes nested in `${…}`) is still judged as main judged it."""
     allow = committed_registry() if allow is None else allow
+    joined = join_continuations(cmd)
+    why = reading_problem(joined, cmd, allow, depth)
+    blanked = re.sub(r"\\\r?\n", " ", cmd)
+    if why is None and blanked != joined:
+        why = reading_problem(blanked, cmd, allow, depth)
+    return why
+
+
+def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str | None:
+    """bash_problem for one reading of the command; `written` is the command as written, for config_text_refused,
+    which joins every continuation itself, a string's at any depth included (HARN-034 round 27)."""
+    cmd = strip_message_heredocs(cmd)
     bare = unquoted(cmd)
     if CHDIR.search(bare):
         allow = []  # no registered path is let through once the shell may be elsewhere

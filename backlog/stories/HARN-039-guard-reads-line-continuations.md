@@ -1,0 +1,90 @@
++++
+id = "HARN-039"
+epic = "HARN"
+title = "The guard reads a line continuation as bash does"
+wave = 40
+depends_on = ["HARN-034"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_continuations.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-039-guard-reads-line-continuations.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
++++
+## Context
+The guard read a bash line continuation (a backslash, then a newline) as a blank (ESC-293). Bash removes it: outside
+quotes, in double quotes and in backticks the two pieces it splits are one word. So a word split by a continuation
+was two words to the guard and one to bash, and a command name, an option, a config key or a protected path could be
+split where the guard didn't see it. HARN-034 patched this only in its inline-config text pass; this story fixes the
+class where the guard splits a Bash command into words. Found while building HARN-034, carried here.
+
+What this story does NOT do:
+- Parse the shell any further than continuations: the guard's other readers (segments, quotes, write targets) stay
+  as they are, and so do their known limitations.
+- Lift HARN-034's redirect over-block (a git work-tree command with a redirect on the same segment): it comes from
+  redirect handling, not from continuations.
+- Change the PowerShell tool's reading (a backslash is no continuation there).
+
+## User story
+As the person who owns the project, I want the guard to read a continued line as bash runs it, so that splitting a
+word over two lines doesn't hide it from the guard.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] A word split by a continuation is one word
+  When a Bash command splits a command name, an option, an inline config key, a protected path or a redirect target
+    with a continuation, outside quotes, in double quotes, in a substitution or in a shell's command string
+  Then the guard judges the word bash runs, and the Claude hook refuses what that word would be refused for
+
+Scenario: [S2] Comments and heredocs are read as bash reads them
+  When a continuation ends a comment, or a heredoc's body comes before a continued line
+  Then the comment ends at its newline and the next line is a command of its own
+  And a quote character in a heredoc's body opens no quote
+
+Scenario: [S3] What bash keeps is not joined
+  When a continuation sits in single quotes, in `$'…'`, in a comment or in a quoted heredoc's body, or a backslash
+    before the newline is itself escaped, or the newline is a carriage return and a newline
+  Then the guard does not join the lines there, so harmless lines stay allowed, as real bash reads them
+
+Scenario: [S4] Everyday multi-line commands pass, in time
+  When a long command is split over lines with continuations (a commit message, a test run, a docker run)
+  Then the Claude hook lets it through
+  And an 80 KB line of continuations is decided well within the hook's timeout
+```
+The guard still only blocks or lets a call through (INV-002).
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| join_continuations: bash's reading of continuations, checked against real bash | unit | tests/test_guard_continuations.py |
+| bash_problem: both readings, through the Claude hook | unit | tests/test_guard_continuations.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+`Story: HARN-039` on the completing commit, its breaker rounds recorded below.
+
+## Result (2026-12-04)
+`join_continuations` reads a Bash command's continuations in one pass, as bash 5 does (checked against bash 5.2): it
+removes them outside quotes, in double quotes, in backticks and in an unquoted heredoc's body, and keeps them in
+single quotes, `$'…'`, a comment (which ends at its newline) and a quoted heredoc's body; an escaped backslash before
+a newline, a backslash before a carriage return and a newline, and a backslash ending the command are no
+continuation (the last is dropped). `bash_problem` judges that reading, and, where it differs, also main's reading
+(each continuation a blank), so a line the lexer misreads is judged at least as main judged it. Every rule and
+helper reads the same text, the named-write, git, settings and inline-config routes included, and a shell's command
+string is read again, with its own continuations, as before. The guard area of `.keelokit/critical.toml` lists the
+new test file, so the lexer's mutants meet its tests (MUT-1).
+
+HARN-034's private join in `config_text_refused` stays: it joins continuations at every depth of quoting, which
+covers a command string the guard doesn't recognise as one (an over-block by design), while the lexer reads the
+outer shell only. HARN-034's listed over-blocks come from option and redirect handling, not from continuations; none
+is lifted.
+
+Known limitations (fail-closed, or no worse than main thanks to the second reading):
+- The lexer doesn't parse a `case` statement inside `$(…)` (its pattern's `)` closes the substitution early) or
+  quotes nested inside `${…}` in double quotes; such a line is still judged by main's reading. In a pattern of
+  `${…}` in double quotes, where bash honours single quotes, the lexer joins the continuation: the pattern's text
+  changes, nothing it splits (fail-closed).
+- A heredoc opener inside arithmetic `$((…))` or `((…))` is a shift, not a heredoc; any other `<<` outside quotes is
+  read as a heredoc, as bash reads it.
+- A backslash ending the command is dropped (bash keeps it under `-c`, drops it at the end of a file): the guard
+  reads the word without it, which can only make a flag look like itself.
+
+## Breaker rounds
