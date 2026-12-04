@@ -556,6 +556,65 @@ class QualityDoctorTest(unittest.TestCase):
                                                 "— check: hope\n")
         self.error_naming(self.doctor(), "NFR-006")
 
+    # ── Breaker round 2 ──
+
+    def test_PLAN_002_S4_r2_a_slash_star_in_a_regex_or_jsx_text_keeps_the_titles_after_it(self):
+        """Breaker round 2 (ESC-645): leaving JS comments out (ESC-640) read `/*` in a regex literal or in JSX text as
+        the start of a block comment, so every title after it was lost: TRACE-1, QUAL-1 and JRN-1 failed on a valid
+        test file (the doctor before round 1 read it healthy). The round-1 tests keep commented-out tests out."""
+        titles = "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST + JRN_TEST
+        cases = (
+            ("a trim regex", "apps/api/book-001.test.ts",
+             "const trim = (s: string) => s.replace(/\\/*$/, '')\n" + titles),
+            ("a character class", "apps/api/book-001.test.ts", "const splitter = /[/*]/\n" + titles),
+            ("JSX text", "apps/web/book-001.test.tsx", "const view = <p>Upload src/*.ts files</p>\n" + titles),
+        )
+        self.base()
+        self.done("BOOK-001", QUAL_TEST + JRN_TEST)
+        self.healthy(self.doctor())
+        for case, rel, body in cases:
+            with self.subTest(case):
+                self.write("apps/api/book-001.test.ts", "")
+                self.write(rel, body)
+                try:
+                    out = self.doctor()
+                    for rule in ("TRACE-1", "QUAL-1", "JRN-1"):
+                        self.no_error_naming(out, rule)
+                    self.healthy(out)
+                finally:
+                    (self.root / rel).unlink()
+
+    def test_PLAN_002_S2_r2_a_target_inside_a_fenced_block_is_an_example_not_a_definition(self):
+        """Breaker round 2 (ESC-646): as the PRD's (ESC-624), a fenced code block in constraints.md holds examples: a
+        copy of NFR-001 there made the real one "defined twice", and a malformed example there was an error."""
+        self.base()
+        for mark in ("```", "~~~"):
+            with self.subTest(mark):
+                example = (f"Write each target like this:\n{mark}markdown\n" + NFR_1 +
+                           "- [NFR-009] An example with no level, no number and no check\n"
+                           f"- [NFR-04] [MUST] A malformed id within 800 ms — check: test\n{mark}\n")
+                self.constraints(old="## Quality targets\n", new="## Quality targets\n" + example)
+                out = self.doctor()
+                for nid in ("NFR-001", "NFR-009", "NFR-04"):
+                    self.no_error_naming(out, nid)
+                self.healthy(out)
+                self.backlog(BOOK_002='["NFR-009"]')  # an id only an example holds is not defined
+                self.error_naming(self.doctor(), "NFR-009")
+                self.backlog()
+
+    def test_PLAN_002_S2_r2_check_in_any_case_is_read_as_check(self):
+        """Breaker round 2 (ESC-647): `Check: test` or `CHECK: Monitor` was no check, so a well formed target was an
+        error; in any case it is read as `check:`, and a tested one still needs its test (QUAL-1)."""
+        self.base()
+        self.constraints(text=CONSTRAINTS.replace("— check: test", "— Check: test")
+                         .replace("— check: monitor", "— CHECK: Monitor"))
+        out = self.doctor()
+        self.no_error_naming(out, "NFR-001")
+        self.no_error_naming(out, "NFR-002")
+        self.healthy(out)
+        self.done("BOOK-001", JRN_TEST)
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
