@@ -807,6 +807,28 @@ class PrdDoctorTest(unittest.TestCase):
                          new=f"- [SC-003] (could) Cancel from the reminder — for the client\n{line}\n")
                 self.error_naming(self.doctor(), "SC-004")
 
+    def test_PLAN_001_S1_r3_an_out_of_scope_heading_is_the_out_bucket(self):
+        """Breaker round 3 follow-up (ESC-655): once `## Out of scope` reads as Scope, its [SC-nnn] lines were under no
+        bucket and got a false "under no In/Later/Out heading" error. A heading that starts with a bucket's word is
+        that bucket: `## Out of scope`, `## Fuera de alcance`, and inside Scope `### Out` or `### Later`. An Out line
+        there served by nobody stays healthy; an open story serving it is an error naming Out."""
+        self.base()
+        out = "\n**Out (explicitly):**\n- [SC-020] Several branches — one shop only\n"
+        for heading in ("## Out of scope", "## 4. Fuera de alcance", "### Out", "### Fuera (explícitamente)"):
+            with self.subTest(heading):
+                self.prd(old=out, new=f"\n{heading}\n- [SC-020] Several branches — one shop only\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        for heading in ("### Later", "### Después"):
+            with self.subTest(heading):
+                self.prd(old="\n**Later:**\n", new=f"\n{heading}\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "Later")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):

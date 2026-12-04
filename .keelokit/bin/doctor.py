@@ -2462,6 +2462,8 @@ PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "journeys?|recorridos?"
 PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, words in PRD_SECTIONS)
 # The bold run starting a line in Scope names its bucket: `**In (MVP):**`, `**In** (MVP):`, `**Después:**`.
 PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
+# A heading starting with a bucket's word, after any numbering, is that bucket: `## Out of scope`, `### Later`.
+PRD_BUCKET_RES = tuple((name, re.compile(rf"(?i)(?:\d+(?:\.\d+)*[.)]?\s*)?(?:{words})\b")) for name, words in PRD_BUCKETS)
 PRD_BOLD_RE = re.compile(r"\s*\*\*([^*]+)\*\*")  # matched from the start only: linear (ESC-626)
 PRD_BULLET_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")  # a list item, its checkbox left out
 PRD_START_RE = re.compile(r"(?:\*\*)?\[([^\]\n]{0,40})\](?:\*\*)?\s*(.*)")  # `[SC-001] …`, `**[SC-001]** …`
@@ -2504,7 +2506,7 @@ def read_prd() -> dict | None:
     prd: dict = {"scope": {}, "journeys": {}, "metrics": {}, "twice": [], "malformed": {}, "unnamed": []}
     seen: set[str] = set()
     read_lines: list[str] = []
-    section, bucket, fence, header, table, last = None, None, "", False, False, ""
+    section, bucket, fence, header, table, last, level = None, None, "", False, False, "", 0
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, (section, f"{token} is a malformed id: {what} (PRD-1)"))
@@ -2531,8 +2533,13 @@ def read_prd() -> dict | None:
         row_header, header = is_row and not header, is_row  # a table's first row is its header
         if line.startswith("#"):
             title = line.lstrip("#").strip()
+            depth = len(line) - len(line.lstrip("#"))
+            named = next((name for name, words in PRD_BUCKET_RES if words.match(title)), None)
+            if section == "scope" and depth > level and named:  # `### Later` inside Scope: a bucket of it
+                bucket = named
+                continue
             section = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
-            bucket = None
+            bucket, level = named if section == "scope" else None, depth  # `## Out of scope` is the Out bucket
             continue
         line_id, rest = None, ""
         bullet = PRD_BULLET_RE.match(line)
