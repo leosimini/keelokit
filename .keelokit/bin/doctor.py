@@ -162,10 +162,12 @@ STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story
                   "Definition of done": ("definition of done", "definicion de terminado")}
 # Matched on a line without its leading blanks: an optional quote, bullet (-, *, +, 1., 1)) and task box, then
 # emphasis (asterisks or underscores, ESC-675). The phrase is a label: after it and its closing emphasis comes a colon
-# or the line's end, so "No hace falta…" is a sentence, not the list (ESC-676). Separate character classes in a row:
+# or the line's end, so "No hace falta…" is a sentence, not the list (ESC-676). Emphasis marks between its words are
+# ignored (`Does **NOT** do:`, ESC-615); another word is not. Separate character classes in a row, each bounded:
 # linear time on any line (ESC-630).
 NOT_DO_RE = re.compile(r"(?i)(?:>[ \t]*)?(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ x]\][ \t]+)?[*_]{0,3}"
-                       r"(?:does not do|no hace)[*_]{0,3}[ \t]*(?::|$)")
+                       r"(?:does[*_]{0,3} [*_]{0,3}not[*_]{0,3} [*_]{0,3}do|no[*_]{0,3} [*_]{0,3}hace)"
+                       r"[*_]{0,3}[ \t]*(?::|$)")
 STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
