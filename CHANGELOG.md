@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **An open story needs every section a builder needs (PLAN-003).** The doctor now checks each open story (not done,
+  not an upkeep story) for its five sections by heading, in English or Spanish (case and accents ignored): Context,
+  User story, Acceptance criteria, Testable units, Definition of done, and a line in the Context starting with
+  `Does NOT do` or `No hace` (STORY-1). One error per story names everything it lacks; with the done state unknown
+  (a shallow clone) it is a warning. A story with more than 12 scenarios or more than 10 touches gets a warning to
+  split it. Done stories are not judged.
+
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in
@@ -107,6 +114,11 @@
   diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
   its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
   diff header no longer moves the lines after it to another file.
+
+### Upgrading from 0.17.x
+
+An open story without one of the five sections, or without its "Does NOT do" line, now fails the doctor (STORY-1).
+Add the missing headings to the story files the doctor names; done stories stay as they are.
 
 ## 0.17.0 — 2026-11-29
 

@@ -22,6 +22,8 @@ invariants = []            # INV-nnn from docs/context/domain.md; any → add "i
 
 Then: Context (with a "does NOT do" list), User story, Acceptance criteria (Gherkin, one
 `Scenario: [S1] …` per behaviour), Testable units, Definition of done.
+`pnpm run doctor` checks those five headings (English or Spanish) and the "Does NOT do" line on every
+open story (STORY-1). A story with more than 12 scenarios or more than 10 touches gets a warning to split it.
 
 `dimensions` says what the story can break; `/keelokit:build-story` turns each into lines of its
 done-contract. Every scenario of a done story must have a test whose title cites
