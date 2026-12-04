@@ -296,7 +296,8 @@ class QualityDoctorTest(unittest.TestCase):
         self.base()
         self.done("BOOK-001")
         self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST)
+        # BOOK-001 is the only story serving JRN-001: once done, the journey needs its test too (JRN-1)
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST + JRN_TEST)
         out = self.doctor()
         self.assertNotIn("QUAL-1", "\n".join(errors_in(out)))
         self.healthy(out)
@@ -308,6 +309,8 @@ class QualityDoctorTest(unittest.TestCase):
         self.write("tests/test_speed.py", "import unittest\n\n\nclass T(unittest.TestCase):\n"
                                           "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n"
                                           "        pass\n")
+        # BOOK-001 is the only story serving JRN-001: once done, the journey needs its test too (JRN-1)
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
         self.healthy(self.doctor())
 
     def test_PLAN_002_S4_a_skipped_test_or_a_comment_proves_nothing(self):
@@ -439,7 +442,9 @@ class QualityProcessTextTest(unittest.TestCase):
 
     def test_PLAN_002_S1_context_format_shows_quality_targets_in_the_nfr_format(self):
         text = self.text("skills/plan-intake/references/context-format.md")
-        constraints = self.section(text, "constraints.md")
+        # The example is a fenced block with its own `## ` headings: read it up to the next file's section.
+        m = re.search(r"(?ms)^## constraints\.md[^\n]*\n(.*?)(?=^## environments\.md|\Z)", text)
+        constraints = m.group(1) if m else ""
         self.assertTrue(constraints, "context-format.md has a '## constraints.md' section")
         targets = self.section(constraints, "Quality targets")
         self.assertTrue(targets, "constraints.md's example has a '## Quality targets' section")
