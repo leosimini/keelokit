@@ -1016,8 +1016,9 @@ class QualityDoctorTest(unittest.TestCase):
     def test_PLAN_002_S2_r6_a_wrapped_target_is_one_target_and_a_sub_bullet_is_a_note(self):
         """Breaker round 6 (ESC-831): under Quality targets a target wrapped onto an indented second line lost its
         `— check: test (S1)` (a false "needs check" error), and an indented sub-bullet naming the id was read as a
-        malformed target. A target's indented continuation lines belong to it; an indented sub-bullet is a note whose
-        ids are references, never definitions or malformed-id errors."""
+        malformed target. A target's indented continuation lines belong to it; an indented sub-bullet under a target is
+        a note whose ids are references, never definitions or malformed-id errors, unless it starts with an NFR id:
+        then it is a target (ESC-698)."""
         wrapped = ("- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people\n"
                    "  using it at once — check: test (S1)\n")
         self.base()
@@ -1037,9 +1038,9 @@ class QualityDoctorTest(unittest.TestCase):
                                             "  and service is back within 4 h (S1)\n")
             self.error_naming(self.doctor(), "NFR-002")
         for case, note in (
-                ("a sub-bullet citing the defined id", "  - NFR-001 is measured on 10k seeded bookings\n"),
-                ("a deeper sub-bullet citing it in brackets", "    - [NFR-001] is measured on 10k seeded bookings\n"),
-                ("a sub-bullet with a malformed id", "  - [NFR-01] was its old id; see also NFR-002\n")):
+                ("a sub-bullet citing the defined id", "  - Measured on 10k seeded bookings, as NFR-001 says\n"),
+                ("a deeper sub-bullet citing it in brackets", "    - See [NFR-001] for the seeded volume\n"),
+                ("a sub-bullet with a malformed id", "  - Its old id was [NFR-01]; see also NFR-002\n")):
             with self.subTest(case):
                 self.constraints(old=NFR_1, new=NFR_1 + note)
                 out = self.doctor()
@@ -1047,12 +1048,6 @@ class QualityDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "NFR-01")
                 self.no_error_naming(out, CONSTRAINTS_PATH)
                 self.healthy(out)
-        with self.subTest("a target written in a sub-bullet defines nothing"):
-            self.constraints(old=NFR_1, new=NFR_1 + "  - [NFR-009] [MUST] The week view answers within 800 ms "
-                                                    "— check: review (S1)\n")
-            self.no_error_naming(self.doctor(), CONSTRAINTS_PATH)
-            self.backlog(BOOK_002='["NFR-009"]')
-            self.error_naming(self.doctor(), "NFR-009")
 
     # ── Breaker round 7 ──
 
