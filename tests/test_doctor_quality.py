@@ -1054,6 +1054,135 @@ class QualityDoctorTest(unittest.TestCase):
             self.backlog(BOOK_002='["NFR-009"]')
             self.error_naming(self.doctor(), "NFR-009")
 
+    # ── Breaker round 7 ──
+
+    def test_PLAN_002_S2_r7_targets_grouped_under_a_category_bullet_are_targets(self):
+        """Breaker round 7 (ESC-832): targets nested under a plain category bullet (`- Performance`) were read as
+        notes, so they were neither defined nor checked: a story listing one got "not defined", and one with no
+        number, check or level passed. A sub-bullet is a note only when its parent is a target; under a category
+        bullet a nested `[NFR-nnn]` item is a target, defined, checked and reported like a top-level one."""
+        head = CONSTRAINTS.split("## Quality targets\n")[0] + "## Quality targets\n"
+
+        def grouped(t1: str = NFR_1, t2: str = NFR_2, t3: str = NFR_3) -> str:
+            return head + "- Performance\n  " + t1 + "- Operations\n  " + t2 + "- Accessibility\n  " + t3
+
+        self.base()
+        with self.subTest("well formed grouped targets are defined"):
+            self.constraints(text=grouped())
+            out = self.doctor()  # BOOK-001 lists NFR-001
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        with self.subTest("a grouped tested target no story lists is the warning"):
+            self.constraints(text=grouped())
+            self.backlog(BOOK_001=None)
+            out = self.doctor()
+            self.assertTrue([w for w in warnings_in(out) if "NFR-001" in w], out)
+            self.backlog()
+        for case, nid, text in (
+                ("no number", "NFR-001", grouped(t1="- [NFR-001] [MUST] The day's bookings list answers fast "
+                                                   "— check: test (S1)\n")),
+                ("no check", "NFR-002", grouped(t2="- [NFR-002] [MUST] At most 24 h of data can be lost (S1)\n")),
+                ("no level", "NFR-003", grouped(t3="- [NFR-003] Every screen meets WCAG 2.1 AA — check: review (S2)\n")),
+                ("a malformed id", "NFR-04", grouped(t3=NFR_3 + "  - [NFR-04] [SHOULD] Every form answers within 2 s "
+                                                                "— check: review (S2)\n"))):
+            with self.subTest(case):
+                self.constraints(text=text)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, nid)
+        with self.subTest("a done story's grouped tested target needs its test (QUAL-1)"):
+            self.constraints(text=grouped())
+            self.done("BOOK-001", JRN_TEST)
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
+    def test_PLAN_002_S4_r7_a_python_test_file_saved_with_a_bom_keeps_its_titles(self):
+        """Breaker round 7 (ESC-833): a Python test file saved with a UTF-8 BOM (unittest and pytest run it) gave no
+        titles, so QUAL-1 and JRN-1 fired on tests that run. Python test files are read as utf-8-sig; a skipped test
+        in such a file still proves nothing."""
+        tests = ("    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        pass\n\n"
+                 "    def test_JRN_001_a_client_books_a_slot_and_gets_the_reminder(self):\n        pass\n")
+        unit = "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        path = self.root / "tests/test_q.py"
+        self.base()
+        self.done("BOOK-001")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("﻿" + unit + tests, encoding="utf-8")
+        out = self.doctor()
+        for rule in ("QUAL-1", "JRN-1"):
+            self.no_error_naming(out, rule)
+        self.healthy(out)
+        path.write_text("﻿" + unit + "    @unittest.skip('slow')\n" + tests, encoding="utf-8")
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
+    def test_PLAN_002_S4_r7_a_skip_marker_saved_under_a_name_or_a_skipping_fixture_the_test_takes_proves_nothing(self):
+        """Breaker round 7 (ESC-834): a skip marker saved under a name (`not_ready = pytest.mark.skip(…)`,
+        `requires_db = pytest.mark.skipif(…)`, `later = unittest.skip(…)`, at module or class level) and used as a
+        decorator read as active, and so did a test taking a fixture from the same file whose top level skips. A name
+        bound to a mark that is no skip, a fixture that skips inside an `if`, and a fixture that does not skip leave
+        the test active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("@not_ready = pytest.mark.skip", "tests/test_q.py",
+             "import pytest\n\nnot_ready = pytest.mark.skip(reason='seed data not ready')\n\n\n"
+             f"@not_ready\ndef {name}():\n    pass\n"),
+            ("@requires_db = pytest.mark.skipif", "tests/test_q.py",
+             "import os\n\nimport pytest\n\nrequires_db = pytest.mark.skipif(not os.environ.get('DB'), reason='DB')\n\n\n"
+             f"@requires_db\ndef {name}():\n    pass\n"),
+            ("@later = unittest.skip", "tests/test_q.py",
+             "import unittest\n\nlater = unittest.skip('later')\n\n\nclass T(unittest.TestCase):\n"
+             f"    @later\n    def {name}(self):\n        pass\n"),
+            ("a class-level name bound to pytest.mark.skip", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    not_ready = pytest.mark.skip(reason='later')\n\n"
+             f"    @not_ready\n    def {name}(self):\n        assert True\n"),
+            ("a test taking a module fixture that skips", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture\ndef seeded_db():\n    pytest.skip('needs the seeded db')\n\n\n"
+             f"def {name}(seeded_db):\n    assert seeded_db\n"),
+            ("a method taking a class fixture that skips", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    @pytest.fixture\n    def seeded_db(self):\n"
+             f"        pytest.skip('needs the seeded db')\n\n    def {name}(self, seeded_db):\n        assert seeded_db\n"),
+        ])
+        self.active_citations_count((
+            ("a name bound to a mark that is no skip", "tests/test_q.py",
+             f"import pytest\n\nslow = pytest.mark.slow\n\n\n@slow\ndef {name}():\n    assert True\n"),
+            ("a fixture the test takes that skips inside an if", "tests/test_q.py",
+             "import os\n\nimport pytest\n\n\n@pytest.fixture\ndef seeded_db():\n    if not os.environ.get('DB'):\n"
+             f"        pytest.skip('set DB')\n    return object()\n\n\ndef {name}(seeded_db):\n    assert seeded_db\n"),
+            ("a fixture the test takes that does not skip", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture\ndef seeded_db():\n    return object()\n\n\n"
+             f"def {name}(seeded_db):\n    assert seeded_db\n"),
+        ))
+
+    def test_PLAN_002_S2_r7_an_unindented_line_after_a_target_continues_it(self):
+        """Breaker round 7 (ESC-835): a target wrapped with its continuation not indented (CommonMark lazy
+        continuation: it renders as one item) lost its `— check: test (S1)`, a false "needs check" error. A non-blank
+        line right after a target line belongs to the target unless it is a list item, a heading, a fence or a table
+        row."""
+        lazy = ("- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people\n"
+                "using it at once — check: test (S1)\n")
+        self.base()
+        with self.subTest("a lazily wrapped target is valid"):
+            self.constraints(old=NFR_1, new=lazy)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        with self.subTest("a lazily wrapped target with no check is still an error"):
+            self.constraints(old=NFR_2, new="- [NFR-002] [MUST] At most 24 h of data can be lost,\n"
+                                            "and service is back within 4 h (S1)\n")
+            self.error_naming(self.doctor(), "NFR-002")
+        with self.subTest("a fence right after a target opens an example"):
+            self.constraints(old=NFR_3, new=NFR_3 + "```\n- [NFR-009] An example with no level\n```\n")
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-009")
+            self.healthy(out)
+        with self.subTest("a table row right after a target is still the table error"):
+            self.constraints(old=NFR_3, new=NFR_3 + "| NFR-004 | MUST | The list answers fast | test |\n")
+            hit = self.error_naming(self.doctor(), "NFR-004")
+            self.assertIn("list item", hit.lower())
+        with self.subTest("the lazily wrapped target's check is read: QUAL-1 needs its test"):
+            self.constraints(old=NFR_1, new=lazy)
+            self.done("BOOK-001", JRN_TEST)
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
