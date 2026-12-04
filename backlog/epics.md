@@ -5,6 +5,7 @@
 | HARN | Keelokit's own harness holds it to the rules it gives projects: every rule checked, the checks themselves tested | product.md — generated projects pass on the first run; escapes fall release over release | New skills or template features |
 | LEDGER | Every session, new or not, knows what is being done and what was done, from facts in git and never from a hand-kept state (docs/ledger.md) | product.md — generated projects pass on the first run; the agents that build them don't redo work | GitHub Issues and Projects; Harbor's and Swarm's own changes (their repos) |
 | FLEET | What the JOUNA fleet paid for in one night (memory kills, intermittent tests, critiques without the skills, money failure paths, waiting habits) stops costing anyone again (docs/fleet-lessons.md) | product.md — generated projects pass on the first run; parallel sessions don't lose hours | JOUNA's own verify (its shared related map), Harbor's convoy changes (its repo) |
+| PLAN | From an idea to a backlog, every link is checked: the PRD's lines have ids, the stories say what they serve, quality targets and journeys are proven, and an agent that didn't write the plan audits it before each approval | product.md — founders go from an idea to a tested product; a PRD line can't go unbuilt, nor a story be built for what nobody asked | Estimates in points, roadmaps beyond the PRD's Later bucket, tasks below the story (the story is one agent's session) |
 
 ## Wave 1
 
@@ -69,3 +70,16 @@ Build order (not the wave order): FLEET-001 and FLEET-003 right after LEDGER-002
 | 23 | FLEET-004 | The design critique comes from the design skills, and the UX gate checks it | — |
 | 24 | FLEET-005 | A money story's breaker walks every failure path, and its copy cannot make anyone move money twice | — |
 | 25 | FLEET-006 | The agent brief takes the fleet's lessons: push before waiting, wait on state, ranges, archive, never --no-verify | LEDGER-008, FLEET-002 |
+
+## PLAN (from an idea to a backlog)
+
+One story per wave: PLAN-001..003 all touch the doctor, and this repo builds serially.
+
+| Wave | Story | Title | Depends on |
+|---|---|---|---|
+| 40 | PLAN-001 | Every line of the PRD has an id, and the backlog provably covers it | — |
+| 41 | PLAN-002 | Quality targets are asked, written with ids, and proven by tests; a finished journey is walked by one | PLAN-001 |
+| 42 | PLAN-003 | An open story has every section a builder needs, and one too big for a session is flagged | — |
+| 43 | PLAN-004 | An agent that didn't write it audits the context, the PRD and the backlog before each approval | PLAN-001, PLAN-002 |
+| 44 | PLAN-005 | After the first backlog, a new feature amends the PRD under its ids and comes back approved | PLAN-001 |
+| 45 | PLAN-006 | The dashboard shows what serves each PRD line, journey and metric, and what nothing serves | PLAN-001 |

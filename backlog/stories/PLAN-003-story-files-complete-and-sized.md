@@ -1,0 +1,74 @@
++++
+id = "PLAN-003"
+epic = "PLAN"
+title = "An open story has every section a builder needs, and one too big for a session is flagged"
+wave = 42
+depends_on = []
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", ".keelokit/critical.toml", "template/.keelokit/harness/rules.toml", "skills/plan-backlog/SKILL.md", "template/backlog/README.md", "tests/test_doctor_story_shape.py", "tests/", "CHANGELOG.md", "backlog/stories/PLAN-003-story-files-complete-and-sized.md"]
+dimensions = ["dx", "docs", "logic", "integrity"]
+invariants = ["INV-006"]
+risky = true
++++
+## Context
+`plan-backlog` says a story's body has five sections in order (Context with a "Does NOT do" list, User story,
+Acceptance criteria, Testable units, Definition of done) and is "sized to one focused session". The doctor only
+checks that the acceptance criteria have scenario ids. A story without its "Does NOT do" list, or without testable
+units, reaches the builder, who then decides its limits alone; a story with twenty scenarios and fifteen paths is
+two or three sessions and fails half-way.
+
+This story adds STORY-1: an open story (not done, not an upkeep story) has the five sections and a "Does NOT do"
+list, by heading, in English or Spanish. And a warning when a story looks bigger than one session.
+
+Headings, case and accents ignored: `## Context` / `## Contexto`; `## User story` / `## Historia de usuario`;
+`## Acceptance criteria` / `## Criterios de aceptación`; `## Testable units` / `## Unidades testeables`;
+`## Definition of done` / `## Definición de terminado`. The "Does NOT do" list is a line in the Context section
+starting with `Does NOT do` or `No hace` (case ignored, a bold or list marker allowed before it).
+
+Does NOT do:
+- Judge the quality of a section (that is PLAN-004's backlog auditor).
+- Check done stories: they were built before the rule and stay as they are.
+- Estimate in points or hours: the size warning is a heuristic, not an estimate.
+
+## User story
+As a builder agent, I want every story I take to say its limits, its testable units and its definition of done,
+and to fit one session, so that I don't invent the scope or run out of room half-way.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] An open story needs its five sections
+  Given a story that is not done and not an upkeep story
+  Then each missing section is named in one error for that story (STORY-1)
+  And the Spanish headings count the same as the English ones
+
+Scenario: [S2] The Context says what the story does not do
+  Given an open story whose Context has no "Does NOT do" or "No hace" line
+  Then it is an error, and a line in another section doesn't count
+
+Scenario: [S3] Done and upkeep stories are not judged
+  Given a story done on the trunk, or a valid upkeep story, without those sections
+  Then STORY-1 says nothing about it
+
+Scenario: [S4] A story too big for a session is flagged
+  Given an open story with more than 12 scenarios, or more than 10 entries in touches
+  Then it is a warning that suggests splitting it, never an error
+
+Scenario: [S5] The rule ships
+  Then rules.toml has STORY-1 (MUST, enforced by the doctor and CI, when backlog/stories exists)
+  And plan-backlog and template/backlog/README.md say the sections are checked and the size limits
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| sections of an open story | unit | tests/test_doctor_story_shape.py |
+| the Does NOT do line | unit | tests/test_doctor_story_shape.py |
+| done and upkeep stories | unit | tests/test_doctor_story_shape.py |
+| size warning | unit | tests/test_doctor_story_shape.py |
+| rule and skill text | unit | tests/test_doctor_story_shape.py |
+
+## Definition of done
+`scripts/verify.sh` green (this repo's own open stories pass STORY-1), every scenario covered by a test titled with
+its id, both doctor copies changed alike, `## Unreleased` has the user-facing line, cold breaker rounds recorded
+below, `Story: PLAN-003` trailer on the completing commit.
+
+## Breaker rounds

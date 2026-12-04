@@ -1,0 +1,73 @@
++++
+id = "PLAN-004"
+epic = "PLAN"
+title = "An agent that didn't write it audits the context, the PRD and the backlog before each approval"
+wave = 43
+depends_on = ["PLAN-001", "PLAN-002"]
+touches = ["agents/backlog-auditor.md", "agents/context-auditor.md", "skills/plan-backlog/SKILL.md", "skills/plan-intake/SKILL.md", "skills/project-new/SKILL.md", "skills/project-adopt/SKILL.md", "docs/design.md", "README.md", "README.es.md", "tests/test_planning_audits.py", "tests/", "CHANGELOG.md", "backlog/stories/PLAN-004-independent-audit-at-every-planning-gate.md"]
+dimensions = ["dx", "docs"]
+invariants = []
+risky = true
++++
+## Context
+Building has separate roles (the builder never grades its own work); planning doesn't. `plan-intake` offers the
+`context-auditor` "for a deep review", optional, and nobody reviews the backlog: the agent that wrote the epics,
+stories and waves validates them with the doctor and asks the person to approve them. In automatic mode the
+backlog gate approves itself. The doctor checks shape (ids, sections, coverage by id, wave clashes); it can't tell
+that a story citing SC-003 doesn't deliver it, that a story depends on something a later story creates, that a
+story declared no `data` but adds a table, or that the first wave skips the core journey.
+
+This story adds a `backlog-auditor` agent and makes both auditors part of the gates: the context and the PRD are
+audited before gates 1 and 2, the backlog before gate 5, and automatic mode approves only on a clean verdict.
+
+Does NOT do:
+- Add a doctor check: the auditors' verdict is judgement (a `review:` enforcer would be weaker than the doctor's own
+  checks, which PLAN-001..003 add).
+- Audit stories while they are built (the reviewer and breaker do that).
+
+## User story
+As a founder approving my plan, I want an agent that didn't write it to have attacked the context, the PRD and the
+backlog first, so that what I approve has been read cold and what it found is in front of me.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] The backlog auditor exists and reads cold
+  Then agents/backlog-auditor.md exists with read-only tools (Read, Grep, Glob, Bash) and says it did not write the
+       backlog and owes it no charity
+  And it runs the doctor first as the floor, then checks: each in-scope line, journey and metric is really delivered
+      by the stories that serve it; vertical slices observable alone; one session each; a Does NOT do list; the
+      uncomfortable cases of each declared dimension; dimensions the touches imply; hidden dependencies; touches that
+      miss a path the story must change; invariants and quality targets on the stories that can break them; the wave
+      order (foundations, then the core journeys, must before should before could, unknowns early); gaps referenced
+  And its output starts with VERDICT: READY | READY WITH FIXES | NOT READY and lists findings with the story id
+
+Scenario: [S2] The context auditor reads the PRD's ids too
+  Then agents/context-auditor.md checks that every SC line traces to the context, every metric is measurable and has
+       a way to be measured, the journeys cover every user of product.md, and every quality target is measurable
+       with its check
+  And it simulates the planner as a fourth reader
+
+Scenario: [S3] The audits are part of the gates
+  Then plan-intake runs the context auditor before handing back (not optional), plan-backlog runs the backlog auditor
+       before asking for approval, fixes what it finds and runs it again at most once, and shows the verdict
+  And project-new shows each verdict at gates 1, 2 and 5, and project-adopt at its backlog gate
+
+Scenario: [S4] Automatic mode approves only on a clean verdict
+  Then project-new's automatic mode approves the context only on READY, or READY WITH GAPS with no blocking gap,
+       and the backlog only on READY; any other verdict stops for the person
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| the backlog auditor's file | unit | tests/test_planning_audits.py |
+| the context auditor's PRD checks | unit | tests/test_planning_audits.py |
+| the skills run the audits | unit | tests/test_planning_audits.py |
+| automatic mode's rule | unit | tests/test_planning_audits.py |
+
+## Definition of done
+`scripts/verify.sh` green (manifests valid with the new agent), every scenario covered by a test titled with its id,
+`## Unreleased` has the user-facing line, cold breaker rounds recorded below, `Story: PLAN-004` trailer on the
+completing commit.
+
+## Breaker rounds

@@ -1,0 +1,127 @@
++++
+id = "PLAN-001"
+epic = "PLAN"
+title = "Every line of the PRD has an id, and the backlog provably covers it"
+wave = 40
+depends_on = []
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", ".keelokit/critical.toml", "template/.keelokit/harness/rules.toml", "skills/project-new/", "skills/plan-backlog/", "skills/plan-intake/", "template/backlog/README.md", "tests/test_doctor_prd.py", "tests/", "README.md", "README.es.md", "CHANGELOG.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md"]
+dimensions = ["dx", "docs", "logic", "integrity"]
+invariants = ["INV-006"]
+risky = true
++++
+## Context
+Today the chain from an idea to a test is checked by a machine only from the story down: a story's scenarios
+must be cited by test titles (TRACE-1) and its invariants proven (INV-1). Above the story nothing is checked.
+`plan-backlog` says "every PRD in-scope line is covered by at least one story; every story traces to one", but the
+PRD's lines have no ids and stories don't say what they serve, so neither the doctor nor a reviewer can tell
+whether a must-have line was never planned, or whether a story builds something the PRD left out. The PRD's
+metrics need "a number and a date", and nothing checks that either. `plan-intake` sends wishes to "the PRD's later
+scope", a section the template doesn't have. The scope has no priority, so the order of the waves can't follow
+value.
+
+This story gives the PRD ids and makes the doctor check the link from the PRD to the stories (rule PRD-1).
+
+The PRD's format (`skills/project-new/references/prd-template.md`), backwards compatible with the dashboard's
+reading of `**In (MVP):**` / `**Out (explicitly):**` bullets:
+
+```markdown
+## Success metrics
+| Id | Metric | Target | By | How it is measured |
+|---|---|---|---|---|
+| MET-001 | Bookings made through the app | 30 a week | 2027-03-31 | one event per booking, weekly query |
+
+## Key journeys
+- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder (SC-001, SC-002)
+
+## Scope
+**In (MVP):**
+- [SC-001] (must) Book a slot — for the client
+- [SC-002] (should) Reminder the day before — for the client
+
+**Later:**
+- [SC-010] Online payment — after the first 100 bookings
+
+**Out (explicitly):**
+- [SC-020] Several branches — one shop only
+```
+
+Ids are `SC-nnn` (scope), `JRN-nnn` (journeys), `MET-nnn` (metrics): three digits, unique, never renumbered or
+reused (like `INV-nnn`). The bucket of a scope line is the bold heading above it: In (`In`, `Dentro`), Later
+(`Later`, `Después`, `Más adelante`), Out (`Out`, `Fuera`). An In line carries its priority right after the id:
+`(must)`, `(should)` or `(could)`. A journey ends with the in-scope lines it walks, in parentheses. A story says
+what it serves in its front matter: `serves = ["SC-001", "JRN-001", "MET-001"]`.
+
+The doctor's PRD-1 is on when `docs/prd.md` exists and defines at least one `SC-` id. A project whose PRD predates
+the ids gets one warning (PRD-1 is off until `/keelokit:plan-backlog` re-plans it, the upgrading note says how),
+never a red build.
+
+Does NOT do:
+- Quality targets (`NFR-nnn`) and the proof of a finished journey (`JRN-1`): PLAN-002.
+- Compare the PRD with the trunk's copy in a pull request (HARN-029 style): a pull request that strips the PRD's ids
+  turns PRD-1 off for that run, and a reviewer sees the diff. Recorded as a known limit.
+- Check that the PRD's lines trace back to `docs/context` facts, or that a story really delivers the line it cites:
+  that is judgement, PLAN-004's auditors.
+- Change the dashboard: PLAN-006.
+- Make a done story (on the trunk) add `serves`: stories built before the ids are judged as before.
+
+## User story
+As a founder approving a backlog, I want every line of my PRD to be visibly covered by stories, and no story to
+build what I left out, so that the first version contains what I asked for, by priority, and nothing else.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] The PRD's ids are well formed
+  Given docs/prd.md defines SC, JRN and MET ids
+  Then an id defined twice, an In line without (must|should|could), a scope id under no In/Later/Out heading,
+       a journey that names no in-scope line or names an unknown, Later or Out line, and a metric row whose target
+       or date has no digit or whose "How it is measured" is empty are each an error naming the id
+  And the In, Later and Out headings are recognised in English and Spanish
+
+Scenario: [S2] Every open story serves something real and in scope
+  Given docs/prd.md defines SC ids and a story is not done
+  Then a story with no serves, or a serves that is not a list of ids, is an error
+  And a serves id the PRD doesn't define is an error
+  And serving a Later or Out line is an error naming the bucket
+  And an upkeep story is exempt
+
+Scenario: [S3] Every in-scope line and journey is served
+  Given the backlog has at least one story
+  Then an In line served by no story is an error naming its priority
+  And a journey served by no story is an error
+  And a metric served by no story is a warning, not an error
+
+Scenario: [S4] Done stories and old PRDs never turn red
+  Given a story done on the trunk without serves, or serving a line since moved to Later or Out
+  Then it is at most a warning
+  And a docs/prd.md with no SC id makes one warning that PRD-1 is off, and no PRD-1 error
+  And a project with no docs/prd.md gets nothing from PRD-1
+
+Scenario: [S5] Vague words don't pass in the PRD
+  Given docs/prd.md says "user-friendly" (or any phrase of the doctor's vague list) outside a comment
+  Then it is an error, as it is in docs/context
+
+Scenario: [S6] The process writes and uses the ids
+  Then rules.toml has PRD-1 (MUST, enforced by the doctor and CI, when docs/prd.md exists)
+  And the PRD template has Success metrics with an Id column, Key journeys, and Scope with In, Later and Out
+  And project-new's gate 2 shows the journeys and the priorities, plan-intake sends wishes to Later,
+      plan-backlog writes serves on every story, orders waves must before should before could after dependencies,
+      and gives every metric measured in the product a story that instruments it
+  And template/backlog/README.md shows serves in the front matter
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| PRD id parsing and its errors | unit | tests/test_doctor_prd.py |
+| serves on open stories | unit | tests/test_doctor_prd.py |
+| coverage of In lines, journeys, metrics | unit | tests/test_doctor_prd.py |
+| done stories and old PRDs | unit | tests/test_doctor_prd.py |
+| vague phrases in the PRD | unit | tests/test_doctor_prd.py |
+| rule, template and skill text | unit | tests/test_doctor_prd.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, both doctor copies changed
+alike, `## Unreleased` has the user-facing line and an `### Upgrading from 0.17.x` note, cold breaker rounds
+recorded below, `Story: PLAN-001` trailer on the completing commit.
+
+## Breaker rounds

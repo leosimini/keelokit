@@ -1,0 +1,103 @@
++++
+id = "PLAN-002"
+epic = "PLAN"
+title = "Quality targets are asked, written with ids, and proven by tests; a finished journey is walked by one"
+wave = 41
+depends_on = ["PLAN-001"]
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", ".keelokit/critical.toml", "template/.keelokit/harness/rules.toml", "skills/plan-intake/", "skills/project-new/references/prd-template.md", "skills/build-story/SKILL.md", "skills/check-bugbash/SKILL.md", "skills/plan-backlog/SKILL.md", "references/dimensions.md", "agents/verifier.md", "template/backlog/README.md", "tests/test_doctor_quality.py", "tests/", "CHANGELOG.md", "backlog/stories/PLAN-002-quality-targets-and-journeys-proven.md"]
+dimensions = ["dx", "docs", "logic", "integrity"]
+invariants = ["INV-006"]
+risky = true
++++
+## Context
+Non-functional requirements exist only at the story level: the `nfr` dimension asks for "timeouts, rate limits,
+idempotency, multiple instances, performance budget on seeded volume", but no stage before it says what the
+numbers are. The intake's question bank asks about regulation, budget, dates, integrations, residency and
+platforms, and nothing about how many people use the product, how fast its main action must answer, how long it
+may be down, how much data may be lost, how long data is kept, the accessibility level or who is told when it
+breaks. A story then invents its own budget, or none.
+
+Journeys (PLAN-001's `JRN-nnn`) are planned and served, but nothing proves that, once built, someone walked one
+end to end: each story's scenarios pass on their own.
+
+This story adds quality targets to the intake, with ids, and two proofs in the doctor: QUAL-1 (a done story's
+tested quality targets are cited by test titles, as INV-1 does for invariants) and JRN-1 (a journey whose serving
+stories are all done is cited by an active test title).
+
+Format, in `docs/context/constraints.md`:
+
+```markdown
+## Quality targets
+- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people using it at once — check: test (S1)
+- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h — check: monitor (S1)
+- [NFR-003] [SHOULD] Every screen meets WCAG 2.1 AA — check: review (S2)
+```
+
+`NFR-nnn` ids never change or get reused. A target needs a level (`[MUST]` or `[SHOULD]`), a number, and a
+`check:` of `test` (a test proves it), `monitor` (an alert or a dashboard watches it in production) or `review`
+(a person or agent judges it). A story lists the targets it can break: `nfrs = ["NFR-001"]`, and declares the
+`nfr` dimension.
+
+Does NOT do:
+- Run load tests or set up monitors: `check: monitor` targets are named for `ship-setup` and the bug bash; the doctor
+  only checks they are well formed.
+- Compare with the trunk's copy in a pull request (as PLAN-001).
+- Ask for a test of a `monitor` or `review` target.
+
+## User story
+As a founder, I want the intake to ask how big, how fast and how safe the product must be, and every story that can
+break one of those numbers to prove it keeps it, so that "it works" also means it works with real use.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] The intake asks for quality targets and writes them
+  Then the question bank has a Q block (volume now and in 12 months, peak at once, response time of the main action,
+       availability and acceptable downtime, data that may be lost and time to restore, retention and deletion,
+       accessibility level, who is told when it breaks and how fast) with what each answer must contain
+  And context-format.md shows constraints.md's "Quality targets" in the NFR format above
+  And the PRD template's "Requirements beyond features" points at the NFR ids
+
+Scenario: [S2] Quality targets are well formed
+  Given constraints.md defines NFR ids outside comments
+  Then an id defined twice, a target without [MUST] or [SHOULD], without a digit, or without check: test|monitor|review
+       is an error naming the id
+
+Scenario: [S3] Stories list the targets they can break
+  Then nfrs naming an id constraints.md doesn't define is an error
+  And nfrs without the nfr dimension is an error
+  And a check: test target that no story lists is a warning
+
+Scenario: [S4] A done story proves its tested targets (QUAL-1)
+  Given a done story lists NFR-001 with check: test
+  Then no active test title citing NFR-001 is an error naming QUAL-1
+  And a monitor or review target needs no test
+
+Scenario: [S5] A finished journey is walked by a test (JRN-1)
+  Given every story that serves JRN-001 is done, and at least one does
+  Then no active test title citing JRN-001 is an error naming JRN-1
+  And a journey with an open serving story needs nothing yet
+
+Scenario: [S6] The build and the bug bash use the targets
+  Then rules.toml has QUAL-1 and JRN-1
+  And dimensions.md's nfr row and build-story's contract name each listed target with its check,
+      and say the story that finishes a journey adds the end-to-end test titled with its JRN id
+  And the verifier writes those tests, and check-bugbash's nfr lens walks each target
+  And plan-backlog assigns every target to the stories that can break it
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| question bank and formats | unit | tests/test_doctor_quality.py |
+| NFR parsing and its errors | unit | tests/test_doctor_quality.py |
+| nfrs on stories | unit | tests/test_doctor_quality.py |
+| QUAL-1 | unit | tests/test_doctor_quality.py |
+| JRN-1 | unit | tests/test_doctor_quality.py |
+| rule and skill text | unit | tests/test_doctor_quality.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, both doctor copies changed
+alike, `## Unreleased` has the user-facing line, cold breaker rounds recorded below, `Story: PLAN-002` trailer on
+the completing commit.
+
+## Breaker rounds
