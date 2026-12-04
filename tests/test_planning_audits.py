@@ -825,6 +825,16 @@ class PlanningAuditsTest(unittest.TestCase):
         _, body = self.agent(CONTEXT_AUDITOR)
         self.assertSentence(body, [r"(?i)\bplanner\b", r"(?i)\bno PRD\b|\bno `?docs/prd\.md`?", r"(?i)\bskipped\b"],
                             "with no PRD the planner reader is skipped: 'planner: skipped, no PRD yet'", flags=0)
+    # Breaker round 11 (head 23c9d22)
+
+    # ESC-616: on READ: partial the verdict is never READY, unknown-state warnings are findings, the base diff covers unknown
+    def test_PLAN_004_S1_r11_a_partial_read_is_never_ready(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\bpartial\b", r"\bnever\b[^.]{0,20}`?READY`?(?! WITH)|READY WITH FIXES",
+                                    r"`?unknown`?", r"\bwarnings?\b", r"\bfindings?\b"],
+                             "on READ: partial the verdict is never READY, and each 'done state unknown' warning is a finding")
+        self.assertParagraph(body, [r"git diff --quiet <base>", r"`unknown`"],
+                             "the base diff also covers every story that reads unknown")
 
 
 if __name__ == "__main__":
