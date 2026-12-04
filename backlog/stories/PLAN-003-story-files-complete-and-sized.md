@@ -104,3 +104,6 @@ below, `Story: PLAN-003` trailer on the completing commit.
 - Round 10 · head 44ab5e2d53299a09e02fc6cdf19c1b73fa02e64b · 1 finding: ESC-615 · fixed in 2aafc68 (tests), 232d39c
   - LOW: emphasis inside the label (`Does **NOT** do:`, `No _hace_:`) renders as the label but was reported missing (ESC-615). Emphasis marks inside the phrase are now ignored.
   - Held: about 5,000 generated bodies against pandoc GFM with no false pass, this repo's 65 stories and 20 editor rewrites of them, 100k random strings with no exception and both copies alike, linear time on 22 pathological shapes, TRACE-1's scenario pattern unchanged on 500k strings, the size boundaries, INV-006.
+- Round 11 · head aa22f3354f1881cb8ec59454474406f03498fa4d · 1 finding: ESC-665 · fixed in ffa4ae8 (tests), 0535dd0
+  - LOW: extra spaces, a tab or an NBSP between the label's words (`Does  NOT do:`) rendered as the label but were reported missing (ESC-665). Any run of them now counts as one space, as heading names are normalised.
+  - Held: this repo's 65 stories match a pandoc-AST oracle, about 4,800 editor mutations and 36,000 generated bodies with no other difference outside the excluded cases, 300k random strings with no traceback, linear time on 20 adversarial shapes, both copies alike, TRACE-1 unchanged, the size boundaries, INV-006.
