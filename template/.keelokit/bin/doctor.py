@@ -2483,37 +2483,74 @@ def upkeep_story(meta: dict, valid: dict[str, str | None]) -> bool:
 
 # ── PRD-1 (PLAN-001): the PRD's lines have ids, and every story says which ones it serves ──
 PRD_PATH = "docs/prd.md"
-PRD_LINE_RE = re.compile(r"^\s*[-*]\s*\[((?:SC|JRN)-\d{3})\]\s*(.*)$")  # `- [SC-001] (must) …`, `- [JRN-001] …`
-PRD_MET_RE = re.compile(r"^\s*\|\s*(MET-\d{3})\s*\|")  # a row of the Success metrics table
+# A line defining an id: `- [SC-001] (must) …`, `1. [JRN-001] …`, `+ […]`, `- [ ] […]`, `- [x] […]`.
+PRD_LINE_RE = re.compile(r"\s*(?:(?:[-*+]|\d+[.)])\s+)?(?:\[[ xX]\]\s+)?\[((?:SC|JRN)-\d+)\]\s*(.*)")
+PRD_TOKEN_RE = re.compile(r"\[((?:SC|JRN|MET)-\d+)\]")  # an id-like token, any digit count
+PRD_SC_RE = re.compile(r"\[(SC-\d+)\]")
+PRD_MET_RE = re.compile(r"\s*\|\s*(MET-\d+)\s*\|")  # a row of the Success metrics table
 PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
-PRD_BOLD_RE = re.compile(r"^\s*\*\*([^*]+)\*\*\s*:?\s*$")
+PRD_BOLD_RE = re.compile(r"\s*\*\*([^*]+)\*\*")  # a line that starts with a bold run; matched from the start only
 # The bold heading above a scope line is its bucket, in English or Spanish: `**In (MVP):**`, `**Después:**`.
 PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
 
 
+def strip_comments(text: str) -> str:
+    """The text without `<!-- … -->` comments, in one pass (a lazy regex backtracks on many unclosed openers,
+    ESC-626). An opener never closed is no comment: what follows it is read."""
+    kept, i = [], 0
+    while (start := text.find("<!--", i)) != -1:
+        end = text.find("-->", start + 4)
+        if end == -1:
+            break
+        kept.append(text[i:start])
+        i = end + 3
+    kept.append(text[i:])
+    return "".join(kept)
+
+
 def read_prd() -> dict | None:
-    """docs/prd.md's ids, comments left out; None when there is no PRD. `scope`: SC id → (bucket or None, priority or
-    None); `journeys`: JRN id → the SC ids its last parentheses name; `metrics`: MET id → (target, by, how);
-    `twice`: ids defined more than once (the first definition counts); `text`: the PRD without comments."""
+    """docs/prd.md's ids, comments and fenced code blocks left out; None when there is no PRD. `scope`: SC id →
+    (bucket or None, priority or None); `journeys`: JRN id → the SC ids its last parentheses name; `metrics`: MET id
+    → (target, by, how); `twice`: ids defined more than once (the first definition counts); `malformed`: id-like
+    tokens without three digits; `text`: the PRD without comments or fences. In the Scope section any line carrying
+    an [SC-…] token is a scope line, whatever its bullet (ESC-622). Every pattern is anchored or linear (ESC-626)."""
     path = ROOT / PRD_PATH
     if not path.exists() or (text := read(path)) is None:
         return None
-    text = re.sub(r"(?s)<!--.*?-->", "", text)
-    prd: dict = {"text": text, "scope": {}, "journeys": {}, "metrics": {}, "twice": []}
+    prd: dict = {"scope": {}, "journeys": {}, "metrics": {}, "twice": [], "malformed": []}
     seen: set[str] = set()
-    bucket = None
-    for line in text.splitlines():
+    read_lines: list[str] = []
+    bucket, in_scope, fence = None, False, ""
+    for line in strip_comments(text).splitlines():
+        line = line.rstrip()
+        mark = line.lstrip()[:3]
+        if fence:  # inside a fenced code block: an example, not the PRD (ESC-624)
+            fence = "" if mark == fence else fence
+            continue
+        if mark in ("```", "~~~"):
+            fence = mark
+            continue
+        read_lines.append(line)
+        for token in PRD_TOKEN_RE.findall(line):
+            if not PRD_ID_RE.match(token) and token not in prd["malformed"]:
+                prd["malformed"].append(token)
         line_id = None
         if line.startswith("#"):
             bucket = None
-        elif m := PRD_BOLD_RE.match(line):
+            in_scope = bool(re.match(r"#+\s*(scope|alcance)\b", line, re.I))
+        elif m := PRD_BOLD_RE.match(line):  # a bold run naming no bucket keeps the bucket (ESC-623)
             label = m.group(1).strip()
-            bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), None)
+            bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), bucket)
         elif m := PRD_LINE_RE.match(line):
             line_id, rest = m.groups()
+        elif in_scope and (m := PRD_SC_RE.search(line)):
+            line_id, rest = m.group(1), line[m.end():].strip()
         elif m := PRD_MET_RE.match(line):
             line_id, rest = m.group(1), line
         if line_id is None:
+            continue
+        if not PRD_ID_RE.match(line_id):  # `[SC-0004]`, a `MET-01` row (ESC-622)
+            prd["malformed"] += [] if line_id in prd["malformed"] else [line_id]
             continue
         if line_id in seen:
             prd["twice"].append(line_id)
@@ -2523,23 +2560,26 @@ def read_prd() -> dict | None:
             priority = re.match(r"\((must|should|could)\)", rest)
             prd["scope"][line_id] = (bucket, priority and priority.group(1))
         elif line_id.startswith("JRN-"):
-            last = re.search(r"\(([^()]*)\)\s*$", rest)
+            last = re.search(r"\(([^()]*)\)$", rest.rstrip(" \t.,;:!"))  # `(SC-001, SC-002).` too (ESC-625)
             prd["journeys"][line_id] = re.findall(r"\bSC-\d{3}\b", last.group(1)) if last else []
         else:
             cells = cells_of(line) + ["", "", "", "", ""]  # Id | Metric | Target | By | How it is measured
             prd["metrics"][line_id] = (cells[2], cells[3], cells[4])
+    prd["text"] = "\n".join(read_lines)
     return prd
 
 
 def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: str | None) -> None:
     """PRD-1: docs/prd.md's ids are well formed, every open story serves ids the PRD defines in scope, and every In
     line and journey is served by a story (a metric: a warning). Off, with one warning, while the PRD has no SC id;
-    silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4)."""
+    silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4), and while
+    one has no serves an unserved In line or journey is a warning too: it may be that story's work (ESC-620). Vague
+    phrases are checked only once PRD-1 is on, on purpose: a PRD written before the ids never turns red."""
     prd = read_prd()
     if prd is None:
         return
     scope, journeys, metrics = prd["scope"], prd["journeys"], prd["metrics"]
-    if not scope:
+    if not scope and not any(t.startswith("SC-") for t in prd["malformed"]):
         warnings.append(f"rule PRD-1 is off: {PRD_PATH} has no scope ids ([SC-001]) yet; run /keelokit:plan-backlog "
                         "to re-plan, it adds the ids and each open story's serves (CHANGELOG: Upgrading from 0.17.x)")
         return
@@ -2547,6 +2587,8 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
     for phrase in VAGUE:
         if phrase in low:
             errors.append(f"{PRD_PATH}: vague phrase '{phrase}' — replace with a number, name or check")
+    for token in prd["malformed"]:
+        errors.append(f"{PRD_PATH}: {token} is a malformed id: three digits, e.g. {token.split('-')[0]}-001 (PRD-1)")
     for iid in prd["twice"]:
         errors.append(f"{PRD_PATH}: {iid} is defined twice — an id is unique and never reused (PRD-1)")
     for iid, (bucket, priority) in scope.items():
@@ -2596,13 +2638,20 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
                 errors.append(f"story {sid}: {problem} (PRD-1)")
     if not planned:  # nothing planned yet: nothing to cover the PRD with
         return
+    # A done story built before the ids has no serves and is never edited: what only it delivers reads as unserved.
+    # While one exists (or any story without serves may be done), an unserved line is a warning (ESC-620).
+    unsaid = [sid for sid in planned if not stories[sid].get("serves") and (sid in done or gap)]
+    unserved = warnings if unsaid else errors
+    who = "stories that may be done" if gap else "done stories"
+    may = (f"; {who} without serves ({', '.join(unsaid[:3])}{', …' if len(unsaid) > 3 else ''}) may serve it"
+           if unsaid else "")
     for iid, (bucket, priority) in scope.items():
         if bucket == "In" and iid not in served:
-            errors.append(f"{PRD_PATH}: {iid} ({priority or 'no priority'}) is served by no story — plan one, or move "
-                          "the line to Later (PRD-1)")
+            unserved.append(f"{PRD_PATH}: {iid} ({priority or 'no priority'}) is served by no story — plan one, or "
+                            f"move the line to Later{may} (PRD-1)")
     for iid in journeys:
         if iid not in served:
-            errors.append(f"{PRD_PATH}: journey {iid} is served by no story (PRD-1)")
+            unserved.append(f"{PRD_PATH}: journey {iid} is served by no story{may} (PRD-1)")
     for iid in metrics:
         if iid not in served:
             warnings.append(f"{PRD_PATH}: metric {iid} is served by no story — plan one that instruments it (an event, "
