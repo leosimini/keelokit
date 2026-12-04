@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Every line of the PRD has an id, and the doctor checks the backlog covers it (PLAN-001).** The PRD template numbers
+  its metrics (`MET-nnn`), key journeys (`JRN-nnn`) and scope lines (`SC-nnn`, under In, Later or Out, each In line
+  with must, should or could), and every open story lists the ids it delivers in `serves`. New rule PRD-1: the doctor
+  fails on a malformed id, a story serving a Later, Out or unknown line, and an In line or journey no story serves.
+  `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in
@@ -107,6 +112,12 @@
   diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
   its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
   diff header no longer moves the lines after it to another file.
+
+### Upgrading from 0.17.x
+
+An existing `docs/prd.md` without ids gets one warning and PRD-1 stays off: nothing turns red. To turn it on, run
+`/keelokit:plan-backlog` to re-plan: it adds the ids to the PRD and `serves` to every open story. Stories already
+done need nothing.
 
 ## 0.17.0 — 2026-11-29
 
