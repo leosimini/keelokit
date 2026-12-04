@@ -756,6 +756,49 @@ class StoryShapeTest(unittest.TestCase):
                 self.missing(out, sid, "does not do")
         self.assertEqual(self.story1(out, "AUTH-005"), [], out)
 
+    # ── Round 7: cold breaker 7 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r7_a_comment_opened_on_a_bullet_hides_its_label(self):
+        """Breaker round 7 (ESC-660): `- <!-- draft`, a blank line, then the item's `Does NOT do:` line and `-->`: the
+        comment was read as inline text, so the blank line broke it open and the label counted. A renderer hides it
+        all in the list item. A comment opening a list item's content runs across blank lines to its `-->`."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- draft, not decided yet\n\n"
+                                                                  "  Does NOT do: anything else.\n  -->\n"})})
+        self.missing(out, "AUTH-001", "does not do")
+
+    def test_PLAN_003_S2_r7_an_ordered_or_nested_item_opening_a_comment_hides_it_too(self):
+        """Breaker round 7 (ESC-660): the same after `1.`, `1)` and a nested bullet."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n1. <!-- draft, not decided yet\n\n"
+                                                  "   Does NOT do: anything else.\n   -->\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n1) <!-- draft, not decided yet\n\n"
+                                                  "   Does NOT do: anything else.\n   -->\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n\n- a point\n  - <!-- draft, not decided yet\n\n"
+                                                  "    Does NOT do: anything else.\n    -->\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
+    def test_PLAN_003_S2_r7_an_unclosed_comment_opened_on_a_bullet_is_an_error(self):
+        """Breaker round 7 (ESC-660): `- <!-- draft below`, never closed, is a STORY-1 error naming its line, as at
+        column 0."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- draft below\n\n"
+                                                                  "  Does NOT do:\n  - x\n"})})
+        text = (self.root / "backlog/stories/AUTH-001-s.md").read_text(encoding="utf-8")
+        line = next(n for n, t in enumerate(text.split("\n"), start=1) if t.startswith("- <!--"))
+        errs = self.story1(out, "AUTH-001")
+        self.assertTrue(any("comment" in e.lower() and re.search(rf"\bline {line}\b", e) for e in errs), (line, out))
+
+    def test_PLAN_003_S2_r7_a_one_line_comment_on_a_bullet_hides_only_itself(self):
+        """Breaker round 7 (ESC-660): `- <!-- note -->` closes on its line; a real `Does NOT do:` line after it counts
+        and no comment error is given."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- note -->\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- note -->\n- Does NOT do: x\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
