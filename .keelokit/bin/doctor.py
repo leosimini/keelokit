@@ -717,23 +717,30 @@ def test_titles(text: str, path: str = "") -> list[str]:
 def py_test_titles(text: str) -> list[str]:
     """Active Python tests (`def test_*`, in a class or not), as titles that cite like the JS ones. Like
     `it.skip` and `it.failing`, these don't count: a test or class under a skip or expected-failure decorator
-    (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail), a module with a
-    skipping `pytestmark`, a test whose first statement, past a docstring, is `self.skipTest(…)`, `raise SkipTest(…)`
-    (`unittest.SkipTest` too, ESC-641) or a bare `skip(…)`; every test of a class whose `setUp` or `setUpClass` starts
-    so, and of a module with a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910). A file
-    that doesn't parse
-    (or nests too deep to) has none."""
+    (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail; only a decorator that is one of
+    them, never one that names skip or xfail in its arguments, as a parametrize case does, ESC-916), a module with a
+    skipping `pytestmark` (annotated too), a test whose first statement, past a docstring, is `self.skipTest(…)`,
+    `raise SkipTest(…)` (`unittest.SkipTest` too, ESC-641), `pytest.skip(…)`, `pytest.xfail(…)` or a bare `skip(…)`;
+    every test of a class whose `setUp`, `setUpClass`, `setup_method` or `setup_class` starts so, and of a module with a
+    top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or whose `setUpModule` or
+    `setup_module` starts so (ESC-916). A file that doesn't parse (or nests too deep to) has none."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    off = ("skip", "xfail", "expectedfailure")
+    off = ("skip", "skipif", "skipunless", "xfail", "expectedfailure")
 
     def says_off(node: ast.AST) -> bool:
-        try:
-            return any(w in ast.unparse(node).lower() for w in off)
-        except RecursionError:
-            return True
+        """A skip or expected-failure marker itself: `pytest.mark.skip(…)`, `unittest.skipIf(…)`, `expectedFailure`;
+        what it is called with is never read (`pytest.mark.parametrize(…, [pytest.param(…, marks=…)])` is active)."""
+        if isinstance(node, ast.Call):
+            node = node.func
+        return isinstance(node, (ast.Name, ast.Attribute)) and getattr(node, "attr", getattr(node, "id", "")).lower() in off
+
+    def marks_off(value: ast.AST | None) -> bool:
+        """A `pytestmark` value: one marker, or a list or tuple of them, any of which skips."""
+        items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+        return any(says_off(v) for v in items if v is not None)
 
     def skips(stmt: ast.AST | None) -> bool:
         """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)` or a bare `skip(…)`."""
@@ -743,8 +750,8 @@ def py_test_titles(text: str) -> list[str]:
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
             return False
         func = stmt.value.func
-        return ((isinstance(func, ast.Attribute) and func.attr in ("skipTest", "skip"))
-                or (isinstance(func, ast.Name) and func.id == "skip"))
+        return ((isinstance(func, ast.Attribute) and func.attr in ("skipTest", "skip", "xfail"))
+                or (isinstance(func, ast.Name) and func.id in ("skip", "xfail")))
 
     def first_of(node: ast.AST) -> ast.AST | None:
         body = node.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
@@ -757,17 +764,22 @@ def py_test_titles(text: str) -> list[str]:
         if any(says_off(d) for d in getattr(node, "decorator_list", [])):
             return True
         if isinstance(node, ast.ClassDef):
-            return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in ("setUp", "setUpClass")
+            return any(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                       and n.name in ("setUp", "setUpClass", "setup_method", "setup_class")
                        and skips(first_of(n)) for n in node.body)
         return skips(first_of(node))
 
     def module_skip(stmt: ast.stmt) -> bool:
         if isinstance(stmt, ast.Raise):
             return skips(stmt)
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
+            return stmt.name in ("setUpModule", "setup_module") and skips(first_of(stmt))
+        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):  # pytestmark, annotated too (ESC-916)
+            targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+            return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value)
         return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
 
-    if any((isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
-            and says_off(n.value)) or module_skip(n) for n in tree.body):
+    if any(module_skip(n) for n in tree.body):
         return []
 
     titles: list[str] = []
@@ -2239,9 +2251,14 @@ def check_invariants() -> dict[str, str]:
 # ── Quality targets (PLAN-002): `- [NFR-001] [MUST] … within 800 ms … — check: test (S1)` in docs/context/constraints.md ──
 CONSTRAINTS_PATH = "docs/context/constraints.md"
 # A list item (`-`, `*`, `+`, `1.`) whose first word, bold or not, bracketed or not, reads as an NFR id: a target when
-# it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643).
-NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
+# it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643). The level
+# may come first, as constraints.md's other sections write it: `- [MUST] [NFR-001] …` (ESC-913).
+NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:MUST|SHOULD)\][ \t]*)?"
+                         r"(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
+NFR_ROW_RE = re.compile(r"^[ \t]*\|.*?\b(NFR[-_ \u2013\u2014]?\d+)", re.I)  # a table row naming an NFR id (ESC-914)
+# Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
+NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
 NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*([a-z]*)")  # `Check: Test` too (ESC-647)
 NFR_SOURCE_RE = re.compile(r"\(S\d+(?:[ \t]*,[ \t]*S\d+)*\)")  # the source note, `(S1)`, `(S1, S2)` (ESC-912)
 NFR_CHECKS = ("test", "monitor", "review")
@@ -2249,10 +2266,12 @@ NFR_CHECKS = ("test", "monitor", "review")
 
 def check_quality_targets() -> dict[str, str]:
     """Quality targets defined in docs/context/constraints.md, comments left out: id → its check (test, monitor or
-    review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] right after the id, a
+    review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] next to the id, a
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
-    the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644).
+    the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
+    ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). A table row under
+    `## Quality targets` that names an NFR id is an error naming it: targets are list items (ESC-914).
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
     an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
@@ -2278,9 +2297,13 @@ def check_quality_targets() -> dict[str, str]:
             elif depth <= section:
                 section = 0
             continue
-        if not (m := NFR_ITEM_RE.match(line)) or m.group(2)[:3].lower() != "nfr":
+        if section and (row := NFR_ROW_RE.match(line)):
+            errors.append(f"{CONSTRAINTS_PATH}: quality target {row.group(1)} is a table row: write targets as list "
+                          "items, e.g. '- [NFR-001] [MUST] The list answers within 800 ms — check: test (S1)'")
             continue
-        opened, nid, closed, rest = m.groups()
+        if not (m := NFR_ITEM_RE.match(line)) or m.group(3)[:3].lower() != "nfr":
+            continue
+        lead, opened, nid, closed, rest = m.groups()
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
             if section:
                 errors.append(f"{CONSTRAINTS_PATH}: quality target '{opened}{nid}{closed}' has a malformed id: write "
@@ -2291,12 +2314,13 @@ def check_quality_targets() -> dict[str, str]:
             continue
         level = NFR_LEVEL_RE.match(rest)
         body = rest[level.end():] if level else rest
+        level = level or lead
         check = None
         for check in NFR_CHECK_RE.finditer(body):  # the last one: the line's own `— check: <kind>` (ESC-644)
             pass
         kind = check.group(1).lower() if check else ""
-        target = NFR_SOURCE_RE.sub("", body[:check.start()] if check else body)
-        missing = [what for what, ok in (("[MUST] or [SHOULD] right after the id", level),
+        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", body[:check.start()] if check else body))
+        missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
                                          ("'— check: test', 'monitor' or 'review'", kind in NFR_CHECKS)) if not ok]
         if missing:
