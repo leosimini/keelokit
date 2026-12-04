@@ -512,8 +512,8 @@ class PlanningAuditsTest(unittest.TestCase):
         self.assertParagraph(body, [r"past `?ready`?|`in-progress`[^.]{0,80}`delivered`[^.]{0,80}`on-trunk`",
                                     r"\bnote\b"], "a story the ledger lists past ready gets a note, not a judgement")
         self.assertSentence(body, [r"(?i)\bdraft", r"(?i)doesn't list|does not list|not list|isn't listed|not listed|no row",
-                                   r"`unknown`", r"(?i)\bjudged\b|\bjudge\b"],
-                            "a story the ledger doesn't list (a draft) or marks unknown is judged", flags=0)
+                                   r"(?i)\bjudged\b|\bjudge\b"],
+                            "a story the ledger doesn't list (a draft) is judged (an `unknown` one: see r4)", flags=0)
         self.assertNotRegex(re.sub(r"\s+", " ", body), r"(?i)\bonly\b[^.]{0,60}`defined` or `ready`",
                             "not 'judge only the stories the ledger says are defined or ready': drafts aren't listed")
 
@@ -521,6 +521,60 @@ class PlanningAuditsTest(unittest.TestCase):
         sec = section(text(PLAN_BACKLOG), r"^\d+\.\s*Check\b")
         self.assertParagraph(sec, [r"backlog-auditor", r"\bdrafts?\b", r"backlog/stories/|\bon disk\b"],
                              "where plan-backlog runs the auditor, it says the auditor judges the story files on disk, drafts included")
+    # Breaker round 4 (head 9afe7f3)
+
+    # ESC-772: a line no judged story delivers is a finding that counts, even when a past-ready story cites it
+    def test_PLAN_004_S1_r4_coverage_findings_count_even_when_only_a_started_story_cites_the_line(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"SC-|In line|journey|metric", r"past `?ready`?|in-progress|delivered",
+                                    r"\bnew story\b", r"\bverdict\b|NOT READY"],
+                             "a line no judged story delivers counts toward the verdict, even when a past-ready story cites it; the fix is a new story")
+        self.assertParagraph(body, [r"\bonly\b", r"\bown\b", r"\bnotes?\b"],
+                             "only findings about a past-ready story's own content are notes")
+
+    # ESC-773: implied dimensions are judged from the scenarios even before the profile grants the lens
+    def test_PLAN_004_S1_r4_a_story_introducing_a_lens_declares_it_before_the_profile_has_it(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\bfirst (table|screen)\b", r"`data`|`ui`|`ux`", r"\bprofile\b|\btrait\b|\blens",
+                                    r"\bintroduc"],
+                             "the first table needs `data` and the first screen `ui`/`ux` even when the profile lacks the lens; "
+                             "'only the lenses the project gets' is for lenses no story introduces")
+
+    # ESC-774: the auditor completes the ledger's history first; a story still unknown gets a note
+    def test_PLAN_004_S1_r4_the_auditor_completes_the_ledger_history_first(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("ledger.py history --ensure", body, "a shallow clone must not read every story as unknown")
+        self.assertLess(body.find("history --ensure"), body.find("ledger.py --json"),
+                        "history --ensure runs before the states are read")
+        self.assertParagraph(body, [r"`unknown`", r"\bnote\b", r"\b(never|not|no)\b[^.]{0,20}\bfix",
+                                    r"\bverdict\b|\bblock"],
+                             "a story still unknown gets a note, never a fix, and doesn't block the verdict")
+
+    # ESC-775: a backlog error is any doctor ERROR naming a story id or a backlog/ path, or one of the rules
+    def test_PLAN_004_S1_r4_a_backlog_error_is_any_doctor_error_on_a_story_or_backlog_path(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"backlog error", r"\bstory id\b|names? a story", r"backlog/", r"wave clash",
+                                    r"dimension", r"scenario id"],
+                             "a backlog error: any doctor ERROR naming a story id or a backlog/ path (wave clashes, "
+                             "missing dimensions, missing scenario ids)")
+
+    # ESC-776: a stop on a non-clean verdict is recorded; a resume after it waits for the person
+    def test_PLAN_004_S4_r4_automatic_mode_records_its_stop_and_waits_on_resume(self):
+        body = text(PROJECT_NEW)
+        self.assertParagraph(body, [r"\bautomatic", r"\bstops?\b", r"\brecords?\b", r"state\.toml", r"\bcomment\b"],
+                             "automatic mode records its stop in a comment on the gate's line in state.toml")
+        self.assertParagraph(body, [r"\bresum", r"\bstop", r"\bwaits?\b", r"\bnever\b[^.]{0,60}\b(re-?runs?|runs?|approves?)\b"],
+                             "on a resume after a recorded stop it waits for the person and never reruns to approve itself")
+
+    # ESC-777: feature mode audits a PRD that isn't approved yet before asking the person to approve it
+    def test_PLAN_004_S3_r4_feature_mode_audits_an_unapproved_prd_before_asking(self):
+        sec = section(text(PLAN_INTAKE), r"feature mode")
+        para = next((p for p in paragraphs(sec) if re.search(r"\bdraft\b", p)), "")
+        self.assertTrue(para, "feature mode says what happens to a draft PRD")
+        self.assertIn("context-auditor", para, "a draft, unapproved or adopted PRD gets the context auditor")
+        ask = re.search(r"(?i)\btheir yes\b|\bask\w*\b[^.]{0,30}\bapprov", para)
+        self.assertTrue(ask, "the paragraph asks the person to approve the PRD")
+        self.assertLess(para.index("context-auditor"), ask.start(), "the audit runs before the person is asked")
 
 
 if __name__ == "__main__":
