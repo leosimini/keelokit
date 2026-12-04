@@ -681,16 +681,29 @@ ALWAYS = {v: rf"(?i:(?P<q>['\"]?)(?:{v}|\$\{{\{{\s*{v}\s*\}}\}})(?P=q))[ \t]*(?:
 
 
 # A JS/TS string literal or comment, from its first character: strings end at their quote or, but for template
-# literals, at the end of the line; a `/* … */` comment at its `*/` or the end of the text. Every alternative matches
-# from where it starts, so one `sub` reads the text once (ESC-640).
-JS_SKIP_RE = re.compile(r"""'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?|`(?:[^`\\]|\\.)*`?|//[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
+# literals, at the end of the line; a `/* … */` comment at its `*/` (or the end of the text: unclosed). A comment starts
+# only at a token boundary, the start of a line or after whitespace or one of `;{}(),=:`, never right after `\`, `[`,
+# `/` or a word character: `/\/*$/`, `/[/*]/` and JSX text `src/*.ts` are no comment (ESC-645). Every alternative
+# matches from where it starts, so one `sub` reads the text once (ESC-640).
+JS_STRING = r"""'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?|`(?:[^`\\]|\\.)*`?"""
+JS_SKIP_RE = re.compile(JS_STRING + r"|(?<![^\s;{}(),=:])(?://[^\n]*|/\*.*?(?:\*/|\Z))", re.S)
+JS_TAIL_RE = re.compile(JS_STRING + r"|(?<![^\s;{}(),=:])//[^\n]*", re.S)  # past an unclosed `/*`: no `*/` is left
 
 
 def strip_js_comments(text: str) -> str:
     """JS/TS source without its `//` and `/* … */` comments (a JSDoc block too), in one linear pass that steps over
     string literals, so `// it('…')` is no test and a title holding `//` or `/*` keeps it (ESC-640). A comment
-    becomes one space; an unclosed `/*` runs to the end."""
-    return JS_SKIP_RE.sub(lambda m: " " if m.group().startswith("/") else m.group(), text)
+    becomes one space. An unclosed `/*` hides nothing, as an unclosed `<!--` (ESC-645): what follows it is read, its
+    line comments left out."""
+    def skip(m: "re.Match[str]") -> str:
+        token = m.group()
+        if not token.startswith("/"):
+            return token
+        if token.startswith("//") or (len(token) >= 4 and token.endswith("*/")):
+            return " "
+        return "/*" + JS_TAIL_RE.sub(skip, token[2:])  # unclosed: the rest of the text, read once more, without it
+
+    return JS_SKIP_RE.sub(skip, text)
 
 
 def test_titles(text: str, path: str = "") -> list[str]:
@@ -2207,7 +2220,7 @@ CONSTRAINTS_PATH = "docs/context/constraints.md"
 # it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643).
 NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(\[?)([A-Za-z]{3}[-_]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
-NFR_CHECK_RE = re.compile(r"\bcheck:[ \t]*([A-Za-z]*)")
+NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*([a-z]*)")  # `Check: Test` too (ESC-647)
 NFR_SOURCE_RE = re.compile(r"\(S\d+\)")  # the source note, `(S1)`: no number of the target's
 NFR_CHECKS = ("test", "monitor", "review")
 
@@ -2217,13 +2230,21 @@ def check_quality_targets() -> dict[str, str]:
     review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] right after the id, a
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
-    the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644)."""
+    the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644).
+    A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624)."""
     path = ROOT / CONSTRAINTS_PATH
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
-    section = False
+    section, fence = False, ""
     for line in strip_comments(text).splitlines():
+        mark = line.strip()[:3]
+        if fence:  # inside a fenced code block: an example
+            fence = "" if mark == fence else fence
+            continue
+        if mark in ("```", "~~~"):
+            fence = mark
+            continue
         if line.startswith("#"):
             section = line.lstrip("#").strip().lower().startswith("quality targets")
             continue
