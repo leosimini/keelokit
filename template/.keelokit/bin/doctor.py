@@ -2421,7 +2421,8 @@ def check_quality_targets() -> dict[str, str]:
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
     error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
     lines right under it up to a blank line, a list item, a heading, a fence or a table row, indented or not (lazy
-    continuation, ESC-835), but never a line that starts with an NFR id, which keeps the error above. What is indented
+    continuation, ESC-835), but never a line that starts with an NFR id, which keeps the error above, and only until
+    its text holds its `check:`: the lines after that are a note, never read for checks (ESC-667). What is indented
     under a target (a sub-bullet, a later paragraph) is a note, whose ids are references: neither definitions nor
     errors. Under any other list item (a category bullet, `- Performance`) a nested target is a target (ESC-832).
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
@@ -2475,11 +2476,15 @@ def check_quality_targets() -> dict[str, str]:
                               "test|monitor|review (S1)'")
             continue
         lead, opened, nid, closed, rest = m.groups()
-        j = i + 1  # the target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835)
+        # The target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835), until it holds its
+        # `check:`: the lines after that are a note, never read for checks (ESC-667).
+        j, checked = i + 1, bool(NFR_CHECK_RE.search(rest))
         while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
                 and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
                 and not NFR_LEADS_RE.match(lines[j]):
-            rest += " " + lines[j].strip()
+            if not checked:
+                rest += " " + lines[j].strip()
+                checked = bool(NFR_CHECK_RE.search(lines[j]))
             j += 1
         i = j - 1
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
