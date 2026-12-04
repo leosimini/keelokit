@@ -40,12 +40,13 @@
   branches and says so. If the fetch fails, or `ledger.py history` then doesn't say the history is complete, the
   output says `READ: partial`, and automatic mode stops on any `READ: partial` line. On a partial read the verdict is
   never `READY`, and each doctor warning that a story's done state is unknown is a finding the person accepts by name.
-  It judges every story file on disk, drafts included, except those the ledger lists past `ready`. A finding on the
-  content of one of those, or of one still `unknown`, is a note for the person, and `plan-backlog` never edits that
-  story. A started story is never dropped, even when its line moves to Later or Out. A doctor error on it is never a
-  note: it makes the verdict `NOT READY`, and `plan-backlog` shows the ways out: the line back through feature mode,
-  or stopping or re-scoping the story. A line no story delivers still counts toward the verdict when only a started
-  story cites it. A started story's file on disk must be unchanged since the round's base: the commit from
+  The partial read is itself a finding, with its reason, and every backlog gate shows the `READ:` line with the
+  verdict. It judges every story file on disk, drafts included, except those the ledger lists past `ready`. A finding
+  on the content of one of those, or of one still `unknown`, is a note for the person, and `plan-backlog` never edits
+  that story. A started story is never dropped, even when its line moves to Later or Out. A doctor error on it is
+  never a note: it makes the verdict `NOT READY`, and `plan-backlog` shows the ways out: the line back through feature
+  mode, or stopping or re-scoping the story. A line no story delivers still counts toward the verdict when only a
+  started story cites it. A started story's file on disk must be unchanged since the round's base: the commit from
   `git rev-parse HEAD` when the round starts, after `plan-backlog` fast-forwards the trunk with `git pull --ff-only`.
   A change or a deletion makes the verdict `NOT READY`. A missing file the base never had means the checkout is behind
   origin, never a deletion. The auditor never compares with the story's branch. The `context-auditor` is no longer

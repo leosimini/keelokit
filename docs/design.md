@@ -423,7 +423,8 @@ Which stories it judges, and how it treats the started ones:
   `origin`, it reads the local branches and says so. If the fetch fails, or `ledger.py history`
   then doesn't say the history is complete, the output says `READ: partial`. Automatic mode stops
   on any `READ: partial`, whatever the verdict. On a partial read the verdict is never `READY`:
-  each "done state unknown" warning from the doctor is a finding the person accepts by name.
+  each "done state unknown" warning from the doctor is a finding the person accepts by name. The
+  partial read is a finding too, with its reason, and every backlog gate shows the `READ:` line.
 - It judges every story file on disk, drafts included, except those the ledger lists past `ready`.
 - A finding on the content of a story past `ready`, or of one still `unknown`, is a note for the
   person.

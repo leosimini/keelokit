@@ -192,9 +192,9 @@ the receptionist opens on the phone", not "Vite + React"), and ask for approval.
 
 Run `/keelokit:plan-backlog`; it runs the `backlog-auditor` before it hands back. Refresh the
 dashboard: it shows the stories by development wave and by epic. In the chat, show the auditor's
-latest verdict and its open findings, then list the epics and, per wave, its stories (id and
-title), plus any story waiting for a gap. Ask for approval of the epics and the wave order; open
-findings are accepted by name, never on a bare yes.
+latest verdict, its `READ:` line and its open findings, then list the epics and, per wave, its
+stories (id and title), plus any story waiting for a gap. Ask for approval of the epics and the wave
+order; open findings are accepted by name, never on a bare yes.
 
 ## Close
 

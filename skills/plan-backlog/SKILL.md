@@ -128,14 +128,14 @@ asked, so they approve on the fresh verdict. While the stop is open, automatic m
 the person after that run.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
-Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
-stories per wave, the first ready stories, and any story blocked by a gap — and ask them to
-approve the order. On `NOT READY`, or findings still open, a bare yes doesn't approve it: the
-person says what to change, or accepts each open finding by name. When they say what to change,
+Then show the user in the chat the auditor's latest verdict, its `READ:` line and its open findings,
+the epics, the stories per wave, the first ready stories, and any story blocked by a gap — and ask
+them to approve the order. On `NOT READY`, or findings still open, a bare yes doesn't approve it:
+the person says what to change, or accepts each open finding by name. When they say what to change,
 make it, run the auditor once more (a new round), show that verdict and ask again. Only a clean
-verdict, or each open finding accepted by name, approves the order. Talking to the user in
-Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch the same
-files, so they can be built at the same time).
+verdict, or each open finding accepted by name, approves the order. Talking to the user in Spanish,
+waves are **olas de desarrollo**; say once what one is (stories that don't touch the same files, so
+they can be built at the same time).
 
 In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by itself
 only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for the

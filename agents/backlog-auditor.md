@@ -49,9 +49,10 @@ as a note; notes don't count toward the verdict.
 A story still `unknown` after `history --ensure` may be done, as plan-backlog treats it: a finding
 on its content is a note, never a fix, and it doesn't make the verdict NOT READY.
 
-On `READ: partial` the verdict is never `READY`: at best it is READY WITH FIXES. Each doctor
-warning that says a story's done state is unknown becomes a finding, and the person accepts it by
-name like any other.
+On `READ: partial` the verdict is never `READY`: at best it is READY WITH FIXES. The read is itself
+a finding, listed with its reason, and the person accepts it by name. That holds even in a full
+clone whose fetch failed, where no story reads `unknown`. Each doctor warning that says a story's
+done state is unknown becomes a finding too, accepted by name like any other.
 
 A doctor backlog error on a story past `ready` is never a note: it counts toward the verdict and
 makes it NOT READY (an `in-progress` story that serves a line an amendment moved to Later is one).

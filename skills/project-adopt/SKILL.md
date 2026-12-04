@@ -148,10 +148,10 @@ Write `docs/diagnosis.md`: what the code verifiably does today (with `file:line`
 debt behind each exception, drift between docs and code, and risks. Then run `/keelokit:plan-backlog`
 with two kinds of stories: one per exception (to remove it before its expiry) and the product's
 next slice. Stories already delivered (their ids in git history) are never renumbered.
-plan-backlog runs the `backlog-auditor` before it hands back: show its latest verdict and open
-findings with the waves when asking for approval of the order. On `NOT READY`, or findings still
-open, no bare yes approves it: the user says what to change or accepts each finding by name,
-recorded as project-new records it.
+plan-backlog runs the `backlog-auditor` before it hands back: show its latest verdict, its `READ:`
+line and its open findings with the waves when asking for approval of the order. On `NOT READY`, or
+findings still open, no bare yes approves it: the user says what to change or accepts each finding
+by name, recorded as project-new records it.
 
 ## Close
 
