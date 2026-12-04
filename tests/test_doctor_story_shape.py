@@ -683,6 +683,79 @@ class StoryShapeTest(unittest.TestCase):
         for present in ("user story", "acceptance criteria", "does not do"):
             self.assertFalse(any(present in e.lower() for e in self.story1(out, "AUTH-002")), (present, out))
 
+    # ── Round 6: cold breaker 6 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r6_a_comment_block_after_a_stray_backtick_still_hides_its_label(self):
+        """Breaker round 6 (ESC-691): a stray backtick earlier in the Context made the line `<!--` read as inside a code
+        span, so the Does NOT do label in the comment block counted. A line starting with `<!--` opens a comment block
+        whatever came before it."""
+        hidden = "<!--\nDoes NOT do:\n- decide yet\n-->\nSee `foo`.\n"
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": f"## Context\nWhy: the `--force flag is gone.\n{hidden}"}),
+            "AUTH-002": body(EN, swap={"context": f"## Context\nWhy: the `--force` flag is gone.\n{hidden}"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
+    def test_PLAN_003_S1_r6_an_unclosed_comment_block_after_a_stray_backtick_is_an_error(self):
+        """Breaker round 6 (ESC-691): `<!-- draft below, see `notes`` starting a line, never closed, after a stray
+        backtick earlier in the Context, got no "never closed" error. It is a STORY-1 error naming its line."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy: the `--force flag is gone.\n"
+                                                                  "<!-- draft below, see `notes`\n\nDoes NOT do:\n- x\n"})})
+        text = (self.root / "backlog/stories/AUTH-001-s.md").read_text(encoding="utf-8")
+        line = next(n for n, t in enumerate(text.split("\n"), start=1) if t.startswith("<!--"))
+        errs = self.story1(out, "AUTH-001")
+        self.assertTrue(any("comment" in e.lower() and re.search(rf"\bline {line}\b", e) for e in errs), (line, out))
+
+    def test_PLAN_003_S1_r6_comment_marks_in_code_never_pair_with_one_outside(self):
+        """Breaker round 6 (ESC-692): a `<!--` or `-->` inside a fence (a gherkin step, a mermaid arrow, an html sample)
+        or an indented code block paired with a real comment outside it, and the sections between went missing. Code
+        is code; a later real `<!-- TODO -->` hides only itself."""
+        ac = ('## Acceptance criteria\n```gherkin\nScenario: [S1] the page keeps its marker\n'
+              '  Then the page source starts with "<!-- build:"\n```\n')
+        dod = "## Definition of done\nverify green.\n<!-- TODO: link the PR -->\n"
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"acceptance criteria": ac, "definition of done": dod}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n```html\n<!-- a sample\n```\n\nDoes NOT do:\n- x\n",
+                                       "definition of done": dod}),
+            "AUTH-003": body(EN, swap={"acceptance criteria": ac,
+                                       "testable units": EN["testable units"] + "\n```mermaid\nflowchart LR\n  A --> B\n```\n"}),
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy:\n\n    <!-- begin generated\n\nDoes NOT do:\n- x\n",
+                                       "definition of done": dod}),
+        })
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S4_r6_scenarios_in_a_fence_with_a_comment_mark_still_count(self):
+        """Breaker round 6 (ESC-692): a `<!--` in a gherkin step and a later real comment hid the scenarios between
+        from the size warning. Scenarios in the fence count: 13 still warn."""
+        steps = "".join(f"Scenario: [S{i}] behaviour {i}\n" + ('  Then the page starts with "<!-- build:"\n' if i == 1 else "")
+                        for i in range(1, 14))
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "acceptance criteria": f"## Acceptance criteria\n```gherkin\n{steps}```\n",
+            "definition of done": "## Definition of done\nverify green.\n<!-- TODO: link the PR -->\n"})})
+        warns = self.lines(out, "warn", "AUTH-001", "split")
+        self.assertEqual(len(warns), 1, out)
+        self.assertIn("13", warns[0])
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
+    def test_PLAN_003_S2_r6_a_block_at_column_0_ends_an_open_list(self):
+        """Breaker round 6 (ESC-693): `- a point`, a fence at column 0, then `    Does NOT do: y` counted as the list
+        item's paragraph; the fence ended the list, so the label is indented code. A table or a heading at column 0
+        ends it too, and 8 spaces inside the item is code in the item. A label continuing the item still counts."""
+        tail = "\n\n    Does NOT do: y\n"
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\n- a point\n\n```sh\nmake x\n```" + tail}),
+            "AUTH-002": body(EN, swap={"context": "## Context\n- a point\n\n| a | b |\n|---|---|\n| 1 | 2 |" + tail}),
+            "AUTH-003": body(EN, swap={"context": "## Context\n- a point\n\n### Notes" + tail}),
+            "AUTH-004": body(EN, swap={"context": "## Context\n- a point\n\n        Does NOT do: y\n"}),
+            "AUTH-005": body(EN, swap={"context": "## Context\n- a point\n" + tail}),
+        })
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+        self.assertEqual(self.story1(out, "AUTH-005"), [], out)
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
