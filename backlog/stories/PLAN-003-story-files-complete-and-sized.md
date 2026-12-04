@@ -85,3 +85,6 @@ below, `Story: PLAN-003` trailer on the completing commit.
 - Round 4 · head 9be5bb3e877e17fb5e725d0433c233195996f321 · 2 findings: ESC-677, ESC-678 · fixed in 6feb0ad (tests), 35b9048
   - LOW: a `<!--` starting a line and never closed hid the rest of the story from a reader while the doctor counted every section (ESC-677; now an error naming its line); a Does NOT do label nested 4 spaces under a list item was read as code (ESC-678).
   - Held: about 50 label and heading forms, both copies identical by AST and end to end, INV-006, the size warning stays a warning, TRACE-1's scenario pattern unchanged on 300k fuzzed inputs, linear time up to 16 MB.
+- Round 5 · head 49ad84a51761f161c0a896ac4cd67b654f1a2630 · 2 findings: ESC-679, ESC-690 · fixed in 0cf175c (tests), 221379e
+  - LOW: a "Does NOT do:" paragraph indented 4 spaces as a list item's continuation was read as code (ESC-679); a code span wrapped across two lines shifted the backtick pairing and turned a later `` `<!--` `` into a comment (ESC-690). Both were false errors, never false passes.
+  - Held: about 38 label and heading forms, about 10 broken forms caught, done and upkeep stories, the size thresholds at 12/10, INV-006, the unclosed-comment line number, linear time to 4 MB, both copies alike, TRACE-1 unchanged.
