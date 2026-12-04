@@ -720,24 +720,54 @@ def py_test_titles(text: str) -> list[str]:
     `it.skip` and `it.failing`, these don't count: a test or class under a skip or expected-failure decorator
     (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail; only a decorator that is one of
     them, never one that names skip or xfail in its arguments, as a parametrize case does, ESC-916), a module with a
-    skipping `pytestmark` (annotated too), a test whose first statement, past a docstring, is `self.skipTest(…)`,
-    `raise SkipTest(…)` (`unittest.SkipTest` too, ESC-641), `pytest.skip(…)`, `pytest.xfail(…)` or a bare `skip(…)`;
-    every test of a class with a skipping class-level `pytestmark` or whose `setUp`, `setUpClass`, `setup_method` or
-    `setup_class` skips in any of its top-level statements (after `super().setUp()` too, ESC-917), and of a module with
-    a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or whose `setUpModule` or
-    `setup_module` skips so (ESC-916). A file that doesn't parse (or nests too deep to) has none."""
+    skipping `pytestmark` (annotated too), a test with a skip among its top-level statements (ESC-828; one inside an
+    `if` or a `try` keeps it active); every test of a class with a skipping class-level `pytestmark` or whose `setUp`,
+    `asyncSetUp`, `setUpClass`, `setup_method` or `setup_class` skips among its top-level statements (ESC-917,
+    ESC-829), and of a module with a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or
+    whose `setUpModule` or `setup_module` skips so (ESC-916). A pytest fixture declared `autouse=True` that skips so
+    takes its class, or its module when it is defined at the top (ESC-829). A skip is `raise SkipTest(…)`
+    (`unittest.SkipTest` too, ESC-641), `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or `skip(…)` and
+    `xfail(…)` imported from pytest: a `skip` or `xfail` method of another object (`self.player.skip()`,
+    `cursor.skip(5)`) is none (ESC-830). A file that doesn't parse (or nests too deep to) has none."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    off = ("skip", "skipif", "skipunless", "xfail", "expectedfailure")
+    # What the file calls pytest and unittest, and the names it imports from them: `import pytest as pt`,
+    # `from pytest import skip, mark`, `from unittest import skipIf` (ESC-830). Read from its top-level imports.
+    pytest_as, unittest_as, imported = {"pytest"}, {"unittest"}, {}  # imported: local name → (module, name)
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                if a.name in ("pytest", "unittest"):
+                    (pytest_as if a.name == "pytest" else unittest_as).add(a.asname or a.name)
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module in ("pytest", "unittest") and not stmt.level:
+            for a in stmt.names:
+                imported[a.asname or a.name] = (stmt.module, a.name)
+
+    def is_module(node: ast.AST, names: set[str]) -> bool:
+        return isinstance(node, ast.Name) and node.id in names
+
+    def from_pytest(node: ast.AST, *names: str) -> bool:
+        """`pytest.<name>` (or its alias's), or `<name>` imported from pytest."""
+        if isinstance(node, ast.Attribute):
+            return node.attr in names and is_module(node.value, pytest_as)
+        return isinstance(node, ast.Name) and imported.get(node.id, ("", ""))[0] == "pytest" \
+            and imported[node.id][1] in names
 
     def says_off(node: ast.AST) -> bool:
-        """A skip or expected-failure marker itself: `pytest.mark.skip(…)`, `unittest.skipIf(…)`, `expectedFailure`;
-        what it is called with is never read (`pytest.mark.parametrize(…, [pytest.param(…, marks=…)])` is active)."""
+        """A skip or expected-failure marker itself: `pytest.mark.skip(…)`, `unittest.skipIf(…)`, `expectedFailure`
+        imported from unittest; what it is called with is never read (`pytest.mark.parametrize(…,
+        [pytest.param(…, marks=…)])` is active)."""
         if isinstance(node, ast.Call):
             node = node.func
-        return isinstance(node, (ast.Name, ast.Attribute)) and getattr(node, "attr", getattr(node, "id", "")).lower() in off
+        if isinstance(node, ast.Attribute):
+            if node.attr in ("skip", "skipif", "xfail") and from_pytest(node.value, "mark"):
+                return True
+            return node.attr in ("skip", "skipIf", "skipUnless", "expectedFailure") \
+                and is_module(node.value, unittest_as)
+        return isinstance(node, ast.Name) and imported.get(node.id) in {
+            ("unittest", n) for n in ("skip", "skipIf", "skipUnless", "expectedFailure")}
 
     def marks_off(value: ast.AST | None) -> bool:
         """A `pytestmark` value: one marker, or a list or tuple of them, any of which skips."""
@@ -745,27 +775,26 @@ def py_test_titles(text: str) -> list[str]:
         return any(says_off(v) for v in items if v is not None)
 
     def skips(stmt: ast.AST | None) -> bool:
-        """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)` or a bare `skip(…)`."""
+        """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or
+        `skip(…)`/`xfail(…)` imported from pytest; never another object's `skip` or `xfail` method (ESC-830)."""
         if isinstance(stmt, ast.Raise) and stmt.exc is not None:
             exc = stmt.exc.func if isinstance(stmt.exc, ast.Call) else stmt.exc
             return getattr(exc, "attr", getattr(exc, "id", None)) == "SkipTest"
         if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
             return False
         func = stmt.value.func
-        return ((isinstance(func, ast.Attribute) and func.attr in ("skipTest", "skip", "xfail"))
-                or (isinstance(func, ast.Name) and func.id in ("skip", "xfail")))
+        return (from_pytest(func, "skip", "xfail")
+                or (isinstance(func, ast.Attribute) and func.attr == "skipTest" and is_module(func.value, {"self"})))
 
-    def first_of(node: ast.AST) -> ast.AST | None:
-        body = node.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) else []
-        first = body[0] if body else None
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and len(body) > 1:
-            first = body[1]  # past the docstring
-        return first
-
-    def setup_skips(stmt: ast.stmt, names: tuple[str, ...]) -> bool:
-        """A setup hook named in `names` that skips in any of its top-level statements (ESC-917)."""
-        return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in names \
-            and any(skips(s) for s in stmt.body)
+    def hook_skips(stmt: ast.stmt, names: tuple[str, ...]) -> bool:
+        """A setup hook named in `names`, or a pytest fixture declared `autouse=True` (ESC-829), that skips among its
+        top-level statements (ESC-917)."""
+        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return False
+        autouse = any(isinstance(d, ast.Call) and from_pytest(d.func, "fixture")
+                      and any(k.arg == "autouse" and isinstance(k.value, ast.Constant) and k.value.value is True
+                              for k in d.keywords) for d in stmt.decorator_list)
+        return (stmt.name in names or autouse) and any(skips(s) for s in stmt.body)
 
     def pytestmark_off(stmt: ast.stmt) -> bool:
         """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917)."""
@@ -778,15 +807,15 @@ def py_test_titles(text: str) -> list[str]:
         if any(says_off(d) for d in getattr(node, "decorator_list", [])):
             return True
         if isinstance(node, ast.ClassDef):
-            return any(pytestmark_off(n) or setup_skips(n, ("setUp", "setUpClass", "setup_method", "setup_class"))
-                       for n in node.body)
-        return skips(first_of(node))
+            hooks = ("setUp", "asyncSetUp", "setUpClass", "setup_method", "setup_class")
+            return any(pytestmark_off(n) or hook_skips(n, hooks) for n in node.body)
+        return any(skips(s) for s in node.body)  # any top-level statement (ESC-828)
 
     def module_skip(stmt: ast.stmt) -> bool:
         if isinstance(stmt, ast.Raise):
             return skips(stmt)
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
-            return setup_skips(stmt, ("setUpModule", "setup_module"))
+            return hook_skips(stmt, ("setUpModule", "setup_module"))
         if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             return pytestmark_off(stmt)
         return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
@@ -2268,6 +2297,7 @@ CONSTRAINTS_PATH = "docs/context/constraints.md"
 NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:MUST|SHOULD)\][ \t]*)?"
                          r"(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
+NFR_BULLET_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")  # any list item
 # Under Quality targets, an NFR token on a line not read as a target: a table row (ESC-914), no bullet, a task box, a
 # heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
 NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
@@ -2287,7 +2317,9 @@ def check_quality_targets() -> dict[str, str]:
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
     ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
-    error naming it: targets are list items (ESC-914, ESC-918).
+    error naming it: targets are list items (ESC-914, ESC-918). The lines indented under a list item belong to it
+    (ESC-831): a target's wrapped text, up to a blank line or a sub-bullet, is read with it; a sub-bullet, and all else
+    indented under the item, is a note, whose ids are references: neither definitions nor errors.
     A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
     an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
@@ -2300,12 +2332,20 @@ def check_quality_targets() -> dict[str, str]:
     for i in range(len(lines) - 1, -1, -1):
         for m, at in closer.items():
             at[i] = i if marks[i] == m else at[i + 1]
+    def indent(line: str) -> int:
+        return len(line) - len(line.lstrip(" \t"))
+
     section, i = 0, -1  # section: the level of the Quality targets heading, 0 outside it
+    item: int | None = None  # the indent of the list item the lines below may belong to, None outside a list
     while (i := i + 1) < len(lines):
         line = lines[i]
         if marks[i] in closer and (end := closer[marks[i]][i + 1]) != -1:
             i = end  # a fenced code block: examples
             continue
+        if line.strip() and item is not None and indent(line) > item and not line.startswith("#"):
+            continue  # under the list item above: its wrapped text, already read, or a note (ESC-831)
+        if line.strip():
+            item = indent(line) if NFR_BULLET_RE.match(line) else None
         heading = line.startswith("#")
         if heading:
             depth = len(line) - len(line.lstrip("#"))
@@ -2321,6 +2361,11 @@ def check_quality_targets() -> dict[str, str]:
                               "test|monitor|review (S1)'")
             continue
         lead, opened, nid, closed, rest = m.groups()
+        j = i + 1  # the target's wrapped text: the indented lines under it, up to a blank line or a list item (ESC-831)
+        while j < len(lines) and lines[j].strip() and indent(lines[j]) > item and not NFR_BULLET_RE.match(lines[j]) \
+                and marks[j] not in closer and not lines[j].startswith("#"):
+            rest += " " + lines[j].strip()
+            j += 1
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
             if section:
                 errors.append(f"{CONSTRAINTS_PATH}: quality target '{opened}{nid}{closed}' has a malformed id: write "
