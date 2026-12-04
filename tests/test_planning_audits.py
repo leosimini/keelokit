@@ -675,6 +675,38 @@ class PlanningAuditsTest(unittest.TestCase):
         self.assertSentence(body, [r"(?i)\bno `?origin`?", r"(?i)\bskips?\b|\blocal\b"],
                             "with no origin it skips the history and fetch steps and reads the local branches", flags=0)
         self.assertParagraph(body, [r"(?i)\bno `?origin`?", r"\bverdict\b"], "and says so in its verdict")
+    # Breaker round 7 (head ed0c05f)
+
+    # ESC-787: a started story's file is compared with the round's base, never with a branch
+    def test_PLAN_004_S1_r7_started_stories_are_compared_with_the_rounds_base(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("git rev-parse HEAD", body, "the round's base is the planner checkout's commit")
+        self.assertRegex(body, r"git diff --quiet <base>", "the file on disk is compared with the base")
+        self.assertParagraph(body, [r"rev-parse HEAD", r"\bbase\b", r"\bround\b"],
+                             "the base is recorded at the start of the round")
+        self.assertSentence(body, [r"(?i)\bbranch", r"(?i)\b(never|not)\b[^.]{0,40}\bcompar|\bcompar\w*\b[^.]{0,40}\b(never|not)\b"],
+                            "the story's branch copy is never compared", flags=0)
+        self.assertNotRegex(body, r"git diff --quiet <ref>", "not the round-6 rule (trunk or the story's branch)")
+
+    # ESC-788: a failed fetch makes the ledger's read partial; automatic mode stops on it
+    def test_PLAN_004_S1_r7_a_failed_fetch_makes_the_read_partial(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\bfetch", r"\bfail", r"\bpartial\b", r"\bverdict\b", r"`?ready`?"],
+                             "a failed fetch: the verdict says the read is partial (stories on pushed branches may read ready)")
+
+    def test_PLAN_004_S4_r7_automatic_mode_stops_on_a_failed_fetch(self):
+        hits = [rel for rel in (BACKLOG_AUDITOR, PLAN_BACKLOG, PROJECT_NEW, PROJECT_ADOPT)
+                if any(all(re.search(pat, p, re.I) for pat in (r"\bfetch", r"\bfail", r"\bautomatic", r"\bstops?\b"))
+                       for p in paragraphs(text(rel)))]
+        self.assertTrue(hits, "the auditor or a skill says automatic mode stops for the person on a failed fetch")
+
+    # ESC-789: a recorded stop stays open until the person approves; approving removes it
+    def test_PLAN_004_S4_r7_approving_after_a_stop_removes_it_and_automatic_mode_waits_on_an_open_one(self):
+        body = text(PLAN_BACKLOG)
+        self.assertParagraph(body, [r"\bstop", r"\b(removes?|deletes?)\b", r"\bapprov", r"\bperson\b", r"backlog = "],
+                             "when the person approves after a stop, write the new backlog date and remove the stop's comment")
+        self.assertParagraph(body, [r"\bautomatic", r"\bopen\b[^.]{0,20}\bstop|\bstop\b[^.]{0,40}\bopen\b", r"\bwaits?\b"],
+                             "with an open stop comment, automatic mode waits for the person")
 
 
 if __name__ == "__main__":
