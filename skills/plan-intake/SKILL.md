@@ -75,9 +75,10 @@ say so to the user: it changes which rules apply and what the bug bash hunts.
 2. Run the `context-auditor` agent on `docs/context/` (and `docs/prd.md` if it exists), every
    time. It didn't write the context, so it catches invention and vagueness the author misses.
    Fix each finding the sources support; what they don't support becomes a gap in `gaps.md`, never
-   a guess. Run the doctor again after the fixes.
-3. Report: the auditor's verdict, sources used, questions asked, gaps open by owner (blocking first), and the questions
-   to ask next.
+   a guess. After the fixes, run the doctor again and the auditor once more, never a third time:
+   its latest verdict is the one that counts.
+3. Report: the auditor's latest verdict and the findings still open, sources used, questions
+   asked, gaps open by owner (blocking first), and the questions to ask next.
 
 Resumable: the files on disk are the state. On a new session, read `docs/context/` and
 `gaps.md`, say what is covered and continue with the open gaps.

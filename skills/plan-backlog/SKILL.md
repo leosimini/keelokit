@@ -108,13 +108,14 @@ dependencies, stray `status`).
 
 Then run the `backlog-auditor` agent. It didn't write the backlog: it checks that each story
 delivers the PRD lines it serves, finds hidden dependencies and missing touches, and checks the
-wave order. Fix what it finds, run the doctor, and run the auditor again, at most once. A fix
-that needs a fact nobody has becomes a gap, not a guess. Findings still open after the second run
-go to the person as they are.
+wave order. Fix what it finds and run the doctor, then run the auditor again, once more, never a
+third time. A fix that needs a fact nobody has becomes a gap, not a guess. Findings still open
+after the second run go to the person as they are.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
-Then show the user in the chat the auditor's verdict and its open findings, the epics, the
+Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
 stories per wave, the first ready stories, and any story blocked by a gap — and ask them to
-approve the order. Talking to the
-user in Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch
-the same files, so they can be built at the same time).
+approve the order. On `NOT READY`, or findings still open, a bare yes doesn't approve it: the
+person says what to change, or accepts each open finding by name. Talking to the user in Spanish,
+waves are **olas de desarrollo**; say once what one is (stories that don't touch the same files,
+so they can be built at the same time).

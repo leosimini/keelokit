@@ -20,6 +20,11 @@ Rules for the whole run:
   gap, staging), explain it in one plain sentence. In Spanish, waves are **olas de desarrollo**.
 - The dashboard (`/keelokit:project-dashboard`) is the user's view of the whole run: show it at the
   start, refresh it when a gate's output is ready and after each approval.
+- **No bare yes over open findings.** On an auditor's `NOT READY`, or findings still open after
+  its rerun, no gate is approved on a bare yes: the person answers, says what to change, or
+  accepts each open finding by name. Record each accepted finding, as each accepted blocking gap,
+  in a comment on the gate's line in `.keelokit/state.toml`
+  (`intake = "<date>"  # accepted: GAP-004, INVENTION domain.md "…"`).
 - **Never ask for an approval without showing what is being approved.** At each gate: refresh
   the dashboard, give its link and the section (`#stage-<gate>`), and summarise in the chat what
   the approval covers (the lists below). Then ask.
@@ -50,10 +55,11 @@ recommendation, explained in plain words:
 1. **Run mode.** *Stage by stage* (recommended for a first project): Keelokit stops at the end of
    every stage for the user to review and approve it, and between stories. *Automatic*: it goes
    on alone and stops only where a person is required — the questions only the user can answer
-   (the interview, blocking gaps), an auditor's verdict that isn't clean, approving the PRD's scope and metrics or a stack deviation,
-   accounts and credentials, and everything `.keelokit/harness/execution-protocol.md` reserves
-   for the human (production, money, legal, deleting data, paid services). Every automatic
-   approval is recorded and stays reviewable on the dashboard.
+   (the interview, blocking gaps), an auditor's verdict that isn't clean, approving the PRD's
+   scope and metrics or a stack deviation, accounts and credentials, and everything
+   `.keelokit/harness/execution-protocol.md` reserves for the human (production, money, legal,
+   deleting data, paid services). Every automatic approval is recorded and stays reviewable on the
+   dashboard.
 2. **How stories are built.** *One at a time* or *in parallel, up to N at once* (2–4); see Close
    for how to explain it.
 
@@ -73,19 +79,21 @@ road before the first question.
 
 **Automatic mode** approves, by itself, the gates no rule reserves for a person — context, stack
 (only with no deviation from the house stack), skeleton and backlog — records them as
-`"<date> auto"`, refreshes the dashboard, reports in one line and goes on. It approves the context
-only on the context auditor's `READY`, or `READY WITH GAPS` with no blocking gap open. It approves
+`"<date> auto"`, refreshes the dashboard, reports in one line and goes on. It acts on each
+auditor's latest verdict, from its run after the fixes. It approves the context only with no
+blocking gap open, and only on the context auditor's `READY` or `READY WITH GAPS`. It approves
 the backlog only on the backlog auditor's `READY`. Any other verdict stops for the person: show
-the verdict and its findings, and wait for their yes. The PRD is always the user's approval. After the backlog it continues straight into
-`/keelokit:build-story` with the recorded build mode.
+the verdict and its findings, and wait for their answer. The PRD is always the user's approval.
+After the backlog it continues straight into `/keelokit:build-story` with the recorded build
+mode.
 
 ## 1. Intake
 
 Run `/keelokit:plan-intake` in the new folder; it ends with the `context-auditor`. When it
-finishes, refresh the dashboard and show in the chat: the auditor's verdict and its open findings,
-the problem and users in two lines, the invariants (rules that must never break), and the
-open gaps with who answers each, blocking first. Then ask for approval. Blocking gaps can stay
-open only if the user explicitly accepts them.
+finishes, refresh the dashboard and show in the chat: the auditor's latest verdict and its open
+findings, the problem and users in two lines, the invariants (rules that must never break), and
+the open gaps with who answers each, blocking first. Then ask for approval. Blocking gaps and open
+findings can stay open only if the user accepts each by name, never on a bare yes.
 
 ## 2. Product (PRD)
 
@@ -102,9 +110,10 @@ then Out), the **key journeys** (each with the In lines it walks) and the **metr
 target, date).
 
 Before asking, run the `context-auditor` on the PRD: it checks that each In line traces to the
-context, each metric says how it is measured and the journeys cover every user. Fix what it finds
-(what the context doesn't support becomes a gap) and show its verdict with the PRD. Then ask for
-approval.
+context, each metric's way of measuring can count it and the journeys cover every user. Fix what
+it finds (what the context doesn't support becomes a gap), run it once more, never a third time,
+and show its latest verdict with the PRD. Then ask for approval; open findings are accepted by
+name, never on a bare yes.
 
 ## 3. Stack
 
@@ -170,8 +179,9 @@ the receptionist opens on the phone", not "Vite + React"), and ask for approval.
 
 Run `/keelokit:plan-backlog`; it runs the `backlog-auditor` before it hands back. Refresh the
 dashboard: it shows the stories by development wave and by epic. In the chat, show the auditor's
-verdict and its open findings, then list the epics and, per wave, its stories (id and title), plus
-any story waiting for a gap. Ask for approval of the epics and the wave order.
+latest verdict and its open findings, then list the epics and, per wave, its stories (id and
+title), plus any story waiting for a gap. Ask for approval of the epics and the wave order; open
+findings are accepted by name, never on a bare yes.
 
 ## Close
 

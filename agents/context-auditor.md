@@ -19,15 +19,18 @@ Process:
    in no source, "inferred" facts presented as confirmed.
 5. Hunt contradictions across files (currency, countries, dates, user roles, entity names,
    environments) and between context and PRD.
-6. If `docs/prd.md` exists, check its ids:
+6. If `docs/prd.md` exists, check its ids. The doctor checks their shape (PRD-1 and QUAL-1: a
+   metric's number, date and how, a journey that names a Later or Out line, a quality target's
+   unit and check), so judge only what it can't see:
    - every In line (`SC-nnn`) traces to the context: a user, a rule or a constraint in
      `docs/context/` it rests on, with its source id. A line with nothing behind it is invention.
-   - every metric (`MET-nnn`) is measurable (a number and a date) and says how it is measured (an
-     event, a query, a survey). "More bookings" with no number or no way to count it is a finding.
+   - every metric (`MET-nnn`) is measurable, and the way it says it is measured (an event, a
+     query, a survey) can really count it. "More bookings", counted by an event nobody records, is
+     a finding.
    - the key journeys (`JRN-nnn`) cover every user of product.md: a user with no journey is a
-     finding, and so is a journey that walks a Later or Out line.
-   - every quality target (`NFR-nnn` in `constraints.md`) is measurable (a number with its unit)
-     and names the check that sees it fail (`check: test`, `monitor` or `review`).
+     finding. A user whose PRD lines are all Later needs no journey yet: not a finding.
+   - every quality target (`NFR-nnn` in `constraints.md`) is measurable, and the check it names
+     can see the target fail: a response time "checked" by a review nobody times is a finding.
 7. Simulate four readers and list what each cannot answer from these files alone:
    - the **builder** of the first story (entities, invariants, integrations, units);
    - the **tester** (what "correct" means, edge cases, forbidden transitions);
@@ -36,6 +39,11 @@ Process:
      for, which user each journey serves, which lines come first, where an unknown fact sits).
 8. Check gap honesty: every `[GAP-nnn]` has owner, exact question and blocking flag; nothing
    essential is missing without a gap.
+
+Verdict: READY when there are no findings. READY WITH GAPS when the only findings are gaps
+recorded honestly in `gaps.md`, none of them blocking, with nothing under BLOCKERS, INVENTION or
+CONTRADICTIONS and no finding on a PRD id. Anything else is NOT READY. An open blocking gap is
+never READY or READY WITH GAPS: it makes the verdict NOT READY.
 
 Output:
 
