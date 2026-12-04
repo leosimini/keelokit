@@ -101,3 +101,6 @@ alike, `## Unreleased` has the user-facing line, cold breaker rounds recorded be
 the completing commit.
 
 ## Breaker rounds
+- Round 1 · head 32c50a82ce2cd37565bf7dfbe12e52db844e00e5 · 4 findings: ESC-640, ESC-641, ESC-642, ESC-643, ESC-644 · fixed in d40b95e (tests), efaad23
+  - MEDIUM: a commented-out JS/TS test (ESC-640) or a Python test that raises SkipTest (ESC-641) counted as a citation for QUAL-1 and JRN-1 (the shared test-title reader, so TRACE-1 and INV-1 gain the same fix). LOW: a pull request deleting every story skipped JRN-1 (ESC-642); a target with a malformed id or another list spelling passed silently (ESC-643); the first `check:` on a line was read instead of the trailing one (ESC-644).
+  - Held: the target format, nfrs on stories, monitor and review targets need no test, skip decorators and `.skip` forms, the trunk's copy of serves and nfrs, INV-006, linear time, both copies alike, the skill text matches the doctor.
