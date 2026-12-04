@@ -753,8 +753,10 @@ def py_test_titles(text: str) -> list[str]:
     `xfail(…)` imported from pytest: a `skip` or `xfail` method of another object (`self.player.skip()`,
     `cursor.skip(5)`) is none (ESC-830). A skip marker saved under a name at module or class level
     (`not_ready = pytest.mark.skip(…)`) skips what it decorates, and a test that takes a fixture from the same file
-    whose top level skips is inactive, autouse or not (ESC-834). A file that doesn't parse (or nests too deep to) has
-    none; a BOM is no code (ESC-833)."""
+    whose top level skips is inactive, autouse or not (ESC-834). A skip reached indirectly in the same file counts too
+    (ESC-699): a skipping fixture named by `@pytest.mark.usefixtures(…)` or taken by another fixture the test takes,
+    `pytestmark.append(<skip>)`, and a base class found skipped (decorated, or by its setUp or setUpClass) for its
+    subclasses. A file that doesn't parse (or nests too deep to) has none; a BOM is no code (ESC-833)."""
     try:
         tree = ast.parse(text.removeprefix("\ufeff"))  # read as utf-8-sig: a BOM is no code (ESC-833)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -813,17 +815,17 @@ def py_test_titles(text: str) -> list[str]:
                 or (isinstance(func, ast.Attribute) and func.attr == "skipTest" and is_module(func.value, {"self"})))
 
     def hook_skips(stmt: ast.stmt, names: tuple[str, ...]) -> bool:
-        """A setup hook named in `names`, or a pytest fixture declared `autouse=True` (ESC-829), that skips among its
-        top-level statements (ESC-917)."""
-        if not isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            return False
-        autouse = any(isinstance(d, ast.Call) and from_pytest(d.func, "fixture")
-                      and any(k.arg == "autouse" and isinstance(k.value, ast.Constant) and k.value.value is True
-                              for k in d.keywords) for d in stmt.decorator_list)
-        return (stmt.name in names or autouse) and any(skips(s) for s in stmt.body)
+        """A setup hook named in `names` that skips among its top-level statements (ESC-917)."""
+        return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in names \
+            and any(skips(s) for s in stmt.body)
 
     def pytestmark_off(stmt: ast.stmt) -> bool:
-        """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917)."""
+        """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917), or a
+        skip added by `pytestmark.append(…)` or `.extend(…)` (ESC-699)."""
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            func = stmt.value.func
+            return isinstance(func, ast.Attribute) and func.attr in ("append", "extend") \
+                and is_module(func.value, {"pytestmark"}) and bool(stmt.value.args) and marks_off(stmt.value.args[-1])
         if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             return False
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
@@ -835,55 +837,96 @@ def py_test_titles(text: str) -> list[str]:
                 and says_off(s.value) for t in (s.targets if isinstance(s, ast.Assign) else [s.target])
                 if isinstance(t, ast.Name)}
 
-    def skipping_fixtures(body: list[ast.stmt]) -> set[str]:
-        """The pytest fixtures defined in `body` that skip among their top-level statements, by the name a test takes
-        them under (`@pytest.fixture(name=…)` too) (ESC-834)."""
-        found = set()
-        for s in body:
-            if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)) or not any(skips(b) for b in s.body):
-                continue
-            for d in s.decorator_list:
-                if from_pytest(d.func if isinstance(d, ast.Call) else d, "fixture"):
-                    named = [k.value.value for k in getattr(d, "keywords", [])
-                             if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
-                    found.add(named[0] if named else s.name)
-        return found
-
-    def skipped(node: ast.AST, marks: set[str], fixtures: set[str]) -> bool:
-        if any(says_off(d) or (isinstance(d, ast.Name) and d.id in marks) for d in getattr(node, "decorator_list", [])):
-            return True
-        if isinstance(node, ast.ClassDef):
-            hooks = ("setUp", "asyncSetUp", "setUpClass", "setup_method", "setup_class")
-            return any(pytestmark_off(n) or hook_skips(n, hooks) for n in node.body)
+    def arg_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
         args = node.args
-        if any(a.arg in fixtures for a in args.posonlyargs + args.args + args.kwonlyargs):
-            return True  # it takes a fixture that skips (ESC-834)
-        return any(skips(s) for s in node.body)  # any top-level statement (ESC-828)
+        return [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+
+    def fixture_of(s: ast.stmt) -> tuple[str, bool] | None:
+        """For a pytest fixture, the name a test takes it under (`@pytest.fixture(name=…)` too) and whether it is
+        autouse; None for anything else."""
+        if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return None
+        for d in s.decorator_list:
+            if from_pytest(d.func if isinstance(d, ast.Call) else d, "fixture"):
+                keywords = d.keywords if isinstance(d, ast.Call) else []
+                named = [k.value.value for k in keywords
+                         if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
+                auto = any(k.arg == "autouse" and isinstance(k.value, ast.Constant) and k.value.value is True
+                           for k in keywords)
+                return (named[0] if named else s.name), auto
+        return None
+
+    def skipping_fixtures(body: list[ast.stmt], outer: set[str]) -> tuple[set[str], bool]:
+        """The fixtures a test in `body` can take that skip: the outer ones `body` doesn't define again, and those
+        defined in `body` that skip among their top-level statements (ESC-834) or take one that does (ESC-699); and
+        whether one of those is autouse, which skips every test of `body` (ESC-829). Each fixture is visited once from
+        each fixture that takes it: linear."""
+        defs: dict[str, tuple[ast.AST, bool]] = {}
+        for s in body:
+            if (fixture := fixture_of(s)) is not None:
+                defs[fixture[0]] = (s, fixture[1])
+        found = outer - defs.keys()
+        takers: dict[str, list[str]] = {}  # a fixture → the fixtures in body that take it
+        for name, (s, _) in defs.items():
+            if any(skips(b) for b in s.body):
+                found.add(name)
+            for a in arg_names(s):
+                takers.setdefault(a, []).append(name)
+        queue = list(found)
+        while queue:
+            for name in takers.pop(queue.pop(), []):
+                if name not in found:
+                    found.add(name)
+                    queue.append(name)
+        return found, any(auto and name in found for name, (_, auto) in defs.items())
+
+    def decorated_off(node: ast.AST, marks: set[str], fixtures: set[str]) -> bool:
+        """A skip decorator, a name a skip marker is saved under (ESC-834), or `@pytest.mark.usefixtures(…)` naming a
+        fixture that skips (ESC-699)."""
+        for d in getattr(node, "decorator_list", []):
+            if says_off(d) or (isinstance(d, ast.Name) and d.id in marks):
+                return True
+            if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "usefixtures" \
+                    and from_pytest(d.func.value, "mark") \
+                    and any(isinstance(a, ast.Constant) and a.value in fixtures for a in d.args):
+                return True
+        return False
 
     def module_skip(stmt: ast.stmt) -> bool:
         if isinstance(stmt, ast.Raise):
             return skips(stmt)
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
             return hook_skips(stmt, ("setUpModule", "setup_module"))
-        if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
-            return pytestmark_off(stmt)
+        if pytestmark_off(stmt):
+            return True
         return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
 
-    if any(module_skip(n) for n in tree.body):
+    module_fixtures, autouse_off = skipping_fixtures(tree.body, set())
+    if autouse_off or any(module_skip(n) for n in tree.body):
         return []
 
     titles: list[str] = []
+    off_classes: set[str] = set()  # the classes found skipped, which their subclasses in the file are too (ESC-699)
+    hooks = ("setUp", "asyncSetUp", "setUpClass", "setup_method", "setup_class")
 
     def walk(nodes: list[ast.stmt], marks: set[str], fixtures: set[str]) -> None:
         for node in nodes:
-            if isinstance(node, ast.ClassDef) and not skipped(node, marks, fixtures):
-                walk(node.body, marks | named_marks(node.body), fixtures | skipping_fixtures(node.body))
+            if isinstance(node, ast.ClassDef):
+                inner, autouse = skipping_fixtures(node.body, fixtures)
+                if decorated_off(node, marks, fixtures) or autouse \
+                        or any(isinstance(b, ast.Name) and b.id in off_classes for b in node.bases) \
+                        or any(pytestmark_off(n) or hook_skips(n, hooks) for n in node.body):
+                    off_classes.add(node.name)
+                else:
+                    walk(node.body, marks | named_marks(node.body), inner)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test") \
-                    and not skipped(node, marks, fixtures):
+                    and not decorated_off(node, marks, fixtures) \
+                    and not any(a in fixtures for a in arg_names(node)) \
+                    and not any(skips(s) for s in node.body):  # any top-level statement (ESC-828)
                 cited = PY_CITE_RE.sub(lambda m: f"{m[1]}-{m[2]}" + (f".{m[3]}" if m[3] else ""), node.name)
                 titles.append(re.sub(r"_+", " ", cited).strip())
 
-    walk(tree.body, named_marks(tree.body), skipping_fixtures(tree.body))
+    walk(tree.body, named_marks(tree.body), module_fixtures)
     return titles
 
 
@@ -2359,7 +2402,9 @@ NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
 NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
-NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*([a-z]*)")  # `Check: Test` too (ESC-647)
+# `Check: Test` too (ESC-647); its words run up to the source note, or the next `check:` (ESC-644)
+NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*((?:(?!\bcheck:)[^(\n])*)")
+NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
 NFR_SOURCE_RE = re.compile(r"\(S\d+(?:[ \t]*,[ \t]*S\d+)*\)")  # the source note, `(S1)`, `(S1, S2)` (ESC-912)
 NFR_CHECKS = ("test", "monitor", "review")
 
@@ -2370,7 +2415,9 @@ def check_quality_targets() -> dict[str, str]:
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
-    ids left out (ESC-915). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
+    ids left out (ESC-915). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    `test` among them makes the target tested (ESC-639). A sub-bullet that starts with an NFR id is a target, even
+    under another (ESC-698). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
     error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
     lines right under it up to a blank line, a list item, a heading, a fence or a table row, indented or not (lazy
@@ -2406,8 +2453,9 @@ def check_quality_targets() -> dict[str, str]:
         bullet, at = NFR_BULLET_RE.match(line), indent(line)
         while nest and (nest[-1][0] >= at or line.startswith("#")):
             nest.pop()
-        if nest and nest[-1][1]:  # under a target, or a note under one: a note (ESC-831)
-            if bullet:
+        nested = bool(bullet and (m := NFR_ITEM_RE.match(line)) and m.group(3)[:3].lower() == "nfr")
+        if nest and nest[-1][1] and not nested:  # under a target, or a note under one: a note (ESC-831), unless it
+            if bullet:                           # starts with an NFR id: a target (ESC-698)
                 nest.append((at, True))
             continue
         heading = line.startswith("#")
@@ -2448,14 +2496,17 @@ def check_quality_targets() -> dict[str, str]:
         check = None
         for check in NFR_CHECK_RE.finditer(body):  # the last one: the line's own `— check: <kind>` (ESC-644)
             pass
-        kind = check.group(1).lower() if check else ""
+        # One check or several joined (ESC-639), each word test, monitor or review; with test among them, QUAL-1 holds.
+        kinds = [w for w in NFR_CHECK_JOIN_RE.split(check.group(1).strip(" \t.;:—–-").lower()) if w] if check else []
+        known = bool(kinds) and all(w in NFR_CHECKS for w in kinds)
         target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", body[:check.start()] if check else body))
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
-                                         ("'— check: test', 'monitor' or 'review'", kind in NFR_CHECKS)) if not ok]
+                                         ("'— check: test', 'monitor' or 'review' (several joined by ',', 'and' or "
+                                          "'+')", known)) if not ok]
         if missing:
             errors.append(f"{CONSTRAINTS_PATH}: quality target {nid} needs {', '.join(missing)}")
-        found[nid] = kind if kind in NFR_CHECKS else "?"
+        found[nid] = ("test" if "test" in kinds else kinds[0]) if known else "?"
     return found
 
 
