@@ -33,21 +33,28 @@
   "summary": "Que cualquier persona de la empresa encuentre y reserve una sala en segundos, desde la compu o el celular.",
   "for_whom": "Las 1.200 personas de las oficinas de Buenos Aires, Montevideo y Santiago.",
   "goal_date": "2027-01-15",
-  "release": "Versión 1.0"
+  "release": "Versión 1.0",
+  "health": {
+   "state": "watch",
+   "title": "Vamos bien para el 15 de enero, con un punto a mirar",
+   "text": "Las reservas semanales van un día atrasadas porque el Probador encontró dos errores. Si decidís esperarlas, el lanzamiento de esta semana se corre al viernes.",
+   "action": "a1"
+  },
+  "app_url": "reservas-prueba.acme.app"
  },
  "stages": [
   {
    "id": "idea",
-   "name": "Idea",
-   "what": "Entender qué problema resolvemos y para quién",
+   "name": "El problema",
+   "what": "Qué problema resolvemos y para quién",
    "state": "done",
    "date": "2026-11-10",
    "approved_by": "Leo Simini"
   },
   {
    "id": "definicion",
-   "name": "Definición",
-   "what": "Qué incluye, qué no, y cómo vamos a medir el éxito",
+   "name": "Qué va a hacer",
+   "what": "Qué incluye, qué no, y cómo sabremos que funcionó",
    "state": "done",
    "date": "2026-11-12",
    "approved_by": "Leo Simini",
@@ -55,7 +62,7 @@
   },
   {
    "id": "plan",
-   "name": "Plan",
+   "name": "Tareas y orden",
    "what": "Las tareas, en qué orden y quién las hace",
    "state": "done",
    "date": "2026-11-14",
@@ -63,20 +70,20 @@
   },
   {
    "id": "construccion",
-   "name": "Construcción",
-   "what": "El equipo construye y prueba cada tarea",
+   "name": "Desarrollo",
+   "what": "El equipo arma y prueba cada tarea",
    "state": "active"
   },
   {
    "id": "revision",
-   "name": "Revisión general",
-   "what": "Un equipo busca problemas en todo el producto antes de publicarlo",
+   "name": "Control final",
+   "what": "Un repaso de todo el producto antes de lanzarlo",
    "state": "todo"
   },
   {
    "id": "publicacion",
-   "name": "Publicación",
-   "what": "Poner la versión en manos de las personas",
+   "name": "Lanzamiento",
+   "what": "Poner la app en manos de la gente",
    "state": "todo"
   }
  ],
@@ -104,7 +111,8 @@
     "id": "q2",
     "text": "¿Visitas externas pueden reservar?",
     "state": "open",
-    "owner": "Leo Simini"
+    "owner": "Leo Simini",
+    "link": "ini-visitas"
    }
   ],
   "rules": [
@@ -435,162 +443,171 @@
   }
  ],
  "steps": [
-  "Preparar las comprobaciones",
-  "Construir",
-  "Revisar",
-  "Buscar fallas",
-  "Confirmar que cumple",
-  "Lista para publicar"
+  "Preparar cómo verificarla",
+  "Armarla",
+  "Revisarla",
+  "Buscar errores",
+  "Visto bueno final",
+  "Lista para lanzar"
  ],
  "team": [
   {
    "id": "asistente",
    "role": "Asistente",
    "group": "Coordinación",
-   "icon": "As",
-   "does": "Es con quien hablás. Entiende lo que pedís, se lo pasa a quien corresponde y te cuenta qué pasó.",
+   "icon": "✦",
+   "does": "Es con quien hablás. Te responde sobre el proyecto y, si hace falta, le pasa tu pedido a quien corresponde.",
    "now": "Atento a tus pedidos",
    "state": "available",
    "can": [
     "ask",
-    "change",
-    "assign",
+    "modify",
+    "new",
     "pause",
     "approve"
-   ]
+   ],
+   "name": "Asistente"
   },
   {
    "id": "jefe",
    "role": "Jefa de proyecto",
    "group": "Coordinación",
-   "icon": "JP",
+   "icon": "L",
    "does": "Ordena el trabajo: decide qué tarea sigue, la asigna y vigila que nada se trabe.",
    "now": "Planificando las tareas de la semana",
    "state": "working",
    "can": [
     "ask",
-    "change",
-    "assign",
+    "modify",
+    "new",
     "pause"
-   ]
+   ],
+   "name": "Lucía"
   },
   {
    "id": "entregas",
-   "role": "Responsable de entregas",
+   "role": "Coordinadora de lanzamientos",
    "group": "Coordinación",
-   "icon": "RE",
-   "does": "Junta las tareas terminadas, las prueba todas juntas y prepara cada publicación.",
-   "now": "Armando la entrega de la semana",
+   "icon": "E",
+   "does": "Junta las tareas terminadas, las prueba todas juntas y prepara cada lanzamiento.",
+   "now": "Armando el lanzamiento de esta semana",
    "state": "waiting",
    "can": [
     "ask",
-    "change"
-   ]
+    "modify"
+   ],
+   "name": "Elena"
   },
   {
    "id": "analista",
    "role": "Analista",
    "group": "Coordinación",
-   "icon": "An",
+   "icon": "N",
    "does": "Revisa que la idea y la definición estén claras y completas antes de construir.",
    "now": "Terminó la definición",
    "state": "idle",
    "can": [
     "ask"
-   ]
+   ],
+   "name": "Nora"
   },
   {
    "id": "dev-04",
    "role": "Desarrolladora",
    "task": "T-04",
-   "group": "Construcción",
-   "icon": "De",
-   "does": "Construye una tarea de punta a punta hasta que pasa todas sus comprobaciones.",
+   "group": "Desarrollo",
+   "icon": "S",
+   "does": "Arma una tarea de punta a punta hasta que cumple todo lo pedido.",
    "now": "Construyendo «Reservas que se repiten cada semana»",
    "state": "working",
    "can": [
     "ask",
-    "change",
+    "modify",
     "pause"
-   ]
+   ],
+   "name": "Sofía"
   },
   {
    "id": "dev-06",
    "role": "Desarrollador",
    "task": "T-06",
-   "group": "Construcción",
-   "icon": "De",
-   "does": "Construye una tarea de punta a punta hasta que pasa todas sus comprobaciones.",
+   "group": "Desarrollo",
+   "icon": "T",
+   "does": "Arma una tarea de punta a punta hasta que cumple todo lo pedido.",
    "now": "Construyendo «Reservas en el calendario de la empresa»",
    "state": "working",
    "can": [
     "ask",
-    "change",
+    "modify",
     "pause"
-   ]
+   ],
+   "name": "Tomás"
   },
   {
    "id": "calidad",
    "role": "Responsable de calidad",
    "group": "Calidad",
-   "icon": "Ca",
-   "does": "Antes de construir, escribe cómo se va a comprobar que la tarea funciona. Al final, confirma que cumple.",
-   "now": "Preparando las comprobaciones de «Recordatorio 10 minutos antes»",
+   "icon": "C",
+   "does": "Antes de empezar, escribe cómo se va a verificar cada tarea. Al final da el visto bueno.",
+   "now": "Preparando cómo verificar «Recordatorio 10 minutos antes»",
    "state": "working",
    "can": [
     "ask"
-   ]
+   ],
+   "name": "Clara"
   },
   {
    "id": "revisor",
-   "role": "Revisor",
+   "role": "Revisor del trabajo",
    "group": "Calidad",
-   "icon": "Rv",
+   "icon": "B",
    "does": "Lee el trabajo terminado con ojos nuevos y pide cambios si algo no está bien.",
    "now": "Revisando «Reservas que se repiten cada semana»",
    "state": "working",
    "can": [
     "ask"
-   ]
+   ],
+   "name": "Bruno"
   },
   {
    "id": "auditor",
-   "role": "Auditor de fallas",
+   "role": "Probador",
    "group": "Calidad",
-   "icon": "Au",
-   "does": "Intenta romper cada tarea como lo haría un usuario distraído o malintencionado, antes de que llegue a las personas.",
+   "icon": "I",
+   "does": "Usa cada tarea como lo haría alguien apurado o con malas intenciones, para encontrar errores antes que la gente.",
    "now": "Probando casos raros de las reservas semanales",
    "state": "working",
    "can": [
     "ask"
-   ]
+   ],
+   "name": "Iván"
   },
   {
    "id": "ana",
-   "role": "Ayudante externa",
-   "person": "Ana (equipo de apoyo)",
-   "group": "Apoyo",
-   "icon": "Ana",
-   "does": "Se suma cuando hay más trabajo del que el equipo puede tomar. Hoy ayuda con las pruebas.",
-   "now": "Probando la versión en celular",
+   "role": "Refuerzo",
+   "group": "Refuerzos",
+   "icon": "R1",
+   "does": "Se suma cuando hay más trabajo del que el equipo puede tomar. Hoy ayuda a probar la versión para celular.",
+   "now": "Probando la versión para celular",
    "state": "working",
    "can": [
     "ask",
-    "assign"
-   ]
+    "new"
+   ],
+   "name": "Refuerzo 1"
   },
   {
    "id": "marta",
-   "role": "Ayudante externa",
-   "person": "Marta (equipo de apoyo)",
-   "group": "Apoyo",
-   "icon": "Ma",
+   "role": "Refuerzo",
+   "group": "Refuerzos",
+   "icon": "R2",
    "does": "Se suma cuando hay más trabajo del que el equipo puede tomar.",
-   "now": "Fuera de horario",
+   "now": "Disponible desde mañana a las 9",
    "state": "away",
    "can": [
-    "assign"
-   ]
+    "new"
+   ],
+   "name": "Refuerzo 2"
   }
  ],
  "pending": [
@@ -598,13 +615,13 @@
    "id": "a1",
    "kind": "question",
    "from": "entregas",
-   "text": "Las reservas semanales todavía no están listas. ¿Publicamos esta semana sin ellas o esperamos al viernes?",
+   "text": "Las reservas semanales todavía no están listas. ¿Lanzamos esta semana sin ellas o esperamos al viernes?",
    "options": [
-    "Publicar sin reservas semanales",
+    "Lanzar sin reservas semanales",
     "Esperar al viernes"
    ],
    "at": "2026-12-04T14:58:00Z",
-   "about": "Publicación de esta semana"
+   "about": "Lanzamiento de esta semana"
   },
   {
    "id": "a2",
@@ -623,33 +640,79 @@
    "id": "a3",
    "kind": "approval",
    "from": "jefe",
-   "text": "Las reglas por oficina están listas. Revisalas y aprobalas para publicarlas.",
+   "text": "Las reglas por oficina están listas. Revisalas y aprobalas para que salgan en el próximo lanzamiento.",
    "at": "2026-12-04T13:10:00Z",
    "about": "T-09",
    "evidence": [
-    "Cada oficina define su horario de uso",
-    "Las salas de directorio requieren aprobación de administración",
-    "Probado por el Auditor de fallas: 1 falla encontrada y corregida"
-   ]
+    "El Probador encontró y se corrigió 1 error: una sala con aprobación se podía reservar desde el celular sin pedirla"
+   ],
+   "impact": "Sale en el lanzamiento del viernes. Lo ven las tres oficinas.",
+   "table": {
+    "cols": [
+     "Oficina",
+     "Horario de uso",
+     "Salas con aprobación",
+     "Máximo por reserva"
+    ],
+    "rows": [
+     [
+      "Buenos Aires",
+      "8 a 20 h",
+      "Directorio, Auditorio",
+      "4 horas"
+     ],
+     [
+      "Montevideo",
+      "9 a 19 h",
+      "Directorio",
+      "4 horas"
+     ],
+     [
+      "Santiago",
+      "8 a 19 h",
+      "Ninguna",
+      "3 horas"
+     ]
+    ]
+   }
   },
   {
    "id": "a4",
    "kind": "approval",
    "from": "analista",
-   "text": "Propuesta para la iniciativa «Reservas para visitas externas»: tres cambios a la definición.",
+   "text": "Propuesta para el pedido «Reservas para visitas externas»: tres cambios a la definición.",
    "at": "2026-12-04T12:00:00Z",
    "about": "ini-visitas",
    "evidence": [
-    "Recepción puede reservar a nombre de una visita",
-    "La visita recibe un email con la sala y cómo llegar",
-    "Queda fuera: que la visita reserve sola"
-   ]
+    "Lo pidió Recepción de Buenos Aires el 3 de diciembre"
+   ],
+   "impact": "Suma 2 tareas al plan. No cambia la fecha del 15 de enero.",
+   "table": {
+    "cols": [
+     "Cambio",
+     "Qué significa"
+    ],
+    "rows": [
+     [
+      "Agregar",
+      "Recepción puede reservar una sala a nombre de una visita"
+     ],
+     [
+      "Agregar",
+      "La visita recibe un email con la sala y cómo llegar"
+     ],
+     [
+      "Dejar fuera",
+      "Que la visita reserve sola"
+     ]
+    ]
+   }
   },
   {
    "id": "a5",
    "kind": "alert",
    "from": "jefe",
-   "text": "Una ayudante dejó de responder a mitad de una prueba. Ya la reemplazamos; no tenés que hacer nada.",
+   "text": "Un refuerzo dejó de responder a mitad de una prueba. Ya lo reemplazamos; no tenés que hacer nada.",
    "at": "2026-12-04T11:40:00Z",
    "about": "T-06"
   }
@@ -680,8 +743,7 @@
    "summary": "Una necesidad nueva que llegó de Recepción: volvimos a Definición sin frenar lo demás.",
    "updated": "2026-12-04T12:00:00Z",
    "team": [
-    "analista",
-    "asistente"
+    "analista"
    ],
    "path": [
     [
@@ -708,7 +770,7 @@
   },
   {
    "id": "ini-revision",
-   "name": "Revisión general antes de publicar",
+   "name": "Control final antes de lanzar",
    "state": "todo",
    "stage": "revision",
    "summary": "Un repaso completo buscando problemas de uso, textos, accesibilidad y seguridad.",
@@ -717,7 +779,7 @@
   },
   {
    "id": "ini-pub",
-   "name": "Publicación de esta semana",
+   "name": "Lanzamiento de esta semana",
    "state": "waiting_you",
    "stage": "publicacion",
    "summary": "4 tareas listas para llegar a las personas.",
@@ -731,14 +793,14 @@
   {
    "at": "2026-12-04T15:05:00Z",
    "who": "auditor",
-   "text": "Encontró una falla en las reservas semanales: si una semana cae feriado, la reserva se salteaba sin avisar.",
+   "text": "Encontró un error en las reservas semanales: si una semana cae feriado, la reserva se salteaba sin avisar.",
    "task": "T-04",
    "kind": "issue"
   },
   {
    "at": "2026-12-04T14:58:00Z",
    "who": "entregas",
-   "text": "Te preguntó si publicamos esta semana sin las reservas semanales.",
+   "text": "Te preguntó si lanzamos esta semana sin las reservas semanales.",
    "kind": "question"
   },
   {
@@ -771,7 +833,7 @@
   {
    "at": "2026-12-04T11:40:00Z",
    "who": "jefe",
-   "text": "Reemplazó a una ayudante que dejó de responder. El trabajo siguió sin perderse nada.",
+   "text": "Reemplazó a un refuerzo que dejó de responder. El trabajo siguió sin perderse nada.",
    "task": "T-06",
    "kind": "info"
   },
@@ -791,7 +853,7 @@
   {
    "at": "2026-11-29T16:00:00Z",
    "who": "entregas",
-   "text": "Publicó «Reservar una sala» y «Ver salas libres» para todas las oficinas.",
+   "text": "Lanzó «Reservar una sala» y «Ver salas libres» para todas las oficinas.",
    "kind": "done"
   }
  ],
@@ -844,5 +906,24 @@
  "replies": {
   "default": "Recibido. Lo tengo en cuenta y te aviso cuando esté.",
   "asistente": "Listo, ya se lo pasé a quien corresponde. Te aviso cuando responda."
+ },
+ "users": [
+  {
+   "name": "Leo Simini",
+   "role": "Responsable del producto · aprueba todo"
+  },
+  {
+   "name": "Marta Gómez",
+   "role": "Operaciones · aprueba lanzamientos"
+  },
+  {
+   "name": "Juan Pérez",
+   "role": "Recepción · solo mira"
+  }
+ ],
+ "usage": {
+  "used": 62,
+  "limit": 100,
+  "unit": "horas de trabajo del equipo este mes"
  }
 }

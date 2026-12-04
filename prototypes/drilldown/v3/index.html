@@ -103,7 +103,7 @@ h1:focus, h2:focus { outline: none; }
 .pill.wait { color: var(--wait); background: var(--wait-bg); } .pill.todo { color: var(--todo); background: var(--todo-bg); } .pill.accent { color: var(--accent); background: var(--accent-bg); }
 .av { width: 36px; height: 36px; border-radius: 12px; display: inline-grid; place-items: center; font: 600 13px var(--text); letter-spacing: .02em; flex: none; color: #fff; position: relative; }
 .av.sm { width: 30px; height: 30px; border-radius: 10px; font-size: 11.5px; }
-.av.g-Coordinación { background: #114D96; } .av.g-Construcción { background: #0B6B5A; } .av.g-Calidad { background: #7A3E9D; } .av.g-Apoyo { background: #9C4C0E; } .av.g-vos { background: #57605B; }
+.av.g-Coordinación { background: #114D96; } .av.g-Desarrollo { background: #0B6B5A; } .av.g-Calidad { background: #7A3E9D; } .av.g-Refuerzos { background: #9C4C0E; } .av.g-vos { background: #57605B; }
 .av::after { content: ""; position: absolute; right: -3px; bottom: -3px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid var(--paper); background: var(--line2); }
 .av.s-working::after { background: var(--board); } .av.s-available::after, .av.s-idle::after { background: var(--done); } .av.s-waiting::after { background: var(--wait); } .av.s-away::after { background: var(--block); }
 
@@ -261,8 +261,9 @@ h1:focus, h2:focus { outline: none; }
     <button class="proj" id="proj" type="button" aria-haspopup="dialog"></button>
     <span class="sp"></span>
     <button class="search" id="search" type="button" aria-label="Buscar (⌘K)">⌕ <span class="txt">Buscar una tarea, una persona del equipo…</span><kbd>⌘K</kbd></button>
-    <button class="ib" id="bell" type="button"></button>
-    <button class="ib asst-btn" id="asstbtn" type="button" aria-pressed="false">✦ <span class="hide-m">Asistente</span></button>
+    <button class="ib hide-m" id="viewapp" type="button">Ver la app</button>
+    <button class="ib hide-m" id="bell" type="button"></button>
+    <button class="ib asst-btn hide-m" id="asstbtn" type="button" aria-pressed="false">✦ Asistente</button>
     <button class="me" id="me" type="button"></button>
   </header>
   <aside class="side" id="side" aria-label="Proyecto"></aside>
@@ -280,7 +281,7 @@ let P = null;
 let R = { view: "home", id: "", peek: null };
 const ui = { asst: false, sideOpen: false, tech: false, feed: "all" };
 const comp = { to: "asistente", kind: "ask", text: "", about: null };
-const local = { msgs: [], answered: {}, approvals: {} };
+const local = { msgs: [], answered: {}, approvals: {}, log: [] };
 const $ = (s) => document.querySelector(s);
 
 function h(tag, attrs, ...kids) {
@@ -305,28 +306,29 @@ const TECH = { asistente: "la sesión puente (bridge) que ejecuta los pedidos", 
   analista: "context-auditor de Keelokit (intake y PRD)", "dev-04": "vessel de Harbor con el builder de build-story", "dev-06": "vessel de Harbor con el builder de build-story",
   calidad: "verifier de build-story (modo A: tests primero; modo B: recorrido final)", revisor: "reviewer de build-story", auditor: "breaker y cold breaker de build-story",
   ana: "miembro de Swarm (Codex) que tomó una tarea", marta: "miembro de Swarm (Claude Code)" };
-const TASK_STATE = { published: ["Publicada", "done"], ready_to_publish: ["Lista para publicar", "done"], building: ["En construcción", "prog"], waiting_you: ["Te espera", "wait"], planned: ["Planificada", "todo"] };
-const MEMBER_STATE = { working: "trabajando", available: "disponible", idle: "libre", waiting: "esperando una respuesta tuya", away: "fuera de horario" };
-const KINDS = { ask: "Preguntar", change: "Pedir un cambio", assign: "Encargar algo", pause: "Pausar", approve: "Aprobar" };
+const TASK_STATE = { published: ["Ya la usa la gente", "done"], ready_to_publish: ["Lista para lanzar", "done"], building: ["En desarrollo", "prog"], waiting_you: ["Espera tu aprobación", "wait"], planned: ["Planificada", "todo"] };
+const MEMBER_STATE = { working: "trabajando", available: "disponible", idle: "libre", waiting: "esperando una respuesta tuya", away: "vuelve mañana a las 9" };
+const KINDS = { ask: "Preguntar", modify: "Cambiar algo que ya existe", new: "Pedir algo nuevo", pause: "Frenar esta tarea", approve: "Aprobar" };
 const KIND_HOW = {
   ask: "Te responde acá apenas pueda. No cambia nada del trabajo.",
-  change: "Lo hace si está dentro de lo acordado. Si cambia lo que se definió, te pide aprobación antes.",
-  assign: "Se suma como trabajo nuevo y te avisamos cuando alguien lo toma.",
-  pause: "Termina lo que está haciendo y se detiene hasta que le digas que siga.",
+  modify: "Lo hace si está dentro de lo acordado. Si cambia lo que se definió, te pide aprobación antes.",
+  new: "Se suma como un pedido nuevo: lo ves en «Pedidos en curso» y te avisamos cuando alguien lo toma.",
+  pause: "Termina lo que está haciendo y se frena hasta que le digas que siga. Puede correr la fecha.",
   approve: "Queda registrado con tu nombre y la hora, y el trabajo sigue.",
 };
 
 const member = (id) => P.team.find((m) => m.id === id);
 const task = (id) => P.tasks.find((t) => t.id === id);
 const stage = (id) => P.stages.find((s) => s.id === id);
-const memberName = (m) => m.person || (m.task ? `${m.role} · ${task(m.task).name}` : m.role);
-const shortName = (m) => m.person ? m.person.split(" (")[0] : m.role;
+const memberName = (m) => m.id === "asistente" ? "Asistente" : `${m.name} · ${m.role}`;
+const shortName = (m) => m.name;
 const avatar = (m, sm) => h("span", { class: `av g-${m.group} s-${m.state}${sm ? " sm" : ""}`, "aria-hidden": "true" }, m.icon);
 const pill = (t, c) => h("span", { class: "pill " + c }, t);
 const taskPill = (t) => pill(...TASK_STATE[stateOf(t)]);
 function stateOf(t) { if (t.state === "waiting_you" && local.approvals[t.approval]) return "ready_to_publish"; return t.state; }
 const isFinished = (t) => ["published", "ready_to_publish"].includes(stateOf(t));
 const pendings = () => P.pending.filter((p) => !local.answered[p.id] && !local.approvals[p.id]);
+const decidedNow = () => P.pending.filter((p) => local.answered[p.id] || local.approvals[p.id]);
 
 /* ---------- routing ---------- */
 function parse() { const [p, pk] = location.hash.replace(/^#\/?/, "").split("~"); const [view, id] = (p || "home").split("/").map(decodeURIComponent);
@@ -351,15 +353,24 @@ const ir = (on, { t, s, left, right, one }) => h("li", {}, h(on ? "button" : "di
 const callout = (cls, b, t) => h("div", { class: "callout " + cls }, b ? h("b", {}, b + " ") : null, t);
 const crumbs = (...items) => h("ol", { class: "crumbs", "aria-label": "Dónde estás" }, items.map(([t, on], i) => h("li", {}, h("button", { type: "button", onclick: on || null, "aria-current": i === items.length - 1 ? "page" : null }, t))));
 function talk(to, kind = "ask", text = "", about = null) { comp.to = to; comp.kind = kind; comp.text = text; comp.about = about; ui.asst = true; render(); setTimeout(() => $("#asst textarea")?.focus(), 30); }
-function answer(p, choice) { local.answered[p.id] = choice; sendMsg({ to: p.from, kind: "ask", text: choice, re: p }); toast(`Respuesta enviada a ${shortName(member(p.from))}`); render(); }
-function approve(p, v, why = "") { local.approvals[p.id] = { v, why, at: P.now }; sendMsg({ to: p.from, kind: "approve", text: v === "ok" ? "Aprobado." : (v === "changes" ? "Pido cambios: " : "No lo apruebo: ") + why }); toast(v === "ok" ? "Aprobado" : "Enviado"); render(); }
+function answer(p, choice) { local.answered[p.id] = choice; local.log.unshift({ at: P.now, what: `Respondiste a ${memberName(member(p.from))}: «${choice}»`, about: p.text }); sendMsg({ to: p.from, kind: "ask", text: choice, re: p }); toast(`Respuesta enviada a ${shortName(member(p.from))}`); render(); }
+function approve(p, v, why = "") { local.approvals[p.id] = { v, why, at: P.now }; local.log.unshift({ at: P.now, what: (v === "ok" ? "Aprobaste" : v === "changes" ? "Pediste cambios en" : "No aprobaste") + ": " + p.text, about: why }); sendMsg({ to: p.from, kind: "approve", text: v === "ok" ? "Aprobado." : (v === "changes" ? "Pido cambios: " : "No lo apruebo: ") + why }); if (R.peek) { R = { ...R, peek: null }; history.replaceState(null, "", hashOf(R)); } toast(v === "ok" ? "Aprobado · sale en el próximo lanzamiento" : "Se lo mandamos con tu motivo"); render(); }
+function undo(p) { delete local.answered[p.id]; delete local.approvals[p.id]; local.log.unshift({ at: P.now, what: "Deshiciste tu decisión", about: p.text }); toast("Deshecho: vuelve a «Te espera»"); render(); }
 
 /* ---------- messages and their life ---------- */
 function sendMsg({ to, kind, text, re }) {
   const m = { id: local.msgs.length + 1, to, kind, text, at: new Date(NOW().getTime() + local.msgs.length * 60000).toISOString(), state: "sent", re: re ? re.text : null };
   local.msgs.push(m);
   setTimeout(() => { m.state = "seen"; refreshThread(); }, 1300);
-  setTimeout(() => { m.state = "replied"; m.reply = P.replies[to] || P.replies.default; refreshThread(); }, 3400);
+  setTimeout(() => { m.state = "replied"; m.reply = to === "asistente" ? smartReply(text, kind) : (P.replies[to] || P.replies.default); refreshThread(); }, 3400);
+}
+function smartReply(text, kind) {
+  const t = (text || "").toLowerCase(), ready = P.tasks.filter((x) => stateOf(x) === "ready_to_publish"), left = P.tasks.filter((x) => !isFinished(x)), ps = pendings();
+  if (kind === "new") return `Lo anoté como un pedido nuevo y se lo pasé a ${memberName(member("analista"))}. Lo ves en «Pedidos en curso».`;
+  if (/lanz|public|falta/.test(t)) return `Para el próximo lanzamiento hay ${plural(ready.length, "tarea lista", "tareas listas")}: ${ready.map((x) => x.name).join(", ")}. Falta que decidas si esperamos las reservas semanales${ps.length > 1 ? `, y ${plural(ps.length - 1, "cosa más", "cosas más")} en «Te espera»` : ""}.`;
+  if (/fecha|cu[aá]ndo|llegamos|plazo|enero/.test(t)) return P.project.health.title + ". " + P.project.health.text;
+  if (/hoy|resum|novedad/.test(t)) { const today = P.activity.filter((a) => a.at.slice(0, 10) === P.now.slice(0, 10)); return `Hoy: ${today.slice(0, 3).map((a) => member(a.who).name + ": " + a.text.charAt(0).toLowerCase() + a.text.slice(1)).join(" ")} Quedan ${plural(left.length, "tarea", "tareas")} por terminar.`; }
+  return `Se lo pasé a ${memberName(member("jefe"))}, que lo va a asignar. Te aviso acá cuando responda.`;
 }
 const LIFE = { sent: ["Enviado", "todo"], seen: ["Lo vio", "accent"], replied: ["Respondió", "done"] };
 
@@ -378,20 +389,21 @@ function renderSide() {
       nb(R.view === "activity", "Novedades", () => nav("activity"), h("span", { class: "ic", "aria-hidden": "true" }, "≋"), h("span", { class: "lbl" }, "Novedades")),
       h("div", { class: "grp" }, h("h2", {}, "Etapas"), P.stages.map((s, i) => nb((R.view === "stage" && R.id === s.id) || (R.view === "task" && s.id === "construccion"), s.name, () => nav("stage", s.id),
         h("span", { class: "dot " + sdot(s), "aria-hidden": "true" }), h("span", { class: "lbl" }, `${i + 1}. ${s.name}`, h("span", { class: "sub" }, stageLine(s)))))),
-      h("div", { class: "grp" }, h("h2", {}, "Iniciativas", h("button", { type: "button", onclick: () => openPeek("new") }, "+ Nueva")),
+      h("div", { class: "grp" }, h("h2", {}, "Pedidos en curso", h("button", { type: "button", onclick: () => openPeek("new") }, "+ Pedir algo")),
         P.initiatives.map((x) => nb(R.view === "ini" && R.id === x.id, x.name, () => nav("ini", x.id), h("span", { class: "dot " + iniDot(x), "aria-hidden": "true" }),
           h("span", { class: "lbl" }, x.name, h("span", { class: "sub" }, iniLine(x))))))),
     h("div", { class: "sfoot" }, h("button", { class: "ib", type: "button", "aria-label": rail ? "Expandir el menú" : "Cómo funciona", title: rail ? "Expandir el menú" : "Cómo funciona", onclick: () => rail ? (ui.sideOpen = true, render()) : openPeek("how") }, rail ? "»" : "?"),
       h("span", { class: "txt" }, "Cómo funciona"), !rail && focusMode() ? h("button", { class: "ib", type: "button", "aria-label": "Plegar el menú", onclick: () => { ui.sideOpen = false; render(); } }, "«") : null));
 }
 function stageLine(s) {
-  if (s.reopened_by && !local.approvals.a4) return "un cambio espera tu ok";
+  if (s.reopened_by && !local.approvals.a4) return "aprobada · con un cambio en revisión";
   if (s.id === "construccion") { const done = P.tasks.filter(isFinished).length; return `${done} de ${P.tasks.length} tareas listas`; }
+  if (s.id === "publicacion") return "el próximo, esta semana";
   return s.state === "done" ? "aprobada el " + day(s.date) : s.state === "todo" ? "más adelante" : "en curso";
 }
 const iniWait = (x) => x.state === "waiting_you" && !(x.id === "ini-visitas" && local.approvals.a4) && !(x.id === "ini-pub" && local.answered.a1);
 const iniDot = (x) => iniWait(x) ? "wait" : ({ working: "prog", todo: "", done: "done", waiting_you: "done" })[x.state];
-const iniLine = (x) => (iniWait(x) ? "te espera" : ({ working: "en marcha", todo: "por empezar", waiting_you: "decidido", done: "terminada" })[x.state]) + " · " + ago(x.updated);
+const iniLine = (x) => (iniWait(x) ? "te espera" : ({ working: "en marcha", todo: "por empezar", waiting_you: "decidido", done: "terminado" })[x.state]) + " · " + ago(x.updated);
 
 /* ---------- views ---------- */
 const V = {};
@@ -401,25 +413,30 @@ V.home = () => {
   return [
     h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Proyecto · ", P.project.release),
       h("h1", { tabindex: "-1" }, P.project.name), h("p", { class: "lead" }, P.project.summary),
-      h("div", { class: "bar", role: "img", "aria-label": `${done} listas, ${building} en construcción, ${wait} esperan tu ok, ${P.tasks.length - done - building - wait} planificadas` },
+      h("div", { class: "bar", role: "img", "aria-label": `${done} listas, ${building} en desarrollo, ${wait} esperan tu aprobación, ${P.tasks.length - done - building - wait} planificadas` },
         h("i", { style: `width:${100 * done / P.tasks.length}%;background:var(--done)` }), h("i", { style: `width:${100 * building / P.tasks.length}%;background:var(--board)` }), h("i", { style: `width:${100 * wait / P.tasks.length}%;background:var(--wait)` })),
-      h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:var(--done)" }), `${done} listas`), h("span", {}, h("i", { style: "background:var(--board)" }), `${building} en construcción`), h("span", {}, h("i", { style: "background:var(--wait)" }), `${wait} esperan tu ok`), h("span", {}, h("i", { style: "background:var(--todo-bg)" }), `${P.tasks.length - done - building - wait} planificadas`), h("span", {}, "Meta: " + day(P.project.goal_date))),
+      h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:var(--done)" }), `${done} listas`), h("span", {}, h("i", { style: "background:var(--board)" }), `${building} en desarrollo`), h("span", {}, h("i", { style: "background:var(--wait)" }), plural(wait, "espera tu aprobación", "esperan tu aprobación")), h("span", {}, h("i", { style: "background:var(--todo-bg)" }), `${P.tasks.length - done - building - wait} planificadas`), h("span", {}, "Meta: " + day(P.project.goal_date))),
+      h("div", { class: "callout " + (P.project.health.state === "ok" ? "ok" : "wait"), style: "margin-top:14px" }, h("b", { style: "display:block" }, P.project.health.title), P.project.health.text),
       ps.length ? h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, plural(ps.length, "cosa te espera", "cosas te esperan")), h("span", {}, "El equipo sigue trabajando mientras tanto. Lo que solo vos podés decidir está acá.")), h("button", { class: "btn", type: "button", onclick: () => nav("pending") }, "Verlas"))
         : h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Nada te espera"), h("span", {}, "El equipo avanza solo. Te avisamos cuando haga falta tu decisión.")))),
-    ps.length ? card("p", "Te espera", plural(ps.length, "cosa", "cosas"), [h("ul", { class: "rows" }, ps.slice(0, 2).map(pendingItem)), ps.length > 2 ? h("button", { class: "more", type: "button", onclick: () => nav("pending") }, `Ver las ${ps.length}`) : null]) : null,
+    ps.length || decidedNow().length ? card("p", "Te espera", plural(ps.length, "cosa", "cosas"), [h("ul", { class: "rows" }, [...decidedNow(), ...ps.slice(0, 2)].map(pendingItem)), ps.length > 2 ? h("button", { class: "more", type: "button", onclick: () => nav("pending") }, `Ver las ${ps.length}`) : null]) : null,
     card("now", "Quién está trabajando", plural(working.length, "persona del equipo", "personas del equipo"), [h("ul", { class: "rows" }, working.map((m) => ir(() => openPeek("member", m.id), { left: avatar(m, true), t: memberName(m), s: m.now, one: true }))),
       h("button", { class: "more", type: "button", onclick: () => nav("team") }, "Ver todo el equipo")]),
     card("stages", "Etapas del proyecto", "podés volver a cualquiera", [h("div", { class: "stg" }, P.stages.map((s, i) => h("button", { class: "stgc", type: "button", onclick: () => nav("stage", s.id) },
       h("span", { class: "n" }, h("span", { class: "dot " + ({ done: "done", active: "prog", todo: "" })[s.state], "aria-hidden": "true" }), `${i + 1}. ${s.name}`), h("span", {}, stageLine(s)))))]),
-    card("ini", "Iniciativas", "lo que avanza en paralelo", [h("ul", { class: "rows" }, P.initiatives.map((x) => ir(() => nav("ini", x.id), { left: h("span", { class: "dot " + iniDot(x) }), t: x.name, s: x.summary + " · " + iniLine(x) }))),
-      h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new") }, "+ Empezar una iniciativa")], false),
+    card("ini", "Pedidos en curso", "lo que avanza en paralelo", [h("ul", { class: "rows" }, P.initiatives.map((x) => ir(() => nav("ini", x.id), { left: h("span", { class: "dot " + iniDot(x) }), t: x.name, s: x.summary + " · " + iniLine(x) }))),
+      h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new") }, "+ Pedir algo nuevo")], false),
   ];
 };
 function pendingItem(p) {
-  const m = member(p.from), icon = { question: "?", approval: "✓", alert: "!" }[p.kind];
+  const m = member(p.from);
+  const dec = local.answered[p.id] || local.approvals[p.id];
+  if (dec) { const txt = typeof dec === "string" ? (dec === "visto" ? "Lo viste" : "Respondiste: «" + dec + "»") : dec.v === "ok" ? `Aprobaste esto a las ${hm(dec.at)}. Sale en el próximo lanzamiento.` : dec.v === "changes" ? "Pediste cambios: " + dec.why : "No lo aprobaste: " + dec.why;
+    return h("li", {}, h("div", { class: "ir static", style: "align-items:flex-start" }, avatar(m, true), h("span", { class: "m" }, h("span", { class: "s" }, p.text), h("span", { class: "t", style: "margin-top:2px;font-weight:600" }, "✓ " + txt)),
+      dec !== "visto" ? h("button", { class: "btn quiet", type: "button", onclick: () => undo(p) }, "Deshacer") : null)); }
   const about = p.about && task(p.about) ? task(p.about).name : p.about && P.initiatives.find((x) => x.id === p.about)?.name || p.about;
   return h("li", {}, h("div", { class: "ir static", style: "align-items:flex-start" }, avatar(m, true),
-    h("span", { class: "m" }, h("span", { class: "s" }, `${memberName(m)} · ${ago(p.at)}${about ? " · " + about : ""}`), h("span", { class: "t", style: "margin-top:2px" }, p.text),
+    h("span", { class: "m" }, h("span", { class: "t", style: "font-weight:500" }, p.text), h("span", { class: "s", style: "margin-top:2px" }, `De ${memberName(m)}${about ? " · sobre " + about : ""} · ${ago(p.at)}`),
       p.options ? h("div", { class: "opts" }, p.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer(p, o) }, o)), h("button", { class: "btn quiet", type: "button", onclick: () => talk(p.from, "ask", "", p) }, "Responder otra cosa…")) : null,
       p.kind === "approval" ? h("div", { class: "opts" }, h("button", { class: "btn", type: "button", onclick: () => openPeek("approve", p.id) }, "Revisar y decidir")) : null,
       p.kind === "alert" ? h("div", { class: "opts" }, h("button", { class: "btn quiet", type: "button", onclick: () => { local.answered[p.id] = "visto"; render(); } }, "Entendido")) : null)));
@@ -429,13 +446,16 @@ V.pending = () => {
   return [crumbs(["Inicio", () => nav("home")], ["Te espera"]), h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Te espera"), h("h1", { tabindex: "-1" }, ps.length ? plural(ps.length, "cosa necesita", "cosas necesitan") + " tu decisión" : "Estás al día"),
       h("p", { class: "lead" }, "El equipo no frena por esto: sigue con lo demás y retoma apenas decidís.")),
     ...Object.entries(G).map(([k, t]) => { const xs = ps.filter((p) => p.kind === k); return xs.length ? card("pk-" + k, t, String(xs.length), [h("ul", { class: "rows" }, xs.map(pendingItem))]) : null; }),
-    !ps.length ? callout("ok", "Listo.", "Cuando alguien del equipo necesite una decisión tuya, aparece acá y te avisamos.") : null];
+    decidedNow().length ? card("now-dec", "Recién decidido", "podés deshacerlo", [h("ul", { class: "rows" }, decidedNow().map(pendingItem))]) : null,
+    !ps.length ? callout("ok", "Listo.", "Cuando alguien del equipo necesite una decisión tuya, aparece acá y te avisamos.") : null,
+    card("log", "Lo que ya decidiste", "con fecha y motivo", [h("ul", { class: "rows" }, [...local.log.map((l) => ir(null, { t: l.what, s: (l.about ? l.about + " · " : "") + "hoy " + hm(l.at) })),
+      ...P.stages.filter((s) => s.approved_by).map((s) => ir(null, { t: `Aprobaste la etapa «${s.name}»`, s: day(s.date) }))]), h("button", { class: "btn quiet", type: "button", onclick: () => toast("Prototipo: exportaría el registro a una planilla") }, "Exportar el registro")], false)];
 };
 V.team = () => {
-  const groups = ["Coordinación", "Construcción", "Calidad", "Apoyo"];
-  const DESC = { "Coordinación": "Ordenan el trabajo, hablan con vos y preparan las publicaciones.", "Construcción": "Construyen cada tarea hasta que cumple lo pedido.", "Calidad": "Comprueban que todo funcione y buscan fallas antes que tus usuarios.", "Apoyo": "Se suman cuando hay más trabajo del que el equipo puede tomar." };
+  const groups = ["Coordinación", "Desarrollo", "Calidad", "Refuerzos"];
+  const DESC = { "Coordinación": "Ordenan el trabajo, hablan con vos y preparan los lanzamientos.", "Desarrollo": "Arman cada tarea hasta que cumple lo pedido.", "Calidad": "Verifican que todo funcione y buscan errores antes que la gente.", "Refuerzos": "Se suman cuando hay más trabajo del que el equipo puede tomar." };
   return [crumbs(["Inicio", () => nav("home")], ["Equipo"]), h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Equipo"), h("h1", { tabindex: "-1" }, "Quién hace qué"),
-      h("p", { class: "lead" }, "Un equipo de agentes trabaja en tu proyecto, cada uno con un rol. Tocá a cualquiera para ver qué está haciendo o pedirle algo.")),
+      h("p", { class: "lead" }, "Todos son asistentes de inteligencia artificial, cada uno con un nombre y un rol, como en un equipo de personas. Tocá a cualquiera para ver qué está haciendo o pedirle algo.")),
     ...groups.map((g) => { const ms = P.team.filter((m) => m.group === g); return card("g-" + g, g, DESC[g], [h("div", { class: "member" }, ms.map((m) => h("button", { class: "mcard", type: "button", onclick: () => openPeek("member", m.id) },
       h("span", { class: "hd" }, avatar(m), h("span", {}, h("b", {}, memberName(m)), h("span", {}, MEMBER_STATE[m.state]))), h("p", {}, m.does), h("span", { class: "now" }, "Ahora: " + m.now),
       ui.tech ? h("span", { class: "tech" }, "por detrás: " + TECH[m.id]) : null)))]); })];
@@ -445,7 +465,7 @@ V.activity = () => {
   const show = F.filter((f) => ui.feed === "all" || (ui.feed === "issue" ? f.kind === "issue" : ui.feed === "you" ? ["question", "approval", "msg"].includes(f.kind) : f.kind === "done"));
   return [crumbs(["Inicio", () => nav("home")], ["Novedades"]), h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Novedades"), h("h1", { tabindex: "-1" }, "Qué pasó"),
       h("p", { class: "lead" }, "Lo que hizo el equipo, lo más nuevo arriba."),
-      h("div", { class: "chips", role: "group", "aria-label": "Filtrar", style: "margin-top:12px" }, [["all", "Todo"], ["you", "Con vos"], ["done", "Terminado"], ["issue", "Fallas encontradas"]].map(([k, t]) =>
+      h("div", { class: "chips", role: "group", "aria-label": "Filtrar", style: "margin-top:12px" }, [["all", "Todo"], ["you", "Con vos"], ["done", "Terminado"], ["issue", "Errores encontrados"]].map(([k, t]) =>
         h("button", { class: "chip", type: "button", "data-fk": "f-" + k, "aria-pressed": String(ui.feed === k), onclick: () => { ui.feed = k; render(); restoreFocus("f-" + k); } }, t)))),
     h("div", { class: "card" }, h("div", { class: "cb", style: "padding-top:14px" }, h("div", { class: "story" }, show.map((f) => { const m = f.who === "vos" ? { group: "vos", state: "available", icon: "Vos", role: "Vos" } : member(f.who);
       return h("div", { class: "ev" }, avatar(m, true), h("div", { class: "m" }, h("div", {}, h("b", { style: "font-weight:600" }, f.who === "vos" ? "Vos" : memberName(m)), " ", f.text), h("time", { datetime: f.at }, ago(f.at)),
@@ -456,15 +476,15 @@ V.stage = () => {
   const head = [crumbs(["Inicio", () => nav("home")], [s.name]), h("section", { class: "hero" }, h("p", { class: "eyebrow" }, `Etapa ${P.stages.indexOf(s) + 1} de ${P.stages.length}`), h("h1", { tabindex: "-1" }, s.name), h("p", { class: "lead" }, s.what + "."),
     s.approved_by ? h("p", { class: "lead", style: "font-size:14px" }, `Aprobada por ${s.approved_by} el ${day(s.date)}.`) : null,
     h("div", { class: "row" }, s.state === "done" ? h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new", s.id) }, "Cambiar algo de esta etapa") : null,
-      s.id === "revision" ? h("button", { class: "btn", type: "button", onclick: () => talk("asistente", "assign", "Empezar la revisión general antes de publicar") }, "Empezar la revisión general") : null))];
+      s.id === "revision" ? h("button", { class: "btn", type: "button", onclick: () => talk("asistente", "new", "Empezar el control final antes de lanzar") }, "Empezar el control final") : null))];
   const I = P.idea, Df = P.definition;
-  if (s.reopened_by && !local.approvals.a4) head.push(callout("wait", "Un cambio en curso:", h("span", {}, "la iniciativa «Reservas para visitas externas» propone cambios a esta etapa. ", h("button", { class: "more", type: "button", onclick: () => nav("ini", s.reopened_by) }, "Revisarla"))));
+  if (s.reopened_by && !local.approvals.a4) head.push(callout("wait", "Un cambio en curso:", h("span", {}, "el pedido «Reservas para visitas externas» propone cambios a esta etapa. ", h("button", { class: "more", type: "button", onclick: () => nav("ini", s.reopened_by) }, "Revisarla"))));
   if (s.id === "idea") return [...head,
     card("prob", "El problema", "", [h("p", { style: "margin:0" }, I.problem)]),
     card("ppl", "Para quién", plural(I.people.length, "grupo", "grupos"), [h("ul", { class: "rows" }, I.people.map((x) => ir(null, { t: x })))]),
     card("rules", "Reglas que nunca se rompen", String(I.rules.length), [h("ul", { class: "rows" }, I.rules.map((x) => ir(null, { left: h("span", { "aria-hidden": "true" }, "⚖"), t: x })))]),
-    card("q", "Preguntas", I.questions.filter((q) => q.state === "open").length + " abierta", [h("ul", { class: "rows" }, I.questions.map((q) => ir(null, { t: q.text, s: q.state === "answered" ? "Respondida: " + q.answer : "Abierta · la responde " + q.owner,
-      right: q.state === "open" ? h("button", { class: "btn quiet", type: "button", onclick: () => talk("asistente", "ask", "Respuesta: ") }, "Responder") : pill("respondida", "done") })))]),
+    card("q", "Preguntas", I.questions.filter((q) => q.state === "open").length + " abierta", [h("ul", { class: "rows" }, I.questions.map((q) => ir(null, { t: q.text, s: q.state === "answered" ? "Respondida: " + q.answer : q.link ? "Se resuelve en el pedido «" + P.initiatives.find((x) => x.id === q.link).name + "»" : "Abierta · la responde " + q.owner,
+      right: q.state === "open" ? (q.link ? h("button", { class: "btn quiet", type: "button", onclick: () => nav("ini", q.link) }, "Ver el pedido") : h("button", { class: "btn quiet", type: "button", onclick: () => talk("asistente", "ask", "Respuesta: ") }, "Responder")) : pill("respondida", "done") })))]),
     card("lim", "Límites", String(I.limits.length), [h("ul", { class: "rows" }, I.limits.map((x) => ir(null, { t: x })))], false),
     card("int", "La entrevista", plural(I.interview.length, "pregunta", "preguntas"), [h("ul", { class: "rows" }, I.interview.map((x) => ir(null, { t: x.q, s: x.a })))], false)];
   if (s.id === "definicion") return [...head,
@@ -475,14 +495,14 @@ V.stage = () => {
   if (s.id === "plan") return [...head, ...P.goals.map((g) => { const ts = P.tasks.filter((t) => t.goal === g.id);
     return card("g" + g.id, g.name, `${ts.filter(isFinished).length} de ${ts.length} listas`, [h("p", { style: "margin:0 0 6px;color:var(--ink2)" }, g.summary), h("ul", { class: "rows" }, ts.map((t) => ir(() => nav("task", t.id), { t: t.name, s: t.summary, right: taskPill(t) })))]); })];
   if (s.id === "construccion") { const by = (st) => P.tasks.filter((t) => stateOf(t) === st);
-    return [...head, h("div", { class: "strip" }, ...[["building", "en construcción"], ["waiting_you", "esperan tu ok"], ["ready_to_publish", "listas para publicar"], ["published", "ya publicadas"]].map(([k, l]) => h("div", { class: "stat" }, h("b", {}, String(by(k).length)), h("span", {}, l)))),
-      ...[["building", "En construcción"], ["waiting_you", "Esperan tu ok"], ["planned", "Siguen"], ["ready_to_publish", "Listas para publicar"], ["published", "Publicadas"]].map(([k, l]) => by(k).length ? card("st-" + k, l, String(by(k).length),
+    return [...head, h("div", { class: "strip" }, ...[["building", "en desarrollo"], ["waiting_you", "esperan tu aprobación"], ["ready_to_publish", "listas para lanzar"], ["published", "ya las usa la gente"]].map(([k, l]) => h("div", { class: "stat" }, h("b", {}, String(by(k).length)), h("span", {}, l)))),
+      ...[["building", "En desarrollo"], ["waiting_you", "Esperan tu aprobación"], ["planned", "Siguen"], ["ready_to_publish", "Listas para lanzar"], ["published", "Ya las usa la gente"]].map(([k, l]) => by(k).length ? card("st-" + k, l, String(by(k).length),
         [h("ul", { class: "rows" }, by(k).map((t) => ir(() => nav("task", t.id), { t: t.name, s: t.summary, right: taskPill(t) })))], !["published", "ready_to_publish"].includes(k)) : null)]; }
-  if (s.id === "revision") return [...head, callout("", "Todavía no empezó.", "Cuando la construcción esté casi lista, un equipo revisa todo el producto buscando problemas de uso, textos, accesibilidad y seguridad. Lo que encuentre llega acá, cada cosa con su recomendación.")];
+  if (s.id === "revision") return [...head, callout("", "Todavía no empezó.", "Cuando el desarrollo esté casi listo, un equipo revisa todo el producto buscando problemas de uso, textos, accesibilidad y seguridad. Lo que encuentre llega a «Te espera», cada cosa con su recomendación.")];
   if (s.id === "publicacion") { const ready = P.tasks.filter((t) => stateOf(t) === "ready_to_publish"), pub = P.tasks.filter((t) => stateOf(t) === "published"); const q = P.pending.find((p) => p.id === "a1");
-    return [...head, !local.answered.a1 ? h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "La responsable de entregas te pregunta"), h("span", {}, q.text)), h("div", { class: "opts" }, q.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer(q, o) }, o)))) : callout("ok", "Decidido:", local.answered.a1),
-      card("ready", "Lista para la próxima publicación", String(ready.length), [h("ul", { class: "rows" }, ready.map((t) => ir(() => nav("task", t.id), { t: t.name, s: t.summary })))]),
-      card("pub", "Ya en manos de las personas", String(pub.length), [h("ul", { class: "rows" }, pub.map((t) => ir(() => nav("task", t.id), { t: t.name, s: "publicada el " + day(t.since) })))], false)]; }
+    return [...head, !local.answered.a1 ? h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, `${memberName(member("entregas"))} te pregunta`), h("span", {}, q.text)), h("div", { class: "opts" }, q.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer(q, o) }, o)))) : callout("ok", "Decidido:", local.answered.a1),
+      card("ready", "Sale en el próximo lanzamiento", String(ready.length), [h("ul", { class: "rows" }, ready.map((t) => ir(() => nav("task", t.id), { t: t.name, s: t.summary })))]),
+      card("pub", "Ya la usa la gente", String(pub.length), [h("ul", { class: "rows" }, pub.map((t) => ir(() => nav("task", t.id), { t: t.name, s: "lanzada el " + day(t.since) })))], false)]; }
   return head;
 };
 V.task = () => {
@@ -494,20 +514,21 @@ V.task = () => {
   let next;
   if (q) next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, `${shortName(member(q.from))} te pregunta`), h("span", {}, q.text)), h("div", { class: "opts" }, q.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer(q, o) }, o))));
   else if (ap) next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Espera tu aprobación"), h("span", {}, ap.text)), h("button", { class: "btn", type: "button", onclick: () => openPeek("approve", ap.id) }, "Revisar y decidir"));
-  else if (st === "building") { const cur = story.find((e) => !e.end); next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Ahora"), h("span", {}, cur ? `${memberName(member(cur.who))}: ${cur.what.toLowerCase()}.` : "En construcción.")), h("button", { class: "btn quiet", type: "button", onclick: () => talk(team.find((m) => m.task === t.id)?.id || "jefe") }, "Preguntar cómo va")); }
-  else if (st === "planned") next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Planificada"), h("span", {}, "La Jefa de proyecto la asigna cuando terminen las anteriores.")), h("button", { class: "btn quiet", type: "button", onclick: () => talk("jefe", "change", `Adelantar «${t.name}»`) }, "Pedir que se adelante"));
-  else next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, st === "published" ? "Ya la están usando" : "Lista para publicar"), h("span", {}, st === "published" ? "Publicada el " + day(t.since) + ". Si algo no anda, pedí un cambio." : "Sale en la próxima publicación.")));
-  return [crumbs(["Inicio", () => nav("home")], ["Construcción", () => nav("stage", "construccion")], [t.name]),
+  else if (st === "building") { const cur = story.find((e) => !e.end); next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Ahora"), h("span", {}, cur ? `${memberName(member(cur.who))}: ${cur.what.toLowerCase()}.` : "En desarrollo.")), h("button", { class: "btn quiet", type: "button", onclick: () => talk(team.find((m) => m.task === t.id)?.id || "jefe") }, "Preguntar cómo va")); }
+  else if (st === "planned") next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "Planificada"), h("span", {}, `${memberName(member("jefe"))} la asigna cuando terminen las anteriores.`)), h("button", { class: "btn quiet", type: "button", onclick: () => talk("jefe", "modify", `Adelantar «${t.name}»`) }, "Pedir que se adelante"));
+  else next = h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, st === "published" ? "Ya la usa la gente" : "Lista para lanzar"), h("span", {}, st === "published" ? "Lanzada el " + day(t.since) + ". Si algo no anda, pedí un cambio." : "Sale en el próximo lanzamiento.")));
+  const dev = team.find((m) => m.task === t.id)?.id || "jefe";
+  return [crumbs(["Inicio", () => nav("home")], [stage("construccion").name, () => nav("stage", "construccion")], [t.name]),
     h("section", { class: "hero" }, h("p", { class: "eyebrow" }, goal.name, taskPill(t)), h("h1", { tabindex: "-1" }, t.name), h("p", { class: "lead" }, t.summary), next,
-      h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => talk(team.find((m) => m.task === t.id)?.id || "asistente", "change", "", null) }, "Pedir un cambio"),
-        h("button", { class: "btn quiet", type: "button", onclick: () => talk("asistente", "ask") }, "Preguntar algo"),
+      h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => talk(dev, "ask") }, `Preguntarle a ${member(dev).name}`),
+        h("button", { class: "btn quiet", type: "button", onclick: () => talk(dev, member(dev).can.includes("modify") ? "modify" : "ask") }, "Cambiar algo"),
         h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new", "task:" + t.id) }, "Empezar algo nuevo a partir de esta"))),
     card("prog", "En qué paso está", "", [progress(t, st)]),
-    card("checks", "Lo que tiene que cumplir", `${okChecks} de ${t.checks.length} comprobado`, [h("div", {}, t.checks.map(([txt, ok]) => h("div", { class: "check" }, h("span", { class: "ck " + (ok ? "y" : "n"), "aria-hidden": "true" }, ok ? "✓" : "·"), h("span", {}, txt, h("span", { class: "sr" }, ok ? " (comprobado)" : " (pendiente)")))))]),
-    t.issues_caught ? callout("ok", `${plural(t.issues_caught, "falla encontrada y corregida", "fallas encontradas y corregidas")}`, " antes de llegar a las personas. El equipo prueba cada tarea intentando romperla.") : null,
-    story.length ? card("story", "Cómo se construyó", plural(story.length, "paso", "pasos"), [h("div", { class: "story" }, story.map((e) => { const m = member(e.who);
-      return h("div", { class: "ev" }, avatar(m, true), h("div", { class: "m" }, h("div", {}, h("b", { style: "font-weight:600" }, memberName(m)), " · ", e.what, e.ok === false ? h("span", { class: "pill wait", style: "margin-left:6px" }, "encontró algo") : e.ok === null ? h("span", { class: "pill prog", style: "margin-left:6px" }, "ahora") : null),
-        h("time", {}, `${hm(e.start)}${e.end ? "–" + hm(e.end) : ""}`), ui.tech ? h("div", { class: "tech" }, "por detrás: " + TECH[e.who]) : null)); }))]) : null,
+    card("checks", "Lo que tiene que cumplir", `${okChecks} de ${t.checks.length} verificado`, [h("div", {}, t.checks.map(([txt, ok]) => h("div", { class: "check" }, h("span", { class: "ck " + (ok ? "y" : "n"), "aria-hidden": "true" }, ok ? "✓" : "·"), h("span", {}, txt, h("span", { class: "sr" }, ok ? " (comprobado)" : " (pendiente)")))))]),
+    t.issues_caught ? callout("ok", `${plural(t.issues_caught, "error encontrado y corregido", "errores encontrados y corregidos")}`, " antes de llegar a la gente. El Probador usa cada tarea intentando romperla.") : null,
+    story.length ? card("story", "Cómo se armó", plural(story.length, "paso", "pasos"), [h("div", { class: "story" }, story.map((e) => { const m = member(e.who);
+      return h("div", { class: "ev" }, avatar(m, true), h("div", { class: "m" }, h("div", {}, h("b", { style: "font-weight:600" }, memberName(m)), " · ", e.what, e.ok === false ? [" ", h("span", { class: "pill wait" }, "encontró algo")] : e.ok === null ? [" ", h("span", { class: "pill prog" }, "ahora")] : null),
+        h("time", {}, `hoy, ${hm(e.start)}${e.end ? " a " + hm(e.end) : ""}`), ui.tech ? h("div", { class: "tech" }, "por detrás: " + TECH[e.who]) : null)); }))]) : null,
     team.length ? card("team", "Quién trabaja en esta tarea", plural(team.length, "persona", "personas"), [h("ul", { class: "rows" }, team.map((m) => ir(() => openPeek("member", m.id), { left: avatar(m, true), t: memberName(m), s: m.now, one: true })))], false) : null];
 };
 function progress(t, st) {
@@ -524,21 +545,29 @@ V.ini = () => {
   const x = P.initiatives.find((i) => i.id === R.id); if (!x) return [callout("", null, "No encontramos esa iniciativa.")];
   const ap = P.pending.find((p) => p.about === x.id && p.kind === "approval"), decided = ap && local.approvals[ap.id];
   const team = x.team.map(member);
-  return [crumbs(["Inicio", () => nav("home")], ["Iniciativas"], [x.name]),
-    h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Iniciativa · ", iniLine(x)), h("h1", { tabindex: "-1" }, x.name), h("p", { class: "lead" }, x.summary),
+  return [crumbs(["Inicio", () => nav("home")], ["Pedidos en curso"], [x.name]),
+    h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Pedido · ", iniLine(x)), h("h1", { tabindex: "-1" }, x.name), h("p", { class: "lead" }, x.summary),
       h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => nav("stage", x.stage) }, "Ver la etapa " + stage(x.stage).name),
-        x.id === "ini-pub" && !local.answered.a1 ? h("button", { class: "btn", type: "button", onclick: () => nav("stage", "publicacion") }, "Decidir la publicación") : null)),
+        x.id === "ini-pub" && !local.answered.a1 ? h("button", { class: "btn", type: "button", onclick: () => nav("stage", "publicacion") }, "Decidir el lanzamiento") : null)),
     x.path ? card("path", "Recorrido", "vuelve a etapas anteriores sin frenar lo demás", [h("ol", { class: "steps" }, x.path.map(([sid, state, txt]) => { const done = state === "done" || (state === "waiting_you" && decided?.v === "ok");
       return h("li", { class: done ? "done" : state === "waiting_you" && !decided ? "you" : "" }, h("i", { "aria-hidden": "true" }), stage(sid).name, txt ? h("small", {}, txt) : null); }))]) : null,
-    ap ? card("ap", "Qué estás aprobando", decided ? "decidido" : "espera tu decisión", [h("ul", { class: "rows" }, ap.evidence.map((e) => ir(null, { left: h("span", { "aria-hidden": "true" }, "•"), t: e }))),
-      decided ? callout("ok", decided.v === "ok" ? "Aprobado por vos." : "Pediste cambios.", ` ${hm(decided.at)} · queda registrado.`) : approvalBar(ap)]) : null,
+    ap ? card("ap", "Qué estás aprobando", decided ? "decidido" : "espera tu decisión", [evidence(ap),
+      decided ? h("div", {}, callout("ok", decided.v === "ok" ? "Aprobaste esto." : "Pediste cambios.", ` Hoy a las ${hm(decided.at)} · queda registrado con tu nombre.`), h("button", { class: "btn quiet", type: "button", onclick: () => undo(ap) }, "Deshacer")) : approvalBar(ap)]) : null,
     card("team", "Quiénes participan", team.length ? plural(team.length, "persona", "personas") : "nadie todavía", [team.length ? h("ul", { class: "rows" }, team.map((m) => ir(() => openPeek("member", m.id), { left: avatar(m, true), t: memberName(m), s: m.now, one: true }))) :
-      callout("", null, "Nadie todavía. Pedile al Asistente que la empiece y arma el equipo."), h("button", { class: "btn quiet", type: "button", onclick: () => talk(x.team[0] || "asistente") }, "Hablar con el equipo de esta iniciativa")])];
+      callout("", null, "Nadie todavía. Pedile al Asistente que lo empiece y arma el equipo."), h("button", { class: "btn quiet", type: "button", onclick: () => talk(x.team[0] || "asistente") }, "Hablar con quien lo lleva")])];
 };
+function evidence(p) {
+  return h("div", {}, p.table ? h("div", { style: "overflow-x:auto" }, h("table", { style: "width:100%;border-collapse:collapse;font-size:14.5px;margin-bottom:10px" },
+      h("thead", {}, h("tr", {}, p.table.cols.map((c) => h("th", { style: "text-align:left;color:var(--ink3);font-weight:600;font-size:13px;padding:6px 8px 6px 0;border-bottom:1px solid var(--line)" }, c)))),
+      h("tbody", {}, p.table.rows.map((r) => h("tr", {}, r.map((c) => h("td", { style: "padding:8px 8px 8px 0;border-bottom:1px solid var(--line)" }, c))))))) : null,
+    p.impact ? callout("", "Qué pasa si aprobás:", p.impact) : null,
+    h("ul", { class: "rows" }, (p.evidence || []).map((e) => ir(null, { left: h("span", { "aria-hidden": "true" }, "•"), t: e }))),
+    p.table && p.about && task(p.about) ? h("button", { class: "btn quiet", type: "button", style: "margin-top:6px", onclick: () => openPeek("app") }, "Probalo vos en la versión de prueba") : null);
+}
 function approvalBar(p) {
   const why = h("textarea", { rows: "2", style: "width:100%;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--ground);margin-top:10px", placeholder: "Si pedís cambios o no lo aprobás, contá por qué", "aria-label": "Motivo" });
   const go = (v) => { if (v !== "ok" && !why.value.trim()) { why.focus(); toast("Contá el motivo"); return; } approve(p, v, why.value.trim()); };
-  return h("div", {}, why, h("div", { class: "row" }, h("button", { class: "btn board", type: "button", onclick: () => go("ok") }, "Aprobar"), h("button", { class: "btn quiet", type: "button", onclick: () => go("changes") }, "Pedir cambios"), h("button", { class: "btn danger", type: "button", onclick: () => go("no") }, "No aprobar")));
+  return h("div", {}, why, h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => go("ok") }, "Aprobar"), h("button", { class: "btn quiet", type: "button", onclick: () => go("changes") }, "Pedir cambios"), h("button", { class: "btn danger", type: "button", onclick: () => go("no") }, "No aprobar")));
 }
 
 /* ---------- peeks ---------- */
@@ -553,21 +582,30 @@ PK.member = (id) => { const m = member(id); if (!m) return null;
     ui.tech ? h("p", { class: "tech", style: "margin-top:14px" }, "por detrás: " + TECH[m.id]) : null] }; };
 PK.approve = (id) => { const p = P.pending.find((x) => x.id === id); if (!p) return null; const m = member(p.from);
   return { eyebrow: "Para aprobar", title: p.about && task(p.about) ? task(p.about).name : P.initiatives.find((x) => x.id === p.about)?.name, body: [h("p", {}, p.text), h("p", { style: "color:var(--ink3);font-size:14px" }, `Lo propone ${memberName(m)} · ${ago(p.at)}`),
-    h("ul", { class: "rows" }, p.evidence.map((e) => ir(null, { left: h("span", { "aria-hidden": "true" }, "•"), t: e }))), local.approvals[p.id] ? callout("ok", "Decidido.", "") : approvalBar(p)] }; };
+    evidence(p), approvalBar(p)] }; };
+PK.app = () => ({ eyebrow: "Versión de prueba", title: "Ver la app", body: [h("p", {}, "Es la app tal como está hoy, con datos de ejemplo. Podés usarla sin miedo: nada de lo que hagas ahí le llega a la gente."),
+  h("div", { style: "border:1px solid var(--line);border-radius:14px;padding:18px;background:var(--ground);text-align:center" }, h("b", { style: "display:block;font-size:17px" }, P.project.name), h("span", { style: "color:var(--ink3)" }, P.project.app_url), h("div", { class: "row", style: "justify-content:center" }, h("button", { class: "btn", type: "button", onclick: () => toast("Prototipo: abriría la versión de prueba en otra pestaña") }, "Abrir en otra pestaña"))),
+  callout("", null, "Lo que ya usa la gente está en la versión real. Esta se actualiza cada vez que una tarea queda lista.")] });
 PK.how = () => ({ eyebrow: "Ayuda", title: "Cómo funciona", body: [
-  h("p", {}, "Tu proyecto lo construye un equipo de agentes de inteligencia artificial. Cada uno tiene un rol, como en un equipo de personas: coordinar, construir, revisar, buscar fallas, publicar."),
+  h("p", {}, "Tu proyecto lo hace un equipo de asistentes de inteligencia artificial. Cada uno tiene un nombre y un rol, como en un equipo de personas: coordinar, armar, revisar, buscar errores, lanzar."),
   h("p", {}, "Vos decidís qué se hace y aprobás lo importante. El Asistente es tu punto de contacto: le pedís algo con tus palabras y él se lo pasa a quien corresponde."),
-  h("p", {}, "Cada tarea pasa por los mismos pasos: primero se escribe cómo comprobar que funciona, después se construye, alguien la revisa, alguien intenta romperla y, al final, se confirma que cumple todo. Recién ahí se publica."),
-  h("p", {}, "Nada de esto te pide saber de tecnología. Si querés ver qué hay por detrás, activá los detalles técnicos en tu perfil.")] });
+  h("p", {}, "Cada tarea pasa por los mismos pasos: primero se escribe cómo verificar que funciona, después se arma, alguien la revisa, alguien intenta romperla y, al final, se da el visto bueno. Recién ahí se lanza."),
+  h("p", {}, "Nada de esto te pide saber de tecnología. Si querés ver qué hay por detrás, activá «Mostrar detalles técnicos» en tu perfil.")] });
 PK.profile = () => { const sw = h("input", { type: "checkbox", id: "techsw" }); sw.checked = ui.tech; sw.addEventListener("change", () => { ui.tech = sw.checked; render(); });
   return { eyebrow: P.org.name + " · plan " + P.org.plan, title: P.user.name, body: [h("p", { style: "color:var(--ink2)" }, P.user.role + ". Aprobás las etapas y lo que el equipo no puede decidir solo."),
-    h("label", { class: "switch", for: "techsw" }, sw, h("span", {}, h("b", { style: "display:block;font-weight:600" }, "Mostrar detalles técnicos"), h("span", { style: "font-size:14px;color:var(--ink3)" }, "Para quien quiera ver qué herramienta hace cada rol por detrás."))),
-    h("ul", { class: "rows", style: "margin-top:8px" }, ir(null, { t: "Avisos", s: "Por email y en el celular cuando algo te espera" }), ir(null, { t: "Personas de tu organización", s: "Quién aprueba, quién solo mira" }), ir(null, { t: "Uso del plan", s: "Horas de trabajo del equipo este mes" }))] }; };
-PK.projects = () => ({ eyebrow: P.org.name, title: "Proyectos", body: [h("ul", { class: "rows" }, P.projects.map((p) => ir(p.id === P.project.id ? () => closePeek() : () => toast("Prototipo: solo «Reservas de salas» tiene datos"), { t: p.name, s: p.summary, right: p.id === P.project.id ? pill("abierto", "accent") : null }))),
-  h("button", { class: "btn", type: "button", onclick: () => { closePeek(); talk("asistente", "assign", "Quiero empezar un proyecto nuevo: "); } }, "+ Empezar un proyecto")] });
-PK.new = (from) => { const opts = [["change", "Cambiar algo de lo definido", "El equipo vuelve a esa etapa, propone el cambio y te lo trae para aprobar. Lo demás sigue."],
+    sec("Personas y permisos"), h("ul", { class: "rows" }, P.users.map((u) => ir(null, { t: u.name, s: u.role }))),
+    h("button", { class: "btn quiet", type: "button", onclick: () => toast("Prototipo: invitaría a alguien por email") }, "+ Invitar a alguien"),
+    sec("Avisos"), h("ul", { class: "rows" }, ir(null, { t: "Por email y en el celular", s: "cuando algo te espera" }), ir(null, { t: "En Slack o Teams", s: "canal #reservas" }), ir(null, { t: "Resumen diario", s: "a las 9, solo si hubo novedades" })),
+    sec("Uso del plan"), h("div", { class: "bar" }, h("i", { style: `width:${100 * P.usage.used / P.usage.limit}%;background:var(--accent)` })), h("p", { style: "font-size:14px;color:var(--ink3)" }, `${P.usage.used} de ${P.usage.limit} ${P.usage.unit}. Si se llega al límite, el equipo se frena y no se pierde nada.`),
+    sec("Seguridad"), h("ul", { class: "rows" }, ir(null, { t: "Ingreso con la cuenta de la empresa", s: "nadie entra sin ella" }), ir(null, { t: "Tus datos y tu app quedan separados de otras empresas" }), ir(null, { t: "Nada que cueste dinero, toque la versión real o borre datos se hace sin tu aprobación" })),
+    sec("Para curiosos"), h("label", { class: "switch", for: "techsw" }, sw, h("span", {}, h("b", { style: "display:block;font-weight:600" }, "Mostrar detalles técnicos"), h("span", { style: "font-size:14px;color:var(--ink3)" }, "Qué herramienta hace cada rol por detrás.")))] }; };
+const sec = (t) => h("h3", { style: "font:600 19px var(--display);margin:18px 0 4px" }, t);
+PK.projects = () => ({ eyebrow: P.org.name, title: "Proyectos", body: [h("ul", { class: "rows" }, P.projects.map((p, i) => ir(p.id === P.project.id ? () => closePeek() : () => toast("Prototipo: solo «Reservas de salas» tiene datos"), { t: p.name, s: p.summary,
+    right: p.id === P.project.id ? pill(pendings().length ? plural(pendings().length, "te espera", "te esperan") : "al día", pendings().length ? "wait" : "done") : pill(["", "2 te esperan", "al día"][i], i === 1 ? "wait" : "done") }))),
+  h("button", { class: "btn", type: "button", onclick: () => { closePeek(); talk("asistente", "new", "Quiero empezar un proyecto nuevo: "); } }, "+ Empezar un proyecto nuevo")] });
+PK.new = (from) => { const opts = [["change", "Cambiar algo de lo que se definió", "El equipo vuelve a esa etapa, propone el cambio y te lo trae para aprobar. Lo demás sigue."],
     ["feature", "Agregar algo nuevo", "Una charla corta con el Asistente, se ajusta la definición y aparecen tareas nuevas en el plan."], ["fix", "Arreglar algo que no anda", "Contanos qué pasa; el equipo lo corrige y suma una comprobación para que no vuelva."],
-    ["review", "Revisar todo el producto", "Un equipo busca problemas de uso, textos, accesibilidad y seguridad."], ["publish", "Preparar una publicación", "Juntar lo listo y ponerlo en manos de las personas."]];
+    ["review", "Control final de todo el producto", "Un equipo busca problemas de uso, textos, accesibilidad y seguridad."], ["publish", "Preparar un lanzamiento", "Juntar lo listo y ponerlo en manos de la gente."]];
   let pick = from.startsWith("task:") ? "fix" : from ? "change" : "feature";
   const ta = h("textarea", { rows: "3", style: "width:100%;border:1px solid var(--line);border-radius:12px;padding:10px;background:var(--ground);margin-top:10px", placeholder: "Contalo con tus palabras", "aria-label": "Qué querés lograr" });
   const box = h("div", { role: "radiogroup", "aria-label": "Qué querés hacer" });
@@ -575,20 +613,25 @@ PK.new = (from) => { const opts = [["change", "Cambiar algo de lo definido", "El
     h("span", { class: "dot " + (pick === k ? "prog" : ""), "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s" }, s)))));
   draw();
   const where = from.startsWith("task:") ? "a partir de «" + task(from.slice(5)).name + "»" : from ? "en la etapa " + stage(from)?.name : "";
-  return { eyebrow: "Iniciativa nueva " + where, title: "¿Qué querés hacer?", body: [box, ta, h("div", { class: "crow", style: "margin-top:12px" }, h("button", { class: "btn", type: "button", onclick: () => { sendMsg({ to: "asistente", kind: "assign", text: `${opts.find((o) => o[0] === pick)[1]} ${where}: ${ta.value || "(sin detalle)"}` }); closePeek(); ui.asst = true; render(); toast("Se lo pasamos al Asistente"); } }, "Empezar"))] }; };
+  return { eyebrow: "Pedido nuevo " + where, title: "¿Qué querés hacer?", body: [box, ta, h("div", { class: "crow", style: "margin-top:12px" }, h("button", { class: "btn", type: "button", onclick: () => {
+    const label = opts.find((o) => o[0] === pick)[1], id = "ini-n" + (P.initiatives.length + 1);
+    P.initiatives.unshift({ id, name: (ta.value.trim() || label).slice(0, 60), state: "working", stage: from && !from.startsWith("task:") ? from : pick === "publish" ? "publicacion" : pick === "review" ? "revision" : "idea", summary: `${label} ${where}. ${memberName(member("analista"))} lo está mirando y te trae una propuesta.`, updated: P.now, team: ["analista"] });
+    local.log.unshift({ at: P.now, what: "Pediste: " + label, about: ta.value.trim() });
+    member("analista").now = "Mirando tu pedido «" + (ta.value.trim() || label).slice(0, 40) + "»"; member("analista").state = "working";
+    sendMsg({ to: "asistente", kind: "new", text: `${label} ${where}: ${ta.value || "(sin detalle)"}` }); R = { view: "ini", id, peek: null }; push(); toast("Pedido creado"); } }, "Pedir"))] }; };
 
 /* ---------- assistant: one conversation, addressed to anyone in the team ---------- */
-function threadItems() { return local.msgs.filter((m) => comp.to === "asistente" || m.to === comp.to); }
+function threadItems() { return local.msgs.filter((m) => m.to === comp.to); }
 function refreshThread() {
   const t = $("#asst .thread"); if (!t) { renderSide(); return; }
   const items = threadItems(), mm = member(comp.to);
   const out = [];
-  if (!items.length) out.push(h("div", { class: "msg" }, h("div", { class: "who" }, avatar(mm, true), memberName(mm)), comp.to === "asistente" ? "Hola. Contame qué necesitás y se lo paso a quien corresponda. También podés escribirle directo a alguien del equipo desde «Para»." : mm.does));
+  if (!items.length) out.push(h("div", { class: "msg" }, h("div", { class: "who" }, avatar(mm, true), memberName(mm)), comp.to === "asistente" ? "Hola. Preguntame cómo va el proyecto o pedime lo que necesites. Si hace falta, se lo paso a quien corresponda y te cuento." : mm.does));
   items.forEach((m) => { const to = member(m.to);
     out.push(h("div", { class: "msg mine" }, h("div", { class: "who" }, "Vos → ", memberName(to), " · ", KINDS[m.kind]), m.re ? h("div", { style: "font-size:13px;color:var(--ink3);margin-bottom:3px" }, "Sobre: «" + m.re + "»") : null, m.text,
       h("div", { class: "st" }, pill(...LIFE[m.state]))));
     if (m.reply) out.push(h("div", { class: "msg" }, h("div", { class: "who" }, avatar(to, true), memberName(to)), m.reply)); });
-  if (comp.to === "asistente" && !items.length) out.push(h("div", { class: "suggest" }, ["¿Cómo vamos con la fecha?", "¿Qué falta para publicar?", "Resumime lo de hoy"].map((s) => h("button", { type: "button", onclick: () => { comp.text = s; renderAsst(); $("#asst textarea").focus(); } }, s))));
+  if (comp.to === "asistente" && !items.length) out.push(h("div", { class: "suggest" }, ["¿Llegamos al 15 de enero?", "¿Qué falta para el próximo lanzamiento?", "Resumime lo de hoy"].map((s) => h("button", { type: "button", onclick: () => { comp.text = s; renderAsst(); $("#asst textarea").focus(); } }, s))));
   t.replaceChildren(...out); t.scrollTop = t.scrollHeight;
 }
 function renderAsst() {
@@ -604,24 +647,26 @@ function renderAsst() {
   const drawHow = () => how.replaceChildren(h("b", {}, KINDS[comp.kind] + ": "), KIND_HOW[comp.kind], mm.state === "away" ? " Ahora está fuera de horario: lo lee cuando vuelva." : "");
   const sendB = h("button", { class: "btn", type: "button", "data-fk": "send", disabled: comp.text.trim() ? null : "", onclick: () => { sendMsg({ to: comp.to, kind: comp.kind, text: comp.text.trim(), re: comp.about }); comp.text = ""; comp.about = null; ta.value = ""; sendB.disabled = true; refreshThread(); ta.focus(); } }, "Enviar");
   const chips = h("div", { class: "chips", role: "group", "aria-label": "Qué le pedís" }, Object.entries(KINDS).map(([k, t]) => h("button", { class: "chip", type: "button", "data-fk": "k-" + k, "aria-pressed": String(comp.kind === k), disabled: mm.can.includes(k) ? null : "",
-    onclick: () => { comp.kind = k; chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fk === "k-" + k))); drawHow(); } }, t)));
+    onclick: () => { comp.kind = k; chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fk === "k-" + k))); const kn = $("#asst .kname"); if (kn) kn.textContent = KINDS[k]; drawHow(); } }, t)));
   const sel = h("select", { "data-fk": "to", onchange: (e) => { comp.to = e.target.value; renderAsst(); restoreFocus("to"); } },
-    h("option", { value: "asistente", selected: comp.to === "asistente" ? "" : null }, "Asistente (se lo pasa a quien corresponda)"),
+    h("option", { value: "asistente", selected: comp.to === "asistente" ? "" : null }, "Asistente (te responde o se lo pasa a quien corresponda)"),
     ctxTeam.length ? h("optgroup", { label: "En esto que estás mirando" }, ctxTeam.filter((m) => m.id !== "asistente").map((m) => h("option", { value: m.id, selected: comp.to === m.id ? "" : null }, memberName(m)))) : null,
     h("optgroup", { label: "Todo el equipo" }, others.map((m) => h("option", { value: m.id, selected: comp.to === m.id ? "" : null }, memberName(m)))));
+  const kindBox = h("details", { class: "kinds" }, h("summary", { style: "cursor:pointer;font-size:14px;color:var(--ink2)" }, "Tipo de pedido: ", h("b", { class: "kname" }, KINDS[comp.kind])), h("div", { style: "margin-top:8px" }, chips));
+  if (comp.kind !== "ask") kindBox.open = true;
   $("#asst").replaceChildren(
-    h("div", { class: "ahead" }, avatar(mm, true), h("h2", {}, comp.to === "asistente" ? "Asistente" : memberName(mm)), h("button", { class: "x", type: "button", "aria-label": "Cerrar", onclick: () => { ui.asst = false; render(); restoreFocus(keyOf($("#asstbtn"))); } }, "×")),
+    h("div", { class: "ahead" }, avatar(mm, true), h("h2", {}, comp.to === "asistente" ? "Asistente" : memberName(mm)), comp.to !== "asistente" ? h("button", { class: "ib", type: "button", onclick: () => { comp.to = "asistente"; renderAsst(); } }, "Volver al Asistente") : null, h("button", { class: "x", type: "button", "aria-label": "Cerrar", onclick: () => { ui.asst = false; render(); restoreFocus(keyOf($("#asstbtn"))); } }, "×")),
     h("div", { class: "thread", "aria-live": "polite", "aria-label": "Conversación" }),
-    h("div", { class: "composer" }, h("label", { class: "to" }, "Para", sel), comp.about ? h("div", { style: "font-size:13.5px;color:var(--ink3)" }, "Respondiendo a: «" + comp.about.text + "»") : null, chips, ta, how, h("div", { class: "crow" }, sendB)));
+    h("div", { class: "composer" }, h("label", { class: "to" }, "Para", sel), comp.about ? h("div", { style: "font-size:13.5px;color:var(--ink3)" }, "Respondiendo a: «" + comp.about.text + "»") : null, ta, kindBox, how, h("div", { class: "crow" }, sendB)));
   drawHow(); refreshThread();
 }
 
 /* ---------- search ---------- */
 function openPalette() {
   const L = $("#palette"), box = L.querySelector(".pal"), prev = keyOf(document.activeElement);
-  const items = [...[["Inicio", () => nav("home")], ["Te espera", () => nav("pending")], ["Equipo", () => nav("team")], ["Novedades", () => nav("activity")], ["Empezar una iniciativa", () => openPeek("new")], ["Cómo funciona", () => openPeek("how")]].map(([t, go]) => ({ t, k: "ir a", go })),
+  const items = [...[["Inicio", () => nav("home")], ["Te espera", () => nav("pending")], ["Equipo", () => nav("team")], ["Novedades", () => nav("activity")], ["Pedir algo nuevo", () => openPeek("new")], ["Cómo funciona", () => openPeek("how")]].map(([t, go]) => ({ t, k: "ir a", go })),
     ...P.stages.map((s) => ({ t: s.name, k: "etapa", go: () => nav("stage", s.id) })), ...P.tasks.map((t) => ({ t: t.name, k: "tarea · " + TASK_STATE[stateOf(t)][0].toLowerCase(), go: () => nav("task", t.id) })),
-    ...P.team.map((m) => ({ t: memberName(m), k: "equipo · " + m.group.toLowerCase(), go: () => openPeek("member", m.id) })), ...P.initiatives.map((x) => ({ t: x.name, k: "iniciativa", go: () => nav("ini", x.id) }))];
+    ...P.team.map((m) => ({ t: memberName(m), k: "equipo · " + m.group.toLowerCase(), go: () => openPeek("member", m.id) })), ...P.initiatives.map((x) => ({ t: x.name, k: "pedido en curso", go: () => nav("ini", x.id) }))];
   let sel = 0, shown = [];
   const input = h("input", { type: "text", placeholder: "Buscá una tarea, alguien del equipo, una etapa…", role: "combobox", "aria-expanded": "true", "aria-controls": "pl", "aria-autocomplete": "list" });
   const ul = h("ul", { id: "pl", role: "listbox" });
@@ -642,8 +687,8 @@ function renderTop() {
   $("#me").textContent = P.user.initials; $("#me").setAttribute("aria-label", "Tu perfil");
   $("#menu").style.display = innerWidth < 760 ? "inline-flex" : "none";
   const T = [["home", "⌂", "Inicio"], ["pending", "!", "Te espera"], ["menu", "≡", "Proyecto"], ["team", "☺", "Equipo"], ["asst", "✦", "Asistente"]];
-  $("#tabs").replaceChildren(...T.map(([k, ic, t]) => h("button", { type: "button", "aria-current": R.view === k || (k === "menu" && ["stage", "task", "ini"].includes(R.view)) ? "page" : null,
-    onclick: () => { if (k === "menu") $("#app").classList.toggle("show-side"); else { $("#app").classList.remove("show-side"); if (k === "asst") { ui.asst = !ui.asst; render(); } else nav(k); } } },
+  $("#tabs").replaceChildren(...T.map(([k, ic, t]) => h("button", { type: "button", "aria-current": (k === "asst" ? ui.asst : !ui.asst && R.view === k) ? "page" : null,
+    onclick: () => { if (k === "menu") $("#app").classList.toggle("show-side"); else { $("#app").classList.remove("show-side"); if (k === "asst") { ui.asst = !ui.asst; comp.to = "asistente"; render(); } else { ui.asst = false; nav(k); } } } },
     h("span", { class: "ic", "aria-hidden": "true" }, ic), t, k === "pending" && n ? h("span", { class: "badge" }, String(n)) : null)));
 }
 let lastRoute = "";
@@ -672,9 +717,10 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { if (R.peek) { closePeek(); e.preventDefault(); } else if (ui.asst) { ui.asst = false; render(); restoreFocus(keyOf($("#asstbtn"))); } else $("#app").classList.remove("show-side"); }
   if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !e.target.closest("input,textarea,select"))) { e.preventDefault(); openPalette(); }
 });
-$("#asstbtn").addEventListener("click", () => { ui.asst = !ui.asst; render(); });
+$("#asstbtn").addEventListener("click", () => { if (ui.asst && comp.to === "asistente") ui.asst = false; else { ui.asst = true; comp.to = "asistente"; comp.kind = "ask"; comp.about = null; } render(); if (ui.asst) setTimeout(() => $("#asst textarea")?.focus(), 30); });
 $("#search").addEventListener("click", openPalette);
 $("#bell").addEventListener("click", () => nav("pending"));
+$("#viewapp").addEventListener("click", () => openPeek("app"));
 $("#me").addEventListener("click", () => openPeek("profile"));
 $("#proj").addEventListener("click", () => openPeek("projects"));
 $("#menu").addEventListener("click", () => $("#app").classList.toggle("show-side"));
