@@ -2462,8 +2462,16 @@ PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "journeys?|recorridos?"
 PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, words in PRD_SECTIONS)
 # The bold run starting a line in Scope names its bucket: `**In (MVP):**`, `**In** (MVP):`, `**Después:**`.
 PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
-# A heading starting with a bucket's word, after any numbering, is that bucket: `## Out of scope`, `### Later`.
-PRD_BUCKET_RES = tuple((name, re.compile(rf"(?i)(?:\d+(?:\.\d+)*[.)]?\s*)?(?:{words})\b")) for name, words in PRD_BUCKETS)
+# A bucket label is the bucket's word alone, maybe a parenthetical, maybe a colon: `**Out (explicitly):**`, `**In** (MVP)`;
+# `**Out of hours:**` is a note (ESC-680). Fullmatched on the stripped bold text: linear.
+PRD_LABEL = r"(?:\s*\([^()]*\))?\s*:?"
+PRD_BUCKET_LABEL_RES = tuple((name, re.compile(rf"(?i)(?:{words}){PRD_LABEL}")) for name, words in PRD_BUCKETS)
+# A heading naming a bucket, after any numbering: the label as above (`### Later`, `### Fuera (explícitamente)`), or an
+# explicit scope form (`## Out of scope`, `## Fuera del alcance`, ESC-655); `### Out of hours` is none (ESC-680).
+PRD_BUCKET_SCOPE = {"In": "in scope|dentro del? alcance", "Out": "out of scope|fuera del? alcance"}
+PRD_BUCKET_HEADING_RES = tuple((name, re.compile(
+    rf"(?i)(?:\d+(?:\.\d+)*[.)]?\s*)?(?:(?:{words}){PRD_LABEL}"
+    + (rf"|(?:{PRD_BUCKET_SCOPE[name]})\b.*" if name in PRD_BUCKET_SCOPE else "") + ")")) for name, words in PRD_BUCKETS)
 PRD_BOLD_RE = re.compile(r"\s*\*\*([^*]+)\*\*")  # matched from the start only: linear (ESC-626)
 PRD_BULLET_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")  # a list item, its checkbox left out
 PRD_START_RE = re.compile(r"(?:\*\*)?\[([^\]\n]{0,40})\](?:\*\*)?\s*(.*)")  # `[SC-001] …`, `**[SC-001]** …`
@@ -2534,12 +2542,16 @@ def read_prd() -> dict | None:
         if line.startswith("#"):
             title = line.lstrip("#").strip()
             depth = len(line) - len(line.lstrip("#"))
-            named = next((name for name, words in PRD_BUCKET_RES if words.match(title)), None)
-            if section == "scope" and depth > level and named:  # `### Later` inside Scope: a bucket of it
+            named = next((name for name, label in PRD_BUCKET_HEADING_RES if label.fullmatch(title)), None)
+            found = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
+            deeper = section is not None and depth > level
+            if deeper and section == "scope" and named:  # `### Later` inside Scope: a bucket of it
                 bucket = named
                 continue
-            section = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
-            bucket, level = named if section == "scope" else None, depth  # `## Out of scope` is the Out bucket
+            if deeper and found in (None, section):  # a subheading keeps the section and its bucket (ESC-659)
+                continue
+            section, level = found, depth  # a heading at the section's level or higher ends it
+            bucket = named if found == "scope" else None  # `## Out of scope` is the Out bucket
             continue
         line_id, rest = None, ""
         bullet = PRD_BULLET_RE.match(line)
@@ -2556,7 +2568,7 @@ def read_prd() -> dict | None:
                     f"without brackets — write it {form} (PRD-1)")))
             elif (m := PRD_BOLD_RE.match(line)) and not bullet:  # a bold run naming no bucket keeps it (ESC-623)
                 label = m.group(1).strip()
-                bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), bucket)
+                bucket = next((name for name, words in PRD_BUCKET_LABEL_RES if words.fullmatch(label)), bucket)
             elif bullet and bucket:
                 if start and PRD_LIKE_RE.match(start.group(1)):
                     malformed(f"[{start.group(1)}]", "a scope line starts with [SC-nnn], three digits")
