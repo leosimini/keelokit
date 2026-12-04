@@ -801,6 +801,49 @@ class StoryShapeTest(unittest.TestCase):
         for sid in ("AUTH-001", "AUTH-002"):
             self.assertEqual(self.story1(out, sid), [], (sid, out))
 
+    # ── Round 8: cold breaker 8 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r8_a_comment_in_a_list_item_ends_with_the_item(self):
+        """Breaker round 8 (ESC-661): `- <!-- TODO` in the Does NOT do list ran to a later `<!-- units reviewed -->`
+        and hid the sections between: a false STORY-1 error. In CommonMark the comment ends with its list item."""
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "context": "## Context\nWhy.\n\nDoes NOT do:\n- <!-- TODO: one more limit\n- Judge quality.\n",
+            "testable units": "<!-- units reviewed -->\n" + EN["testable units"]})})
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
+    def test_PLAN_003_S2_r8_a_comment_in_a_quote_ends_with_the_quote(self):
+        """Breaker round 8 (ESC-661): `> <!-- note` ran past the quote to a later `<!-- ok -->`, hiding the Does NOT do
+        line and two sections. A line without `>` ends the quote, and the comment with it: no lazy line continues an
+        HTML block."""
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "context": "## Context\nWhy.\n\n> <!-- note: reword\nDoes NOT do:\n- x\n",
+            "testable units": "<!-- ok -->\n" + EN["testable units"]})})
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
+    def test_PLAN_003_S2_r8_a_label_only_in_a_quoted_fence_after_an_item_comment_does_not_count(self):
+        """Breaker round 8 (ESC-662): an unclosed `- <!-- TODO` ran to the `-->` of a mermaid arrow in a quoted fence,
+        and the `Does NOT do:` line in that fence counted: a false pass. The comment ends with its item; the label is
+        code."""
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "context": "## Context\nWhy.\n\n- <!-- TODO: write the limits\n- Scope is the doctor.\n\n"
+                       "> ```mermaid\n> A --> B\n> Does NOT do:\n> ```\n"})})
+        self.missing(out, "AUTH-001", "does not do")
+        errs = self.story1(out, "AUTH-001")
+        self.assertFalse(any("comment" in e.lower() for e in errs), out)
+
+    def test_PLAN_003_S2_r8_an_unclosed_comment_in_a_container_hides_only_the_container(self):
+        """Breaker round 8 (ESC-661): an unclosed comment opened after `-`, `1.`, a nested bullet or `>` gets no
+        "never closed" error, and the lines after its list item or quote are read: the label there counts."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- TODO: more limits\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n1. <!-- TODO\n\n   still hidden\n\n"
+                                                  "Does NOT do:\n- x\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n\n- a point\n  - <!-- TODO\n- Does NOT do: y\n"}),
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy.\n\n> <!-- note: reword\n\nDoes NOT do:\n- x\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004"):
+            with self.subTest(sid):
+                self.assertEqual(self.story1(out, sid), [], (sid, out))
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
