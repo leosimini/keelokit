@@ -1183,6 +1183,23 @@ class QualityDoctorTest(unittest.TestCase):
             self.done("BOOK-001", JRN_TEST)
             self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
+    def test_PLAN_002_S2_r7_a_bare_target_right_under_another_is_no_continuation(self):
+        """The exception to ESC-835's lazy continuation: a line that starts with an NFR id (`[NFR-…` or `NFR-…`, bold
+        or not) right under a target is not its wrapped text. It keeps round 5's error (ESC-918), so a bare target
+        typed under another is never swallowed silently."""
+        self.base()
+        for token, line in (
+                ("NFR-004", "[NFR-004] [MUST] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-004", "NFR-004 [MUST] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-004", "**[NFR-004]** [MUST] The list answers within 800 ms — check: test (S1)\n"),
+                ("NFR-04", "[NFR-04] The list is quick\n")):
+            with self.subTest(line.strip()):
+                self.constraints(old=NFR_3, new=NFR_3 + line)
+                out = self.doctor()
+                hit = self.error_naming(out, token)
+                self.assertIn("list item", hit.lower(), out)
+                self.no_error_naming(out, "NFR-003")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
