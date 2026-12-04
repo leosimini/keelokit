@@ -656,7 +656,7 @@ class QualityDoctorTest(unittest.TestCase):
         ))
 
     def test_PLAN_002_S4_r3_a_python_test_skipped_by_setup_the_module_or_a_bare_skip_proves_nothing(self):
-        """Breaker round 3 (ESC-700): a test skipped by `setUp` calling `self.skipTest(…)`, by `setUpClass` raising
+        """Breaker round 3 (ESC-910): a test skipped by `setUp` calling `self.skipTest(…)`, by `setUpClass` raising
         SkipTest, by a module-level `raise unittest.SkipTest(…)` or `pytest.skip(…, allow_module_level=True)`, or by a
         bare `skip(…)` from pytest as its first statement counted as active. A test raising an error class that is not
         SkipTest, or a class whose setUp does other work, still counts."""
@@ -711,7 +711,7 @@ class QualityDoctorTest(unittest.TestCase):
         self.healthy(self.doctor())
 
     def test_PLAN_002_S2_r3_an_unclosed_fence_hides_nothing(self):
-        """Breaker round 3 (ESC-701): a ``` fence never closed made the rest of constraints.md an example, so the targets
+        """Breaker round 3 (ESC-911): a ``` fence never closed made the rest of constraints.md an example, so the targets
         after it were neither read nor checked."""
         self.base()
         fence = "```\n"
@@ -728,7 +728,7 @@ class QualityDoctorTest(unittest.TestCase):
             self.no_error_naming(self.doctor(), "NFR-005")
 
     def test_PLAN_002_S2_r3_a_source_note_with_several_scenarios_is_no_number(self):
-        """Breaker round 3 (ESC-702): the number rule left out `(S1)` but not `(S1, S2)`, so `Pages load fast (S1, S2)`
+        """Breaker round 3 (ESC-912): the number rule left out `(S1)` but not `(S1, S2)`, so `Pages load fast (S1, S2)`
         passed as a target with a number."""
         self.base()
         self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-004] [MUST] Pages load fast (S1, S2) — check: test\n")
