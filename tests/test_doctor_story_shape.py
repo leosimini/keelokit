@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import textwrap
+import time
 import tomllib
 import unittest
 from pathlib import Path
@@ -305,6 +306,184 @@ class StoryShapeTest(unittest.TestCase):
         self.assertIn("11", warns[0])
         self.assertEqual(self.lines(out, "ERROR", "AUTH-001"), [], out)
         self.assertEqual(self.lines(out, "warn", "AUTH-002"), [], out)
+        self.assertIn("harness healthy", out)
+
+    # ── Round 1: the reviewer and cold breaker 1 ──────────────────────────────────────────────────────────────
+    def judged(self, stories: dict[str, str]) -> str:
+        """Write the open stories (id -> body), commit them, run the doctor."""
+        for sid, text in stories.items():
+            self.story(sid, text)
+        self.commit("docs: plan\n\nNo-story: docs")
+        return self.doctor()
+
+    def missing(self, out: str, sid: str, section: str) -> None:
+        """A STORY-1 error about `sid` names `section` ("does not do" for the line)."""
+        errs = self.story1(out, sid)
+        self.assertTrue(errs, (sid, out))
+        if section == "does not do":
+            self.assertTrue(any(re.search(r"does not do|no hace", e, re.I) for e in errs), (sid, errs))
+        else:
+            self.assertTrue(any(self.names(e, section) for e in errs), (sid, section, errs))
+
+    def test_PLAN_003_S1_r1_story_text_is_read_in_linear_time(self):
+        """Breaker M1 and the reviewer (ESC-630): the heading match and the Does NOT do match backtracked: a heading of
+        50,000 `# ` pairs took about 32 s, one of 40,000 ` :` pairs about 26 s, a Context line of 40,000 spaces about
+        13 s. A healthy run takes about a second; the bound is generous and the run is cut at 60 s."""
+        cases = (("a heading of # pairs", body(EN) + "\n## " + "# " * 50000 + "x\n"),
+                 ("a heading of space-colon pairs", body(EN) + "\n#" + " :" * 40000 + "b\n"),
+                 ("a line of spaces in the Context",
+                  body(EN, swap={"context": "## Context\nWhy.\n" + " " * 40000 + "\nDoes NOT do:\n- Other.\n"})))
+        for case, text in cases:
+            with self.subTest(case):
+                self.story("AUTH-001", text)
+                self.commit(f"docs: {case}\n\nNo-story: docs")
+                start = time.monotonic()
+                try:
+                    run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True,
+                                         text=True, env=self.env, timeout=60)
+                    out = run.stdout + run.stderr
+                except subprocess.TimeoutExpired:
+                    out = None
+                took = time.monotonic() - start
+                self.assertIsNotNone(out, "the doctor ran past 60 s")
+                self.assertNotIn("Traceback", out)
+                self.assertLess(took, 10, f"the doctor took {took:.1f}s on {case}")
+
+    def test_PLAN_003_S2_r1_a_does_not_do_line_in_a_code_fence_does_not_count(self):
+        """Breaker M2 (ESC-631): the line only inside a fenced block in the Context passed as the list."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n```\nDoes NOT do: x\n```\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n~~~text\n- Does NOT do: x\n~~~\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.missing(out, sid, "does not do")
+
+    def test_PLAN_003_S2_r1_a_does_not_do_line_in_an_html_comment_does_not_count(self):
+        """Breaker M3 (ESC-632): a Does NOT do line only inside `<!-- -->` passed. An unclosed `<!--` hides nothing:
+        the text after it stays readable (as PLAN-001's PRD reader chose)."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n<!--\nDoes NOT do:\n- TODO\n-->\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n<!-- Does NOT do: later -->\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy. <!-- a note left open\n\nDoes NOT do:\n- Other.\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.missing(out, sid, "does not do")
+        self.assertEqual(self.story1(out, "AUTH-003"), [], out)
+
+    def test_PLAN_003_S1_r1_a_section_heading_in_an_html_comment_does_not_count(self):
+        """Breaker M3 (ESC-632): a `## Testable units` only inside a comment counted as the section."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"testable units": "<!--\n## Testable units\n-->\n"}),
+            "AUTH-002": body(EN, swap={"testable units": "<!-- ## Testable units -->\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.missing(out, sid, "testable units")
+
+    def test_PLAN_003_S1_r1_fences_follow_commonmark(self):
+        """Breaker L4 (ESC-633): any ``` or ~~~ line toggled the fence. A fence closes only with its own character, at
+        least as long, nothing but spaces after it; a ``` line with backticks in its info string opens nothing."""
+        out = self.judged({
+            # a ```` fence holding ``` lines: the heading inside stays hidden, so Testable units is missing
+            "AUTH-001": body(EN, swap={"testable units": "````md\n```\n## Testable units\n```\n````\n"}),
+            # a ``` fence holding a ```js line (not a close): the heading inside stays hidden
+            "AUTH-002": body(EN, swap={"testable units": "```\n```js\n## Testable units\n```\n"}),
+            # a ~~~ fence holding ```: the real close is ~~~, the real headings after it count
+            "AUTH-003": body(EN, swap={"acceptance criteria": EN["acceptance criteria"] + "\n~~~md\n```\n~~~\n"}),
+            # ```inline``` is no fence: the headings after it count
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy.\n```inline``` code\n\nDoes NOT do:\n- Other.\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.missing(out, sid, "testable units")
+        for sid in ("AUTH-003", "AUTH-004"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r1_every_list_bold_quote_and_subheading_form_counts(self):
+        """Breaker L5 (ESC-634): `1. Does NOT do` and other common forms were refused."""
+        variants = ["1. Does NOT do: x\n", "1) Does NOT do: x\n", "+ Does NOT do: x\n", "- [ ] Does NOT do: x\n",
+                    "- [x] Does NOT do: x\n", "> Does NOT do: x\n", "***Does NOT do:***\n- x\n", "_Does NOT do:_\n- x\n",
+                    "*No hace:*\n- x\n", "### Does NOT do\n- x\n", "#### No hace\n- x\n"]
+        out = self.judged({f"AUTH-{i:03d}": body(EN, swap={"context": f"## Context\nWhy.\n\n{line}"})
+                           for i, line in enumerate(variants, start=1)}
+                          | {"AUTH-099": body(EN, swap={"context": "## Context\nWhy.\n\n1. Other things.\n"})})
+        for i, line in enumerate(variants, start=1):
+            self.assertEqual(self.story1(out, f"AUTH-{i:03d}"), [], (line, out))
+        self.missing(out, "AUTH-099", "does not do")
+
+    def test_PLAN_003_S1_r1_only_h1_and_h2_headings_name_sections(self):
+        """Breaker L6 (ESC-635): a `### Testable units` under the acceptance criteria counted as the section. A `#`
+        heading names one as `##` does."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"acceptance criteria": EN["acceptance criteria"] + "\n### Testable units\n- x\n",
+                                       "testable units": ""}),
+            "AUTH-002": body(EN, swap={"testable units": "# Testable units\n| x | unit | f |\n"}),
+        })
+        self.missing(out, "AUTH-001", "testable units")
+        self.assertEqual(self.story1(out, "AUTH-002"), [], out)
+
+    def test_PLAN_003_S1_r1_a_section_heading_inside_a_fence_does_not_count(self):
+        """Reviewer: a `## Testable units` only inside a fenced block is reported missing."""
+        out = self.judged({"AUTH-001": body(EN, swap={"testable units": "```md\n## Testable units\n```\n"})})
+        self.missing(out, "AUTH-001", "testable units")
+
+    def test_PLAN_003_S2_r1_a_subheading_in_the_context_keeps_the_line_in_it(self):
+        """Reviewer: a `### Notes` inside the Context, the Does NOT do line under it: still the Context's."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n### Notes\nDoes NOT do:\n- Other.\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n"}),
+        })
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.missing(out, "AUTH-002", "does not do")
+
+    def test_PLAN_003_S2_r1_a_does_not_do_under_another_h2_does_not_count(self):
+        """Reviewer: a non-section `## Notes` after the Context ends it; the line under Notes is not the Context's."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n## Notes\nDoes NOT do:\n- x\n"})})
+        self.missing(out, "AUTH-001", "does not do")
+
+    def test_PLAN_003_S1_r1_a_heading_with_a_colon_or_closing_hashes_counts(self):
+        """Reviewer: `## Context:` and `## Context ##` name the Context."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context:\nWhy.\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context ##\nWhy.\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-003": body(EN, skip=("context",)),
+        })
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.assertEqual(self.story1(out, "AUTH-002"), [], out)
+        self.missing(out, "AUTH-003", "context")
+
+    def test_PLAN_003_S2_r1_the_error_names_the_accepted_form(self):
+        """Coordinator decision 8: the error for a missing line says what counts: a line starting with "Does NOT do"
+        or "No hace", in its Context."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n"})})
+        errs = self.story1(out, "AUTH-001")
+        self.assertEqual(len(errs), 1, out)
+        for word in ("Does NOT do", "No hace", "Context"):
+            self.assertIn(word.lower(), errs[0].lower(), (word, errs))
+
+    def test_PLAN_003_S3_r1_done_state_unknown_makes_story_1_a_warning(self):
+        """Reviewer: with a cut history (a shallow clone, CI unset) any story may be done, so a bare open story is a
+        STORY-1 warning naming it, never an error; built as tests/test_doctor_prd.py's r2 case cuts it."""
+        self.story("AUTH-001", "```gherkin\nScenario: [S1] works\n```\n")
+        self.write("tests/test_auth.py", "import unittest\n\n\nclass T(unittest.TestCase):\n"
+                                         "    def test_AUTH_001_S1_works(self):\n        pass\n")
+        self.commit("feat: sign up\n\nStory: AUTH-001")
+        self.story("AUTH-002", "```gherkin\nScenario: [S1] works\n```\n")
+        self.commit("docs: plan AUTH-002\n\nNo-story: docs")
+        for n in range(3):
+            self.commit(f"chore: {n}\n\nNo-story: chore")
+        where = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, where)
+        clone = where / "clone"
+        subprocess.run(["git", "clone", "-q", "--depth=2", f"file://{self.root}", str(clone)], check=True,
+                       capture_output=True, env=self.env)
+        shallow = subprocess.run(["git", "rev-parse", "--is-shallow-repository"], cwd=clone, capture_output=True,
+                                 text=True, env=self.env).stdout.strip()
+        self.assertEqual(shallow, "true", "fixture: shallow")
+        out = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=clone, capture_output=True, text=True,
+                             env=self.env).stdout
+        self.assertIn("done state unknown", out, "fixture: the history is cut")
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.assertEqual(self.lines(out, "ERROR", sid), [], (sid, out))
+            self.assertTrue(self.lines(out, "warn", sid, "STORY-1"), (sid, out))
         self.assertIn("harness healthy", out)
 
 
