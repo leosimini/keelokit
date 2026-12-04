@@ -2455,9 +2455,11 @@ def upkeep_story(meta: dict, valid: dict[str, str | None]) -> bool:
 
 # ── PRD-1 (PLAN-001): the PRD's lines have ids, and every story says which ones it serves ──
 PRD_PATH = "docs/prd.md"
-# The sections that define ids; an id anywhere else is a reference (ESC-652). English or Spanish headings.
-PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "key journeys|journeys|recorridos"),
-                ("metrics", "success metrics|metrics|métricas|metricas"))
+# The sections that define ids; an id anywhere else is a reference (ESC-652). English or Spanish headings: a heading
+# naming the section's word anywhere is that section (`## 1. Success metrics`, `## MVP scope`, ESC-655).
+PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "journeys?|recorridos?"),
+                ("metrics", "metrics?|métricas?|metricas?"))
+PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, words in PRD_SECTIONS)
 # The bold run starting a line in Scope names its bucket: `**In (MVP):**`, `**In** (MVP):`, `**Después:**`.
 PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
 PRD_BOLD_RE = re.compile(r"\s*\*\*([^*]+)\*\*")  # matched from the start only: linear (ESC-626)
@@ -2466,6 +2468,7 @@ PRD_START_RE = re.compile(r"(?:\*\*)?\[([^\]\n]{0,40})\](?:\*\*)?\s*(.*)")  # `[
 PRD_LIKE_RE = re.compile(r"(?i)\s*(?:sc|jrn|met)(?![a-z])")  # what reads as an id: `sc-004`, `SC_004`, `MET 002`
 PRD_TOKEN_RE = re.compile(r"\[((?:SC|JRN|MET)-\d+)\]")  # a bracketed id, any digit count
 PRD_SC_RE = re.compile(r"\[(SC-\d{3})\]")
+PRD_BARE_SC_RE = re.compile(r"(?i)(?:\*\*)?(sc[-_ ]?\d+)(?![\w-])")  # `SC-001 …`, `**SC-001** …`: no brackets (ESC-656)
 PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
 PRD_SHOWN = 20  # malformed ids named one by one; past it, a count
 
@@ -2489,7 +2492,8 @@ def read_prd() -> dict | None:
     An id is defined only in its own section (ESC-652): SC in Scope, JRN in Key journeys, MET in the metrics table.
     There, every list item under a bucket heading starts with [SC-nnn], every journey bullet with [JRN-nnn] and every
     metrics row with MET-nnn (bracketed or not), or it is a problem: "without an id", or "malformed" when it starts
-    with something that reads as one (ESC-622, ESC-650). In Scope any other line carrying [SC-nnn] defines it too.
+    with something that reads as one (ESC-622, ESC-650). In Scope any other line carrying [SC-nnn] defines it too; a
+    line starting SC-nnn without brackets is an error, and turns PRD-1 on like any id (ESC-656).
     `scope`: SC id → (bucket or None, priority or None); `journeys`: JRN id → (the SC ids its last parentheses name,
     the malformed names there); `metrics`: MET id → (target, by, how); `twice`: ids defined again; `malformed`: token
     → (its section, message); `unnamed`: lines without an id; `text`: the PRD read. Every pattern is anchored or
@@ -2500,12 +2504,12 @@ def read_prd() -> dict | None:
     prd: dict = {"scope": {}, "journeys": {}, "metrics": {}, "twice": [], "malformed": {}, "unnamed": []}
     seen: set[str] = set()
     read_lines: list[str] = []
-    section, bucket, fence, header = None, None, "", False
+    section, bucket, fence, header, table, last = None, None, "", False, False, ""
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, (section, f"{token} is a malformed id: {what} (PRD-1)"))
 
-    for line in strip_comments(text).splitlines():
+    for number, line in enumerate(strip_comments(text).splitlines(), 1):
         line = line.rstrip()
         mark = line.lstrip()[:3]
         if fence:  # inside a fenced code block: an example, not the PRD
@@ -2518,28 +2522,40 @@ def read_prd() -> dict | None:
         for token in PRD_TOKEN_RE.findall(line):
             if not PRD_ID_RE.match(token):
                 malformed(token, "three digits, e.g. " + token.split("-")[0] + "-001")
-        is_row = line.lstrip().startswith("|")
+        # A table row: one with a leading pipe, or, in a table without outer pipes (its delimiter row seen right
+        # after a line with a pipe), any line with a pipe until one without (ESC-657).
+        piped = "|" in line
+        table = piped and (table or ("|" in last and bool(DELIMITER.match(line))))
+        last = line
+        is_row = line.lstrip().startswith("|") or table
         row_header, header = is_row and not header, is_row  # a table's first row is its header
         if line.startswith("#"):
             title = line.lstrip("#").strip()
-            section = next((name for name, words in PRD_SECTIONS if re.match(rf"(?i)(?:{words})\b", title)), None)
+            section = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
             bucket = None
             continue
         line_id, rest = None, ""
         bullet = PRD_BULLET_RE.match(line)
-        start = PRD_START_RE.match(bullet.group(1)) if bullet else None
+        body = bullet.group(1) if bullet else line.lstrip()
+        start = PRD_START_RE.match(body) if bullet or section == "scope" else None
         if section == "scope":
-            if (m := PRD_BOLD_RE.match(line)) and not bullet:  # a bold run naming no bucket keeps it (ESC-623)
+            if start and re.fullmatch(r"SC-\d{3}", start.group(1)):  # `**[SC-004]** …` too, bullet or not (ESC-658)
+                line_id, rest = start.group(1), start.group(2)
+            elif bare := PRD_BARE_SC_RE.match(body):  # counts as an id for PRD-1's switch (ESC-656)
+                token = bare.group(1)
+                form = f"[{token.upper()}]" if re.fullmatch(r"(?i)sc-\d{3}", token) else "[SC-nnn], three digits"
+                prd["malformed"].setdefault(f"{token}@{number}", (section, (
+                    f"scope line without an id on line {number}: '{one_line(line.strip(), 60)}' starts with {token} "
+                    f"without brackets — write it {form} (PRD-1)")))
+            elif (m := PRD_BOLD_RE.match(line)) and not bullet:  # a bold run naming no bucket keeps it (ESC-623)
                 label = m.group(1).strip()
                 bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), bucket)
-            elif bullet and bucket and not (start and re.fullmatch(r"SC-\d{3}", start.group(1))):
+            elif bullet and bucket:
                 if start and PRD_LIKE_RE.match(start.group(1)):
                     malformed(f"[{start.group(1)}]", "a scope line starts with [SC-nnn], three digits")
                 else:
                     prd["unnamed"].append(f"scope line without an id under {bucket}: '{one_line(line.strip(), 60)}' "
                                           "— start it with [SC-nnn]")
-            elif start and re.fullmatch(r"SC-\d{3}", start.group(1)):
-                line_id, rest = start.group(1), start.group(2)
             elif m := PRD_SC_RE.search(line):  # any other line of Scope carrying an SC id (ESC-622)
                 line_id, rest = m.group(1), line[m.end():].strip()
         elif section == "journeys" and bullet:
