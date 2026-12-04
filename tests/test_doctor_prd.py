@@ -569,6 +569,145 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertNotIn("Traceback", out)
                 self.assertLess(took, 10, f"the doctor took {took:.1f}s on a {len(tail) // 1000} KB tail")
 
+    # ── Round 2 findings (breaker round 2), reproduced ──
+
+    def test_PLAN_001_S1_b6_a_scope_bullet_without_an_id_is_an_error(self):
+        """Breaker round 2 (ESC-627): a bullet under a bucket heading with no [SC-nnn] first (a line a founder adds by
+        hand) was never read, so a must line passed unplanned."""
+        self.base()
+        for line in ("- (must) Pay at the door — for the client", "- Pay at the door — for the client",
+                     "- SC-004 (must) Pay at the door", "- (SC-004) (must) Pay at the door"):
+            with self.subTest(line):
+                self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n{line}\n")
+                self.error_naming(self.doctor(), "docs/prd.md", "without an id")
+
+    def test_PLAN_001_S1_b6_an_id_like_scope_token_is_malformed(self):
+        """Breaker round 2 (ESC-627): `[sc-004]`, `[SC_004]`, `[SC 004]`, an en dash, spaces inside the brackets or a
+        letter among the digits were never read: each is a malformed id."""
+        self.base()
+        for token in ("[sc-004]", "[SC_004]", "[SC 004]", "[SC–004]", "[ SC-004 ]", "[SC-00a]"):
+            with self.subTest(token):
+                self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n- {token} (must) Pay at the door\n")
+                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+
+    def test_PLAN_001_S1_b6_a_journey_bullet_needs_a_valid_jrn_id(self):
+        """Breaker round 2 (ESC-627): a Key journeys bullet must start with a valid [JRN-nnn]."""
+        self.base()
+        old = "## Key journeys\n"
+        with self.subTest("no id"):
+            self.prd(old=old, new=old + "- Owner: see the day's bookings — open the app → list (SC-001)\n")
+            self.error_naming(self.doctor(), "docs/prd.md", "without an id")
+        for token in ("[jrn-002]", "[JRN_002]", "[JRN-02a]"):
+            with self.subTest(token):
+                self.prd(old=old, new=old + f"- {token} Owner: see the day's bookings — open the app → list (SC-001)\n")
+                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+
+    def test_PLAN_001_S1_b6_a_metric_row_whose_id_cell_is_no_met_id_is_malformed(self):
+        """Breaker round 2 (ESC-627): a metrics row whose Id cell is not a valid MET id was skipped."""
+        self.base()
+        row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n"
+        for cell in ("met-002", "MET_002", "MET 002"):
+            with self.subTest(cell):
+                self.prd(old=row, new=row + f"| {cell} | Happy clients | 40 a month | 2030-03-31 | a survey |\n")
+                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+
+    def test_PLAN_001_S4_b7_in_a_pull_request_a_done_storys_serves_includes_the_trunks_copy(self):
+        """Breaker round 2 (ESC-628): a pull request that deleted serves from a done story turned every "served by no
+        story" error into a warning (ESC-620's rule), so a new must line nobody plans passed. In a pull request the
+        base's judge (HARN-029, built as tests/test_doctor_switches.py builds it) reads a done story's serves as the
+        tree's and the trunk's copy together; a local run of the same merge reads the tree, as every other check."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_"))}
+        env.pop("CI", None)
+
+        def git(*args: str) -> None:
+            out = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, f"git {' '.join(args)}: {out.stderr}")
+
+        self.prd()
+        self.backlog()
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.done("BOOK-001")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("checkout", "-qb", "feature")
+        self.story("BOOK-001", None)  # the pull request strips the done story's serves ...
+        self.prd(old="**In (MVP):**\n", new="**In (MVP):**\n- [SC-004] (must) Pay at the door — for the client\n")
+        self.commit("docs: a new must line\n\nNo-story: docs")  # ... and adds a must line nobody plans
+        git("checkout", "-q", "--detach", "main")
+        git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature")
+        judge = self.root / ".git/keelokit-judge"
+        judge.mkdir()
+        archive = subprocess.run(["git", "archive", "refs/remotes/origin/main:.keelokit/bin"], cwd=self.root,
+                                 capture_output=True, check=True, env=env).stdout
+        subprocess.run(["tar", "-x", "-C", str(judge)], input=archive, check=True)
+
+        def run(pull_request: bool) -> str:
+            pr = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main", "CI": "true"}
+            out = subprocess.run(["python3", ".git/keelokit-judge/doctor.py", "--ci"], cwd=self.root,
+                                 env={**env, **pr} if pull_request else env, capture_output=True, text=True,
+                                 timeout=120)
+            self.assertNotIn("Traceback", out.stdout + out.stderr)
+            return out.stdout
+
+        local = run(pull_request=False)
+        self.no_error_naming(local, "SC-004")  # the tree: BOOK-001 done without serves, so a warning (ESC-620)
+        self.assertTrue([w for w in warnings_in(local) if "SC-004" in w], local)
+        self.error_naming(run(pull_request=True), "SC-004", "must")
+
+    def test_PLAN_001_S1_b8_an_id_outside_its_own_section_is_a_reference_not_a_definition(self):
+        """Breaker round 2 (ESC-629): `[SC-002]` in Open questions, `[JRN-001]` in Requirements or a MET-001 row in
+        another table read as a second definition ("defined twice") on a valid PRD."""
+        self.base()
+        for case, tail in (
+            ("SC in open questions", "\n## Open questions\n- [SC-002] which SMS provider sends it? See GAP-001\n"),
+            ("JRN in requirements", "\n## Requirements beyond features\n- [JRN-001] loads in under 2 s on 3G\n"),
+            ("MET in the risks table", "\n## Risks\n| Risk | Likelihood | Impact | Mitigation |\n|---|---|---|---|\n"
+                                       "| MET-001 | low | 30 a week missed | 2030-03-31 |\n"),
+        ):
+            with self.subTest(case):
+                self.prd(PRD + tail)
+                out = self.doctor()
+                self.assertNotIn("twice", out)
+                self.healthy(out)
+
+    def test_PLAN_001_S1_b9_a_journey_naming_a_malformed_id_is_an_error(self):
+        """Breaker round 2 (ESC-630): a journey's `(SC-001, SC-0002)` or `(SC-001, sc-099)` read only SC-001 and passed."""
+        self.base()
+        for token in ("SC-0002", "sc-099"):
+            with self.subTest(token):
+                self.prd(old="(SC-001, SC-002)", new=f"(SC-001, SC-002, {token})")
+                self.error_naming(self.doctor(), token)
+
+    def test_PLAN_001_S1_b9_a_bracketed_metric_id_is_read_with_its_checks(self):
+        """Breaker round 2 (ESC-630): a metrics row whose Id cell is `[MET-002]` was never read: its vague target and
+        date passed, and a story serving it was told the PRD doesn't define it."""
+        self.base()
+        row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n"
+        self.prd(old=row, new=row + "| [MET-002] | Happy clients | lots | soon | |\n")
+        self.error_naming(self.doctor(), "MET-002")
+        self.prd(old=row, new=row + "| [MET-002] | Clients who book again | 40 a month | 2030-03-31 | a monthly query |\n")
+        self.backlog(BOOK_003='["SC-003", "MET-002"]')
+        out = self.doctor()
+        self.no_error_naming(out, "MET-002")
+        self.healthy(out)
+
+    def test_PLAN_001_S1_b10_many_distinct_malformed_tokens_are_read_in_linear_time(self):
+        """Breaker round 2 (ESC-631): each malformed token was looked up in a list of the ones seen, so 80k distinct
+        tokens took about 27 s. Bound as test_PLAN_001_S1_b5_the_prd_is_read_in_linear_time bounds it."""
+        self.base()
+        self.prd(PRD + "\n## Notes\n" + " ".join(f"[SC-{1000 + i}]" for i in range(80000)) + "\n")
+        start = time.monotonic()
+        try:
+            run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True,
+                                 text=True, env=clean_env(), timeout=60)
+            out = run.stdout + run.stderr
+        except subprocess.TimeoutExpired:
+            out = None
+        took = time.monotonic() - start
+        self.assertIsNotNone(out, "the doctor ran past 60 s")
+        self.assertNotIn("Traceback", out)
+        self.assertIn("malformed", out)
+        self.assertLess(took, 10, f"the doctor took {took:.1f}s on 80000 malformed tokens")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
