@@ -943,6 +943,41 @@ class StoryShapeTest(unittest.TestCase):
             with self.subTest(sid):
                 self.missing(out, sid, "does not do")
 
+    # ── Round 12: cold breaker 12 ─────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r12_a_closing_fence_followed_by_an_nbsp_does_not_close(self):
+        """Breaker round 12 (ESC-668): ```` ``` ```` then a no-break space closed the fence, though CommonMark allows only
+        spaces and tabs after a closing fence: a renderer shows the Testable units and Definition of done as code, and
+        STORY-1 passed. NBSP is content, so the fence stays open and both sections are missing."""
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "acceptance criteria": "## Acceptance criteria\n```gherkin\n{scenarios}``` \n"})})
+        self.missing(out, "AUTH-001", "testable units")
+        self.missing(out, "AUTH-001", "definition of done")
+
+    def test_PLAN_003_S2_r12_a_label_followed_by_an_nbsp_counts(self):
+        """Breaker round 12 (ESC-668): `Does NOT do` then a no-break space at the end of the line renders as the label
+        but got a false STORY-1 error. At the end of the label line a trailing NBSP is allowed, as between its words
+        (ESC-665)."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\nDoes NOT do \n- x\n"}),
+            "AUTH-002": body(ES, swap={"context": "## Contexto\nPor qué.\n\nNo hace  \n- x\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            with self.subTest(sid):
+                self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r12_an_nbsp_only_line_in_a_list_item_fence_is_not_blank(self):
+        """Breaker round 12 (ESC-668): a line holding only a no-break space inside a list item's fence read as blank,
+        so the fence went on to its closing line. In CommonMark the line is content at column 0: it ends the item and
+        its fence, and the indented ```` ``` ```` after it opens a fence that hides the User story and the Acceptance
+        criteria up to the gherkin fence's end, as pandoc renders it."""
+        out = self.judged({"AUTH-001": body(EN, swap={
+            "context": "## Context\nWhy.\n\nDoes NOT do:\n- x\n- steps:\n\n  ```sh\n  make\n \n  ```\n"})})
+        self.missing(out, "AUTH-001", "user story")
+        self.missing(out, "AUTH-001", "acceptance criteria")
+        errs = self.story1(out, "AUTH-001")
+        for present in ("testable units", "definition of done"):
+            self.assertFalse(any(self.names(e, present) for e in errs), (present, out))
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
