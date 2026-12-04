@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Keelokit drill-down</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Fragment+Mono&family=Karla:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --ground: #F6F1E8; --paper: #FFFDF8; --sunk: #EFE8DA; --line: #E3DCCF;
+  --ink: #172126; --ink2: #4A5552; --ink3: #5F6661;
+  --accent: #114D96; --accent-bg: rgba(17,77,150,.08); --sel: rgba(17,77,150,.10);
+  --done: #1C7559; --done-bg: rgba(143,224,196,.38);
+  --wait: #9C4C0E; --wait-bg: rgba(238,123,36,.15);
+  --prog: #7A5C00; --prog-bg: rgba(251,200,42,.25);
+  --block: #AE3F2D; --block-bg: rgba(174,63,45,.10);
+  --todo: #5F6661; --todo-bg: #ECE5D8;
+  --board: #FBC82A; --shadow: 0 1px 2px rgba(23,33,38,.06), 0 8px 24px rgba(23,33,38,.06);
+  --display: "Cormorant Garamond", Georgia, serif;
+  --text: Karla, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.13);
+    --ink: #F6F1E8; --ink2: rgba(246,241,232,.76); --ink3: rgba(246,241,232,.62);
+    --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
+    --done: #8FE0C4; --done-bg: rgba(143,224,196,.13);
+    --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
+    --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13);
+    --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
+    --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08);
+    --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.13);
+  --ink: #F6F1E8; --ink2: rgba(246,241,232,.76); --ink3: rgba(246,241,232,.62);
+  --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
+  --done: #8FE0C4; --done-bg: rgba(143,224,196,.13);
+  --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
+  --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13);
+  --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
+  --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08);
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 8px 24px rgba(0,0,0,.25);
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--ground); color: var(--ink); font: 15px/1.55 var(--text); display: flex; flex-direction: column; overflow: hidden; }
+button { font: inherit; color: inherit; }
+a { color: var(--accent); }
+.mono { font-family: var(--mono); font-size: .86em; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+
+/* top bar + sea band */
+.top { display: flex; align-items: center; gap: 10px; padding: 10px 16px; min-height: 52px; }
+.mark { width: 26px; height: 26px; border-radius: 7px; flex: none; background: linear-gradient(180deg,#0B4CC4,#2F8FEF 55%,#0A2D74 56%,#051A4C); box-shadow: 0 2px 8px rgba(17,77,150,.35); position: relative; }
+.mark::after { content: ""; position: absolute; left: 7px; right: 7px; top: 11px; height: 4px; border-radius: 2px; background: #FBC82A; }
+.word { font-weight: 600; }
+.slash { color: var(--ink3); }
+.top .name { font-family: var(--display); font-size: 21px; font-weight: 600; }
+.spacer { flex: 1; }
+.chip { font-size: 12px; padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); color: var(--ink2); white-space: nowrap; }
+.iconbtn { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 0 10px; height: 32px; font-size: 13px; cursor: pointer; display: grid; place-items: center; }
+.sea { background: linear-gradient(100deg,#1A64B0,#114D96 30%,#0B3574 65%,#07214E); color: #F6F1E8; padding: 8px 16px; display: flex; align-items: center; gap: 12px; min-height: 42px; }
+.crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; scrollbar-width: none; flex: 1; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.crumbs::-webkit-scrollbar { display: none; }
+.crumbs li { display: flex; align-items: center; white-space: nowrap; }
+.crumbs li + li::before { content: "›"; opacity: .7; margin: 0 6px; }
+.crumbs button { background: none; border: 0; color: rgba(246,241,232,.92); padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.crumbs button:hover { background: rgba(246,241,232,.12); }
+.crumbs [aria-current] { color: #F6F1E8; font-weight: 600; }
+.livedot { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: rgba(246,241,232,.92); white-space: nowrap; }
+.livedot::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #8FE0C4; box-shadow: 0 0 0 3px rgba(143,224,196,.25); }
+
+/* cascade */
+.cascade { flex: 1; display: flex; min-height: 0; padding: 12px 12px 12px; gap: 10px; overflow: hidden; }
+.panel { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); display: flex; flex-direction: column; min-height: 0; width: 360px; flex: none; animation: in .18s ease-out; }
+.panel.last { flex: 1 1 auto; min-width: 400px; max-width: 720px; }
+.panel.ghost { background: transparent; border: 1px dashed var(--line); box-shadow: none; flex: 1 1 auto; min-width: 200px; display: grid; place-items: center; color: var(--ink3); text-align: center; padding: 24px; animation: none; }
+@keyframes in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .panel { animation: none; } }
+.rail { width: 44px; flex: none; border: 1px solid var(--line); border-radius: 14px; background: var(--sunk); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; }
+.rail:hover { background: var(--sel); }
+.rail .v { writing-mode: vertical-rl; transform: rotate(180deg); font-size: 13px; color: var(--ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 70vh; }
+.rail .n { font: 11px var(--mono); color: var(--ink3); }
+.phead { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 8px; align-items: flex-start; }
+.phead .t { flex: 1; min-width: 0; }
+.eyebrow { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: var(--ink3); margin: 0 0 2px; }
+.phead h2:focus { outline: none; }
+.phead h2 { font: 600 22px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; }
+.phead .sub { color: var(--ink2); font-size: 13.5px; margin-top: 4px; }
+.close { border: 0; background: none; cursor: pointer; width: 28px; height: 28px; border-radius: 7px; color: var(--ink3); font-size: 18px; line-height: 1; flex: none; }
+.close:hover { background: var(--sunk); }
+.back { display: none; border: 0; background: none; color: var(--accent); cursor: pointer; padding: 0 0 6px; font-size: 14px; }
+.pbody { overflow-y: auto; padding: 6px 0 16px; flex: 1; overscroll-behavior: contain; }
+.sec { padding: 10px 16px 4px; }
+.sec > h3 { font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .14em; color: var(--ink3); margin: 6px 0 6px; display: flex; gap: 8px; align-items: baseline; }
+.sec > h3 .count { font: 11px var(--mono); letter-spacing: 0; color: var(--ink3); }
+.list { list-style: none; margin: 0 -8px; padding: 0; }
+.row { width: 100%; text-align: left; display: flex; gap: 10px; align-items: center; padding: 8px; border: 0; background: none; border-radius: 9px; cursor: pointer; min-height: 40px; }
+.row:hover { background: var(--sunk); }
+.row[aria-current="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
+.row .main { flex: 1; min-width: 0; }
+.row .l1 { display: flex; gap: 8px; align-items: baseline; }
+.row .l1 .id { font: 12.5px var(--mono); color: var(--ink2); flex: none; }
+.row .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .l2 { font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .chev { color: var(--ink3); flex: none; }
+.row.static { cursor: default; }
+.row.static:hover { background: none; }
+.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 2px solid var(--todo); }
+.dot.done { background: var(--done); border-color: var(--done); }
+.dot.active { background: var(--board); border-color: var(--prog); }
+.dot.wait { background: var(--wait); border-color: var(--wait); }
+.dot.skipped { border-style: dashed; }
+.pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; white-space: nowrap; font-weight: 500; flex: none; }
+.pill.done { color: var(--done); background: var(--done-bg); }
+.pill.prog { color: var(--prog); background: var(--prog-bg); }
+.pill.wait { color: var(--wait); background: var(--wait-bg); }
+.pill.block { color: var(--block); background: var(--block-bg); }
+.pill.todo { color: var(--todo); background: var(--todo-bg); }
+.pill.accent { color: var(--accent); background: var(--accent-bg); }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
+.kv dt { color: var(--ink3); }
+.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.prose { color: var(--ink2); margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tag { font: 12px var(--mono); padding: 2px 7px; border-radius: 6px; background: var(--sunk); color: var(--ink2); border: 0; }
+button.tag { cursor: pointer; color: var(--accent); }
+.bar { height: 6px; background: var(--todo-bg); border-radius: 3px; overflow: hidden; display: flex; }
+.bar i { display: block; height: 100%; }
+.callout { margin: 8px 16px; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; background: var(--sunk); color: var(--ink2); border-left: 3px solid var(--line); }
+.callout.gap { background: var(--wait-bg); border-left-color: var(--wait); color: var(--ink); }
+.callout.info { background: var(--accent-bg); border-left-color: var(--accent); color: var(--ink); }
+.callout b { font-weight: 600; }
+.rounds { display: flex; gap: 3px; align-items: flex-end; height: 56px; padding: 4px 0; }
+.rounds button { flex: 1; min-width: 6px; border: 0; padding: 0; border-radius: 3px 3px 0 0; cursor: pointer; background: var(--wait); opacity: .85; }
+.rounds button.clean { background: var(--done); height: 6px !important; border-radius: 3px; }
+.rounds button[aria-current="true"] { outline: 2px solid var(--accent); outline-offset: 1px; opacity: 1; }
+.spark { display: flex; gap: 6px; align-items: flex-end; height: 64px; }
+.spark div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; font: 11px var(--mono); color: var(--ink3); }
+.spark i { display: block; width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; opacity: .8; }
+.table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.table th { text-align: left; font-weight: 600; color: var(--ink3); font-size: 12px; padding: 4px 6px 4px 0; }
+.table td { border-top: 1px solid var(--line); padding: 6px 6px 6px 0; vertical-align: top; overflow-wrap: anywhere; }
+.skel { height: 14px; border-radius: 6px; background: linear-gradient(90deg,var(--sunk),var(--line),var(--sunk)); background-size: 200% 100%; animation: sh 1.2s infinite; margin: 10px 16px; }
+@keyframes sh { to { background-position: -200% 0; } }
+.empty { color: var(--ink3); font-size: 13.5px; padding: 4px 0 8px; }
+.toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 10px; font-size: 14px; z-index: 5; }
+
+/* phone: one panel at a time */
+@media (max-width: 719px) {
+  .top .chip.opt { display: none; }
+  .livedot { font-size: 0; gap: 0; }
+  .cascade { padding: 0; gap: 0; }
+  .panel, .panel.last { width: 100%; min-width: 0; max-width: none; border-radius: 0; border: 0; box-shadow: none; }
+  .panel:not(.last), .rail, .ghost { display: none !important; }
+  .back { display: inline-block; }
+  .close { display: none; }
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <span class="mark" aria-hidden="true"></span><span class="word">Keelokit</span><span class="slash">/</span>
+  <span class="name" id="pname">…</span>
+  <span class="spacer"></span>
+  <span class="chip opt" id="chip-mode"></span>
+  <span class="chip opt" id="chip-ver"></span>
+  <button class="iconbtn" id="theme" type="button" aria-label="Cambiar entre tema claro y oscuro">Tema</button>
+</header>
+<nav class="sea" aria-label="Ruta">
+  <ol class="crumbs" id="crumbs"></ol>
+  <span class="livedot" id="asof"></span>
+</nav>
+<main class="cascade" id="cascade" aria-live="off"></main>
+<div class="sr" id="announce" aria-live="polite"></div>
+<script id="keelokit-data" type="application/json">null</script>
+<script>
+"use strict";
+let D = null, path = [], selected = new Map();
+const $ = (s) => document.querySelector(s);
+const NBSP = " ";
+
+/* ---------- tiny DOM helper: text always goes through textContent ---------- */
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : String(k));
+  return el;
+}
+const md = (s) => { // `code` only; everything else as text
+  const span = h("span");
+  String(s || "").split(/(`[^`]+`)/).forEach((p) => span.append(p.startsWith("`") && p.endsWith("`") ? h("code", { class: "mono" }, p.slice(1, -1)) : p));
+  return span;
+};
+
+/* ---------- vocabulary ---------- */
+const STATE = {
+  "defined": ["definida", "todo"], "ready": ["lista", "accent"], "in-progress": ["en curso", "prog"],
+  "delivered": ["entregada", "prog"], "on-trunk": ["en main", "done"], "in-version": ["en versión", "done"],
+  "in-staging": ["en staging", "done"], "in-production": ["en producción", "done"], "unknown": ["desconocida", "block"],
+};
+const STAGE_STATUS = { done: ["aprobada", "done"], active: ["en curso", "prog"], wait: ["te espera", "wait"], todo: ["sin empezar", "todo"], skipped: ["no aplica", "todo"] };
+const ROLE = { builder: "builder", verifier: "verifier", reviewer: "reviewer", breaker: "breaker", coordinator: "coordinador" };
+const isDone = (s) => ["on-trunk", "in-version", "in-staging", "in-production"].includes(s.state);
+const pill = (txt, cls) => h("span", { class: "pill " + cls }, txt);
+const statePill = (st) => pill(...(STATE[st] || [st, "todo"]));
+const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
+function ago(iso) {
+  if (!iso) return "";
+  const s = (Date.now() - new Date(iso)) / 1000, a = Math.abs(s);
+  const [n, u] = a < 3600 ? [s / 60, "minute"] : a < 86400 ? [s / 3600, "hour"] : a < 86400 * 45 ? [s / 86400, "day"] : [s / 86400 / 30, "month"];
+  return rtf.format(-Math.round(n), u);
+}
+const day = (iso) => iso ? new Date(iso).toLocaleDateString("es", { day: "numeric", month: "short", year: "numeric" }) : "—";
+const plural = (n, one, many) => `${n}${NBSP}${n === 1 ? one : many}`;
+
+/* ---------- lookups ---------- */
+const story = (id) => D.stories.find((s) => s.id === id);
+const epic = (id) => D.epics.find((e) => e.id === id);
+
+/* ---------- building blocks ---------- */
+function row(open, { id, title, l2, right, dot } = {}) {
+  return h("li", {}, h("button", { class: "row", type: "button", "data-open": open },
+    dot ? h("span", { class: "dot " + dot, "aria-hidden": "true" }) : null,
+    h("span", { class: "main" },
+      h("span", { class: "l1" }, id ? h("span", { class: "id" }, id) : null, h("span", { class: "title" }, title)),
+      l2 ? h("span", { class: "l2" }, l2) : null),
+    right || null, h("span", { class: "chev", "aria-hidden": "true" }, "›")));
+}
+function sec(title, count, ...body) {
+  return h("section", { class: "sec" }, h("h3", {}, title, count != null ? h("span", { class: "count" }, String(count)) : null), ...body);
+}
+const list = (...items) => h("ul", { class: "list" }, ...items);
+const empty = (t) => h("p", { class: "empty" }, t);
+const callout = (cls, title, text) => h("div", { class: "callout " + cls, role: cls === "gap" ? "note" : null }, title ? h("b", {}, title + " ") : null, md(text));
+function kv(pairs) {
+  return h("dl", { class: "kv" }, pairs.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, typeof v === "string" ? md(v) : v)]));
+}
+function progress(parts) {
+  const total = parts.reduce((a, p) => a + p.n, 0) || 1;
+  return h("div", { class: "bar", role: "img", "aria-label": parts.map((p) => `${p.n} ${p.label}`).join(", ") },
+    parts.map((p) => h("i", { style: `width:${(100 * p.n) / total}%;background:${p.color}` })));
+}
+
+/* ---------- panels: each returns {eyebrow, title, sub, body[]} ---------- */
+const P = {};
+
+P.root = () => {
+  const st = D.stories, done = st.filter(isDone).length;
+  const L = D.live, ready = st.filter((s) => s.state === "ready");
+  const summary = {
+    intake: `${D.context.files.length} documentos · ${plural(D.context.gaps.length, "gap", "gaps")} · ${D.context.invariants.length} invariantes`,
+    prd: D.prd.has_ids ? `${D.prd.scope.length} líneas de alcance · ${D.prd.metrics.length} métricas` : "proyecto harness: sin PRD, se lee product.md",
+    stack: "proyecto harness: no hay stack que elegir",
+    backlog: `${D.epics.length} épicas · ${st.length} historias`,
+    build: `${done} de ${st.length} terminadas · ${plural(ready.length, "lista", "listas")}`,
+    ship: `${D.versions.length} versiones · ${D.escapes.total} escapes`,
+  };
+  return {
+    eyebrow: "Proyecto", title: D.project.name, sub: D.project.description,
+    body: [
+      sec("Ahora", null, list(
+        row("live:now", { title: L.worktrees.length + " worktree · " + plural(L.branches_total, "rama", "ramas") + " fuera de main",
+          l2: (D.ledger.harbor && D.ledger.harbor.logbook ? "Harbor activo" : "Harbor: sin bitácora") + " · Swarm: sin entregas", dot: L.branches_total ? "active" : "" }),
+        ready.length ? row("story:" + ready[0].id, { id: ready[0].id, title: ready[0].title, l2: "la próxima que toma build-story", dot: "wait" }) : null)),
+      sec("Etapas", null, list(D.stages.map((s) => row("stage:" + s.id, {
+        title: s.name, l2: summary[s.id], dot: s.status, right: s.date ? h("span", { class: "l2 mono" }, s.date) : null })))),
+      sec("Salud del registro", null, kv([
+        ["Historia de git", D.project.history === "complete" ? "completa" : "cortada: estados desconocidos"],
+        ["Sin atribuir", String(D.ledger.unattributed) + " commits anteriores a `since`"],
+        ["Diferencias", D.ledger.diffs.length ? String(D.ledger.diffs.length) : "ninguna"],
+        ["Modo", `${D.project.run.mode} · ${D.project.run.build === "serial" ? "una historia a la vez" : "en paralelo"}`],
+      ])),
+    ],
+  };
+};
+
+P.stage = (id) => {
+  const s = D.stages.find((x) => x.id === id);
+  if (!s) return null;
+  const head = { eyebrow: "Etapa · " + STAGE_STATUS[s.status][0], title: s.name, sub: "Fuente: " + s.source };
+  const body = [];
+  if (id === "intake") {
+    body.push(sec("Documentos de contexto", D.context.files.length, list(D.context.files.map((f) => row("ctx:" + f.path, { title: f.title, l2: f.path + " · " + f.sections.length + " secciones" })))));
+    body.push(sec("Gaps abiertos", D.context.gaps.length, D.context.gaps.length ? list(D.context.gaps.map((g) => row("gap:" + g.id, { id: g.id, title: g.missing, l2: "dueño " + g.owner + " · bloquea: " + g.blocking, dot: g.blocking === "no" ? "" : "wait" }))) : empty("Ninguno.")));
+    body.push(sec("Invariantes", D.context.invariants.length, list(D.context.invariants.map((i) => row("inv:" + i.id, { id: i.id, title: i.text, l2: i.level + " · " + i.class })))));
+    body.push(callout("gap", "No registrado hoy:", "las preguntas y respuestas de la entrevista de intake. Solo queda su resultado en `docs/context/` (las fuentes S1..S4)."));
+  } else if (id === "prd") {
+    if (!D.prd.has_ids) body.push(callout("info", "Sin PRD.", "Este repo es un proyecto harness (`/keelokit:project-adopt`): no tiene `docs/prd.md`. Se muestra `docs/context/product.md` sin ids. Con PLAN-001 cada línea tiene id (SC-nnn, JRN-nnn, MET-nnn) y las historias dicen a cuál sirven (`serves`)."));
+    body.push(sec(D.prd.has_ids ? "Alcance" : "Fuera de alcance", D.prd.scope.length, list(D.prd.scope.map((x, i) => row("prd:scope:" + i, { id: x.id || "—", title: x.text, l2: x.bucket || "" })))));
+    body.push(sec(D.prd.has_ids ? "Journeys" : "Usuarios", D.prd.journeys.length, list(D.prd.journeys.map((x, i) => row("prd:journeys:" + i, { id: x.id || "—", title: x.text })))));
+    body.push(sec("Métricas", D.prd.metrics.length, list(D.prd.metrics.map((x, i) => row("prd:metrics:" + i, { id: x.id || "—", title: x.text, l2: [x.target, x.by].filter(Boolean).join(" · ") })))));
+    const serving = D.stories.filter((s) => s.serves.length).length;
+    body.push(sec("Cobertura", null, h("p", { class: "prose" }, serving ? `${serving} historias declaran serves` : "Ninguna historia declara `serves` todavía: la tabla de cobertura (PLAN-006) queda vacía.")));
+  } else if (id === "stack") {
+    body.push(callout("info", "No aplica.", "Un proyecto adoptado trae su stack. En un proyecto nuevo acá van las apps elegidas de `docs/stack.md` y cada desvío en `docs/decisions/`."));
+  } else if (id === "backlog" || id === "build") {
+    const by = {}; D.stories.forEach((x) => (by[x.state] = (by[x.state] || 0) + 1));
+    body.push(sec("Estados (desde git)", null, progress([
+      { n: by["in-version"] || 0, label: "en versión", color: "var(--done)" }, { n: by["on-trunk"] || 0, label: "en main", color: "var(--accent)" },
+      { n: (by["in-progress"] || 0) + (by["delivered"] || 0), label: "en curso", color: "var(--board)" }, { n: by["ready"] || 0, label: "listas", color: "var(--wait)" },
+      { n: (by["defined"] || 0) + (by["unknown"] || 0), label: "definidas o desconocidas", color: "var(--todo-bg)" }]),
+      h("p", { class: "prose", style: "margin-top:6px" }, Object.entries(by).map(([k, n]) => `${n} ${STATE[k][0]}`).join(" · "))));
+    body.push(sec("Épicas", D.epics.length, list(D.epics.map((e) => row("epic:" + e.id, { id: e.id, title: e.goal, l2: `${e.done} de ${e.stories.length} terminadas`, right: progressMini(e) })))));
+    if (id === "build") {
+      const recent = D.stories.filter((x) => x.since).sort((a, b) => b.since.localeCompare(a.since)).slice(0, 8);
+      body.push(sec("Últimas en llegar a main", null, list(recent.map((x) => row("story:" + x.id, { id: x.id, title: x.title, l2: ago(x.since) + (x.version ? " · " + x.version : ""), dot: "done" })))));
+    }
+  } else if (id === "ship") {
+    body.push(sec("Versiones", D.versions.length, list(D.versions.slice().reverse().map((v) => {
+      const n = D.stories.filter((s) => s.version === v).length;
+      return row("version:" + v, { id: v, title: plural(n, "historia", "historias") });
+    }))));
+    const months = Object.entries(D.escapes.by_month), max = Math.max(...months.map((m) => m[1]));
+    body.push(sec("Escapes por mes", D.escapes.total, h("div", { class: "spark", role: "img", "aria-label": months.map(([m, n]) => `${m}: ${n}`).join(", ") },
+      months.map(([m, n]) => h("div", {}, h("span", {}, String(n)), h("i", { style: `height:${Math.max(3, (40 * n) / max)}px` }), h("span", {}, m.slice(5)))))));
+    body.push(sec("Bug bashes", D.bugbashes.length, list(D.bugbashes.map((b) => row("bugbash:" + b.date, { title: b.date, l2: `${b.findings.length} hallazgos · ${b.pending.length} decisiones pendientes`, dot: b.pending.length ? "wait" : "done" })))));
+  }
+  return { ...head, body };
+};
+function progressMini(e) {
+  return h("span", { style: "width:48px;flex:none" }, progress([{ n: e.done, label: "terminadas", color: "var(--done)" }, { n: e.stories.length - e.done, label: "pendientes", color: "var(--todo-bg)" }]));
+}
+
+P.live = () => {
+  const L = D.live;
+  return {
+    eyebrow: "En vivo", title: "Lo que corre ahora", sub: "Generado " + ago(D.generated_at) + " · se lee de git y de la bitácora de Harbor",
+    body: [
+      sec("Worktrees", L.worktrees.length, list(L.worktrees.map((w) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "dot active" }),
+        h("span", { class: "main" }, h("span", { class: "l1" }, h("span", { class: "title mono" }, w.branch || "(detached)")),
+          h("span", { class: "l2" }, (w.story ? "trabaja en " + w.story : "sin historia tomada (ledger.py take)") + " · " + w.head))))))),
+      sec("Ramas con trabajo fuera de main", L.branches_total, list(L.branches.map((b) => row("branch:" + b.branch, {
+        title: b.branch, l2: `${plural(b.ahead, "commit", "commits")} · ${ago(b.date)}` + (b.stories.length ? " · " + b.stories.join(", ") : " · sin Part-of:") })))),
+      sec("Harbor", null, h("p", { class: "prose" }, D.ledger.harbor && D.ledger.harbor.logbook ? "Bitácora leída." : "No hay rama harbor/log: Harbor no está adoptado acá. Con él aparecen convoyes, vessels y workers activos por historia.")),
+      sec("Swarm", null, h("p", { class: "prose" }, "Ninguna rama swarm/<tarea>.")),
+      callout("gap", "No registrado hoy:", "qué sesión corre ahora, con qué rol y en qué paso. `status.py` lo deduce de worktrees y del lock de verify, solo en esta máquina."),
+    ],
+  };
+};
+
+P.epic = (id) => {
+  const e = epic(id); if (!e) return null;
+  const waves = {}; e.stories.map(story).forEach((s) => (waves[s.wave] = waves[s.wave] || []).push(s));
+  return {
+    eyebrow: "Épica", title: e.id, sub: e.goal,
+    body: [
+      sec("Sirve a", null, h("p", { class: "prose" }, md(e.serves))),
+      sec("Fuera de ella", null, h("p", { class: "prose" }, md(e.outside))),
+      sec("Progreso", `${e.done}/${e.stories.length}`, progressMini(e).firstChild),
+      ...Object.entries(waves).sort((a, b) => a[0] - b[0]).map(([w, ss]) => sec("Ola " + w, ss.length, list(ss.map((s) =>
+        row("story:" + s.id, { id: s.id, title: s.title, l2: (s.since ? ago(s.since) : "") + (s.rounds.length ? ` · ${s.rounds.length} rondas de breaker` : ""), right: statePill(s.state) }))))),
+    ],
+  };
+};
+
+P.story = (id) => {
+  const s = story(id); if (!s) return null;
+  const rounds = s.rounds, maxF = Math.max(1, ...rounds.map((r) => r.findings || 1));
+  const tested = s.scenarios.filter((x) => x.tests.length).length;
+  return {
+    eyebrow: "Historia · ola " + s.wave, title: s.id, sub: s.title, pill: statePill(s.state),
+    body: [
+      sec("Estado", null, kv([
+        ["Estado", h("span", {}, STATE[s.state] ? STATE[s.state][0] : s.state, s.reconstructed ? " (reconstruida)" : "")],
+        s.since && ["Desde", `${day(s.since)}${s.since_exact ? "" : " (aprox.)"}`],
+        s.version && ["Versión", s.version],
+        s.commit && ["Commit", h("span", { class: "mono" }, s.commit)],
+        s.depends_on.length && ["Depende de", h("span", { class: "tags" }, s.depends_on.map((d) => h("button", { class: "tag", type: "button", "data-open": "story:" + d }, d)))],
+        s.origin && ["Origen", md(s.origin)],
+      ])),
+      sec("Contrato de terminado", null,
+        kv([["Dimensiones", h("span", { class: "tags" }, s.dimensions.map((d) => h("span", { class: "tag" }, d)))],
+          ["Invariantes", s.invariants.length ? h("span", { class: "tags" }, s.invariants.map((i) => h("button", { class: "tag", type: "button", "data-open": "inv:" + i }, i))) : "—"],
+          ["Sirve a", s.serves.length ? s.serves.join(", ") : h("span", { class: "l2" }, "— (llega con PLAN-001)")],
+          ["Toca", h("span", { class: "tags" }, s.touches.slice(0, 8).map((t) => h("span", { class: "tag" }, t)), s.touches.length > 8 ? h("span", { class: "tag" }, "+" + (s.touches.length - 8)) : null)]])),
+      s.does_not ? sec("No hace", null, h("p", { class: "prose" }, md(s.does_not))) : null,
+      sec("Escenarios", `${tested}/${s.scenarios.length} con test`, list(s.scenarios.map((x) => row("scenario:" + x.id, { id: x.id, title: x.title, l2: x.tests.length ? x.tests.join(", ") : "sin test que cite " + s.id + "." + x.id, dot: x.tests.length ? "done" : "wait" })))),
+      s.units.length ? sec("Unidades testeables", s.units.length, h("table", { class: "table" }, h("tr", {}, h("th", {}, "Unidad"), h("th", {}, "Tipo")), s.units.map((u) => h("tr", {}, h("td", {}, md(u.unit)), h("td", {}, u.type))))) : null,
+      sec("Sesiones", s.sessions.length, s.sessions.length ? list(s.sessions.map((x, i) => row("session:" + i, {
+        title: x.session ? "sesión " + x.session.slice(-8) : "commits sin Claude-Session:", l2: `${plural(x.commits, "commit", "commits")} · ${day(x.first)} → ${day(x.last)}`,
+        right: h("span", { class: "tags" }, Object.entries(x.roles).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([r, n]) => h("span", { class: "tag" }, `${ROLE[r]} ${n}`))) }))) : empty("Sin commits atribuidos.")),
+      rounds.length ? sec("Rondas de breaker", rounds.length,
+        h("div", { class: "rounds", role: "group", "aria-label": "Rondas de breaker" }, rounds.map((r) => h("button", {
+          type: "button", class: r.clean ? "clean" : "", "data-open": "round:" + r.n, title: `Ronda ${r.n}: ${r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"}`,
+          "aria-label": `Ronda ${r.n}, ${r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"}`, style: r.clean ? "" : `height:${8 + (44 * (r.findings || 1)) / maxF}px` }))),
+        h("p", { class: "prose" }, `${rounds.filter((r) => r.clean).length} limpias · última: ${rounds[rounds.length - 1].clean ? "limpia" : "con hallazgos"}`)) : null,
+      sec("Escapes que la nombran", s.escapes.length, s.escapes.length ? list(s.escapes.slice(0, 40).map((e) => { const r = D.escapes.rows[e] || {}; return row("escape:" + e, { id: e, title: r.what || "", l2: r.found_by }); })) : empty("Ninguno.")),
+      sec("Commits", s.commits.length, list(s.commits.slice(0, 60).map((c, i) => row("commit:" + i, { id: c.sha.slice(0, 7), title: c.subject, l2: `${c.kind} · ${ROLE[c.role]} (inferido) · ${day(c.date)}` })))),
+      s.addenda.length ? sec("Addenda y resultado", s.addenda.length, list(s.addenda.map((a) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "main" }, h("span", { class: "title" }, a))))))) : null,
+      s.state === "ready" ? callout("info", "Lista.", "Nadie la tomó. `/keelokit:build-story " + s.id + "` la empieza; aparecerán acá la sesión, el worktree y cada rol a medida que corran.") : null,
+    ],
+  };
+};
+
+P.session = (i, ctx) => {
+  const s = story(ctx.story), x = s && s.sessions[+i]; if (!x) return null;
+  const cs = s.commits.map((c, j) => [c, j]).filter(([c]) => (c.session || null) === x.session);
+  return {
+    eyebrow: "Sesión · " + s.id, title: x.session ? "sesión …" + x.session.slice(-8) : "Sin sesión", sub: `${day(x.first)} → ${day(x.last)} · ${plural(x.commits, "commit", "commits")}`,
+    body: [
+      x.session ? sec("Enlace", null, h("a", { href: x.session, target: "_blank", rel: "noopener" }, "Abrir la sesión en claude.ai")) : null,
+      sec("Roles (inferidos del asunto)", null, list(Object.entries(x.roles).sort((a, b) => b[1] - a[1]).map(([r, n]) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "main" }, h("span", { class: "title" }, ROLE[r])), h("span", { class: "tag" }, String(n))))))),
+      callout("gap", "No registrado hoy:", "qué subagente corrió cada rol, con qué modelo, cuánto tardó, qué tokens gastó y con qué veredicto (DONE / NOT DONE, BLOCKING, BROKEN). Una sesión coordinadora lanza varios subagentes y todos firman con la misma `Claude-Session:`."),
+      sec("Commits", cs.length, list(cs.map(([c, j]) => row("commit:" + j, { id: c.sha.slice(0, 7), title: c.subject, l2: ROLE[c.role] + " · " + day(c.date) })))),
+    ],
+  };
+};
+
+P.round = (n, ctx) => {
+  const s = story(ctx.story), r = s && s.rounds.find((x) => x.n === +n); if (!r) return null;
+  const esc = r.escapes.length === 2 && /to/.test(r.summary) ? range(r.escapes[0], r.escapes[1]) : r.escapes;
+  return {
+    eyebrow: "Ronda de breaker · " + s.id, title: "Ronda " + r.n, sub: r.clean ? "limpia" : r.findings == null ? "hallazgos sin contar" : plural(r.findings, "hallazgo", "hallazgos"), pill: r.clean ? pill("limpia", "done") : pill("hallazgos", "wait"),
+    body: [
+      sec("Datos", null, kv([["Head atacado", h("span", { class: "mono" }, r.head)], ["Severidades", r.severities.join(", ") || "—"]])),
+      sec("Resumen", null, h("p", { class: "prose" }, md(r.summary))),
+      sec("Escapes", esc.length, esc.length ? list(esc.map((e) => { const x = D.escapes.rows[e] || {}; return row("escape:" + e, { id: e, title: x.what || "", l2: x.class }); })) : empty("La línea de la ronda no nombra escapes.")),
+      callout("gap", "No registrado hoy:", "el breaker frío que la corrió (id del subagente, modelo, duración) y cada hallazgo con su severidad como dato. Hoy es una línea de texto en `## Breaker rounds`."),
+    ],
+  };
+};
+function range(a, b) { const out = []; for (let i = +a.slice(4); i <= +b.slice(4) && out.length < 30; i++) out.push("ESC-" + i); return out; }
+
+P.commit = (i, ctx) => {
+  const s = story(ctx.story), c = s && s.commits[+i]; if (!c) return null;
+  return {
+    eyebrow: "Commit · " + s.id, title: c.sha.slice(0, 7), sub: c.subject,
+    body: [sec("Datos", null, kv([["Trailer", c.kind + ": " + s.id], ["Fecha", day(c.date)], ["Rol", ROLE[c.role] + " (inferido del asunto)"], ["Sesión", c.session ? h("a", { href: c.session, target: "_blank", rel: "noopener" }, c.session.split("/").pop()) : "—"]])),
+      c.body ? sec("Cuerpo", null, h("p", { class: "prose" }, md(c.body))) : null],
+  };
+};
+
+P.scenario = (sid, ctx) => {
+  const s = story(ctx.story), x = s && s.scenarios.find((y) => y.id === sid); if (!x) return null;
+  return { eyebrow: "Escenario · " + s.id, title: s.id + "." + x.id, sub: x.title,
+    body: [sec("Tests que lo citan", x.tests.length, x.tests.length ? list(x.tests.map((t) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "main mono" }, t))))) : callout("gap", "Sin test.", "TRACE-1 del doctor lo pide cuando la historia está terminada.")),
+      callout("gap", "No registrado hoy:", "si el test pasó o falló en cada corrida, ni en qué commit se escribió primero (verifier A antes del builder).")] };
+};
+
+P.escape = (id) => {
+  const r = D.escapes.rows[id]; if (!r) return null;
+  return { eyebrow: "Escape · " + r.date, title: id, sub: r.found_by,
+    body: [sec("Qué se escapó", null, h("p", { class: "prose" }, md(r.what))), sec("Clase", null, h("p", { class: "prose" }, md(r.class))), sec("Check que quedó", null, h("p", { class: "prose" }, md(r.check)))] };
+};
+
+P.inv = (id) => {
+  const i = D.context.invariants.find((x) => x.id === id); if (!i) return null;
+  const ss = D.stories.filter((s) => s.invariants.includes(id));
+  return { eyebrow: "Invariante · " + i.level, title: id, sub: i.text,
+    body: [sec("Clase", null, h("p", { class: "prose" }, i.class)), sec("Historias que lo declaran", ss.length, ss.length ? list(ss.map((s) => row("story:" + s.id, { id: s.id, title: s.title, right: statePill(s.state) }))) : empty("Ninguna."))] };
+};
+P.gap = (id) => {
+  const g = D.context.gaps.find((x) => x.id === id); if (!g) return null;
+  return { eyebrow: "Gap · " + g.file, title: id, sub: g.missing, body: [sec("Pregunta", null, h("p", { class: "prose" }, md(g.question))), sec("Datos", null, kv([["Dueño", g.owner], ["Bloquea", g.blocking]]))] };
+};
+P.ctx = (p) => {
+  const f = D.context.files.find((x) => x.path === p); if (!f) return null;
+  return { eyebrow: "Contexto", title: f.title, sub: f.path, body: [sec("Secciones", f.sections.length, list(f.sections.map((s) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "main" }, h("span", { class: "title" }, s)))))))] };
+};
+P.prd = (key) => {
+  const [k, i] = key.split(":"), x = (D.prd[k] || [])[+i]; if (!x) return null;
+  return { eyebrow: "PRD · " + k, title: x.id || "Sin id", sub: x.text,
+    body: [x.target ? sec("Meta", null, kv([["Objetivo", x.target], ["Para", x.by]])) : null,
+      sec("Historias que la sirven", 0, empty("Ninguna declara `serves` todavía.")),
+      callout("info", null, "Con PLAN-001 esta línea tendrá id estable y la tabla de cobertura dirá qué historias la sirven y cuáles faltan.")] };
+};
+P.version = (v) => {
+  const ss = D.stories.filter((s) => s.version === v);
+  return { eyebrow: "Versión", title: v, sub: plural(ss.length, "historia entró", "historias entraron"), body: [sec("Historias", ss.length, list(ss.map((s) => row("story:" + s.id, { id: s.id, title: s.title, l2: day(s.since) }))))] };
+};
+P.bugbash = (d) => {
+  const b = D.bugbashes.find((x) => x.date === d); if (!b) return null;
+  return { eyebrow: "Bug bash", title: b.date, sub: b.path,
+    body: [b.pending.length ? sec("Decisiones pendientes", b.pending.length, list(b.pending.map((p) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "dot wait" }), h("span", { class: "main" }, h("span", { class: "l1" }, h("span", { class: "id" }, p.id), h("span", { class: "title" }, p.text)))))))) : null,
+      sec("Hallazgos", b.findings.length, list(b.findings.map((f) => h("li", {}, h("div", { class: "row static" }, h("span", { class: "main" }, h("span", { class: "l1" }, h("span", { class: "id" }, f.id), h("span", { class: "title" }, f.title)), h("span", { class: "l2" }, `${f.lens} · ${f.sev} · ${f.status}`))))))) ] };
+};
+P.branch = (name) => {
+  const b = D.live.branches.find((x) => x.branch === name); if (!b) return null;
+  return { eyebrow: "Rama", title: b.branch, sub: `${plural(b.ahead, "commit", "commits")} fuera de main · ${ago(b.date)}`,
+    body: [sec("Datos", null, kv([["Head", h("span", { class: "mono" }, b.head)], ["Historias", b.stories.length ? b.stories.join(", ") : "ninguna (sin Part-of:)"]])),
+      b.stories.length ? null : callout("gap", "Sin dueño.", "Una rama sin `Part-of:` no dice para qué historia es. `ledger.py drop` la archiva si se abandonó.")] };
+};
+
+/* ---------- navigation ---------- */
+const TOP = { stage: 1, live: 1, epic: 1, story: 1, escape: 1, inv: 1, gap: 1, ctx: 1, prd: 1, version: 1, bugbash: 1, branch: 1 };
+function ctxOf(upto) { // nearest story above a panel
+  for (let i = upto - 1; i >= 0; i--) if (path[i].type === "story") return { story: path[i].id };
+  return {};
+}
+function resolve(k) {
+  const node = path[k - 1];
+  if (!node) return P.root();
+  const f = P[node.type];
+  return f ? f(node.id, ctxOf(k - 1)) : null;
+}
+function encode() { return "#/" + path.map((n) => n.type + "/" + encodeURIComponent(n.id)).join("/"); }
+function decode(hash) {
+  const parts = hash.replace(/^#\/?/, "").split("/").filter(Boolean), out = [];
+  for (let i = 0; i + 1 < parts.length; i += 2) out.push({ type: parts[i], id: decodeURIComponent(parts[i + 1]) });
+  return out;
+}
+function open(k, spec) { // panel k asked to open spec ("type:id")
+  const i = spec.indexOf(":"), node = { type: spec.slice(0, i), id: spec.slice(i + 1) };
+  path = path.slice(0, k).concat(node);
+  go(true);
+}
+function go(push) {
+  // drop nodes that no longer resolve (a stale deep link)
+  for (let k = 1; k <= path.length; k++) if (!resolve(k)) { toast("No encontré " + path[k - 1].type + " " + path[k - 1].id); path = path.slice(0, k - 1); break; }
+  const url = encode();
+  if (push && location.hash !== url) history.pushState(null, "", url); else history.replaceState(null, "", url);
+  render();
+}
+window.addEventListener("popstate", () => { path = decode(location.hash); go(false); });
+
+function layout(n, W) { // how many leading panels collapse into rails
+  if (W < 720) return n - 1;
+  for (let c = 0; c < n; c++) if (c * 54 + (n - c - 1) * 370 + 410 <= W - 24) return c;
+  return n - 1;
+}
+
+function render() {
+  const box = $("#cascade"), W = box.clientWidth || innerWidth;
+  const n = path.length + 1, collapsed = layout(n, W);
+  const frag = document.createDocumentFragment(), focusLast = document.activeElement && box.contains(document.activeElement);
+  const titles = [];
+  for (let k = 0; k < n; k++) {
+    const p = resolve(k); titles.push(p.title);
+    if (k < collapsed) {
+      frag.append(h("button", { class: "rail", type: "button", "aria-label": "Volver a " + p.title, onclick: () => { path = path.slice(0, k + 1); go(true); } },
+        h("span", { class: "n" }, String(k + 1)), h("span", { class: "v" }, p.title)));
+      continue;
+    }
+    const last = k === n - 1, hid = "ph" + k;
+    const panel = h("section", { class: "panel" + (last ? " last" : ""), "aria-labelledby": hid, "data-k": k },
+      h("header", { class: "phead" },
+        h("div", { class: "t" },
+          k > 0 ? h("button", { class: "back", type: "button", onclick: () => { path = path.slice(0, k - 1); go(true); } }, "‹ " + titles[k - 1]) : null,
+          h("p", { class: "eyebrow" }, p.eyebrow), h("h2", { id: hid, tabindex: "-1" }, p.title),
+          p.sub ? h("div", { class: "sub" }, md(p.sub)) : null),
+        p.pill || null,
+        k > 0 ? h("button", { class: "close", type: "button", "aria-label": "Cerrar " + p.title, onclick: () => { path = path.slice(0, k - 1); go(true); } }, "×") : null),
+      h("div", { class: "pbody" }, p.body));
+    const child = path[k];
+    panel.querySelectorAll("[data-open]").forEach((b) => {
+      if (child && b.dataset.open === child.type + ":" + child.id) b.setAttribute("aria-current", "true");
+      b.addEventListener("click", () => open(k, b.dataset.open));
+    });
+    frag.append(panel);
+  }
+  if (W >= 720 && n * 370 + 410 < W) frag.append(h("div", { class: "panel ghost", "aria-hidden": "true" }, "Elegí una fila para abrir su detalle acá."));
+  // keep scroll positions of panels that stay
+  const scroll = {}; box.querySelectorAll(".panel[data-k]").forEach((el) => (scroll[el.dataset.k] = el.querySelector(".pbody").scrollTop));
+  box.replaceChildren(frag);
+  box.querySelectorAll(".panel[data-k]").forEach((el) => { if (+el.dataset.k < n - 1 && scroll[el.dataset.k]) el.querySelector(".pbody").scrollTop = scroll[el.dataset.k]; });
+  // breadcrumbs
+  $("#crumbs").replaceChildren(...titles.map((t, k) => h("li", {}, h("button", { type: "button", "aria-current": k === n - 1 ? "page" : null, onclick: () => { path = path.slice(0, k); go(true); } }, t))));
+  $("#crumbs").lastChild?.scrollIntoView({ inline: "end", block: "nearest" });
+  $("#announce").textContent = "Abierto: " + titles[n - 1];
+  if (focusLast || path.length) box.querySelector(".panel.last h2")?.focus({ preventScroll: true });
+}
+
+/* keyboard: Esc closes the last panel, ←/→ move between panels */
+document.addEventListener("keydown", (e) => {
+  if (e.target.closest("input,textarea")) return;
+  if (e.key === "Escape" && path.length) { path = path.slice(0, -1); go(true); e.preventDefault(); }
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    const panels = [...document.querySelectorAll(".panel[data-k]")], cur = panels.findIndex((p) => p.contains(document.activeElement));
+    const nxt = panels[cur + (e.key === "ArrowRight" ? 1 : -1)];
+    if (nxt) { (nxt.querySelector('[aria-current="true"]') || nxt.querySelector("h2")).focus(); e.preventDefault(); }
+  }
+});
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(render, 80); });
+
+function toast(t) { const el = h("div", { class: "toast", role: "status" }, t); document.body.append(el); setTimeout(() => el.remove(), 2600); }
+
+/* theme */
+const themeBtn = $("#theme");
+themeBtn.addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme ? document.documentElement.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  try { localStorage.setItem("kk-theme", document.documentElement.dataset.theme); } catch (_) {}
+});
+try { const t = localStorage.getItem("kk-theme") || new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
+{ const t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t; }
+
+/* boot: embedded data (Artifact, no server) first, else data.json next to the page */
+function start(data) {
+  D = data;
+  $("#pname").textContent = D.project.name;
+  $("#chip-mode").textContent = "modo " + D.project.run.mode;
+  $("#chip-ver").textContent = "v" + D.project.plugin_version;
+  $("#asof").textContent = "datos de " + ago(D.generated_at) + " · " + D.project.trunk + "@" + D.project.trunk_sha.slice(0, 7);
+  path = decode(location.hash);
+  go(false);
+}
+function loading() {
+  $("#cascade").replaceChildren(h("section", { class: "panel last", "aria-busy": "true" }, h("header", { class: "phead" }, h("div", { class: "t" }, h("p", { class: "eyebrow" }, "Cargando"), h("h2", {}, "Leyendo el proyecto…"))),
+    h("div", { class: "pbody" }, [80, 60, 70, 50, 65].map((w) => h("div", { class: "skel", style: `width:${w}%` })))));
+}
+function failed(msg) {
+  const input = h("input", { type: "file", accept: "application/json", onchange: async (e) => { try { start(JSON.parse(await e.target.files[0].text())); } catch (err) { toast("No es un data.json válido"); } } });
+  $("#cascade").replaceChildren(h("section", { class: "panel last" }, h("header", { class: "phead" }, h("div", { class: "t" }, h("p", { class: "eyebrow" }, "Sin datos"), h("h2", {}, "No pude leer data.json"))),
+    h("div", { class: "pbody" }, callout("gap", null, msg), h("div", { class: "sec" }, h("p", { class: "prose" }, "Servilo con `python3 -m http.server` desde prototypes/drilldown/, o elegí el archivo:"), input))));
+}
+loading();
+const embedded = JSON.parse(document.getElementById("keelokit-data").textContent);
+if (embedded) start(embedded);
+else fetch("data.json").then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(start).catch((e) => failed("El navegador no deja leer archivos con file:// (" + e.message + ")."));
+</script>
+</body>
+</html>
