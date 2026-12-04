@@ -916,6 +916,143 @@ class QualityDoctorTest(unittest.TestCase):
             ("a block over lines", "apps/api/q.test.ts", f"/*\n{call}\n*/\n"),
         ])
 
+    # ── Breaker round 6 ──
+
+    def test_PLAN_002_S4_r6_a_skip_or_xfail_after_the_first_statement_proves_nothing(self):
+        """Breaker round 6 (ESC-828): an unconditional `pytest.xfail(…)`, `pytest.skip(…)`, `self.skipTest(…)` or a
+        `skip(…)` imported from pytest was read only as a test's first statement, so a test that arranges data and
+        then skips proved its target. A skip at any top-level statement makes the test inactive; a skip inside an
+        `if` or a `try` keeps it active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        unit = "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("pytest.xfail after arranging", "tests/test_q.py",
+             f"import pytest\n\n\ndef {name}(client):\n    client.seed(10_000)\n    pytest.xfail('perf env not ready')\n"),
+            ("pytest.skip after arranging", "tests/test_q.py",
+             f"import pytest\n\n\ndef {name}(client):\n    client.seed(10_000)\n    pytest.skip('perf env not ready')\n"
+             "    assert client.day_list().p95_ms < 800\n"),
+            ("self.skipTest after arranging", "tests/test_q.py",
+             unit + f"    def {name}(self):\n        rows = list(range(10))\n        self.skipTest('later')\n"
+                    "        self.assertEqual(len(rows), 10)\n"),
+            ("xfail imported from pytest, after arranging", "tests/test_q.py",
+             f"from pytest import xfail\n\n\ndef {name}(client):\n    client.seed(10_000)\n    xfail('not yet')\n"),
+        ])
+        self.active_citations_count((
+            ("pytest.skip inside an if", "tests/test_q.py",
+             f"import os\n\nimport pytest\n\n\ndef {name}(client):\n    client.seed(10_000)\n"
+             "    if not os.environ.get('PERF'):\n        pytest.skip('set PERF')\n"
+             "    assert client.day_list().p95_ms < 800\n"),
+            ("self.skipTest inside a try", "tests/test_q.py",
+             unit + f"    def {name}(self):\n        rows = list(range(10))\n        try:\n"
+                    "            import numpy  # noqa: F401\n        except ImportError:\n"
+                    "            self.skipTest('needs numpy')\n        self.assertEqual(len(rows), 10)\n"),
+        ))
+
+    def test_PLAN_002_S4_r6_a_test_skipped_by_async_setup_or_an_autouse_fixture_proves_nothing(self):
+        """Breaker round 6 (ESC-829): an `IsolatedAsyncioTestCase` whose `asyncSetUp` calls `self.skipTest(…)`, and a
+        pytest fixture declared `autouse=True` that skips at its top level, left the tests they cover active. Both are
+        setup hooks: an autouse fixture in a class covers that class, one at module level covers the module. A
+        fixture that is not autouse, one in another class, or one that skips inside an `if` leaves the test active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("asyncSetUp calls self.skipTest", "tests/test_q.py",
+             "import unittest\n\n\nclass T(unittest.IsolatedAsyncioTestCase):\n    async def asyncSetUp(self):\n"
+             f"        self.skipTest('needs the seeded db')\n\n    async def {name}(self):\n        pass\n"),
+            ("an autouse fixture in the class skips", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    @pytest.fixture(autouse=True)\n    def _needs_db(self):\n"
+             f"        pytest.skip('needs the seeded db')\n\n    def {name}(self):\n        assert True\n"),
+            ("an autouse fixture in the module skips", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef _needs_db():\n    pytest.skip('needs the seeded db')\n"
+             f"\n\ndef {name}():\n    assert True\n"),
+        ])
+        self.active_citations_count((
+            ("a skipping fixture that is not autouse", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture\ndef legacy_db():\n    pytest.skip('legacy only')\n\n\n"
+             f"def {name}():\n    assert True\n"),
+            ("an autouse fixture in another class", "tests/test_q.py",
+             "import pytest\n\n\nclass TestLegacy:\n    @pytest.fixture(autouse=True)\n    def _legacy(self):\n"
+             "        pytest.skip('legacy only')\n\n    def test_old_export(self):\n        assert True\n\n\n"
+             f"class TestList:\n    def {name}(self):\n        assert True\n"),
+            ("an autouse fixture that skips inside an if", "tests/test_q.py",
+             "import os\n\nimport pytest\n\n\n@pytest.fixture(autouse=True)\ndef _needs_db():\n"
+             "    if not os.environ.get('DB'):\n        pytest.skip('set DB')\n\n\n"
+             f"def {name}():\n    assert True\n"),
+        ))
+
+    def test_PLAN_002_S4_r6_a_skip_method_on_another_object_is_no_skip(self):
+        """Breaker round 6 (ESC-830): any call named `skip` or `xfail` read as a skip, so `self.player.skip()` in
+        `setUp` or `cursor.skip(5)` in a test body made a running test inactive: a false QUAL-1 error. Only
+        `pytest.skip`/`pytest.xfail`, `self.skipTest`, the `unittest.skip*` decorators and names imported from pytest
+        or unittest are skips, in test bodies and setup hooks alike."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        player = "class Player:\n    def __init__(self, songs):\n        self.songs, self.current = songs, songs[0]\n\n" \
+                 "    def skip(self):\n        self.current = self.songs[1]\n\n\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.active_citations_count((
+            ("self.player.skip() in setUp", "tests/test_q.py",
+             "import unittest\n\n\n" + player + "class T(unittest.TestCase):\n    def setUp(self):\n"
+             "        self.player = Player(['a', 'b'])\n        self.player.skip()\n\n"
+             f"    def {name}(self):\n        self.assertEqual(self.player.current, 'b')\n"),
+            ("cursor.skip(5) as a test's first statement", "tests/test_q.py",
+             f"def {name}(cursor):\n    cursor.skip(5)\n    assert cursor.next() is not None\n"),
+            ("self.player.skip() later in a test body", "tests/test_q.py",
+             "import unittest\n\n\n" + player + "class T(unittest.TestCase):\n"
+             f"    def {name}(self):\n        self.player = Player(['a', 'b'])\n        self.player.skip()\n"
+             "        self.assertEqual(self.player.current, 'b')\n"),
+            ("job.xfail() in setup_method", "tests/test_q.py",
+             "class TestList:\n    def setup_method(self):\n        self.job = make_job()\n        self.job.xfail()\n\n"
+             f"    def {name}(self):\n        assert self.job.state == 'failed'\n"),
+            ("reader.skip(1) in setup_module", "tests/test_q.py",
+             "import csv\n\nreader = csv.reader(open('days.csv'))\n\n\ndef setup_module():\n    reader.skip(1)\n\n\n"
+             f"def {name}():\n    assert reader\n"),
+        ))
+
+    def test_PLAN_002_S2_r6_a_wrapped_target_is_one_target_and_a_sub_bullet_is_a_note(self):
+        """Breaker round 6 (ESC-831): under Quality targets a target wrapped onto an indented second line lost its
+        `— check: test (S1)` (a false "needs check" error), and an indented sub-bullet naming the id was read as a
+        malformed target. A target's indented continuation lines belong to it; an indented sub-bullet is a note whose
+        ids are references, never definitions or malformed-id errors."""
+        wrapped = ("- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people\n"
+                   "  using it at once — check: test (S1)\n")
+        self.base()
+        with self.subTest("a wrapped target is valid"):
+            self.constraints(old=NFR_1, new=wrapped)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        with self.subTest("the wrapped target's check is read: QUAL-1 needs its test"):
+            self.constraints(old=NFR_1, new=wrapped)
+            self.done("BOOK-001", JRN_TEST)
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST + QUAL_TEST)
+            self.healthy(self.doctor())
+        with self.subTest("a wrapped target with no check is still an error"):
+            self.constraints(old=NFR_2, new="- [NFR-002] [MUST] At most 24 h of data can be lost,\n"
+                                            "  and service is back within 4 h (S1)\n")
+            self.error_naming(self.doctor(), "NFR-002")
+        for case, note in (
+                ("a sub-bullet citing the defined id", "  - NFR-001 is measured on 10k seeded bookings\n"),
+                ("a deeper sub-bullet citing it in brackets", "    - [NFR-001] is measured on 10k seeded bookings\n"),
+                ("a sub-bullet with a malformed id", "  - [NFR-01] was its old id; see also NFR-002\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=NFR_1 + note)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.no_error_naming(out, "NFR-01")
+                self.no_error_naming(out, CONSTRAINTS_PATH)
+                self.healthy(out)
+        with self.subTest("a target written in a sub-bullet defines nothing"):
+            self.constraints(old=NFR_1, new=NFR_1 + "  - [NFR-009] [MUST] The week view answers within 800 ms "
+                                                    "— check: review (S1)\n")
+            self.no_error_naming(self.doctor(), CONSTRAINTS_PATH)
+            self.backlog(BOOK_002='["NFR-009"]')
+            self.error_naming(self.doctor(), "NFR-009")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
