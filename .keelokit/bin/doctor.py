@@ -2391,17 +2391,24 @@ def inline_visible(text: str) -> str:
     return "".join(out) + text[kept:]
 
 
-QUOTE_RE = re.compile(r"(?: {0,3}>[ ]?)*")  # a line's blockquote markers
+QUOTE_RE = re.compile(r"(?: {0,3}>[ \t]?)*")  # a line's blockquote markers
 LIST_RE = re.compile(r"(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)*")  # then its list markers
 HEADING_RE = re.compile(r"(#{1,6})[ \t]+(.*)")
 
 
-def column(line: str) -> int:
-    """The column of a line's first character that is no space or tab, a tab going to the next multiple of 4."""
-    col = 0
-    for ch in line[:len(line) - len(line.lstrip(" \t"))]:
+def column(text: str, col: int = 0) -> int:
+    """The column reached after `text`, from column `col`: a tab goes to the next multiple of 4, as in CommonMark
+    (ESC-663). STORY-1 measures every indentation with it."""
+    if "\t" not in text:
+        return col + len(text)
+    for ch in text:
         col = col + 4 - col % 4 if ch == "\t" else col + 1
     return col
+
+
+def blanks(text: str) -> str:
+    """A line's leading spaces and tabs."""
+    return text[:len(text) - len(text.lstrip(" \t"))]
 
 
 def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, int]:
@@ -2432,14 +2439,14 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
             return
         for text in inline_visible("\n".join(para)).split("\n"):
             seen.append(text)
-            if current and len(text) - len(text.lstrip(" ")) <= 3 and NOT_DO_RE.match(text.lstrip(" ")):
+            if current and column(blanks(text)) <= 3 and NOT_DO_RE.match(text.lstrip(" \t")):
                 found[current] = True
         para.clear()
 
     for n, line in enumerate(body.split("\n")):
         line = line.removesuffix("\r")
         if comment is not None and within and (not QUOTE_RE.match(line).end() if within[0] else
-                                                line.strip(" \t") and column(line) < within[1]):
+                                                line.strip(" \t") and column(blanks(line)) < within[1]):
             comment = within = None  # its container ended, and the comment with it (ESC-661): the line is read
         if comment is not None:
             if (end := line.find("-->")) >= 0:  # what follows the comment on its last line shows
@@ -2448,16 +2455,16 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
                 flush()
             continue
         if fence:
-            rest = line
+            rest, start = line, 0  # start: the column where rest starts
             if fence[2]:  # a fence in a quote ends with the quote
                 quote = QUOTE_RE.match(line).end()
-                fence, rest = (fence, line[quote:]) if quote else (None, line)
-            elif fence[3] and line.strip() and len(line) - len(line.lstrip(" ")) < fence[3]:
+                fence, rest, start = (fence, line[quote:], column(line[:quote])) if quote else (None, line, 0)
+            elif fence[3] and line.strip() and column(blanks(line)) < fence[3]:
                 fence = None  # a fence in a list item ends with the item
             if fence:
-                ind = len(rest) - len(rest.lstrip(" "))
-                run = len(rest) - ind - len(rest[ind:].lstrip(fence[0]))
-                if ind <= fence[3] + 3 and run >= fence[1] and not rest[ind + run:].strip():
+                pad = blanks(rest)
+                run = len(rest) - len(pad) - len(rest[len(pad):].lstrip(fence[0]))
+                if column(pad, start) - start <= fence[3] + 3 and run >= fence[1] and not rest[len(pad) + run:].strip():
                     fence = None
                 else:
                     seen.append(line)
@@ -2466,7 +2473,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
         if not content:
             flush()
             continue
-        col = column(line)
+        col = column(blanks(line))
         k = bisect.bisect_right(items, col)  # the open items this line is indented into
         rel = col - (items[k - 1] if k else 0)
         if rel >= 4:  # a paragraph's continuation, never a label (ESC-678), or indented code (ESC-672)
@@ -2479,13 +2486,16 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
         quote = QUOTE_RE.match(content).end()
         marks = LIST_RE.match(content, quote).end()
         text = content[marks:]
+        inner = column(content[:marks], col)  # the column after the quote and list markers
+        if quote and not marks > quote and column(blanks(text), inner) - inner <= 3:  # `>   ```` (ESC-663)
+            text = text.lstrip(" \t")
         if text[:1] in ("`", "~") and (run := len(text) - len(text.lstrip(text[0]))) >= 3 and (
                 text[0] == "~" or "`" not in text[run:]):
             flush()
             del items[k:]
             if marks > quote and not quote:
-                items.append(col + marks)
-            fence = (text[0], run, quote > 0, col + marks if marks and not quote else items[-1] if items else 0)
+                items.append(inner)
+            fence = (text[0], run, quote > 0, inner if marks and not quote else items[-1] if items else 0)
             continue
         heading = None if quote or marks else HEADING_RE.match(content)
         starts = quote or marks or heading or text.startswith("<!--")  # a block that interrupts a paragraph
@@ -2506,7 +2516,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
                 found[current] = True
         elif text.startswith("<!--"):  # an HTML comment block, at the margin, in a quote or a list item (ESC-660)
             if marks > quote and not quote:
-                items.append(col + marks)
+                items.append(inner)
             if (end := text.find("-->", 4)) >= 0:
                 para.append(text[end + 3:])
                 flush()
@@ -2515,7 +2525,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
                 within = (True, 0) if quote else (False, items[-1]) if items else None
         else:
             if marks and not quote:
-                items.append(col + marks)
+                items.append(inner)
             in_quote = quote > 0
             para.append(" " * rel + content)
     flush()
