@@ -387,39 +387,60 @@ beneath it. A revert counts only when its change is the reverted commit's invert
 Reserved for the human always: production deploys, money, legal, deleting data.
 
 Planning has separate roles too, as building does: the agent that wrote a plan doesn't grade it.
-Two read-only agents read it cold before each approval. The `context-auditor` reads the context at
-the end of every intake and the PRD before gate 2: invention, contradictions, gaps without an owner,
-In lines that trace to nothing in the context, metrics whose way of measuring can't count them,
-users with an In line and no journey. It answers as four readers (builder, tester, operator,
-planner) and gives `READY` (no findings), `READY WITH GAPS` (only honest, non-blocking gaps) or
-`NOT READY`. The `backlog-auditor` reads the backlog before gate 5: it runs the doctor first, then
-checks what the doctor can't see — a story that cites an In line its scenarios don't deliver, a
-dependency on something a later wave creates, touches that miss a path, a dimension its scenarios
-imply but it doesn't declare, a declared dimension with only the happy path, a wave order that puts
-a could before a must. It judges only the lenses the project's profile gets (a story that introduces
-anything build-story adds a trait for, such as the first table, screen or API app, declares its
-lenses) and every story file on disk, drafts included, except those the ledger lists past `ready` (a
-finding on the content of one of those, or of one still `unknown` after the ledger completes its
-history and the pushed branches are fetched (with no `origin`, the auditor reads the local branches
-and says so; if the fetch fails or `ledger.py history` doesn't then say the history is complete, it
-says the read is partial and automatic mode stops), is a note for the person; a doctor error on a
-story past `ready` makes the verdict `NOT READY`, never a note, and a line no story delivers still
-counts), and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or
-`NOT READY`. Both auditors leave the shape to the doctor. After the fixes, `plan-intake` and
-`plan-backlog` run their auditor once more, never a third time, per round: a round starts at the
-draft, at a change the person asks for and at a resume. The latest verdict is the one shown and
-acted on. The person sees it at the gate; on `NOT READY` or open findings, they accept each finding
-by name, never with a bare yes. Automatic mode approves the context only with no blocking gap open
-and on `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no blocking gap open; any
-other verdict waits for the person. `project-new`, `project-adopt` and `plan-backlog` (run on its
-own) record that stop in `.keelokit/state.toml`, so a resume waits for the person too; it stays open
-until the person approves, and automatic mode never removes it. `plan-backlog` never drops, deletes
-or edits a story past `ready`, and the auditor checks that its file on disk is unchanged since the
-round's base, the commit the round started on after `plan-backlog` fast-forwarded the trunk, never
-against the story's branch, where build-story writes (a change or a deletion makes the verdict
-`NOT READY`; a file missing that the base never had means the checkout is behind origin); for a
-doctor error on one, `plan-backlog` shows the ways out (feature mode, or stopping or re-scoping the
-story). The verdicts are judgement, so no doctor check enforces them.
+Two read-only agents read it cold before each approval. Both leave the shape to the doctor. Their
+verdicts are judgement, so no doctor check enforces them.
+
+The `context-auditor` reads the context at the end of every intake and the PRD before gate 2. It
+looks for invention, contradictions and gaps without an owner. It also looks for In lines that
+trace to nothing in the context, metrics whose way of measuring can't count them, and users with
+an In line and no journey. It answers as four readers: builder, tester, operator and planner. Its
+verdict is `READY` when there are no findings, `READY WITH GAPS` when the only findings are
+honest, non-blocking gaps, and `NOT READY` otherwise.
+
+The `backlog-auditor` reads the backlog before gate 5. It runs the doctor first, then checks what
+the doctor can't see:
+
+- a story that cites an In line its scenarios don't deliver;
+- a dependency on something a later wave creates;
+- touches that miss a path;
+- a dimension its scenarios imply but it doesn't declare, or a declared dimension with only the
+  happy path;
+- a wave order that puts a could before a must.
+
+It judges only the lenses the project's profile gets. A story that introduces anything
+build-story adds a trait for, such as the first table, screen or API app, declares those lenses.
+It sizes stories by the doctor's STORY-1. Its verdict is `READY`, `READY WITH FIXES` or
+`NOT READY`.
+
+Which stories it judges, and how it treats the started ones:
+
+- Before it reads the ledger, it completes the history and fetches the pushed branches. With no
+  `origin`, it reads the local branches and says so. If the fetch fails, or `ledger.py history`
+  then doesn't say the history is complete, the verdict says the read is partial and automatic
+  mode stops.
+- It judges every story file on disk, drafts included, except those the ledger lists past `ready`.
+- A finding on the content of a story past `ready`, or of one still `unknown`, is a note for the
+  person.
+- A doctor error on a story past `ready` is never a note: it makes the verdict `NOT READY`.
+  `plan-backlog` then shows the ways out: feature mode, or stopping or re-scoping the story.
+- A line no story delivers still counts toward the verdict, even when a started story cites it.
+- `plan-backlog` never drops, deletes or edits a story past `ready`. The auditor checks that its
+  file on disk is unchanged since the round's base: the commit the round started on, after
+  `plan-backlog` fast-forwarded the trunk. A change or a deletion makes the verdict `NOT READY`.
+  A missing file the base never had means the checkout is behind origin. The auditor never
+  compares with the story's branch, where build-story writes.
+
+After the fixes, `plan-intake` and `plan-backlog` run their auditor once more, never a third
+time. The count is per round: a round starts at the draft, at a change the person asks for and at
+a resume. The latest verdict is the one shown and acted on. The person sees it at the gate. On
+`NOT READY` or open findings, they accept each finding by name, never with a bare yes.
+
+Automatic mode approves the context only with no blocking gap open and on `READY` or
+`READY WITH GAPS`. It approves the backlog only on `READY` with no blocking gap open. Any other
+verdict waits for the person. `project-new` and `project-adopt` record that stop in
+`.keelokit/state.toml`, and so does `plan-backlog` when it runs on its own. A resume then waits
+for the person too. The stop stays open until the person approves, and automatic mode never
+removes it.
 
 ## Workflows: where the shape of the work is code
 
