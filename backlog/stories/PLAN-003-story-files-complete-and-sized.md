@@ -82,3 +82,6 @@ below, `Story: PLAN-003` trailer on the completing commit.
 - Round 3 · head 5be29dfb4d5d1733844b218e826793f7c08a8113 · 2 findings: ESC-675, ESC-676 · fixed in 87da3a3 (tests), 09a95f3
   - LOW: underscore emphasis around the Does NOT do label was refused (ESC-675); a Spanish sentence starting "No hace falta" passed for the list, so the label now needs a colon or the end of the line (ESC-676).
   - Held: round 1 and 2's fixes, fences in lists and quotes, code spans, CRLF, done and upkeep stories, the thresholds, INV-006, linear time on 40 MB inputs, both copies alike, TRACE-1 unchanged.
+- Round 4 · head 9be5bb3e877e17fb5e725d0433c233195996f321 · 2 findings: ESC-677, ESC-678 · fixed in 6feb0ad (tests), 35b9048
+  - LOW: a `<!--` starting a line and never closed hid the rest of the story from a reader while the doctor counted every section (ESC-677; now an error naming its line); a Does NOT do label nested 4 spaces under a list item was read as code (ESC-678).
+  - Held: about 50 label and heading forms, both copies identical by AST and end to end, INV-006, the size warning stays a warning, TRACE-1's scenario pattern unchanged on 300k fuzzed inputs, linear time up to 16 MB.
