@@ -2434,9 +2434,9 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
       story in a renderer, and here too (ESC-677);
     - the scenarios a reader sees, for the size warning: those in code count, those in a comment don't (ESC-673).
     Blocks: fenced code, opened and closed as CommonMark says, after a list marker or a quote too (ESC-631, ESC-633,
-    ESC-670); an HTML comment block (a line starting with `<!--` up to the line holding `-->`, ESC-632); indented
-    code (4 columns past the open list item, or the margin; ESC-678, ESC-679), which never interrupts a paragraph;
-    headings; list items; paragraphs. A block at the margin ends an open list (ESC-693), except a paragraph's lazy
+    ESC-670); an HTML comment block (a line, a quote or a list item's content starting with `<!--`, up to the line
+    holding `-->`, across blank lines; ESC-632, ESC-660); indented code (4 columns past the open list item, or the
+    margin; ESC-678, ESC-679), which never interrupts a paragraph; headings; list items; paragraphs. A block at the margin ends an open list (ESC-693), except a paragraph's lazy
     continuation line. Code is code: nothing in it pairs with anything outside it."""
     found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
     seen: list[str] = []  # the lines a reader sees, for the scenario count
@@ -2505,7 +2505,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
             fence = (text[0], run, quote > 0, col + marks if marks and not quote else items[-1] if items else 0)
             continue
         heading = None if quote or marks else HEADING_RE.match(content)
-        starts = quote or marks or heading or content.startswith("<!--")  # a block that interrupts a paragraph
+        starts = quote or marks or heading or text.startswith("<!--")  # a block that interrupts a paragraph
         if not starts and para:  # the paragraph goes on (a lazy line keeps the list open)
             para.append(" " * rel + content)
             continue
@@ -2521,9 +2521,11 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
                     found.setdefault(current, False)
             elif current and NOT_DO_RE.match(name):
                 found[current] = True
-        elif content.startswith("<!--") and not (quote or marks):  # an HTML comment block
-            if (end := content.find("-->", 4)) >= 0:
-                para.append(content[end + 3:])
+        elif text.startswith("<!--"):  # an HTML comment block, at the margin, in a quote or a list item (ESC-660)
+            if marks > quote and not quote:
+                items.append(col + marks)
+            if (end := text.find("-->", 4)) >= 0:
+                para.append(text[end + 3:])
                 flush()
             else:
                 comment = n
