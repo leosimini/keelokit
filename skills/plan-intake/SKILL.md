@@ -35,7 +35,7 @@ Read before starting: `references/question-bank.md` and `references/context-form
 - High-signal probes: the last time this problem hurt (a concrete story), what they use today
   and why it fails, what would make them abandon the product, the rule that must never break.
 - Separate wish from requirement: "is it required to launch, or where you want to get to?"
-  Wishes go to the PRD's later scope, not to constraints.
+  Wishes go to the PRD's Later bucket (`**Later:**` under Scope), not to constraints.
 - Three unanswered in a row in one block → stop the block, record gaps with the right owner,
   move on.
 

@@ -10,16 +10,29 @@ Status: draft | approved (<date>) · Owner: <name>
 |---|---|---|
 
 ## Success metrics
-| Metric | Target | By | How it is measured |
-|---|---|---|---|
+| Id | Metric | Target | By | How it is measured |
+|---|---|---|---|---|
+| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |
 <Numbers and dates only. No "increase engagement".>
+
+## Key journeys
+- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)
+<One line per journey that must work end to end; it ends with the In lines it walks.>
 
 ## Scope
 **In (MVP):**
-- <capability> — for <user>
+- [SC-001] (must) <capability> — for <user>
+- [SC-002] (should) <capability> — for <user>
+
+**Later:**
+- [SC-010] <capability> — when: <the condition that brings it in>
 
 **Out (explicitly):**
-- <capability> — why not now
+- [SC-020] <capability> — why not now
+
+<Ids: SC-nnn (scope), JRN-nnn (journeys), MET-nnn (metrics), three digits, unique, never renumbered
+or reused; a line that changes bucket keeps its id. Every In line has (must), (should) or (could)
+right after its id. Stories name the ids they deliver in `serves`; the doctor checks it (PRD-1).>
 
 ## Requirements beyond features
 <From docs/context/constraints.md: regulation, budget ceiling, dates, integrations, platforms.

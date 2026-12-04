@@ -13,8 +13,8 @@ when its state is `on-trunk` or later.
 ## 1. Epics
 
 3–7 epics that map to the PRD's in-scope capabilities, each with: id (short uppercase word,
-e.g. `AUTH`), goal in one sentence, the PRD line it serves, and what is explicitly outside it.
-Anything in the PRD's "out" list never becomes a story.
+e.g. `AUTH`), goal in one sentence, the PRD lines it serves (`SC-nnn`), and what is explicitly
+outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 
 ## 2. Stories
 
@@ -27,7 +27,9 @@ Anything in the PRD's "out" list never becomes a story.
   `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`: a screen implies at least `ux`, `ui`, `i18n`,
   `a11y`; an endpoint implies `api`, `contract`, `auth`), and `invariants` (the `INV-nnn` from
   `docs/context/domain.md` the story must keep; listing any means declaring `integrity`, and
-  touching a critical area from `.keelokit/critical.toml` means both). No `status`. Optional
+  touching a critical area from `.keelokit/critical.toml` means both), and `serves` (the PRD ids
+  it delivers: In lines `SC-nnn`, journeys `JRN-nnn`, metrics `MET-nnn`; never a Later or Out
+  line). No `status`. Optional
   `origin` when the story comes from somewhere other than the first plan:
   `"bugbash:<date> <finding id>"` or `"feature:<date>"` (a later feature intake).
 - Body sections, in order:
@@ -55,12 +57,19 @@ Anything in the PRD's "out" list never becomes a story.
 - Stories already done (`on-trunk` or later in `python3 .keelokit/bin/ledger.py`) are never edited,
   renumbered or deleted; changes to done work become new stories. While the ledger says `unknown`,
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
-- Every PRD in-scope line is covered by at least one story; every story traces to one.
+- Every In line and every journey of the PRD is served by at least one story; every story
+  `serves` at least one id. A PRD without ids (written before them) gets them now: number its
+  lines, keep the buckets, and add `serves` to every open story.
+- Every metric measured in the product (a count of bookings, not a survey) gets a story that
+  instruments it — an event, a query or a report — and serves its `MET-nnn`.
+- `python3 .keelokit/bin/doctor.py` checks all of this (rule PRD-1): an open story without
+  `serves`, an id the PRD doesn't define, a Later or Out line served, an In line or journey no
+  story serves.
 
 ## 4. Prioritise and wave
 
-1. Order: what unblocks the most first (foundations, then the core user journey), then PRD
-   priority, then risk (unknowns early).
+1. Order: dependencies first (foundations, then the core user journey), then the PRD priority of
+   the In lines a story serves: must, then should, then could; then risk (unknowns early).
 2. Waves: a story goes in the earliest wave where all `depends_on` are in earlier waves **and**
    its `touches` don't overlap any other story in the same wave (same file, or one path inside
    another) **and** it shares no critical area with another story of the wave. Overlap → next
