@@ -72,3 +72,6 @@ its id, both doctor copies changed alike, `## Unreleased` has the user-facing li
 below, `Story: PLAN-003` trailer on the completing commit.
 
 ## Breaker rounds
+- Round 1 · head 583e52ab3bbff2e7850356e79a7e6d5bc7319a2a · 6 findings: ESC-630, ESC-631, ESC-632, ESC-633, ESC-634, ESC-635 · fixed in 6af5608 (tests), 42de716
+  - MEDIUM: the heading pattern took time with the square of a long heading line (ESC-630); a Does NOT do line inside a fence counted (ESC-631); HTML comments counted (ESC-632). LOW: fences ignored their character and length (ESC-633); list, quote and subheading forms of Does NOT do were refused (ESC-634); a `###` heading named a section (ESC-635). The reviewer's ESC-636 (the error names the accepted form) fixed in the same commit.
+  - Held: valid EN/ES stories in any case or Unicode form, CRLF, done and upkeep stories, shallow clones as warnings, the size thresholds, INV-006 on every probe, both copies alike, no traceback on NUL, 100k fences or a 5 MB body.
