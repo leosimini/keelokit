@@ -649,6 +649,40 @@ class StoryShapeTest(unittest.TestCase):
             with self.subTest(sid):
                 self.missing(out, sid, "does not do")
 
+    # ── Round 5: cold breaker 5 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r5_a_label_paragraph_continuing_a_list_item_counts(self):
+        """Breaker round 5 (ESC-679): `- **Scope**: x`, a blank line, then `    Does NOT do:` is a paragraph of that
+        list item, yet was refused as an indented code block. After a plain paragraph, or once the list has ended, a
+        4-space label is still code."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy this story exists.\n\n- **Scope**: the doctor check "
+                                                  "only.\n\n    Does NOT do:\n\n    - Judge quality.\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n    Does NOT do:\n\n    - Judge quality.\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n\n- **Scope**: x.\n\nOther text.\n\n"
+                                                  "    Does NOT do:\n\n    - Judge quality.\n"}),
+        })
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        for sid in ("AUTH-002", "AUTH-003"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
+    def test_PLAN_003_S1_r5_a_code_span_wrapped_across_lines_pairs_its_backticks(self):
+        """Breaker round 5 (ESC-690): a code span hard-wrapped over two lines of one paragraph shifted the per-line
+        backtick pairing, so a `<!--` in backticks later on its closing line opened a comment that a `-->` in backticks
+        in the Definition of done closed, and every section between went missing. Backticks pair across the lines of
+        one paragraph; a real comment still hides what it holds."""
+        ctx = ("## Context\nThe doctor strips comments from the story file named `backlog/stories/\n"
+               "<ID>-*.md` before it reads it, so a `<!--` with no end hides nothing.\n\nDoes NOT do:\n- x\n")
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": ctx, "definition of done":
+                                       "## Definition of done\nverify green; a `-->` without its start is text.\n"}),
+            "AUTH-002": body(EN, swap={"context": ctx, "testable units": "<!--\n## Testable units\n-->\n"}),
+        })
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.missing(out, "AUTH-002", "testable units")
+        for present in ("user story", "acceptance criteria", "does not do"):
+            self.assertFalse(any(present in e.lower() for e in self.story1(out, "AUTH-002")), (present, out))
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
