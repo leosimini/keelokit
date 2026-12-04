@@ -11,12 +11,14 @@ wrote it believes each story delivers what it cites. You check.
 Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context/` (invariants in
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
-project has any. Read each story's `state` from `python3 .keelokit/bin/ledger.py --json`. Judge
-only the stories it says are `defined` or `ready`: nobody has started them. A story `in-progress`
-or `delivered` is work an agent is building or has built, and one `on-trunk`, `in-version`,
-`in-staging` or `in-production` is done: count what they deliver, but never ask the planner to
-change them. A finding on a story `in-progress` or `delivered` goes to the person as a note; notes
-don't count toward the verdict.
+project has any. Judge every story file under `backlog/stories/` on disk, except the ones
+`python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
+stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
+`defined` or `ready`, a draft it doesn't list, or one it marks `unknown` is judged. A story
+`in-progress` or `delivered` is work an agent is building or has built, and one `on-trunk`,
+`in-version`, `in-staging` or `in-production` is done: count what they deliver, but never ask the
+planner to change them. A finding on a story the ledger lists past `ready` goes to the person as
+a note; notes don't count toward the verdict.
 
 The doctor checks the shape (ids, sections, sizes, `serves`, coverage by id, wave clashes, a
 critical area without its dimension); you leave that to it and keep the judgement it can't make.

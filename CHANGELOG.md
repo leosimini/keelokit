@@ -32,8 +32,8 @@
   creates, touches that miss a path, dimensions the touches, scenarios or context imply, a declared dimension with not
   one uncomfortable case, a wave order that puts a could before a must or leaves unknowns late. It judges only the
   lenses the project's profile gets and sizes stories as the doctor's STORY-1 does (12 scenarios, 10 touches). It
-  judges only stories nobody has started (`defined`, `ready`); a finding on one in progress or delivered is a note for
-  the person, and `plan-backlog` never edits it. It answers `READY`, `READY WITH FIXES` or `NOT READY` with each
+  judges every story file on disk, drafts included, except those the ledger lists past `ready`: a finding on one of
+  those is a note for the person, and `plan-backlog` never edits it. It answers `READY`, `READY WITH FIXES` or `NOT READY` with each
   finding's story id and fix. The `context-auditor` is no longer optional: every intake ends with it, and it now
   checks the PRD's ids too (each In line traces to the context, each metric's way of measuring can count it, the
   journeys cover every user with an In line, each quality target's check can see it fail), reading as the planner as

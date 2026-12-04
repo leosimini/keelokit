@@ -396,16 +396,16 @@ READY`. The `backlog-auditor` reads the backlog before gate 5: it runs the docto
 what the doctor can't see — a story that cites an In line its scenarios don't deliver, a dependency
 on something a later wave creates, touches that miss a path, a dimension its scenarios imply but it
 doesn't declare, a declared dimension with only the happy path, a wave order that puts a could
-before a must. It judges only the lenses the project's profile gets, only the stories nobody has
-started (`defined`, `ready`; a finding on one in progress or delivered is a note for the person),
-and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or `NOT READY`. Both
-auditors leave the shape to the doctor. After the fixes, `plan-intake` and `plan-backlog` run their
-auditor once more, never a third time, per round: a round starts at the draft, at a change the
-person asks for and at a resume. The latest verdict is the one shown and acted on. The person sees
-it at the gate; on `NOT READY` or open findings, they accept each finding by name, never with a bare
-yes. Automatic mode approves the context only with no blocking gap open and on `READY` or `READY
-WITH GAPS`, and the backlog only on `READY` with no blocking gap open; any other verdict waits for
-the person. The verdicts are judgement, so no doctor check enforces them.
+before a must. It judges only the lenses the project's profile gets and every story file on disk,
+drafts included, except those the ledger lists past `ready` (a finding on one of those is a note for
+the person), and sizes stories by the doctor's STORY-1. It gives `READY`, `READY WITH FIXES` or `NOT
+READY`. Both auditors leave the shape to the doctor. After the fixes, `plan-intake` and
+`plan-backlog` run their auditor once more, never a third time, per round: a round starts at the
+draft, at a change the person asks for and at a resume. The latest verdict is the one shown and
+acted on. The person sees it at the gate; on `NOT READY` or open findings, they accept each finding
+by name, never with a bare yes. Automatic mode approves the context only with no blocking gap open
+and on `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no blocking gap open; any
+other verdict waits for the person. The verdicts are judgement, so no doctor check enforces them.
 
 ## Workflows: where the shape of the work is code
 
