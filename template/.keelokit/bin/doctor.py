@@ -703,17 +703,31 @@ SETUP_STEPS = re.compile(r"(checkout|setup-node|action-setup|setup-uv|setup-pyth
 ALWAYS = {v: rf"(?i:(?P<q>['\"]?)(?:{v}|\$\{{\{{\s*{v}\s*\}}\}})(?P=q))[ \t]*(?:#.*)?$" for v in ("true", "false")}
 
 
+# A JS/TS string literal or comment, from its first character: strings end at their quote or, but for template
+# literals, at the end of the line; a `/* … */` comment at its `*/` or the end of the text. Every alternative matches
+# from where it starts, so one `sub` reads the text once (ESC-640).
+JS_SKIP_RE = re.compile(r"""'(?:[^'\\\n]|\\.)*'?|"(?:[^"\\\n]|\\.)*"?|`(?:[^`\\]|\\.)*`?|//[^\n]*|/\*.*?(?:\*/|\Z)""", re.S)
+
+
+def strip_js_comments(text: str) -> str:
+    """JS/TS source without its `//` and `/* … */` comments (a JSDoc block too), in one linear pass that steps over
+    string literals, so `// it('…')` is no test and a title holding `//` or `/*` keeps it (ESC-640). A comment
+    becomes one space; an unclosed `/*` runs to the end."""
+    return JS_SKIP_RE.sub(lambda m: " " if m.group().startswith("/") else m.group(), text)
+
+
 def test_titles(text: str, path: str = "") -> list[str]:
     if path.endswith(".py"):
         return py_test_titles(text)
-    return [m.group(2) for m in TEST_TITLE_RE.finditer(text)]
+    return [m.group(2) for m in TEST_TITLE_RE.finditer(strip_js_comments(text))]
 
 
 def py_test_titles(text: str) -> list[str]:
     """Active Python tests (`def test_*`, in a class or not), as titles that cite like the JS ones. Like
     `it.skip` and `it.failing`, these don't count: a test or class under a skip or expected-failure decorator
     (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail), a module with a
-    skipping `pytestmark`, a test whose first statement is `self.skipTest(…)`. A file that doesn't parse
+    skipping `pytestmark`, a test whose first statement is `self.skipTest(…)` or `raise SkipTest(…)`
+    (`unittest.SkipTest` too, ESC-641), past a docstring. A file that doesn't parse
     (or nests too deep to) has none."""
     try:
         tree = ast.parse(text)
@@ -734,6 +748,9 @@ def py_test_titles(text: str) -> list[str]:
         first = body[0] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and body else None
         if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and len(body) > 1:
             first = body[1]  # past the docstring
+        if isinstance(first, ast.Raise) and first.exc is not None:
+            exc = first.exc.func if isinstance(first.exc, ast.Call) else first.exc
+            return getattr(exc, "attr", getattr(exc, "id", None)) == "SkipTest"
         return (isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
                 and isinstance(first.value.func, ast.Attribute) and first.value.func.attr in ("skipTest", "skip"))
 
@@ -2214,7 +2231,9 @@ def check_invariants() -> dict[str, str]:
 
 # ── Quality targets (PLAN-002): `- [NFR-001] [MUST] … within 800 ms … — check: test (S1)` in docs/context/constraints.md ──
 CONSTRAINTS_PATH = "docs/context/constraints.md"
-NFR_DEF_RE = re.compile(r"^\s*[-*]\s*\[(NFR-\d{3})\](.*)$")
+# A list item (`-`, `*`, `+`, `1.`) whose first word, bold or not, bracketed or not, reads as an NFR id: a target when
+# it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643).
+NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(?:\*\*)?(\[?)([A-Za-z]{3}[-_]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
 NFR_CHECK_RE = re.compile(r"\bcheck:[ \t]*([A-Za-z]*)")
 NFR_SOURCE_RE = re.compile(r"\(S\d+\)")  # the source note, `(S1)`: no number of the target's
@@ -2225,21 +2244,33 @@ def check_quality_targets() -> dict[str, str]:
     """Quality targets defined in docs/context/constraints.md, comments left out: id → its check (test, monitor or
     review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] right after the id, a
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
-    the id."""
+    the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
+    the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644)."""
     path = ROOT / CONSTRAINTS_PATH
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
+    section = False
     for line in strip_comments(text).splitlines():
-        if not (m := NFR_DEF_RE.match(line)):
+        if line.startswith("#"):
+            section = line.lstrip("#").strip().lower().startswith("quality targets")
             continue
-        nid, rest = m.groups()
+        if not (m := NFR_ITEM_RE.match(line)) or m.group(2)[:3].lower() != "nfr":
+            continue
+        opened, nid, closed, rest = m.groups()
+        if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
+            if section:
+                errors.append(f"{CONSTRAINTS_PATH}: quality target '{opened}{nid}{closed}' has a malformed id: write "
+                              "[NFR-nnn], three digits, e.g. [NFR-001]")
+            continue
         if nid in found:
             errors.append(f"{CONSTRAINTS_PATH}: {nid} is defined twice — an id is unique and never reused")
             continue
         level = NFR_LEVEL_RE.match(rest)
         body = rest[level.end():] if level else rest
-        check = NFR_CHECK_RE.search(body)
+        check = None
+        for check in NFR_CHECK_RE.finditer(body):  # the last one: the line's own `— check: <kind>` (ESC-644)
+            pass
         kind = check.group(1).lower() if check else ""
         target = NFR_SOURCE_RE.sub("", body[:check.start()] if check else body)
         missing = [what for what, ok in (("[MUST] or [SHOULD] right after the id", level),
@@ -2649,7 +2680,7 @@ def read_prd() -> dict | None:
 
 
 def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: str | None,
-              trunk_done: dict[str, dict], checked: set[str], corpus: str) -> None:
+              trunk_done: dict[str, dict], checked: set[str], cited_ids: set[str]) -> None:
     """PRD-1: docs/prd.md's ids are well formed, every open story serves ids the PRD defines in scope, and every In
     line and journey is served by a story (a metric: a warning). Off, with one warning, while the PRD has no SC id;
     silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4), and while
@@ -2658,7 +2689,8 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
     takes nothing away (ESC-651). Vague phrases are checked only once PRD-1 is on, on purpose: a PRD written before the
     ids never turns red.
     JRN-1 (PLAN-002): a journey whose serving stories are all done (one at least, and one of them `checked`: not
-    reconstructed) is cited by an active test title in `corpus`. An unknown done state leaves `done` empty: no JRN-1."""
+    reconstructed) is cited by an active test title (`cited_ids`), also when no story file is left in the tree: a pull
+    request deleting them all keeps the trunk's (ESC-642). An unknown done state leaves `done` empty: no JRN-1."""
     prd = read_prd()
     if prd is None:
         return
@@ -2732,6 +2764,15 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
                 warnings.append(f"story {sid}: {problem} (PRD-1; done state unknown, an error if it is not done)")
             else:
                 errors.append(f"story {sid}: {problem} (PRD-1)")
+    walkers: dict[str, list[str]] = {}  # journey → the stories that serve it
+    for sid, ids in serving.items():
+        for i in set(ids) & journeys.keys():
+            walkers.setdefault(i, []).append(sid)
+    for iid, sids in walkers.items():
+        if (all(s in done or s in trunk_done for s in sids) and any(s in checked for s in sids)
+                and iid not in cited_ids):
+            errors.append(f"journey {iid}: every story that serves it is done ({', '.join(sorted(sids))}) but no active "
+                          f"test title cites {iid}: the story that finished it adds the end-to-end test (JRN-1)")
     if not planned:  # nothing planned yet: nothing to cover the PRD with
         return
     served = {i for ids in serving.values() for i in ids}
@@ -2749,15 +2790,6 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
     for iid in journeys:
         if iid not in served:
             unserved.append(f"{PRD_PATH}: journey {iid} is served by no story{may} (PRD-1)")
-    walkers: dict[str, list[str]] = {}  # journey → the stories that serve it
-    for sid, ids in serving.items():
-        for i in set(ids) & journeys.keys():
-            walkers.setdefault(i, []).append(sid)
-    for iid, sids in walkers.items():
-        if (all(s in done or s in trunk_done for s in sids) and any(s in checked for s in sids)
-                and not re.search(rf"\b{re.escape(iid)}\b", corpus)):
-            errors.append(f"journey {iid}: every story that serves it is done ({', '.join(sorted(sids))}) but no active "
-                          f"test title cites {iid}: the story that finished it adds the end-to-end test (JRN-1)")
     for iid in metrics:
         if iid not in served:
             warnings.append(f"{PRD_PATH}: metric {iid} is served by no story — plan one that instruments it (an event, "
@@ -2891,6 +2923,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
     cited = {(corpus[max(0, m.start() - n):m.start()], m.group(1))
              for m in re.finditer(r"\.([Ss]\d+)\b", corpus) for n in lengths}
     proven: dict[str, bool] = {}  # one search per invariant, not per story
+    # The NFR and JRN ids active titles cite, read once (QUAL-1, JRN-1): `\bNFR-001\b`, as the invariants are searched
+    cited_ids = set(re.findall(r"\b((?:NFR|JRN)-\d+)\b", corpus))
     for sid in sorted(checked):
         untested = [f"{sid}.{s}" for s in judged[sid][0] if (sid, s) not in cited]
         if untested:
@@ -2902,10 +2936,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites invariant {', '.join(unproven)} (INV-1)")
         # QUAL-1 (PLAN-002): as INV-1, for the quality targets it lists whose check is a test (monitor, review: none)
-        for i in judged[sid][2]:
-            if i not in proven and targets.get(i) == "test":
-                proven[i] = bool(re.search(rf"\b{re.escape(i)}\b", corpus))
-        unproven = [i for i in judged[sid][2] if targets.get(i) == "test" and not proven[i]]
+        unproven = [i for i in judged[sid][2] if targets.get(i) == "test" and i not in cited_ids]
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites quality target {', '.join(unproven)} "
                           "(QUAL-1)")
@@ -2923,7 +2954,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
     # HARN-029: in a pull request, the trunk's copy of a done story says what it serves too (ESC-651)
     trunk_done = {sid: m for sid, m in trunk.items()
                   if (r := by_path.get(m["_path"]) or records.get(sid)) and r.get("state") in ON_TRUNK}
-    check_prd(stories, done, valid, gap, trunk_done, checked, corpus)
+    check_prd(stories, done, valid, gap, trunk_done, checked, cited_ids)
     return {"total": total, "done": done, "done_count": done_count, "ready": ready, "stories": stories,
             "unknown": gap, "reconstructed": reconstructed}
 
