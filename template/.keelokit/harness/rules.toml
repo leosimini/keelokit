@@ -201,6 +201,14 @@ why = "Stories were marked done with acceptance criteria no test exercised."
 enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
 
 [[rule]]
+id = "PRD-1"
+level = "MUST"
+rule = "Give every PRD line an id (SC-nnn, JRN-nnn, MET-nnn) and every open story a `serves` list of the ids it delivers: none in Later or Out, and every In line and journey served by a story."
+why = "Nobody could tell whether a must-have line was never planned, or whether a story built something the PRD left out."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
+
+[[rule]]
 id = "SAST-1"
 level = "MUST NOT"
 rule = "Merge code with a Semgrep error finding (injection, unsafe APIs, hard-coded secrets)."

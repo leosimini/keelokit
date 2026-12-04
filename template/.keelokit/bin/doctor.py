@@ -32,7 +32,8 @@ tracked; every invariant in domain.md has an id and a class; critical areas poin
 backlog stories are well-formed, stories in one wave don't touch the same paths or the same
 critical area, a story touching a critical area declares `integrity` and its invariants, and every
 scenario and invariant of a done story is cited by an active test title; the escape log names the
-check each escaped bug left behind. Status is never stored in a file (INV-005, read through the ledger).
+check each escaped bug left behind; docs/prd.md's ids are well formed, open stories serve only its in-scope ids
+and every In line and journey is served (PRD-1). Status is never stored in a file (INV-005, read through the ledger).
 
 Process checks (CI-1, CI-2, FMT-1, FLAKY-1, MIG-1, DEBT-1): no CI job without `timeout-minutes` and
 none whose timeout, test timeout or retries grew since main (split or shard instead); every CI job
@@ -226,7 +227,7 @@ SHAPES = {
     # Story front matter (backlog/README.md).
     "backlog/stories/*.md": ({"id": "text", "epic": "text", "title": "text", "wave": "whole", "depends_on": "texts",
                               "touches": "texts", "dimensions": "texts", "invariants": "texts", "origin": "text",
-                              "upkeep": "text"}, {}),
+                              "upkeep": "text", "serves": "texts"}, {}),
 }
 
 # The [local] table of .keelokit/profile.toml, which bin/run-local.sh reads: key → the kinds it accepts.
@@ -2480,6 +2481,134 @@ def upkeep_story(meta: dict, valid: dict[str, str | None]) -> bool:
     return meta.get("upkeep") in UPKEEP and meta.get("risky") is True and valid.get(meta.get("id")) == meta["upkeep"]
 
 
+# ── PRD-1 (PLAN-001): the PRD's lines have ids, and every story says which ones it serves ──
+PRD_PATH = "docs/prd.md"
+PRD_LINE_RE = re.compile(r"^\s*[-*]\s*\[((?:SC|JRN)-\d{3})\]\s*(.*)$")  # `- [SC-001] (must) …`, `- [JRN-001] …`
+PRD_MET_RE = re.compile(r"^\s*\|\s*(MET-\d{3})\s*\|")  # a row of the Success metrics table
+PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
+PRD_BOLD_RE = re.compile(r"^\s*\*\*([^*]+)\*\*\s*:?\s*$")
+# The bold heading above a scope line is its bucket, in English or Spanish: `**In (MVP):**`, `**Después:**`.
+PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
+
+
+def read_prd() -> dict | None:
+    """docs/prd.md's ids, comments left out; None when there is no PRD. `scope`: SC id → (bucket or None, priority or
+    None); `journeys`: JRN id → the SC ids its last parentheses name; `metrics`: MET id → (target, by, how);
+    `twice`: ids defined more than once (the first definition counts); `text`: the PRD without comments."""
+    path = ROOT / PRD_PATH
+    if not path.exists() or (text := read(path)) is None:
+        return None
+    text = re.sub(r"(?s)<!--.*?-->", "", text)
+    prd: dict = {"text": text, "scope": {}, "journeys": {}, "metrics": {}, "twice": []}
+    seen: set[str] = set()
+    bucket = None
+    for line in text.splitlines():
+        line_id = None
+        if line.startswith("#"):
+            bucket = None
+        elif m := PRD_BOLD_RE.match(line):
+            label = m.group(1).strip()
+            bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), None)
+        elif m := PRD_LINE_RE.match(line):
+            line_id, rest = m.groups()
+        elif m := PRD_MET_RE.match(line):
+            line_id, rest = m.group(1), line
+        if line_id is None:
+            continue
+        if line_id in seen:
+            prd["twice"].append(line_id)
+            continue
+        seen.add(line_id)
+        if line_id.startswith("SC-"):
+            priority = re.match(r"\((must|should|could)\)", rest)
+            prd["scope"][line_id] = (bucket, priority and priority.group(1))
+        elif line_id.startswith("JRN-"):
+            last = re.search(r"\(([^()]*)\)\s*$", rest)
+            prd["journeys"][line_id] = re.findall(r"\bSC-\d{3}\b", last.group(1)) if last else []
+        else:
+            cells = cells_of(line) + ["", "", "", "", ""]  # Id | Metric | Target | By | How it is measured
+            prd["metrics"][line_id] = (cells[2], cells[3], cells[4])
+    return prd
+
+
+def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: str | None) -> None:
+    """PRD-1: docs/prd.md's ids are well formed, every open story serves ids the PRD defines in scope, and every In
+    line and journey is served by a story (a metric: a warning). Off, with one warning, while the PRD has no SC id;
+    silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4)."""
+    prd = read_prd()
+    if prd is None:
+        return
+    scope, journeys, metrics = prd["scope"], prd["journeys"], prd["metrics"]
+    if not scope:
+        warnings.append(f"rule PRD-1 is off: {PRD_PATH} has no scope ids ([SC-001]) yet; run /keelokit:plan-backlog "
+                        "to re-plan, it adds the ids and each open story's serves (CHANGELOG: Upgrading from 0.17.x)")
+        return
+    low = prd["text"].lower()
+    for phrase in VAGUE:
+        if phrase in low:
+            errors.append(f"{PRD_PATH}: vague phrase '{phrase}' — replace with a number, name or check")
+    for iid in prd["twice"]:
+        errors.append(f"{PRD_PATH}: {iid} is defined twice — an id is unique and never reused (PRD-1)")
+    for iid, (bucket, priority) in scope.items():
+        if bucket is None:
+            errors.append(f"{PRD_PATH}: {iid} is under no **In**, **Later** or **Out** heading (PRD-1)")
+        elif bucket == "In" and priority is None:
+            errors.append(f"{PRD_PATH}: In line {iid} needs (must), (should) or (could) right after the id (PRD-1)")
+    for iid, names in journeys.items():
+        if not names:
+            errors.append(f"{PRD_PATH}: journey {iid} names no in-scope line; end it with the ones it walks, "
+                          "e.g. (SC-001, SC-002) (PRD-1)")
+        for sc in names:
+            if sc not in scope:
+                errors.append(f"{PRD_PATH}: journey {iid} names {sc}, which the PRD doesn't define (PRD-1)")
+            elif scope[sc][0] in ("Later", "Out"):
+                errors.append(f"{PRD_PATH}: journey {iid} names {sc}, a {scope[sc][0]} line: a journey walks In lines "
+                              "only (PRD-1)")
+    for iid, (target, by, how) in metrics.items():
+        missing = [what for what, ok in (("a number in Target", re.search(r"\d", target)),
+                                         ("a date in By", re.search(r"\d", by)), ("how it is measured", how)) if not ok]
+        if missing:
+            errors.append(f"{PRD_PATH}: metric {iid} needs {', '.join(missing)} (PRD-1)")
+    defined = {**{i: b for i, (b, _) in scope.items()}, **dict.fromkeys(journeys, "journey"),
+               **dict.fromkeys(metrics, "metric")}
+    served: set[str] = set()
+    planned = [sid for sid, meta in stories.items() if not upkeep_story(meta, valid)]  # upkeep stories serve nothing
+    for sid in planned:
+        serves = stories[sid].get("serves")
+        ids = [i for i in serves if isinstance(i, str)] if isinstance(serves, list) else []
+        served.update(ids)
+        problems = [] if ids or sid in done else [
+            'no serves: list the PRD ids it delivers, e.g. serves = ["SC-001", "JRN-001"]']
+        for i in ids:
+            if not PRD_ID_RE.match(i):
+                problems.append(f"serves '{i}', which is no PRD id (SC-nnn, JRN-nnn or MET-nnn)")
+            elif i not in defined:
+                problems.append(f"serves {i}, which {PRD_PATH} doesn't define")
+            elif defined[i] in ("Later", "Out"):
+                problems.append(f"serves {i}, which {PRD_PATH} puts in {defined[i]}: no story builds what the PRD "
+                                "leaves for later or out")
+        for problem in problems:
+            if sid in done:  # planned before the line moved or the ids existed: visible, never red
+                warnings.append(f"story {sid} is done but {problem} (PRD-1)")
+            elif gap:  # it may be done: no red CI for lack of history
+                warnings.append(f"story {sid}: {problem} (PRD-1; done state unknown, an error if it is not done)")
+            else:
+                errors.append(f"story {sid}: {problem} (PRD-1)")
+    if not planned:  # nothing planned yet: nothing to cover the PRD with
+        return
+    for iid, (bucket, priority) in scope.items():
+        if bucket == "In" and iid not in served:
+            errors.append(f"{PRD_PATH}: {iid} ({priority or 'no priority'}) is served by no story — plan one, or move "
+                          "the line to Later (PRD-1)")
+    for iid in journeys:
+        if iid not in served:
+            errors.append(f"{PRD_PATH}: journey {iid} is served by no story (PRD-1)")
+    for iid in metrics:
+        if iid not in served:
+            warnings.append(f"{PRD_PATH}: metric {iid} is served by no story — plan one that instruments it (an event, "
+                            "a query or a report)")
+
+
 def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     stories = {}
     for path in sorted((ROOT / "backlog/stories").glob("*.md")):
@@ -2617,6 +2746,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             ready.append(i)
             waves[i] = r["wave"] if isinstance(r.get("wave"), int) and not isinstance(r.get("wave"), bool) else 99
     ready.sort(key=lambda s: (waves[s], s))
+    check_prd(stories, done, valid, gap)
     return {"total": total, "done": done, "done_count": done_count, "ready": ready, "stories": stories,
             "unknown": gap, "reconstructed": reconstructed}
 
