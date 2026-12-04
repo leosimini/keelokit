@@ -1328,6 +1328,52 @@ class QualityDoctorTest(unittest.TestCase):
              f"class TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
         ))
 
+    # ── Breaker round 9 ──
+
+    def test_PLAN_002_S2_r9_a_note_line_after_the_targets_check_is_no_part_of_it(self):
+        """Breaker round 9 (ESC-667): a note line right under a target (no blank line) was joined to it by
+        continuation and read into its `check:`, so `— check: test` followed by a note was a false "needs check"
+        error. Continuation lines join a target only until its text holds its `check:`; after that a non-bullet line
+        is a note. A target whose check is on its wrapped second line still works (ESC-835)."""
+        no_source = NFR_1.replace(" (S1)", "")
+        source_first = NFR_1.replace(" — check: test (S1)", " (S1) — check: test")
+        self.base()
+        for case, target in (("no source note", no_source), ("the source note before the check", source_first),
+                             ("the source note after the check", NFR_1)):
+            for indent in ("  ", ""):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=target + indent + "Measured with the k6 script on seeded data.\n")
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+        with self.subTest("guard: the check on the wrapped second line, then a note"):
+            self.constraints(old=NFR_1, new="- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 "
+                                            "with 50 people\n  using it at once — check: test (S1)\n"
+                                            "  Measured with the k6 script on seeded data.\n")
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+
+    def test_PLAN_002_S4_r9_a_note_line_naming_another_check_leaves_qual_1_in_place(self):
+        """Breaker round 9 (ESC-667): a note line right under a tested target saying `check: monitor` was read as the
+        target's check, so QUAL-1 went silent on a done story with no test. A line after the target's check is a note,
+        never read for checks; a check on the wrapped second line is still read (ESC-835)."""
+        no_source = NFR_1.replace(" (S1)", "")
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for case, target in (("with the source note", NFR_1), ("no source note", no_source)):
+            for indent in ("  ", ""):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=target + indent + "Production also watches it, check: monitor (S4)\n")
+                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("a plain note keeps the check test"):
+            self.constraints(old=NFR_1, new=no_source + "  Measured with the k6 script on seeded data.\n")
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("guard: the check on the wrapped second line is read"):
+            self.constraints(old=NFR_1, new="- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 "
+                                            "with 50 people\n  using it at once — check: test (S1)\n")
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
