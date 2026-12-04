@@ -29,7 +29,8 @@ is active; exceptions are complete and not expired; every file it reads is UTF-8
 expects) and every path it looks up from them (enforcers, `when`, critical areas) stays inside the
 repo, or that is an error too, never a crash; docs/context is complete, precise and its gaps are
 tracked; every invariant in domain.md has an id and a class; critical areas point at real paths;
-backlog stories are well-formed, stories in one wave don't touch the same paths or the same
+backlog stories are well-formed, an open one has its five sections and a "Does NOT do" list (STORY-1;
+more than 12 scenarios or 10 touches is a warning to split it), stories in one wave don't touch the same paths or the same
 critical area, a story touching a critical area declares `integrity` and its invariants, and every
 scenario and invariant of a done story is cited by an active test title; the escape log names the
 check each escaped bug left behind. Status is never stored in a file (INV-005, read through the ledger).
@@ -54,6 +55,7 @@ import ast  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import tomllib  # noqa: E402
+import unicodedata  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
@@ -157,6 +159,14 @@ INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
 ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-[0-9]{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
 SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
+# STORY-1: the five sections of an open story, by heading in English or Spanish (case and accents ignored), and
+# the "Does NOT do" line its Context holds (a bold or list marker allowed before it)
+STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story", "historia de usuario"),
+                  "Acceptance criteria": ("acceptance criteria", "criterios de aceptacion"),
+                  "Testable units": ("testable units", "unidades testeables"),
+                  "Definition of done": ("definition of done", "definicion de terminado")}
+NOT_DO_RE = re.compile(r"(?i)^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:does not do|no hace)\b")
+STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
 PY_TEST_FILE_RE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
@@ -2366,7 +2376,32 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
         errs.append(f"{rel(path)}: front matter {'; '.join(bad.values())}")
         return None
     meta["_scenarios"] = SCENARIO_RE.findall(text[m.end():])
+    meta["_body"] = text[m.end():]
     return meta
+
+
+def story_shape(body: str) -> list[str]:
+    """STORY-1: what an open story's body lacks, by heading: its missing sections, and the "Does NOT do" line in
+    its Context. A heading in a code block is none; a subheading (###) stays in its section."""
+    found: dict[str, list[str]] = {}  # section -> its lines
+    current, fence = None, False
+    for line in body.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+        heading = None if fence else re.match(r"(#{1,6})\s+(.*?)[\s#:]*$", line)
+        if heading:
+            name = " ".join(unicodedata.normalize("NFKD", heading.group(2)).encode("ascii", "ignore").decode().lower().split())
+            section = next((s for s, names in STORY_SECTIONS.items() if name in names), None)
+            if section or len(heading.group(1)) <= 2:
+                current = section
+                found.setdefault(section, [])
+                continue
+        if current:
+            found[current].append(line)
+    missing = [s for s in STORY_SECTIONS if s not in found]
+    if "Context" in found and not any(NOT_DO_RE.match(line) for line in found["Context"]):
+        missing.append('a "Does NOT do" list in its Context')
+    return missing
 
 
 def trunk_stories() -> dict[str, dict]:
@@ -2537,6 +2572,16 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
                             f"({refused.get(sid) or 'the ledger does not hold its upkeep label valid'})")
         if not meta["_scenarios"] and not upkeep_story(meta, valid):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
+        if sid not in done and not upkeep_story(meta, valid):  # STORY-1: done stories stay as they were built
+            if missing := story_shape(meta["_body"]):  # it may be done: no red CI for lack of history
+                (warnings if gap else errors).append(
+                    f"story {sid}: missing {', '.join(missing)} — an open story needs every section a builder needs "
+                    "(STORY-1)" + (" (done state unknown: shallow clone)" if gap else ""))
+            big = ([f"{len(meta['_scenarios'])} scenarios"] if len(meta["_scenarios"]) > STORY_MAX_SCENARIOS else []) + (
+                [f"{len(meta.get('touches', []))} touches"] if len(meta.get("touches", [])) > STORY_MAX_TOUCHES else [])
+            if big:
+                warnings.append(f"story {sid}: {' and '.join(big)} (more than {STORY_MAX_SCENARIOS} scenarios or "
+                                f"{STORY_MAX_TOUCHES} touches) is likely more than one session — split it")
         invs = meta.get("invariants", [])
         if unknown := [i for i in invs if i not in invariants]:
             errors.append(f"story {sid}: invariants {', '.join(unknown)} are not defined in docs/context/domain.md")
