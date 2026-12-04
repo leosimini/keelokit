@@ -2424,23 +2424,33 @@ LIST_RE = re.compile(r"(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)*")  # then its list
 HEADING_RE = re.compile(r"(#{1,6})[ \t]+(.*)")
 
 
+def column(line: str) -> int:
+    """The column of a line's first character that is no space or tab, a tab going to the next multiple of 4."""
+    col = 0
+    for ch in line[:len(line) - len(line.lstrip(" \t"))]:
+        col = col + 4 - col % 4 if ch == "\t" else col + 1
+    return col
+
+
 def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, int]:
     """STORY-1 on an open story's body, read as CommonMark reads it: blocks first, then inlines inside each paragraph,
     so a stray backtick or a comment mark in code never reaches across a block (ESC-691, ESC-692). Lines end at \\n
     only. Linear in the text (ESC-630). Returns:
     - the missing sections, by a `#` or `##` heading (a deeper one stays in the section above, ESC-635; one indented
       as code is no heading, ESC-672), and the "Does NOT do" line (or `###` heading) in the Context;
-    - the file line (`first_line` is the body's) of an HTML comment block never closed: it hides the rest of the
-      story in a renderer, and here too (ESC-677);
+    - the file line (`first_line` is the body's) of an HTML comment block at the margin never closed: it hides the
+      rest of the story in a renderer, and here too (ESC-677); one in a list item or a quote ends with it (ESC-661);
     - the scenarios a reader sees, for the size warning: those in code count, those in a comment don't (ESC-673).
     Blocks: fenced code, opened and closed as CommonMark says, after a list marker or a quote too (ESC-631, ESC-633,
     ESC-670); an HTML comment block (a line, a quote or a list item's content starting with `<!--`, up to the line
-    holding `-->`, across blank lines; ESC-632, ESC-660); indented code (4 columns past the open list item, or the
+    holding `-->`, across blank lines, or to the end of its list item or quote, as CommonMark ends it: a line
+    indented less than the item's content, a line without `>`, never a lazy line; ESC-632, ESC-660, ESC-661); indented code (4 columns past the open list item, or the
     margin; ESC-678, ESC-679), which never interrupts a paragraph; headings; list items; paragraphs. A block at the margin ends an open list (ESC-693), except a paragraph's lazy
     continuation line. Code is code: nothing in it pairs with anything outside it."""
     found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
     seen: list[str] = []  # the lines a reader sees, for the scenario count
     current, fence, comment = None, None, None  # fence: (character, length, in a quote, list item's indent)
+    within: tuple[bool, int] | None = None  # the open comment's container: (in a quote, its list item's column)
     items: list[int] = []  # the content columns of the open list items, outermost first (ascending)
     para: list[str] = []  # the open paragraph's lines, each with its indentation past its list item (at most 4)
     in_quote = False  # the open paragraph is a block quote's
@@ -2456,9 +2466,12 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
 
     for n, line in enumerate(body.split("\n")):
         line = line.removesuffix("\r")
+        if comment is not None and within and (not QUOTE_RE.match(line).end() if within[0] else
+                                                line.strip(" \t") and column(line) < within[1]):
+            comment = within = None  # its container ended, and the comment with it (ESC-661): the line is read
         if comment is not None:
             if (end := line.find("-->")) >= 0:  # what follows the comment on its last line shows
-                comment = None
+                comment = within = None
                 para.append(line[end + 3:])
                 flush()
             continue
@@ -2481,9 +2494,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
         if not content:
             flush()
             continue
-        col = 0  # the content's column, a tab to the next multiple of 4
-        for ch in line[:len(line) - len(content)]:
-            col = col + 4 - col % 4 if ch == "\t" else col + 1
+        col = column(line)
         k = bisect.bisect_right(items, col)  # the open items this line is indented into
         rel = col - (items[k - 1] if k else 0)
         if rel >= 4:  # a paragraph's continuation, never a label (ESC-678), or indented code (ESC-672)
@@ -2529,6 +2540,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
                 flush()
             else:
                 comment = n
+                within = (True, 0) if quote else (False, items[-1]) if items else None
         else:
             if marks and not quote:
                 items.append(col + marks)
@@ -2539,7 +2551,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
     if found.get("Context") is False:
         missing.append('a line starting with "Does NOT do" or "No hace", followed by a colon or the end of the line, '
                        'in its Context')
-    return missing, None if comment is None else first_line + comment, len(SCENARIO_RE.findall("\n".join(seen)))
+    return missing, None if comment is None or within else first_line + comment, len(SCENARIO_RE.findall("\n".join(seen)))
 
 
 def trunk_stories() -> dict[str, dict]:
