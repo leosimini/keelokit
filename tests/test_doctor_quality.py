@@ -877,7 +877,8 @@ class QualityDoctorTest(unittest.TestCase):
     def test_PLAN_002_S2_r5_a_line_with_an_nfr_token_not_read_as_a_target_is_an_error(self):
         """Breaker round 5 (ESC-918): under Quality targets a line holding an NFR id in any other shape than a target
         (no bullet, a task box, a heading, the level before the id with a colon, a malformed id with no bullet) passed
-        silently. Each is an error naming the token and saying to write a list item in the format."""
+        silently. Each is an error naming the token and saying to write a list item in the format. A blank line keeps
+        each apart from the target above it: an unindented line right after a target continues it (ESC-835)."""
         self.base()
         for token, line in (
                 ("NFR-004", "[NFR-004] [MUST] The list answers within 800 ms — check: test (S1)\n"),
@@ -886,7 +887,7 @@ class QualityDoctorTest(unittest.TestCase):
                 ("NFR-004", "- MUST: [NFR-004] The list answers within 800 ms — check: test (S1)\n"),
                 ("NFR-04", "[NFR-04] The list is quick\n")):
             with self.subTest(line.strip()):
-                self.constraints(old=NFR_3, new=NFR_3 + line)
+                self.constraints(old=NFR_3, new=NFR_3 + "\n" + line)
                 out = self.doctor()
                 hit = self.error_naming(out, token)
                 self.assertIn("list item", hit.lower(), out)
