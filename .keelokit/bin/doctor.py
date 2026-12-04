@@ -150,7 +150,9 @@ INV_DEF_RE = re.compile(r"(?m)^\s*[-*]\s*\[(INV-\d{3})\](.*)$")
 INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
 ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-[0-9]{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
-SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
+# The blanks before `Scenario` stop at the line end: `\s*` there ran over every blank line after each line start,
+# quadratic on a run of blank lines (ESC-674)
+SCENARIO_RE = re.compile(r"(?im)^[^\S\n]*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
 # STORY-1: the five sections of an open story, by heading in English or Spanish (case and accents ignored), and
 # the "Does NOT do" line its Context holds (a bold or list marker allowed before it)
 STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story", "historia de usuario"),
@@ -2356,37 +2358,76 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
 
 
 def strip_comments(text: str) -> str:
-    """The text without its HTML comments, in one pass; an unclosed `<!--` hides nothing (ESC-632)."""
-    out, i = [], 0
-    while (j := text.find("<!--", i)) >= 0 and (k := text.find("-->", j + 4)) >= 0:
-        out.append(text[i:j])
-        i = k + 3
-    return "".join(out) + text[i:]
+    """The text without its HTML comments, in one pass over its marks; `<!--` and `-->` in a code span (backticks
+    closed by as many on the same line) are text (ESC-671), and an unclosed `<!--` hides nothing (ESC-632)."""
+    marks = list(re.finditer(r"`+|<!--|-->|\n", text))
+    closer: dict[int, int] = {}  # a backtick run -> the next run as long on its line, which closes the code span
+    later: dict[int, int] = {}  # run length -> the nearest run of that length after this point on the line
+    for i in range(len(marks) - 1, -1, -1):
+        mark = marks[i].group()
+        if mark == "\n":
+            later = {}
+        elif mark[0] == "`":
+            if len(mark) in later:
+                closer[i] = later[len(mark)]
+            later[len(mark)] = i
+    out, kept, opened, i = [], 0, None, 0
+    while i < len(marks):
+        mark = marks[i].group()
+        if opened is not None:
+            if mark == "-->":
+                out.append(text[kept:opened])
+                kept, opened = marks[i].end(), None
+        elif mark[0] == "`" and i in closer:
+            i = closer[i]
+        elif mark == "<!--":
+            opened = marks[i].start()
+        i += 1
+    return "".join(out) + text[kept:]
+
+
+QUOTE_RE = re.compile(r"(?: {0,3}>[ ]?)*")  # a line's blockquote markers
+LIST_RE = re.compile(r"(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)*")  # then its list markers
 
 
 def story_shape(body: str) -> list[str]:
-    """STORY-1: what an open story's body lacks: its missing sections, by a `#` or `##` heading (a deeper one stays in
-    the section above, ESC-635), and the "Does NOT do" line (or `###` heading) in its Context. Comments and fenced code
-    count for nothing (ESC-631..633); fences close as CommonMark says. Linear in the text (ESC-630)."""
+    """STORY-1: what an open story's body (its comments stripped) lacks: its missing sections, by a `#` or `##` heading
+    with at most 3 spaces before it (a deeper one stays in the section above, ESC-635; an indented one is code,
+    ESC-672), and the "Does NOT do" line (or `###` heading) in its Context. Fenced code counts for nothing, fences
+    open and close as CommonMark says, after a list marker or a quote too (ESC-631, ESC-633, ESC-670). Lines end at
+    \\n only. Linear in the text (ESC-630)."""
     found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
-    current, fence = None, None  # fence: (its character, its length) while inside one
-    for line in strip_comments(body).splitlines():
-        text = line.lstrip()
-        if not text:
-            continue
-        lead = len(line) - len(line.lstrip(" ")) <= 3
-        if lead and text[0] in "`~" and (run := len(text) - len(text.lstrip(text[0]))) >= 3:
-            rest = text[run:]
+    current, fence = None, None  # fence: (its character, its length, in a quote, its list item's indent)
+    for line in body.split("\n"):
+        line = line.removesuffix("\r")
+        if fence:
+            rest = line
+            if fence[2]:  # a fence in a quote ends with the quote
+                quote = QUOTE_RE.match(line).end()
+                fence, rest = (fence, line[quote:]) if quote else (None, line)
+            elif fence[3] and line.strip() and len(line) - len(line.lstrip(" ")) < fence[3]:
+                fence = None  # a fence in a list item ends with the item
             if fence:
-                if text[0] == fence[0] and run >= fence[1] and not rest.strip():
+                ind = len(rest) - len(rest.lstrip(" "))
+                run = len(rest) - ind - len(rest[ind:].lstrip(fence[0]))
+                if ind <= fence[3] + 3 and run >= fence[1] and not rest[ind + run:].strip():
                     fence = None
                 continue
-            if text[0] == "~" or "`" not in rest:
-                fence = (text[0], run)
-                continue
-        if fence:
+        if not line.strip():
             continue
-        if lead and (heading := re.match(r"(#{1,6})[ \t]+(.*)", text)):
+        quote = QUOTE_RE.match(line).end()
+        item = LIST_RE.match(line, quote).end()
+        ind = len(line) - item - len(line[item:].lstrip(" "))
+        text = line[item + ind:]
+        if ind <= 3 and text[:1] in ("`", "~") and (run := len(text) - len(text.lstrip(text[0]))) >= 3:
+            if text[0] == "~" or "`" not in text[run:]:
+                fence = (text[0], run, quote > 0, item - quote)
+                continue
+        ind = len(line) - len(line.lstrip(" "))
+        if ind > 3:  # an indented code block, or a tab or another blank before it (ESC-672)
+            continue
+        text = line[ind:]
+        if heading := re.match(r"(#{1,6})[ \t]+(.*)", text):
             name = unicodedata.normalize("NFKD", heading.group(2).rstrip(" \t#:")).encode("ascii", "ignore").decode()
             name = " ".join(name.lower().split())
             if len(heading.group(1)) <= 2:
@@ -2573,11 +2614,13 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
         if not meta["_scenarios"] and not upkeep_story(meta, valid):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
         if sid not in done and not upkeep_story(meta, valid):  # STORY-1: done stories stay as they were built
-            if missing := story_shape(meta["_body"]):  # it may be done: no red CI for lack of history
+            shown = strip_comments(meta["_body"])  # what a reader of the story sees (ESC-632, ESC-673)
+            if missing := story_shape(shown):  # it may be done: no red CI for lack of history
                 (warnings if gap else errors).append(
                     f"story {sid}: missing {', '.join(missing)} — an open story needs every section a builder needs "
                     "(STORY-1)" + (" (done state unknown: shallow clone)" if gap else ""))
-            big = ([f"{len(meta['_scenarios'])} scenarios"] if len(meta["_scenarios"]) > STORY_MAX_SCENARIOS else []) + (
+            scenarios = len(SCENARIO_RE.findall(shown))
+            big = ([f"{scenarios} scenarios"] if scenarios > STORY_MAX_SCENARIOS else []) + (
                 [f"{len(meta.get('touches', []))} touches"] if len(meta.get("touches", [])) > STORY_MAX_TOUCHES else [])
             if big:
                 warnings.append(f"story {sid}: {' and '.join(big)} (more than {STORY_MAX_SCENARIOS} scenarios or "
