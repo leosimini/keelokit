@@ -634,6 +634,47 @@ class PlanningAuditsTest(unittest.TestCase):
         self.assertParagraph(body, [r"introduc", r"\btraits?\b", r"build-story|dimensions\.md",
                                     r"\bexamples?\b|\bnot the (whole |full |only )?list\b|\bany(thing)?\b[^.]{0,60}\btrait"],
                              "the rule covers anything build-story adds a trait for; the cases named are examples")
+    # Breaker round 6 (head 11125cc)
+
+    def changelog_entry(self, story: str) -> str:
+        """The CHANGELOG bullet whose bold title cites `story`, up to the next bullet."""
+        m = re.search(rf"(?ms)^- \*\*[^\n]*\({re.escape(story)}\)\.\*\*.*?(?=^- \*\*|^## |\Z)", text("CHANGELOG.md"))
+        self.assertTrue(m, f"CHANGELOG.md has an entry for {story}")
+        return m.group(0)
+
+    # ESC-783: a story past ready is never dropped when its line moves to Later or Out
+    def test_PLAN_004_S3_r6_a_started_story_is_never_dropped(self):
+        body = text(PLAN_BACKLOG)
+        self.assertSentence(body, [r"\bdrop", r"`?ready`?", r"\bnever\b[^.]{0,60}\b(dropped|deleted|edited)\b"],
+                            "the drop rule is for stories not past ready; a story past ready is never dropped, deleted or edited")
+        self.assertParagraph(body, [r"\bdrop", r"past `?ready", r"NOT READY|PRD-1"],
+                             "its PRD-1 error stays and makes the verdict NOT READY")
+
+    # ESC-784: a started story's file on disk must match its committed copy
+    def test_PLAN_004_S1_r6_the_auditor_checks_started_stories_match_their_committed_copy(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("git diff --quiet", body, "the file on disk is compared with the committed copy")
+        self.assertParagraph(body, [r"git diff", r"past `?ready", r"\b(missing|deleted)\b", r"NOT READY"],
+                             "a changed or missing file of a story past ready makes the verdict NOT READY")
+
+    # ESC-785: plan-backlog run on its own records its automatic stop; the CHANGELOG and design.md agree
+    def test_PLAN_004_S4_r6_plan_backlog_records_its_automatic_stop(self):
+        self.assertParagraph(text(PLAN_BACKLOG), [r"\bautomatic", r"\bstops?\b", r"\brecords?\b", r"state\.toml"],
+                             "plan-backlog in automatic mode records its stop in .keelokit/state.toml")
+        for rel, body in (("CHANGELOG.md", self.changelog_entry("PLAN-004")), ("docs/design.md", text("docs/design.md"))):
+            with self.subTest(file=rel):
+                self.assertSentence(body, [r"plan-backlog", r"\bstop", r"\brecord"],
+                                    "plan-backlog is named with the recorded stop")
+
+    # ESC-786: with no origin the auditor skips history and fetch, reads local branches and says so
+    def test_PLAN_004_S1_r6_no_origin_skips_the_fetch_and_reads_local_branches(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("git remote get-url origin", body)
+        self.assertLess(body.find("git remote get-url origin"), body.find("git fetch origin"),
+                        "the origin check comes before the fetch")
+        self.assertSentence(body, [r"(?i)\bno `?origin`?", r"(?i)\bskips?\b|\blocal\b"],
+                            "with no origin it skips the history and fetch steps and reads the local branches", flags=0)
+        self.assertParagraph(body, [r"(?i)\bno `?origin`?", r"\bverdict\b"], "and says so in its verdict")
 
 
 if __name__ == "__main__":
