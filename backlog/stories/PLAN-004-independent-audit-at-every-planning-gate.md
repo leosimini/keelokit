@@ -71,3 +71,6 @@ Scenario: [S4] Automatic mode approves only on a clean verdict
 completing commit.
 
 ## Breaker rounds
+- Round 1 · head f92fffb91deeee32d979080498dded4962934824 · 7 findings: ESC-760, ESC-761, ESC-762, ESC-763, ESC-764, ESC-765 · fixed in 970541d (tests), 4473674
+  - MEDIUM: a bare READY approved the context automatically while a blocking gap was open, and the context auditor never defined its verdicts (ESC-760); the context verdict was given before the author's fixes and never refreshed (ESC-761). LOW: a user with only Later lines could never come back clean (ESC-762); the backlog auditor's limits contradicted each other and STORY-1 (ESC-763); implied dimensions were read from touches only (ESC-764); core journeys, overlapping verdicts and "backlog errors" were undefined (ESC-765). The release notes' agent list (outside this story's touches) is left for the release. The reviewer's findings (NOT READY with no next action, ledger --json, shape checks restated, lenses, missing tests) fixed in the same commits.
+  - Held: plugin validate --strict, the planted defects caught by checks 3, 9, 10 and 12, automatic mode stops on any backlog verdict but READY, no loop past the one rerun, project-adopt never approves its adopt gate automatically, the docs agree on the gates.
