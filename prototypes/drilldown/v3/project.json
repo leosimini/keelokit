@@ -1,0 +1,848 @@
+{
+ "note": "Proyecto de ejemplo, inventado, para mostrar la plataforma en lenguaje de negocio. Los nombres técnicos de cada pieza están en docs/dashboard-platform.md.",
+ "now": "2026-12-04T15:10:00Z",
+ "org": {
+  "name": "Acme",
+  "plan": "Empresa"
+ },
+ "user": {
+  "name": "Leo Simini",
+  "initials": "LS",
+  "role": "Responsable del producto"
+ },
+ "projects": [
+  {
+   "id": "reservas",
+   "name": "Reservas de salas",
+   "summary": "Que cualquier persona de la empresa encuentre y reserve una sala en segundos, desde la compu o el celular."
+  },
+  {
+   "id": "viajes",
+   "name": "Pedidos de viaje",
+   "summary": "Pedir, aprobar y seguir viajes de trabajo en un solo lugar."
+  },
+  {
+   "id": "onboarding",
+   "name": "Bienvenida de empleados",
+   "summary": "Todo lo que una persona nueva necesita su primera semana."
+  }
+ ],
+ "project": {
+  "id": "reservas",
+  "name": "Reservas de salas",
+  "summary": "Que cualquier persona de la empresa encuentre y reserve una sala en segundos, desde la compu o el celular.",
+  "for_whom": "Las 1.200 personas de las oficinas de Buenos Aires, Montevideo y Santiago.",
+  "goal_date": "2027-01-15",
+  "release": "Versión 1.0"
+ },
+ "stages": [
+  {
+   "id": "idea",
+   "name": "Idea",
+   "what": "Entender qué problema resolvemos y para quién",
+   "state": "done",
+   "date": "2026-11-10",
+   "approved_by": "Leo Simini"
+  },
+  {
+   "id": "definicion",
+   "name": "Definición",
+   "what": "Qué incluye, qué no, y cómo vamos a medir el éxito",
+   "state": "done",
+   "date": "2026-11-12",
+   "approved_by": "Leo Simini",
+   "reopened_by": "ini-visitas"
+  },
+  {
+   "id": "plan",
+   "name": "Plan",
+   "what": "Las tareas, en qué orden y quién las hace",
+   "state": "done",
+   "date": "2026-11-14",
+   "approved_by": "Leo Simini"
+  },
+  {
+   "id": "construccion",
+   "name": "Construcción",
+   "what": "El equipo construye y prueba cada tarea",
+   "state": "active"
+  },
+  {
+   "id": "revision",
+   "name": "Revisión general",
+   "what": "Un equipo busca problemas en todo el producto antes de publicarlo",
+   "state": "todo"
+  },
+  {
+   "id": "publicacion",
+   "name": "Publicación",
+   "what": "Poner la versión en manos de las personas",
+   "state": "todo"
+  }
+ ],
+ "idea": {
+  "problem": "Hoy las salas se reservan en una planilla compartida. Hay reservas duplicadas, salas vacías que figuran ocupadas y nadie sabe qué sala tiene proyector.",
+  "people": [
+   "Personas que necesitan una sala para una reunión",
+   "Recepción de cada oficina",
+   "Administración de oficinas"
+  ],
+  "limits": [
+   "Ingreso con la cuenta de la empresa",
+   "Funciona en celular",
+   "Español e inglés",
+   "Presupuesto: el plan actual, sin servidores nuevos"
+  ],
+  "questions": [
+   {
+    "id": "q1",
+    "text": "¿Las salas de directorio se reservan como las demás o solo por pedido?",
+    "state": "answered",
+    "answer": "Solo por pedido a administración."
+   },
+   {
+    "id": "q2",
+    "text": "¿Visitas externas pueden reservar?",
+    "state": "open",
+    "owner": "Leo Simini"
+   }
+  ],
+  "rules": [
+   "Una sala nunca puede tener dos reservas al mismo tiempo",
+   "Nadie reserva más de 4 horas seguidas sin aprobación",
+   "Solo personas de la empresa ven quién reservó"
+  ],
+  "interview": [
+   {
+    "q": "¿Qué problema querés resolver?",
+    "a": "Las reservas en planilla generan choques y salas vacías."
+   },
+   {
+    "q": "¿Quiénes lo van a usar?",
+    "a": "Todo el personal; recepción y administración tienen tareas extra."
+   },
+   {
+    "q": "¿Cómo sabemos que funcionó?",
+    "a": "Menos reuniones sin sala y menos salas reservadas que quedan vacías."
+   }
+  ]
+ },
+ "definition": {
+  "includes": [
+   {
+    "text": "Ver qué salas están libres en un horario",
+    "priority": "Imprescindible"
+   },
+   {
+    "text": "Reservar, mover y cancelar una reserva",
+    "priority": "Imprescindible"
+   },
+   {
+    "text": "Avisos por email y en el calendario",
+    "priority": "Imprescindible"
+   },
+   {
+    "text": "Reservas que se repiten cada semana",
+    "priority": "Importante"
+   },
+   {
+    "text": "Panel de administración de salas",
+    "priority": "Importante"
+   },
+   {
+    "text": "Reportes de uso por oficina",
+    "priority": "Deseable"
+   }
+  ],
+  "later": [
+   "Reservas para visitas externas",
+   "Pantallas en la puerta de cada sala"
+  ],
+  "excludes": [
+   "Catering y pedidos de comida",
+   "Reserva de escritorios"
+  ],
+  "success": [
+   {
+    "text": "Reuniones que se quedan sin sala",
+    "target": "bajar de 30 a menos de 5 por semana",
+    "by": "marzo 2027"
+   },
+   {
+    "text": "Salas reservadas que quedan vacías",
+    "target": "menos del 10 %",
+    "by": "marzo 2027"
+   },
+   {
+    "text": "Personas que reservan desde el celular",
+    "target": "al menos 40 %",
+    "by": "abril 2027"
+   }
+  ]
+ },
+ "goals": [
+  {
+   "id": "g1",
+   "name": "Reservar sin choques",
+   "summary": "Encontrar una sala libre y reservarla sin que nadie más pueda tomarla."
+  },
+  {
+   "id": "g2",
+   "name": "Avisos y calendario",
+   "summary": "Que cada persona se entere de sus reservas donde ya mira."
+  },
+  {
+   "id": "g3",
+   "name": "Administración",
+   "summary": "Que administración cargue salas, reglas y vea cómo se usan."
+  }
+ ],
+ "tasks": [
+  {
+   "id": "T-01",
+   "goal": "g1",
+   "name": "Ver salas libres por horario",
+   "state": "published",
+   "since": "2026-11-20",
+   "summary": "Elegís día y hora y ves solo las salas libres, con capacidad y equipamiento.",
+   "checks": [
+    [
+     "Muestra solo salas libres en ese horario",
+     true
+    ],
+    [
+     "Filtra por capacidad y proyector",
+     true
+    ],
+    [
+     "Funciona en celular",
+     true
+    ]
+   ],
+   "issues_caught": 1
+  },
+  {
+   "id": "T-02",
+   "goal": "g1",
+   "name": "Reservar una sala",
+   "state": "published",
+   "since": "2026-11-22",
+   "summary": "Un clic reserva la sala. Si otra persona la tomó un segundo antes, te avisa y te ofrece otra.",
+   "checks": [
+    [
+     "Nunca deja dos reservas a la misma hora",
+     true
+    ],
+    [
+     "Si la sala se ocupó, ofrece otra parecida",
+     true
+    ],
+    [
+     "Respeta el límite de 4 horas",
+     true
+    ]
+   ],
+   "issues_caught": 3
+  },
+  {
+   "id": "T-03",
+   "goal": "g1",
+   "name": "Mover o cancelar una reserva",
+   "state": "ready_to_publish",
+   "since": "2026-11-27",
+   "summary": "Cambiás el horario o la cancelás, y la sala queda libre para otros al instante.",
+   "checks": [
+    [
+     "Al cancelar, la sala queda libre enseguida",
+     true
+    ],
+    [
+     "Solo quien reservó o administración pueden cambiarla",
+     true
+    ]
+   ],
+   "issues_caught": 0
+  },
+  {
+   "id": "T-04",
+   "goal": "g1",
+   "name": "Reservas que se repiten cada semana",
+   "state": "building",
+   "progress": 3,
+   "summary": "Una reunión semanal se reserva una vez y queda tomada todas las semanas.",
+   "checks": [
+    [
+     "Reserva todas las semanas elegidas",
+     true
+    ],
+    [
+     "Si una semana la sala está ocupada, lo avisa y sigue con las demás",
+     false
+    ],
+    [
+     "Se puede cancelar una sola semana o todas",
+     false
+    ]
+   ],
+   "issues_caught": 2,
+   "question": "a2"
+  },
+  {
+   "id": "T-05",
+   "goal": "g2",
+   "name": "Avisos por email al reservar",
+   "state": "ready_to_publish",
+   "since": "2026-11-29",
+   "summary": "Cada reserva, cambio o cancelación manda un email claro a quien reservó.",
+   "checks": [
+    [
+     "Llega un email al reservar, mover y cancelar",
+     true
+    ],
+    [
+     "El email está en el idioma de la persona",
+     true
+    ]
+   ],
+   "issues_caught": 1
+  },
+  {
+   "id": "T-06",
+   "goal": "g2",
+   "name": "Reservas en el calendario de la empresa",
+   "state": "building",
+   "progress": 2,
+   "summary": "La reserva aparece sola en el calendario de cada persona y de los invitados.",
+   "checks": [
+    [
+     "Aparece en el calendario de quien reservó",
+     true
+    ],
+    [
+     "Aparece en el de los invitados",
+     false
+    ],
+    [
+     "Si se cancela, desaparece",
+     false
+    ]
+   ],
+   "issues_caught": 0
+  },
+  {
+   "id": "T-07",
+   "goal": "g2",
+   "name": "Recordatorio 10 minutos antes",
+   "state": "planned",
+   "summary": "Un aviso 10 minutos antes; si nadie confirma, la sala se libera.",
+   "checks": [
+    [
+     "Avisa 10 minutos antes",
+     false
+    ],
+    [
+     "Libera la sala si nadie confirma",
+     false
+    ]
+   ]
+  },
+  {
+   "id": "T-08",
+   "goal": "g3",
+   "name": "Cargar y editar salas",
+   "state": "published",
+   "since": "2026-11-21",
+   "summary": "Administración carga salas con su capacidad, equipamiento y foto.",
+   "checks": [
+    [
+     "Alta, edición y baja de salas",
+     true
+    ],
+    [
+     "Solo administración puede hacerlo",
+     true
+    ]
+   ],
+   "issues_caught": 0
+  },
+  {
+   "id": "T-09",
+   "goal": "g3",
+   "name": "Reglas por oficina",
+   "state": "waiting_you",
+   "summary": "Cada oficina define horarios, límites y salas que requieren aprobación.",
+   "checks": [
+    [
+     "Horario de uso por oficina",
+     true
+    ],
+    [
+     "Salas que requieren aprobación",
+     true
+    ]
+   ],
+   "issues_caught": 1,
+   "approval": "a3"
+  },
+  {
+   "id": "T-10",
+   "goal": "g3",
+   "name": "Reportes de uso por oficina",
+   "state": "planned",
+   "summary": "Cuánto se usa cada sala, horas pico y salas que quedan vacías.",
+   "checks": [
+    [
+     "Uso por sala y por semana",
+     false
+    ],
+    [
+     "Exporta a planilla",
+     false
+    ]
+   ]
+  },
+  {
+   "id": "T-11",
+   "goal": "g1",
+   "name": "Ingreso con la cuenta de la empresa",
+   "state": "published",
+   "since": "2026-11-18",
+   "summary": "Se entra con el mismo usuario de la empresa, sin contraseñas nuevas.",
+   "checks": [
+    [
+     "Entra con la cuenta de la empresa",
+     true
+    ],
+    [
+     "Quien deja la empresa pierde el acceso",
+     true
+    ]
+   ],
+   "issues_caught": 2
+  },
+  {
+   "id": "T-12",
+   "goal": "g1",
+   "name": "Versión en inglés",
+   "state": "planned",
+   "summary": "Toda la aplicación en inglés para quien lo elija.",
+   "checks": [
+    [
+     "Todos los textos en inglés",
+     false
+    ]
+   ]
+  }
+ ],
+ "steps": [
+  "Preparar las comprobaciones",
+  "Construir",
+  "Revisar",
+  "Buscar fallas",
+  "Confirmar que cumple",
+  "Lista para publicar"
+ ],
+ "team": [
+  {
+   "id": "asistente",
+   "role": "Asistente",
+   "group": "Coordinación",
+   "icon": "As",
+   "does": "Es con quien hablás. Entiende lo que pedís, se lo pasa a quien corresponde y te cuenta qué pasó.",
+   "now": "Atento a tus pedidos",
+   "state": "available",
+   "can": [
+    "ask",
+    "change",
+    "assign",
+    "pause",
+    "approve"
+   ]
+  },
+  {
+   "id": "jefe",
+   "role": "Jefa de proyecto",
+   "group": "Coordinación",
+   "icon": "JP",
+   "does": "Ordena el trabajo: decide qué tarea sigue, la asigna y vigila que nada se trabe.",
+   "now": "Planificando las tareas de la semana",
+   "state": "working",
+   "can": [
+    "ask",
+    "change",
+    "assign",
+    "pause"
+   ]
+  },
+  {
+   "id": "entregas",
+   "role": "Responsable de entregas",
+   "group": "Coordinación",
+   "icon": "RE",
+   "does": "Junta las tareas terminadas, las prueba todas juntas y prepara cada publicación.",
+   "now": "Armando la entrega de la semana",
+   "state": "waiting",
+   "can": [
+    "ask",
+    "change"
+   ]
+  },
+  {
+   "id": "analista",
+   "role": "Analista",
+   "group": "Coordinación",
+   "icon": "An",
+   "does": "Revisa que la idea y la definición estén claras y completas antes de construir.",
+   "now": "Terminó la definición",
+   "state": "idle",
+   "can": [
+    "ask"
+   ]
+  },
+  {
+   "id": "dev-04",
+   "role": "Desarrolladora",
+   "task": "T-04",
+   "group": "Construcción",
+   "icon": "De",
+   "does": "Construye una tarea de punta a punta hasta que pasa todas sus comprobaciones.",
+   "now": "Construyendo «Reservas que se repiten cada semana»",
+   "state": "working",
+   "can": [
+    "ask",
+    "change",
+    "pause"
+   ]
+  },
+  {
+   "id": "dev-06",
+   "role": "Desarrollador",
+   "task": "T-06",
+   "group": "Construcción",
+   "icon": "De",
+   "does": "Construye una tarea de punta a punta hasta que pasa todas sus comprobaciones.",
+   "now": "Construyendo «Reservas en el calendario de la empresa»",
+   "state": "working",
+   "can": [
+    "ask",
+    "change",
+    "pause"
+   ]
+  },
+  {
+   "id": "calidad",
+   "role": "Responsable de calidad",
+   "group": "Calidad",
+   "icon": "Ca",
+   "does": "Antes de construir, escribe cómo se va a comprobar que la tarea funciona. Al final, confirma que cumple.",
+   "now": "Preparando las comprobaciones de «Recordatorio 10 minutos antes»",
+   "state": "working",
+   "can": [
+    "ask"
+   ]
+  },
+  {
+   "id": "revisor",
+   "role": "Revisor",
+   "group": "Calidad",
+   "icon": "Rv",
+   "does": "Lee el trabajo terminado con ojos nuevos y pide cambios si algo no está bien.",
+   "now": "Revisando «Reservas que se repiten cada semana»",
+   "state": "working",
+   "can": [
+    "ask"
+   ]
+  },
+  {
+   "id": "auditor",
+   "role": "Auditor de fallas",
+   "group": "Calidad",
+   "icon": "Au",
+   "does": "Intenta romper cada tarea como lo haría un usuario distraído o malintencionado, antes de que llegue a las personas.",
+   "now": "Probando casos raros de las reservas semanales",
+   "state": "working",
+   "can": [
+    "ask"
+   ]
+  },
+  {
+   "id": "ana",
+   "role": "Ayudante externa",
+   "person": "Ana (equipo de apoyo)",
+   "group": "Apoyo",
+   "icon": "Ana",
+   "does": "Se suma cuando hay más trabajo del que el equipo puede tomar. Hoy ayuda con las pruebas.",
+   "now": "Probando la versión en celular",
+   "state": "working",
+   "can": [
+    "ask",
+    "assign"
+   ]
+  },
+  {
+   "id": "marta",
+   "role": "Ayudante externa",
+   "person": "Marta (equipo de apoyo)",
+   "group": "Apoyo",
+   "icon": "Ma",
+   "does": "Se suma cuando hay más trabajo del que el equipo puede tomar.",
+   "now": "Fuera de horario",
+   "state": "away",
+   "can": [
+    "assign"
+   ]
+  }
+ ],
+ "pending": [
+  {
+   "id": "a1",
+   "kind": "question",
+   "from": "entregas",
+   "text": "Las reservas semanales todavía no están listas. ¿Publicamos esta semana sin ellas o esperamos al viernes?",
+   "options": [
+    "Publicar sin reservas semanales",
+    "Esperar al viernes"
+   ],
+   "at": "2026-12-04T14:58:00Z",
+   "about": "Publicación de esta semana"
+  },
+  {
+   "id": "a2",
+   "kind": "question",
+   "from": "dev-04",
+   "text": "¿Hasta cuántas semanas hacia adelante se puede repetir una reserva?",
+   "options": [
+    "4 semanas",
+    "12 semanas",
+    "Sin límite"
+   ],
+   "at": "2026-12-04T14:40:00Z",
+   "about": "T-04"
+  },
+  {
+   "id": "a3",
+   "kind": "approval",
+   "from": "jefe",
+   "text": "Las reglas por oficina están listas. Revisalas y aprobalas para publicarlas.",
+   "at": "2026-12-04T13:10:00Z",
+   "about": "T-09",
+   "evidence": [
+    "Cada oficina define su horario de uso",
+    "Las salas de directorio requieren aprobación de administración",
+    "Probado por el Auditor de fallas: 1 falla encontrada y corregida"
+   ]
+  },
+  {
+   "id": "a4",
+   "kind": "approval",
+   "from": "analista",
+   "text": "Propuesta para la iniciativa «Reservas para visitas externas»: tres cambios a la definición.",
+   "at": "2026-12-04T12:00:00Z",
+   "about": "ini-visitas",
+   "evidence": [
+    "Recepción puede reservar a nombre de una visita",
+    "La visita recibe un email con la sala y cómo llegar",
+    "Queda fuera: que la visita reserve sola"
+   ]
+  },
+  {
+   "id": "a5",
+   "kind": "alert",
+   "from": "jefe",
+   "text": "Una ayudante dejó de responder a mitad de una prueba. Ya la reemplazamos; no tenés que hacer nada.",
+   "at": "2026-12-04T11:40:00Z",
+   "about": "T-06"
+  }
+ ],
+ "initiatives": [
+  {
+   "id": "ini-v1",
+   "name": "Construir la versión 1.0",
+   "state": "working",
+   "stage": "construccion",
+   "summary": "Las 12 tareas del plan.",
+   "updated": "2026-12-04T15:05:00Z",
+   "team": [
+    "jefe",
+    "dev-04",
+    "dev-06",
+    "calidad",
+    "revisor",
+    "auditor",
+    "ana"
+   ]
+  },
+  {
+   "id": "ini-visitas",
+   "name": "Reservas para visitas externas",
+   "state": "waiting_you",
+   "stage": "definicion",
+   "summary": "Una necesidad nueva que llegó de Recepción: volvimos a Definición sin frenar lo demás.",
+   "updated": "2026-12-04T12:00:00Z",
+   "team": [
+    "analista",
+    "asistente"
+   ],
+   "path": [
+    [
+     "idea",
+     "done",
+     "Recepción pidió reservar a nombre de visitas"
+    ],
+    [
+     "definicion",
+     "waiting_you",
+     "3 cambios propuestos, esperan tu aprobación"
+    ],
+    [
+     "plan",
+     "todo",
+     "Se sumarían 2 tareas"
+    ],
+    [
+     "construccion",
+     "todo",
+     ""
+    ]
+   ]
+  },
+  {
+   "id": "ini-revision",
+   "name": "Revisión general antes de publicar",
+   "state": "todo",
+   "stage": "revision",
+   "summary": "Un repaso completo buscando problemas de uso, textos, accesibilidad y seguridad.",
+   "updated": "2026-12-03T18:00:00Z",
+   "team": []
+  },
+  {
+   "id": "ini-pub",
+   "name": "Publicación de esta semana",
+   "state": "waiting_you",
+   "stage": "publicacion",
+   "summary": "4 tareas listas para llegar a las personas.",
+   "updated": "2026-12-04T14:58:00Z",
+   "team": [
+    "entregas"
+   ]
+  }
+ ],
+ "activity": [
+  {
+   "at": "2026-12-04T15:05:00Z",
+   "who": "auditor",
+   "text": "Encontró una falla en las reservas semanales: si una semana cae feriado, la reserva se salteaba sin avisar.",
+   "task": "T-04",
+   "kind": "issue"
+  },
+  {
+   "at": "2026-12-04T14:58:00Z",
+   "who": "entregas",
+   "text": "Te preguntó si publicamos esta semana sin las reservas semanales.",
+   "kind": "question"
+  },
+  {
+   "at": "2026-12-04T14:40:00Z",
+   "who": "dev-04",
+   "text": "Te preguntó hasta cuántas semanas se puede repetir una reserva.",
+   "task": "T-04",
+   "kind": "question"
+  },
+  {
+   "at": "2026-12-04T13:30:00Z",
+   "who": "revisor",
+   "text": "Pidió un cambio en las reservas semanales: el mensaje de error no decía qué semana fallaba.",
+   "task": "T-04",
+   "kind": "change"
+  },
+  {
+   "at": "2026-12-04T13:10:00Z",
+   "who": "jefe",
+   "text": "Las reglas por oficina están listas y esperan tu aprobación.",
+   "task": "T-09",
+   "kind": "approval"
+  },
+  {
+   "at": "2026-12-04T12:00:00Z",
+   "who": "analista",
+   "text": "Propuso tres cambios a la definición para recibir visitas externas.",
+   "kind": "approval"
+  },
+  {
+   "at": "2026-12-04T11:40:00Z",
+   "who": "jefe",
+   "text": "Reemplazó a una ayudante que dejó de responder. El trabajo siguió sin perderse nada.",
+   "task": "T-06",
+   "kind": "info"
+  },
+  {
+   "at": "2026-12-04T10:15:00Z",
+   "who": "ana",
+   "text": "Se sumó a probar la versión en celular.",
+   "kind": "info"
+  },
+  {
+   "at": "2026-12-03T17:20:00Z",
+   "who": "calidad",
+   "text": "Confirmó que «Avisos por email al reservar» cumple todo lo pedido.",
+   "task": "T-05",
+   "kind": "done"
+  },
+  {
+   "at": "2026-11-29T16:00:00Z",
+   "who": "entregas",
+   "text": "Publicó «Reservar una sala» y «Ver salas libres» para todas las oficinas.",
+   "kind": "done"
+  }
+ ],
+ "task_story": {
+  "T-04": [
+   {
+    "who": "calidad",
+    "what": "Escribió cómo comprobar que funciona: 3 casos",
+    "start": "2026-12-04T09:20:00Z",
+    "end": "2026-12-04T09:52:00Z",
+    "ok": true
+   },
+   {
+    "who": "dev-04",
+    "what": "Construyó la primera versión",
+    "start": "2026-12-04T09:55:00Z",
+    "end": "2026-12-04T11:48:00Z",
+    "ok": true
+   },
+   {
+    "who": "revisor",
+    "what": "Pidió un cambio en un mensaje de error",
+    "start": "2026-12-04T11:55:00Z",
+    "end": "2026-12-04T12:31:00Z",
+    "ok": false
+   },
+   {
+    "who": "dev-04",
+    "what": "Hizo el cambio",
+    "start": "2026-12-04T12:35:00Z",
+    "end": "2026-12-04T13:25:00Z",
+    "ok": true
+   },
+   {
+    "who": "auditor",
+    "what": "Encontró 2 fallas (feriados, horario de verano)",
+    "start": "2026-12-04T13:40:00Z",
+    "end": "2026-12-04T14:22:00Z",
+    "ok": false
+   },
+   {
+    "who": "dev-04",
+    "what": "Corrigiendo las fallas",
+    "start": "2026-12-04T14:30:00Z",
+    "end": null,
+    "ok": null
+   }
+  ]
+ },
+ "replies": {
+  "default": "Recibido. Lo tengo en cuenta y te aviso cuando esté.",
+  "asistente": "Listo, ya se lo pasé a quien corresponde. Te aviso cuando responda."
+ }
+}
