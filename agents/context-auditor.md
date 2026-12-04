@@ -21,16 +21,18 @@ Process:
    environments) and between context and PRD.
 6. If `docs/prd.md` exists, check its ids. The doctor checks their shape (PRD-1 and QUAL-1: a
    metric's number, date and how, a journey that names a Later or Out line, a quality target's
-   unit and check), so judge only what it can't see:
+   number and check), so judge only what it can't see:
    - every In line (`SC-nnn`) traces to the context: a user, a rule or a constraint in
      `docs/context/` it rests on, with its source id. A line with nothing behind it is invention.
    - every metric (`MET-nnn`) is measurable, and the way it says it is measured (an event, a
      query, a survey) can really count it. "More bookings", counted by an event nobody records, is
      a finding.
-   - the key journeys (`JRN-nnn`) cover every user of product.md: a user with no journey is a
-     finding. A user whose PRD lines are all Later needs no journey yet: not a finding.
-   - every quality target (`NFR-nnn` in `constraints.md`) is measurable, and the check it names
-     can see the target fail: a response time "checked" by a review nobody times is a finding.
+   - the key journeys (`JRN-nnn`) cover every user with an In line: a user of product.md with an
+     In line and no journey is a finding. A user with no In line (lines all Later, all Out, or
+     none) needs no journey yet: not a finding.
+   - every quality target (`NFR-nnn` in `constraints.md`) is measurable, its number has its unit
+     (800 ms, not 800), and the check it names can see the target fail: a response time "checked"
+     by a review nobody times is a finding.
 7. Simulate four readers and list what each cannot answer from these files alone:
    - the **builder** of the first story (entities, invariants, integrations, units);
    - the **tester** (what "correct" means, edge cases, forbidden transitions);

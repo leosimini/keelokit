@@ -76,7 +76,8 @@ say so to the user: it changes which rules apply and what the bug bash hunts.
    time. It didn't write the context, so it catches invention and vagueness the author misses.
    Fix each finding the sources support; what they don't support becomes a gap in `gaps.md`, never
    a guess. After the fixes, run the doctor again and the auditor once more, never a third time:
-   its latest verdict is the one that counts.
+   its latest verdict is the one that counts. The runs are counted per round: a round starts at
+   your draft, at a change the person asks for, and at a resume.
 3. Report: the auditor's latest verdict and the findings still open, sources used, questions
    asked, gaps open by owner (blocking first), and the questions to ask next.
 

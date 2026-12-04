@@ -11,9 +11,12 @@ wrote it believes each story delivers what it cites. You check.
 Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context/` (invariants in
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
-project has any. A story is done when `python3 .keelokit/bin/ledger.py --json` gives it the
-`state` `on-trunk`, `in-version`, `in-staging` or `in-production`. Done stories are history: judge
-only the open ones, but count what the done ones deliver.
+project has any. Read each story's `state` from `python3 .keelokit/bin/ledger.py --json`. Judge
+only the stories it says are `defined` or `ready`: nobody has started them. A story `in-progress`
+or `delivered` is work an agent is building or has built, and one `on-trunk`, `in-version`,
+`in-staging` or `in-production` is done: count what they deliver, but never ask the planner to
+change them. A finding on a story `in-progress` or `delivered` goes to the person as a note; notes
+don't count toward the verdict.
 
 The doctor checks the shape (ids, sections, sizes, `serves`, coverage by id, wave clashes, a
 critical area without its dimension); you leave that to it and keep the judgement it can't make.
@@ -23,7 +26,7 @@ Process:
    error it reports is a finding as it stands, and a clean doctor proves only the shape. A backlog
    error is a doctor error under PRD-1, STORY-1, QUAL-1, JRN-1 or TRACE-1, or one on a file under
    `backlog/`.
-2. Read the PRD, then every open story in full: front matter, scenarios, Does NOT do.
+2. Read the PRD, then every story you judge in full: front matter, scenarios, Does NOT do.
 3. Delivery. For each In line (`SC-nnn`), journey (`JRN-nnn`) and metric (`MET-nnn`), read its
    text, then the scenarios of the stories that serve it, and name the scenario that delivers it.
    A story that cites SC-003 while its scenarios do something else does not deliver it. A journey
@@ -80,6 +83,7 @@ VERDICT: READY | READY WITH FIXES | NOT READY
 DOCTOR        - clean | <each backlog error>
 UNDELIVERED   - <SC/JRN/MET id> · <story id> · what its scenarios do instead · <fix>
 FINDINGS      - <story id> · <check number> · <what is wrong> · <fix>
+NOTES         - <story id> · in-progress | delivered · <what the person should know>
 TOP 5 FIXES, IN ORDER
 ```
 

@@ -58,6 +58,9 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 - Stories already done (`on-trunk` or later in `python3 .keelokit/bin/ledger.py`) are never edited,
   renumbered or deleted; changes to done work become new stories. While the ledger says `unknown`,
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
+- A story `in-progress` or `delivered` in the ledger is never edited here either: an agent is
+  building it or has built it. A finding the auditor gives on one is a note for the person, shown
+  with the verdict.
 - After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
   stories with `origin = "feature:<date>"`, each one serving their new ids.
 - A done story whose line moved to Out is never edited. The amendment added an In line for the
@@ -110,12 +113,19 @@ Then run the `backlog-auditor` agent. It didn't write the backlog: it checks tha
 delivers the PRD lines it serves, finds hidden dependencies and missing touches, and checks the
 wave order. Fix what it finds and run the doctor, then run the auditor again, once more, never a
 third time. A fix that needs a fact nobody has becomes a gap, not a guess. Findings still open
-after the second run go to the person as they are.
+after the second run go to the person as they are. The runs are counted per round: a round starts
+at your draft, at a change the person asks for, and at a resume.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
 Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
 stories per wave, the first ready stories, and any story blocked by a gap — and ask them to
 approve the order. On `NOT READY`, or findings still open, a bare yes doesn't approve it: the
-person says what to change, or accepts each open finding by name. Talking to the user in Spanish,
-waves are **olas de desarrollo**; say once what one is (stories that don't touch the same files,
-so they can be built at the same time).
+person says what to change, or accepts each open finding by name. When they say what to change,
+make it, run the auditor once more (a new round), show that verdict and ask again. Only a clean
+verdict, or each open finding accepted by name, approves the order. Talking to the user in
+Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch the same
+files, so they can be built at the same time).
+
+In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by
+itself only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for
+the person.
