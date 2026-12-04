@@ -584,6 +584,34 @@ class StoryShapeTest(unittest.TestCase):
         self.assertLess(took, 10, f"the doctor took {took:.1f}s on 40,000 blank lines")
         self.assertEqual(self.story1(out, "AUTH-001"), [], out)
 
+    # ── Round 3: cold breaker 3 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S2_r3_underscore_emphasis_counts_like_asterisks(self):
+        """Breaker round 3 (ESC-675): `__Does NOT do__:` and the other underscore forms were refused, while the same
+        line with asterisks counted."""
+        variants = ["__Does NOT do__:\n- x\n", "_Does NOT do_:\n- x\n", "- __No hace__:\n  - x\n", "___No hace___\n- x\n"]
+        out = self.judged({f"AUTH-{i:03d}": body(EN, swap={"context": f"## Context\nWhy.\n\n{line}"})
+                           for i, line in enumerate(variants, start=1)})
+        for i, line in enumerate(variants, start=1):
+            self.assertEqual(self.story1(out, f"AUTH-{i:03d}"), [], (line, out))
+
+    def test_PLAN_003_S2_r3_the_phrase_is_a_label_not_the_start_of_a_sentence(self):
+        """Breaker round 3 (ESC-676): a Context sentence that starts with "No hace" ("No hace falta migrar datos.")
+        passed as the list. After the phrase, and its closing emphasis, comes a colon or the end of the line."""
+        sentences = ["No hace falta migrar datos.\n", "No hace nada nuevo en la API; solo cambia el texto.\n",
+                     "Does NOT do much beyond the form.\n", "- No hace falta un índice.\n"]
+        labels = ["Does NOT do:\n- x\n", "**Does NOT do**:\n- x\n", "**Does NOT do:**\n- x\n", "- No hace:\n  - x\n",
+                  "### Does NOT do\n- x\n", "### No hace\n- x\n", "Does NOT do\n- x\n", "No hace:  \n- x\n"]
+        stories = {f"AUTH-{i:03d}": body(EN, swap={"context": f"## Context\nWhy.\n\n{line}"})
+                   for i, line in enumerate(sentences, start=1)}
+        stories |= {f"AUTH-{i:03d}": body(EN, swap={"context": f"## Context\nWhy.\n\n{line}"})
+                    for i, line in enumerate(labels, start=11)}
+        out = self.judged(stories)
+        for i, line in enumerate(sentences, start=1):
+            with self.subTest(line):
+                self.missing(out, f"AUTH-{i:03d}", "does not do")
+        for i, line in enumerate(labels, start=11):
+            self.assertEqual(self.story1(out, f"AUTH-{i:03d}"), [], (line, out))
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
