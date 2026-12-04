@@ -786,6 +786,45 @@ class PlanningAuditsTest(unittest.TestCase):
         _, body = self.agent(BACKLOG_AUDITOR)
         self.assertSentence(body, [r"(?i)\bno (PRD|`?docs/prd\.md`?)\b", r"(?i)\bskips?\b|\bnot judged\b", r"(?i)\bcoverage\b"],
                             "with no docs/prd.md it skips the checks that need the PRD: no PRD, coverage not judged", flags=0)
+    # Breaker round 10 (head 5aab4c1)
+
+    # ESC-797: project-adopt stops on a partial read; plan-backlog's rule covers every automatic run
+    def test_PLAN_004_S4_r10_project_adopt_stops_on_a_partial_read(self):
+        self.assertParagraph(text(PROJECT_ADOPT), [r"\bautomatic", r"READ: partial|partial read", r"\bstops?\b"],
+                             "project-adopt's automatic mode stops on `READ: partial`, as project-new and plan-backlog do")
+
+    def test_PLAN_004_S4_r10_plan_backlog_partial_read_covers_every_automatic_run(self):
+        paras = [p for p in paragraphs(text(PLAN_BACKLOG)) if "READ: partial" in p]
+        self.assertTrue(paras, "plan-backlog names `READ: partial`")
+        for p in paras:
+            self.assertNotRegex(p, r"(?i)\bon its own\b",
+                                "the partial-read stop covers every automatic run, not only a run on its own")
+
+    # ESC-798: no output from history --ensure, or `history completed`, means complete
+    def test_PLAN_004_S1_r10_no_output_from_ensure_means_complete(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertSentence(body, [r"(?i)\bno output\b|\bprints nothing\b", r"(?i)\bcomplete\b",
+                                   r"--ensure|history completed"],
+                            "no output from history --ensure, or `history completed`, means the history is complete", flags=0)
+
+    # ESC-799: a resume after a recorded stop starts a new round: the auditor runs again before the person is asked
+    def test_PLAN_004_S4_r10_a_resume_after_a_stop_reruns_the_auditor_before_asking(self):
+        for rel in (PLAN_BACKLOG, PROJECT_NEW):
+            with self.subTest(file=rel):
+                body = text(rel)
+                self.assertSentence(body, [r"(?i)\bresum", r"(?i)\bstop", r"(?i)\bagain\b|\bre-?run|\bnew round\b|\bnew base\b",
+                                           r"(?i)\bperson\b|\bfresh verdict\b"],
+                                    "a resume after a recorded stop runs the auditor again before the person is asked", flags=0)
+                self.assertParagraph(body, [r"\bresum", r"\bstop", r"\bauditor\b", r"\bagain\b|\bre-?run", r"\bperson\b"],
+                                     "the person approves on the fresh verdict")
+                self.assertNotRegex(body, r"(?i)waits? for the person instead|instead of re-?running|\bnever re-?runs\b",
+                                    "no longer 'wait instead of rerunning'")
+
+    # ESC-614: with no PRD the planner reader is skipped
+    def test_PLAN_004_S2_r10_the_planner_is_skipped_with_no_prd(self):
+        _, body = self.agent(CONTEXT_AUDITOR)
+        self.assertSentence(body, [r"(?i)\bplanner\b", r"(?i)\bno PRD\b|\bno `?docs/prd\.md`?", r"(?i)\bskipped\b"],
+                            "with no PRD the planner reader is skipped: 'planner: skipped, no PRD yet'", flags=0)
 
 
 if __name__ == "__main__":
