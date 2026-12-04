@@ -575,6 +575,65 @@ class PlanningAuditsTest(unittest.TestCase):
         ask = re.search(r"(?i)\btheir yes\b|\bask\w*\b[^.]{0,30}\bapprov", para)
         self.assertTrue(ask, "the paragraph asks the person to approve the PRD")
         self.assertLess(para.index("context-auditor"), ask.start(), "the audit runs before the person is asked")
+    # Breaker round 5 (head 875d3ad)
+
+    # ESC-778: a doctor backlog error on a story past ready counts; plan-backlog shows the ways out, never edits it
+    def test_PLAN_004_S1_r5_a_doctor_error_on_a_started_story_counts_toward_the_verdict(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"doctor|backlog error", r"past `?ready|in-progress", r"\b(never|not) a note\b",
+                                    r"NOT READY|counts? toward the verdict"],
+                             "a doctor backlog error on a story past ready counts toward the verdict, not a note")
+
+    def test_PLAN_004_S3_r5_plan_backlog_shows_the_ways_out_of_an_error_on_a_started_story(self):
+        self.assertParagraph(text(PLAN_BACKLOG), [r"backlog error|doctor", r"past `?ready|in-progress",
+                                                  r"\bnever\b[^.]{0,30}\bedit|\bnot\b[^.]{0,20}\bedit",
+                                                  r"feature mode", r"\bstops?\b|re-?scopes?"],
+                             "plan-backlog never edits the started story: it shows the error and the ways out "
+                             "(the line back through feature mode, or the person stops or re-scopes the story)")
+
+    # ESC-779: project-adopt's automatic mode records a stop and waits on resume; plan-backlog respects it
+    def test_PLAN_004_S4_r5_project_adopt_records_a_stop_and_waits_on_resume(self):
+        body = text(PROJECT_ADOPT)
+        self.assertParagraph(body, [r"\bautomatic", r"\bstops?\b", r"\brecords?\b"],
+                             "project-adopt's automatic mode records its stop on a non-clean verdict")
+        self.assertParagraph(body, [r"\bresum", r"\bstop", r"\bwaits?\b"],
+                             "on a resume after a recorded stop project-adopt waits for the person")
+
+    def test_PLAN_004_S4_r5_plan_backlog_resume_respects_a_recorded_stop(self):
+        self.assertParagraph(text(PLAN_BACKLOG), [r"\bresum", r"\brecorded stop\b|\bstop\b[^.]{0,40}\brecorded\b",
+                                                  r"\bwaits?\b"],
+                             "plan-backlog's resume rule respects a recorded stop: it waits for the person")
+
+    # ESC-780: feature mode takes no bare yes on NOT READY, for the draft PRD and for the amendment
+    def test_PLAN_004_S3_r5_feature_mode_takes_no_bare_yes(self):
+        sec = section(text(PLAN_INTAKE), r"feature mode")
+        self.assertRegex(sec, r"NOT READY", "feature mode says what happens on NOT READY")
+        self.assertRegex(sec, r"(?i)bare yes", "no bare yes")
+        self.assertRegex(sec, r"(?i)\bby name\b", "open findings accepted by name")
+        draft = next((p for p in paragraphs(sec) if re.search(r"\bdraft\b", p)), "")
+        amendment = numbered_item(sec, "amendment to the person")
+        for name, part in (("the draft PRD's approval", draft), ("the amendment's approval", amendment)):
+            with self.subTest(gate=name):
+                self.assertTrue(part, f"feature mode has a step for {name}")
+                self.assertRegex(part, r"(?i)bare yes|\bby name\b|NOT READY", f"{name}: no bare yes on NOT READY")
+
+    # ESC-781: pushed branches are fetched before the ledger, so a story in progress on origin reads in-progress
+    def test_PLAN_004_S1_r5_the_auditor_fetches_pushed_branches_before_the_ledger(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        fetch = "git fetch origin '+refs/heads/*:refs/remotes/origin/*'"
+        self.assertIn(fetch, body, "a shallow or single-branch clone sees the pushed branches")
+        self.assertLess(body.find(fetch), body.find("ledger.py --json"), "the fetch runs before the states are read")
+        self.assertParagraph(body, [r"shallow|single-branch", r"`?in-progress`?"],
+                             "so a story in progress on origin reads in-progress")
+
+    # ESC-782: a story that introduces anything build-story adds a trait for declares those dimensions
+    def test_PLAN_004_S1_r5_the_introduces_a_lens_rule_is_general(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertSentence(body, [r"(?i)\bfirst\b|\bnew app\b", r"`api`", r"`contract`", r"`auth`"],
+                            "the first API app declares api, contract and auth", flags=0)
+        self.assertParagraph(body, [r"introduc", r"\btraits?\b", r"build-story|dimensions\.md",
+                                    r"\bexamples?\b|\bnot the (whole |full |only )?list\b|\bany(thing)?\b[^.]{0,60}\btrait"],
+                             "the rule covers anything build-story adds a trait for; the cases named are examples")
 
 
 if __name__ == "__main__":
