@@ -2356,12 +2356,18 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
         return None
     meta["_scenarios"] = SCENARIO_RE.findall(text[m.end():])
     meta["_body"] = text[m.end():]
+    meta["_line"] = text.count("\n", 0, m.end()) + 1  # the body's first line in the file
     return meta
 
 
 def strip_comments(text: str) -> str:
     """The text without its HTML comments, in one pass over its marks; `<!--` and `-->` in a code span (backticks
     closed by as many on the same line) are text (ESC-671), and an unclosed `<!--` hides nothing (ESC-632)."""
+    return comments(text)[0]
+
+
+def comments(text: str) -> tuple[str, int | None]:
+    """strip_comments' text, and where the `<!--` it left unclosed starts in `text` (None when every one closes)."""
     marks = list(re.finditer(r"`+|<!--|-->|\n", text))
     closer: dict[int, int] = {}  # a backtick run -> the next run as long on its line, which closes the code span
     later: dict[int, int] = {}  # run length -> the nearest run of that length after this point on the line
@@ -2385,22 +2391,27 @@ def strip_comments(text: str) -> str:
         elif mark == "<!--":
             opened = marks[i].start()
         i += 1
-    return "".join(out) + text[kept:]
+    return "".join(out) + text[kept:], opened
 
 
 QUOTE_RE = re.compile(r"(?: {0,3}>[ ]?)*")  # a line's blockquote markers
 LIST_RE = re.compile(r"(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)*")  # then its list markers
 
 
-def story_shape(body: str) -> list[str]:
+def story_shape(body: str, unclosed: int | None = None, delta: int = 0) -> tuple[list[str], int | None]:
     """STORY-1: what an open story's body (its comments stripped) lacks: its missing sections, by a `#` or `##` heading
     with at most 3 spaces before it (a deeper one stays in the section above, ESC-635; an indented one is code,
     ESC-672), and the "Does NOT do" line (or `###` heading) in its Context. Fenced code counts for nothing, fences
     open and close as CommonMark says, after a list marker or a quote too (ESC-631, ESC-633, ESC-670). Lines end at
-    \\n only. Linear in the text (ESC-630)."""
+    \\n only. Linear in the text (ESC-630).
+    Also the file line of a `<!--` that starts a line outside a fence, at or after offset `unclosed` (where
+    strip_comments left a comment open), so never closed: it hides the rest of the story in a renderer (ESC-677);
+    `delta` turns a line index of `body` there into the file's line number."""
     found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
     current, fence = None, None  # fence: (its character, its length, in a quote, its list item's indent)
-    for line in body.split("\n"):
+    listing, hidden, end = False, None, 0  # listing: the last line read was a list item (or nested under one)
+    for n, line in enumerate(body.split("\n")):
+        end += len(line) + 1  # where the next line starts
         line = line.removesuffix("\r")
         if fence:
             rest = line
@@ -2425,10 +2436,15 @@ def story_shape(body: str) -> list[str]:
             if text[0] == "~" or "`" not in text[run:]:
                 fence = (text[0], run, quote > 0, item - quote)
                 continue
-        ind = len(line) - len(line.lstrip(" "))
-        if ind > 3:  # an indented code block, or a tab or another blank before it (ESC-672)
-            continue
+        ind = len(line) - len(line.lstrip(" \t"))
         text = line[ind:]
+        if ind > 3 or "\t" in line[:ind]:  # an indented code block (ESC-672), or a list nested under an item (ESC-678)
+            if listing and LIST_RE.match(text).end() and current and NOT_DO_RE.match(text):
+                found[current] = True
+            continue
+        listing = LIST_RE.match(text).end() > 0
+        if unclosed is not None and hidden is None and end > unclosed and text.startswith("<!--"):
+            hidden = n + delta
         if heading := re.match(r"(#{1,6})[ \t]+(.*)", text):
             name = unicodedata.normalize("NFKD", heading.group(2).rstrip(" \t#:")).encode("ascii", "ignore").decode()
             name = " ".join(name.lower().split())
@@ -2445,7 +2461,7 @@ def story_shape(body: str) -> list[str]:
     if found.get("Context") is False:
         missing.append('a line starting with "Does NOT do" or "No hace", followed by a colon or the end of the line, '
                        'in its Context')
-    return missing
+    return missing, hidden
 
 
 def trunk_stories() -> dict[str, dict]:
@@ -2617,10 +2633,15 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
         if not meta["_scenarios"] and not upkeep_story(meta, valid):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
         if sid not in done and not upkeep_story(meta, valid):  # STORY-1: done stories stay as they were built
-            shown = strip_comments(meta["_body"])  # what a reader of the story sees (ESC-632, ESC-673)
-            if missing := story_shape(shown):  # it may be done: no red CI for lack of history
+            shown, opened = comments(meta["_body"])  # what a reader of the story sees (ESC-632, ESC-673)
+            at = None if opened is None else len(shown) - (len(meta["_body"]) - opened)  # kept as is from there
+            delta = 0 if at is None else meta["_line"] + meta["_body"].count("\n", 0, opened) - shown.count("\n", 0, at)
+            missing, hidden = story_shape(shown, at, delta)
+            problems = ([f"missing {', '.join(missing)}"] if missing else []) + (
+                [f"the HTML comment at line {hidden} is never closed, so a reader sees nothing after it"] if hidden else [])
+            if problems:  # it may be done: no red CI for lack of history
                 (warnings if gap else errors).append(
-                    f"story {sid}: missing {', '.join(missing)} — an open story needs every section a builder needs "
+                    f"story {sid}: {'; '.join(problems)} — an open story needs every section a builder needs "
                     "(STORY-1)" + (" (done state unknown: shallow clone)" if gap else ""))
             scenarios = len(SCENARIO_RE.findall(shown))
             big = ([f"{scenarios} scenarios"] if scenarios > STORY_MAX_SCENARIOS else []) + (
