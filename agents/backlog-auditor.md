@@ -17,9 +17,10 @@ The round's base is the commit the planner's checkout was on when the round star
 `git rev-parse HEAD`: plan-backlog records it at the start of the round and passes it to you. If
 it passed none, record it yourself before anything else.
 
-Then run `git remote get-url origin`. With no `origin` (a repo never pushed), skip the two steps
-below and read the local branches; say in the verdict that there was no `origin`, and go on.
-Otherwise run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone doesn't read
+Then run `git remote get-url origin`. With no `origin` (a repo never pushed, or a remote with
+another name), skip the ensure and fetch steps below and read the local branches. Say in the
+verdict that there was no `origin`, and that the history may still be cut, then go on. Otherwise
+run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone doesn't read
 every story as `unknown`, and `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, so in a
 shallow or single-branch clone a story built on a pushed branch reads `in-progress`. If `origin`
 exists but the fetch fails (offline, unreachable), the ledger's read is partial: a story built on
@@ -28,10 +29,10 @@ stop, and never approves on that read.
 
 `history --ensure` can stop at its time cap or fail. No output from `history --ensure`, or a
 `history completed` line, means the history is complete; any other line makes the read partial
-too. After the fetch, run
-`python3 .keelokit/bin/ledger.py history` again and trust only its answer: it is complete when it
-exits 0 and prints nothing, and anything else is partial. Never trust the history field of
-`--json` on its own. A partial read is handled as a failed fetch, and automatic mode stops.
+too. As the last read step, on every path, even with no `origin`, always run
+`python3 .keelokit/bin/ledger.py history` and trust only its answer: exit 0 with no output is
+complete, and anything else is `READ: partial`. Never trust the history field of `--json` on its
+own. A partial read is handled as a failed fetch, and automatic mode stops.
 
 The output says how the ledger was read, on the line after VERDICT: `READ: complete`, or
 `READ: partial — <reason>` (a capped or failed history, a failed fetch, a `ledger.py history`

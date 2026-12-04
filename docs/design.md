@@ -420,8 +420,9 @@ that need the PRD and says "no PRD: coverage not judged".
 Which stories it judges, and how it treats the started ones:
 
 - Before it reads the ledger, it completes the history and fetches the pushed branches. With no
-  `origin`, it reads the local branches and says so. If the fetch fails, or `ledger.py history`
-  then doesn't say the history is complete, the output says `READ: partial`. Automatic mode stops
+  `origin`, it reads the local branches and says so, and still runs `ledger.py history` last. If
+  the fetch fails, or `ledger.py history` doesn't say the history is complete, the output says
+  `READ: partial`. Automatic mode stops
   on any `READ: partial`, whatever the verdict. On a partial read the verdict is never `READY`:
   each "done state unknown" warning from the doctor is a finding the person accepts by name. The
   partial read is a finding too, with its reason, and every backlog gate shows the `READ:` line.
