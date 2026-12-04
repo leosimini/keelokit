@@ -2502,20 +2502,33 @@ PRD_ANY_SC_RE = re.compile(r"(?i)\s*(?:(?:[-*+•·‣◦–—]|\d+[.)])\s+)?(?
 PRD_BRACKET_SC_RE = re.compile(r"(?i)\[sc-\d+\]")
 PRD_SKIPPED_ID_RE = re.compile(r"(?i)(?:\*\*|__)?\[?(?:\*\*|__)?((?:sc|jrn)[-_ ]?\d+)(?![\w-])")  # ESC-821
 PRD_MET_CELL_RE = re.compile(r"(?i)met[-_ ]?\d+")  # a body row's first cell: the table is a metrics table (ESC-822)
+# A note area (ESC-617, ESC-627): a heading or bold line alone whose text is one of these words. Its list items are
+# notes and an id starting a line there is a reference, until the next heading of its level or higher, or the next
+# bold line (a heading's area) or the next heading or bold line (a bold line's area).
+PRD_NOTE_RE = re.compile(r"(?i)(?:\d+(?:\.\d+)*[.)]? ?)?(?:notes?|notas?|changes?|cambios?|comments?|comentarios?|"
+                         r"open questions?|preguntas abiertas|context|contexto|assumptions?|supuestos?) ?:?")
+# A bold line alone in a scope region with one of these words, that is no label, is an unknown bucket label (ESC-628).
+PRD_BUCKETISH_RE = re.compile(r"(?i)\b(?:won['’]t|wont|nice to have|later|future|out|not|excluded|excluido|fuera|"
+                              r"después|despues|futuro|no)\b")
+# A metric cell holding only a placeholder is empty (ESC-637).
+PRD_BLANK_CELL_RE = re.compile(r"(?i)\s*(?:[—–-]|tbd|tbc|\?|n/a|por definir|a definir)?\s*")
 PRD_BARE_SC_RE = re.compile(r"(?i)(?:\*\*)?(sc[-_ ]?\d+)(?![\w-])")  # `SC-001 …`, `**SC-001** …`: no brackets (ESC-656)
 PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
 PRD_SHOWN = 20  # malformed ids named one by one; past it, a count
 
 
-def strip_comments(text: str) -> str:
+def strip_comments(text: str, keep_lines: bool = False) -> str:
     """The text without `<!-- … -->` comments, in one pass (a lazy regex backtracks on many unclosed openers,
-    ESC-626). An opener never closed is no comment: what follows it is read."""
+    ESC-626). An opener never closed is no comment: what follows it is read. With `keep_lines`, a comment leaves its
+    line breaks, so line numbers stay those of the file (ESC-638)."""
     kept, i = [], 0
     while (start := text.find("<!--", i)) != -1:
         end = text.find("-->", start + 4)
         if end == -1:
             break
         kept.append(text[i:start])
+        if keep_lines:
+            kept.append("\n" * text.count("\n", start, end))
         i = end + 3
     kept.append(text[i:])
     return "".join(kept)
@@ -2565,22 +2578,25 @@ def read_prd() -> dict | None:
     the reader can't place is an error saying what to write, never silence.
     An id defines itself by its place, not by the wording of its section's heading (ESC-682); anywhere else it is a
     reference (ESC-652): a change row, a `Note: [SC-…]` line, an italic `_[SC-…]_` (ESC-688). SC: a bucket label
-    (prd_bucket; bold, a heading, or a list item whose nested items it holds, ESC-694) opens a bucket region wherever
-    it is; it ends at the next label or at a heading of the level of the heading the label sits under, or higher (a
-    heading label: its own level). In a region a list item or line starting [SC-nnn] defines it; every other list item
-    there is "without an id", or "malformed" when it starts with what reads as an id (ESC-622, ESC-650). A deeper
-    heading keeps the region (ESC-659), but when no line under it defines an id its list items are notes (ESC-825).
-    Inside a scope region a bold line alone that names no bucket makes its list items notes; the first id line under
-    it decides: inside In with its priority, the bold line groups In lines (ESC-623); else it is one error, "unknown
-    bucket label", it closes the region and its ids are defined nowhere (ESC-824). Outside any region a
-    [SC-nnn] start is a reference to an id defined in one, else an error "under no bucket label" (ESC-686). In a
-    region or under a Scope heading a line starting SC-nnn without brackets is an error (ESC-656). JRN: a list item or
-    line starting [JRN-nnn] under a journeys heading, or a list item anywhere that ends with its (SC-…) list; under a
-    journeys heading every other item is a problem. Once a journey is defined under a journeys heading, or in one
-    level 1-2 section, a repeat elsewhere is a reference (ESC-827). MET: a row starting MET-nnn (bracketed or not) in a
-    metrics table (PRD_METRIC_COLUMNS, prd_metric_columns), its cells read by header name; every other row there is a
-    problem, and so is a missing required column; a table with a MET row but no metric column is a reference when
-    the id is defined already (ESC-652). In a bucket region or under a scope or journeys heading, an SC or
+    (prd_bucket; bold, a heading, a list item whose nested items it holds, ESC-694, or plain text alone with its
+    colon inside Scope, ESC-629) opens a bucket region wherever it is; it ends at the next label or at a heading of
+    the level of the heading the label sits under, or higher (a heading label: its own level). An id on the label's
+    own line is an error (ESC-619). In a region a list item or line starting [SC-nnn] defines it; every other list
+    item there is "without an id", or "malformed" when it starts with what reads as an id (ESC-622, ESC-650),
+    whatever subheading or bold group line it sits under (ESC-617, ESC-659, ESC-628). The exception is a note area
+    (PRD_NOTE_RE: `### Notes`, `**Changes:**`, `## Open questions`): its list items are notes and an id starting a
+    line there is a reference (ESC-627). Inside a scope region a bold line alone that is no label and holds a
+    bucket-like word (PRD_BUCKETISH_RE, `**Won't do:**`) closes the region; when id lines follow it, it is one error,
+    "unknown bucket label", and those ids are defined nowhere (ESC-824). Outside any region a [SC-nnn] start is a
+    reference to an id defined in one, else an error "under no bucket label" (ESC-686). In a region or under a Scope
+    heading a line starting SC-nnn without brackets is an error (ESC-656). JRN: a line starting [JRN-nnn] under a
+    journeys heading, or a list item starting it anywhere outside a note area (ESC-618); under a journeys heading
+    every other item is a problem. Once a journey is defined under a journeys heading, or in one level 1-2 section, a
+    repeat elsewhere is a reference (ESC-827). Line numbers count the lines comments cover (ESC-638). MET: a row
+    starting MET-nnn (bracketed or not) in a metrics table (PRD_METRIC_COLUMNS, prd_metric_columns), its cells read
+    by header name; every other row there is a problem, and so is a missing required column; a table with a MET row
+    but no metric column is a reference when the id is defined already (ESC-652); a placeholder cell is empty in
+    check_prd (ESC-637). In a bucket region or under a scope or journeys heading, an SC or
     JRN id starting a table row or a line with a mark Markdown doesn't read (`•`, `–`…) is an error: write it as a
     list item (ESC-821). A heading starting with an id is an error: write it as a list item (ESC-689). An item or
     line indented deeper than the list item before it is part of that item: it defines only when it starts with a
@@ -2607,7 +2623,7 @@ def read_prd() -> dict | None:
     metric_table = False
     lazy, journey = False, None  # the line before belongs to a list item (ESC-826); the open journey: [id, names]
     unknown, unknown_level, unknown_said = None, 0, False  # an unknown bucket label and the level bounding it (ESC-824)
-    notes, notes_id = None, False  # problems under a subheading kept until it shows an id line (ESC-825)
+    note = None  # a note area: the level of the heading that ends it, 99 for a bold line's (ESC-617, ESC-627)
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, ("scope" if bucket else section, f"{token} is a malformed id: {what} (PRD-1)"))
@@ -2629,26 +2645,11 @@ def read_prd() -> dict | None:
             prd["journeys"][journey[0]] = (good, [n for n in names if PRD_LIKE_RE.match(n) and n not in good])
         journey = None
 
-    def close_notes() -> None:
-        nonlocal notes
-        if notes and notes_id:
-            prd["unnamed"].extend(notes)
-        notes = None
-
-    def grouped(rest: str) -> bool:
-        """Whether the first id line under a bold line naming no bucket shows it groups In lines: inside In, a line
-        with its priority (`**For the client:**`, ESC-623). It keeps the region then."""
-        nonlocal unknown
-        if bucket == "In" and re.match(r"\((?:must|should|could)\)", rest):
-            unknown = None
-            return True
-        return False
-
-    def unplaced(iid: str | None) -> None:  # an id line under an unknown bucket label: it closes the region (ESC-824)
-        nonlocal unknown_said, bucket, notes
+    def unplaced(iid: str | None) -> None:  # an id line under an unknown bucket label (ESC-824)
+        nonlocal unknown_said
         if not unknown_said:
             prd["unnamed"].append(f'unknown bucket label "{unknown}": use In, Later or Out (Dentro, Después, Fuera)')
-            unknown_said, bucket, notes = True, None, None
+            unknown_said = True
         if iid:
             prd["skipped"].setdefault(iid, f'it is under the unknown bucket label "{unknown}": use In, Later or Out')
 
@@ -2666,7 +2667,7 @@ def read_prd() -> dict | None:
                                       "add it (Target, By, How it is measured)")
 
     head_row = ""
-    for number, line in enumerate(strip_comments(text).splitlines(), 1):
+    for number, line in enumerate(strip_comments(text, keep_lines=True).splitlines(), 1):
         line = line.rstrip()
         mark = line.lstrip()[:3]
         if fence:  # inside a fenced code block: an example, not the PRD
@@ -2694,12 +2695,18 @@ def read_prd() -> dict | None:
             metric_table = section == "metrics" or (columns["metric"] is not None and columns["target"] is not None)
             if metric_table:
                 missing_columns(head_row)
+            elif (note is None and (bucket or section in ("scope", "journeys")) and not DELIMITER.match(line)
+                  and (sk := PRD_SKIPPED_ID_RE.match(cells_of(line)[0]))):  # a lone row starting with an id (ESC-821)
+                skipped(sk.group(1), "a table row", number)
         if line.startswith("#"):
             close_journey()
-            close_notes()
             lazy = False
             title = line.lstrip("#").strip()
             depth = len(line) - len(line.lstrip("#"))
+            if note is not None and depth <= note:
+                note = None
+            if PRD_NOTE_RE.fullmatch(title):  # `### Notes`, `## Open questions` (ESC-617, ESC-627)
+                note = depth
             named, item = prd_bucket(title), None
             found = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
             if depth <= 2:
@@ -2712,8 +2719,6 @@ def read_prd() -> dict | None:
                 bucket = None
             if unknown and (depth <= unknown_level or depth <= 2):
                 unknown = None
-            if bucket and not named:  # a subheading keeping the region: notes until it shows an id (ESC-825)
-                notes, notes_id = [], False
             if (hs := PRD_START_RE.match(title)) and PRD_LIKE_RE.match(hs.group(1)):  # ESC-689
                 prd["unnamed"].append(f"heading '{one_line(line.strip(), 60)}' — write [{hs.group(1).strip()}] as a list "
                                       f"item, `- [{hs.group(1).strip()}] …`, not a heading")
@@ -2730,15 +2735,29 @@ def read_prd() -> dict | None:
         start = PRD_START_RE.match(body)
         valid = start.group(1) if start and PRD_ID_RE.match(start.group(1)) else None
         idlike = bool(start and PRD_LIKE_RE.match(start.group(1)))
+        bold_run = None if bullet or other or is_row else PRD_BOLD_RE.match(body)
+        alone = bold_run is not None and not body[bold_run.end():].strip(" :")  # a bold line alone, colon allowed
+        plain = (not (bullet or other or is_row or bold_run) and (bucket or section == "scope") and body.endswith(":")
+                 and prd_bucket(body))  # `Later:` alone on its line (ESC-629)
+        if alone or plain:
+            note = None  # a bold line or a label ends a note area
+        if plain:
+            close_journey()
+            bucket, bucket_level, unknown, item, lazy = plain, depth, None, None, False
+            continue
+        if note is not None and not is_row and not alone:  # a note area: notes and references only (ESC-617, ESC-627)
+            close_journey()
+            item, lazy = None, False
+            continue
         if (item is not None and indent > item) or (
                 lazy and not (bullet or other or is_row or idlike or PRD_BOLD_RE.match(body))):
             # part of the list item before it: a nested item (ESC-683) or its wrapped text (ESC-826)
             if valid and valid.startswith("SC-"):
                 close_journey()
-                if unknown and (unknown_said or not grouped(start.group(2))):
-                    unplaced(valid)
-                elif bucket:
+                if bucket:
                     line_id, rest = valid, start.group(2)
+                elif unknown:
+                    unplaced(valid)
                 else:
                     loose.setdefault(valid)
             elif valid and valid.startswith("JRN-") and section == "journeys":
@@ -2776,13 +2795,13 @@ def read_prd() -> dict | None:
                   and (sk := PRD_SKIPPED_ID_RE.match(other.group(2)))):
                 skipped(sk.group(1), f"a line starting '{other.group(1)}'", number)  # ESC-821
             elif valid and valid.startswith("SC-"):  # `**[SC-004]** …` too (ESC-658)
-                if unknown and (unknown_said or not grouped(start.group(2))):
-                    unplaced(valid)
-                elif bucket:
+                if bucket:
                     line_id, rest = valid, start.group(2)
+                elif unknown:
+                    unplaced(valid)
                 else:
                     loose.setdefault(valid)
-            elif unknown and unknown_said and (idlike or PRD_BARE_SC_RE.match(body)):
+            elif unknown and not bucket and (idlike or PRD_BARE_SC_RE.match(body)):
                 unplaced(None)
             elif (bucket or section == "scope") and (bare := PRD_BARE_SC_RE.match(body)):  # ESC-656
                 token = bare.group(1)
@@ -2791,28 +2810,34 @@ def read_prd() -> dict | None:
                     f"scope line without an id on line {number}: '{one_line(line.strip(), 60)}' starts with {token} "
                     f"without brackets — write it {form} (PRD-1)")))
             elif (bold := prd_bold_bucket(body))[1]:  # a bucket label, a list item's too (ESC-694)
-                close_notes()
                 bucket, bucket_level, unknown = bold[1], depth, None
                 item = None  # the items nested under a label item are the region's own lines
-            elif (bold[0] and not bullet and (bucket or section == "scope")
-                  and body[(m := PRD_BOLD_RE.match(body)).end():].strip() in ("", ":")):  # ESC-824
-                close_notes()
-                unknown = " ".join((m.group(1) or m.group(2)).split()).rstrip(":").rstrip()
+                after = body[PRD_BOLD_RE.match(body).end():]
+                after = re.sub(r"^\s*(?:\([^()]*\))?\s*[:—–]?\s*", "", after, count=1)
+                if sk := PRD_SKIPPED_ID_RE.match(after):  # `**In (MVP):** [SC-004] …` (ESC-619)
+                    iid, form = prd_list_form(sk.group(1))
+                    prd["unnamed"].append(f"{sk.group(1)} on line {number} is on the {bold[1]} label's line — put "
+                                          f"each scope line on its own list item under the label: {form}")
+                    if PRD_ID_RE.match(iid):
+                        prd["skipped"].setdefault(iid, f"on line {number} it is on the {bold[1]} label's line: put "
+                                                       f"each scope line on its own list item under the label, {form}")
+            elif alone and PRD_NOTE_RE.fullmatch(label := " ".join((bold_run.group(1) or bold_run.group(2)).split())):
+                note = 99  # `**Changes:**`: a note area, never an unknown bucket label (ESC-627)
+            elif alone and (bucket or section == "scope") and (not bucket or PRD_BUCKETISH_RE.search(label)):
+                unknown = label.rstrip(":").rstrip()  # `**Won't do:**`: closes the region (ESC-824, ESC-628)
                 unknown_level, unknown_said = (bucket_level if bucket else level), False
-                notes, notes_id = [], False  # its list items are notes, unless it groups In lines (ESC-825)
-            elif bold[0] and not bullet:  # a bold run naming no bucket keeps it (ESC-623)
+                bucket = None
+            elif bold[0] and not bullet:  # a group line (`**For the owner:**`) or a note keeps it (ESC-623, ESC-628)
                 pass
-            elif bullet and bucket:
+            elif bullet and bucket:  # every list item in a region is a scope line (ESC-617)
                 if idlike:
                     malformed(f"[{start.group(1)}]", "a scope line starts with [SC-nnn], three digits")
                 else:
-                    (prd["unnamed"] if notes is None else notes).append(
-                        f"scope line without an id under {bucket}: '{one_line(line.strip(), 60)}' — start it with "
-                        "[SC-nnn]")
+                    prd["unnamed"].append(f"scope line without an id under {bucket}: "
+                                          f"'{one_line(line.strip(), 60)}' — start it with [SC-nnn]")
             elif valid and valid.startswith("JRN-"):
-                shaped = re.search(r"\(([^()]*)\)$", start.group(2).rstrip(" \t.,;:!"))
-                if section == "journeys" or (bullet and shaped and PRD_LIKE_RE.match(shaped.group(1).lstrip(" ["))):
-                    line_id, rest = valid, start.group(2)  # a plain line under journeys too (ESC-689)
+                if section == "journeys" or bullet:  # a plain line under journeys too (ESC-689); a list item anywhere
+                    line_id, rest = valid, start.group(2)  # (ESC-618)
             elif bullet and section == "journeys":
                 if idlike:
                     malformed(f"[{start.group(1)}]", "a journey starts with [JRN-nnn], three digits")
@@ -2835,7 +2860,6 @@ def read_prd() -> dict | None:
             continue
         seen.add(line_id)
         if line_id.startswith("SC-"):
-            notes_id = notes_id or notes is not None
             priority = re.match(r"\((must|should|could)\)", rest)
             prd["scope"][line_id] = (bucket, priority and priority.group(1))
         else:
@@ -2844,7 +2868,6 @@ def read_prd() -> dict | None:
                                for i in (columns["target"], columns["by"], columns["how"]))
             prd["metrics"][line_id] = (target, by, how)
     close_journey()
-    close_notes()
     prd["unnamed"].extend(f"{iid} is under no bucket label (write it under **In (MVP):**, **Later:** or "
                           "**Out (explicitly):**)" for iid in loose if iid not in prd["scope"])
     prd["text"] = "\n".join(read_lines)
@@ -2896,6 +2919,7 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
                 errors.append(f"{PRD_PATH}: journey {iid} names {sc}, a {scope[sc][0]} line: a journey walks In lines "
                               "only (PRD-1)")
     for iid, (target, by, how) in metrics.items():
+        target, by, how = ("" if PRD_BLANK_CELL_RE.fullmatch(cell) else cell for cell in (target, by, how))  # ESC-637
         missing = [what for what, ok in (("a number in Target", re.search(r"\d", target)),
                                          ("a date in By", re.search(r"\d", by)), ("how it is measured", how)) if not ok]
         if missing:
