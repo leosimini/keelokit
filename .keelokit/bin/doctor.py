@@ -157,7 +157,10 @@ STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story
                   "Acceptance criteria": ("acceptance criteria", "criterios de aceptacion"),
                   "Testable units": ("testable units", "unidades testeables"),
                   "Definition of done": ("definition of done", "definicion de terminado")}
-NOT_DO_RE = re.compile(r"(?i)^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:does not do|no hace)\b")
+# Matched on a line without its leading blanks: an optional quote, bullet (-, *, +, 1., 1)) and task box, then
+# emphasis. Separate character classes in a row: linear time on any line (ESC-630).
+NOT_DO_RE = re.compile(r"(?i)(?:>[ \t]*)?(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ x]\][ \t]+)?[*_]{0,3}"
+                       r"(?:does not do|no hace)\b")
 STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
@@ -2352,27 +2355,52 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
     return meta
 
 
+def strip_comments(text: str) -> str:
+    """The text without its HTML comments, in one pass; an unclosed `<!--` hides nothing (ESC-632)."""
+    out, i = [], 0
+    while (j := text.find("<!--", i)) >= 0 and (k := text.find("-->", j + 4)) >= 0:
+        out.append(text[i:j])
+        i = k + 3
+    return "".join(out) + text[i:]
+
+
 def story_shape(body: str) -> list[str]:
-    """STORY-1: what an open story's body lacks, by heading: its missing sections, and the "Does NOT do" line in
-    its Context. A heading in a code block is none; a subheading (###) stays in its section."""
-    found: dict[str, list[str]] = {}  # section -> its lines
-    current, fence = None, False
-    for line in body.splitlines():
-        if line.lstrip().startswith(("```", "~~~")):
-            fence = not fence
-        heading = None if fence else re.match(r"(#{1,6})\s+(.*?)[\s#:]*$", line)
-        if heading:
-            name = " ".join(unicodedata.normalize("NFKD", heading.group(2)).encode("ascii", "ignore").decode().lower().split())
-            section = next((s for s, names in STORY_SECTIONS.items() if name in names), None)
-            if section or len(heading.group(1)) <= 2:
-                current = section
-                found.setdefault(section, [])
+    """STORY-1: what an open story's body lacks: its missing sections, by a `#` or `##` heading (a deeper one stays in
+    the section above, ESC-635), and the "Does NOT do" line (or `###` heading) in its Context. Comments and fenced code
+    count for nothing (ESC-631..633); fences close as CommonMark says. Linear in the text (ESC-630)."""
+    found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
+    current, fence = None, None  # fence: (its character, its length) while inside one
+    for line in strip_comments(body).splitlines():
+        text = line.lstrip()
+        if not text:
+            continue
+        lead = len(line) - len(line.lstrip(" ")) <= 3
+        if lead and text[0] in "`~" and (run := len(text) - len(text.lstrip(text[0]))) >= 3:
+            rest = text[run:]
+            if fence:
+                if text[0] == fence[0] and run >= fence[1] and not rest.strip():
+                    fence = None
                 continue
-        if current:
-            found[current].append(line)
+            if text[0] == "~" or "`" not in rest:
+                fence = (text[0], run)
+                continue
+        if fence:
+            continue
+        if lead and (heading := re.match(r"(#{1,6})[ \t]+(.*)", text)):
+            name = unicodedata.normalize("NFKD", heading.group(2).rstrip(" \t#:")).encode("ascii", "ignore").decode()
+            name = " ".join(name.lower().split())
+            if len(heading.group(1)) <= 2:
+                current = next((s for s, names in STORY_SECTIONS.items() if name in names), None)
+                if current:
+                    found.setdefault(current, False)
+            elif current and NOT_DO_RE.match(name):
+                found[current] = True
+            continue
+        if current and NOT_DO_RE.match(text):
+            found[current] = True
     missing = [s for s in STORY_SECTIONS if s not in found]
-    if "Context" in found and not any(NOT_DO_RE.match(line) for line in found["Context"]):
-        missing.append('a "Does NOT do" list in its Context')
+    if found.get("Context") is False:
+        missing.append('a line starting with "Does NOT do" or "No hace" in its Context')
     return missing
 
 
