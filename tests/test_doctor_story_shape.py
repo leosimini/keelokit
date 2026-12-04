@@ -612,6 +612,43 @@ class StoryShapeTest(unittest.TestCase):
         for i, line in enumerate(labels, start=11):
             self.assertEqual(self.story1(out, f"AUTH-{i:03d}"), [], (line, out))
 
+    # ── Round 4: cold breaker 4 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S1_r4_an_unclosed_comment_at_a_line_start_is_an_error(self):
+        """Breaker round 4 (ESC-677): a `<!--` starting a line and never closed hides everything after it in a renderer,
+        yet STORY-1 passed. It is a STORY-1 error naming the comment and its line in the file. A `<!--` mid-line with
+        no closer, one in a fence, and a closed one are no error."""
+        unclosed = body(EN, swap={"context": "## Context\nWhy.\n\n<!-- draft, still being decided\n\nDoes NOT do:\n- x\n"})
+        out = self.judged({
+            "AUTH-001": unclosed,
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy. <!-- a note left open\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n```html\n<!-- a sample\n```\n\nDoes NOT do:\n- x\n"}),
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy.\n\n<!-- a closed note\n-->\n\nDoes NOT do:\n- x\n"}),
+        })
+        text = (self.root / "backlog/stories/AUTH-001-s.md").read_text(encoding="utf-8")
+        line = next(n for n, t in enumerate(text.split("\n"), start=1) if t.startswith("<!--"))
+        errs = self.story1(out, "AUTH-001")
+        self.assertTrue(errs, out)
+        self.assertTrue(any("comment" in e.lower() and re.search(rf"\bline {line}\b", e) for e in errs), (line, errs))
+        for sid in ("AUTH-002", "AUTH-003", "AUTH-004"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+
+    def test_PLAN_003_S2_r4_a_label_nested_4_spaces_under_a_list_item_counts(self):
+        """Breaker round 4 (ESC-678): `- Scope:` then `    - Does NOT do: billing` renders as a nested list item, yet was
+        refused as an indented code block. Under a list item it counts; indented 4 spaces or a tab after a paragraph it
+        still doesn't."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- Scope:\n    - Does NOT do: billing\n    - Does: login\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n- Scope:\n  - Does NOT do: billing\n  - Does: login\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n    Does NOT do: billing\n"}),
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy.\n\n    - Does NOT do: billing\n"}),
+            "AUTH-005": body(EN, swap={"context": "## Context\nWhy.\n\t- Does NOT do: billing\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+        for sid in ("AUTH-003", "AUTH-004", "AUTH-005"):
+            with self.subTest(sid):
+                self.missing(out, sid, "does not do")
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
