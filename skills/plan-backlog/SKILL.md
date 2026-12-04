@@ -122,8 +122,10 @@ each story delivers the PRD lines it serves, finds hidden dependencies and missi
 checks the wave order. Fix what it finds and run the doctor, then run the auditor again, once more,
 never a third time. A fix that needs a fact nobody has becomes a gap, not a guess. Findings still
 open after the second run go to the person as they are. The runs are counted per round: a round
-starts at your draft, at a change the person asks for, and at a resume. On a resume after a recorded
-stop (automatic mode stopped on this gate), wait for the person.
+starts at your draft, at a change the person asks for, and at a resume. A resume after a recorded
+stop starts a new round too: record a new base and run the auditor again before the person is
+asked, so they approve on the fresh verdict. While the stop is open, automatic mode still waits for
+the person after that run.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
 Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
@@ -137,7 +139,7 @@ files, so they can be built at the same time).
 
 In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by itself
 only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for the
-person. Run on its own (a re-plan after a feature intake), automatic mode records that stop as
+person. Every automatic run, a re-plan after a feature intake included, records that stop as
 project-new does: a comment under `[gates]` in `.keelokit/state.toml`
 (`# backlog stopped <date>: NOT READY`). A `READ: partial` line from the auditor (a partial read of
 the ledger) is a stop too, whatever the verdict. A recorded stop stays open until the person

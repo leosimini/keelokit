@@ -26,8 +26,9 @@ exists but the fetch fails (offline, unreachable), the ledger's read is partial:
 a pushed branch may read `ready`. Automatic mode then stops for the person, recorded like any
 stop, and never approves on that read.
 
-`history --ensure` can stop at its time cap or fail: any line other than `history completed` (or
-no line at all) makes the read partial too. After the fetch, run
+`history --ensure` can stop at its time cap or fail. No output from `history --ensure`, or a
+`history completed` line, means the history is complete; any other line makes the read partial
+too. After the fetch, run
 `python3 .keelokit/bin/ledger.py history` again and trust only its answer: it is complete when it
 exits 0 and prints nothing, and anything else is partial. Never trust the history field of
 `--json` on its own. A partial read is handled as a failed fetch, and automatic mode stops.

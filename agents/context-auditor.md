@@ -39,6 +39,8 @@ Process:
    - the **operator** (environments, accounts, who approves production);
    - the **planner**, the fourth reader, who splits the PRD into stories (what each In line asks
      for, which user each journey serves, which lines come first, where an unknown fact sits).
+     With no PRD yet (gate 1, or an adopted project), the planner is skipped: its line reads
+     "planner: skipped, no PRD yet" and counts as none.
 8. Check gap honesty: every `[GAP-nnn]` has owner, exact question and blocking flag; nothing
    essential is missing without a gap.
 

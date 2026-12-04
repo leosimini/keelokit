@@ -50,20 +50,21 @@
   auditor never compares with the story's branch. The `context-auditor` is no longer optional: every intake ends with
   it. It now checks the PRD's ids too: each In line traces to the context, each metric's way of measuring can count
   it, the journeys cover every user with an In line, and each quality target's check can see it fail. It reads as the
-  planner as well. `READY` means no findings and no question a reader can't answer, and an open blocking gap is never
-  `READY`. Both auditors leave the shape to the doctor. `plan-intake` and `plan-backlog` fix what their auditor finds
-  and run it once more, never a third time. The count is per round: a round starts at the draft, at a change the
-  person asks for and at a resume. After a requested change, the auditor runs again and the person is asked again.
-  `project-new` and `project-adopt` show the latest verdict at the gate. On `NOT READY` or open findings the person
-  accepts each finding by name, recorded with the approval, never with a bare yes. Automatic mode acts on the latest
-  verdict. It approves the context only with no blocking gap open and on `READY` or `READY WITH GAPS`, and the backlog
-  only on `READY` with no blocking gap open. On any other verdict it stops for the person. `project-new` and
-  `project-adopt` record that stop in `state.toml`, and so does `plan-backlog` when it runs on its own. The stop stays
-  open until the person approves, which writes the gate's date and removes it. On a resume automatic mode runs the
-  auditor again first, and after a recorded stop it waits for the person. Feature mode audits a PRD not yet approved
-  before asking the person to approve it. It takes no bare yes on `NOT READY`, for that PRD or for an amendment. The
-  amendment and its stories are committed only once the backlog order is approved, after a stop in the same step as
-  the approval.
+  planner as well, a reader it skips while there is no PRD yet. `READY` means no findings and no question a reader
+  can't answer, and an open blocking gap is never `READY`. Both auditors leave the shape to the doctor. `plan-intake`
+  and `plan-backlog` fix what their auditor finds and run it once more, never a third time. The count is per round: a
+  round starts at the draft, at a change the person asks for and at a resume. After a requested change, the auditor
+  runs again and the person is asked again. `project-new` and `project-adopt` show the latest verdict at the gate. On
+  `NOT READY` or open findings the person accepts each finding by name, recorded with the approval, never with a bare
+  yes. Automatic mode acts on the latest verdict. It approves the context only with no blocking gap open and on
+  `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no blocking gap open. On any other verdict it
+  stops for the person. `project-new`, `project-adopt` and `plan-backlog` record that stop in `state.toml`, on every
+  automatic run, and a `READ: partial` line is a stop too. The stop stays open until the person approves, which writes
+  the gate's date and removes it. On a resume automatic mode runs the auditor again first. After a recorded stop, a
+  resume is a new round too: the auditor runs again, so the person approves on the fresh verdict. While the stop is
+  open, automatic mode waits for the person. Feature mode audits a PRD not yet approved before asking the person to
+  approve it. It takes no bare yes on `NOT READY`, for that PRD or for an amendment. The amendment and its stories are
+  committed only once the backlog order is approved, after a stop in the same step as the approval.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
   (`git checkout <commit> -- …`, `git restore --source …`). A copy, move, link or install that mentions `.claude` in

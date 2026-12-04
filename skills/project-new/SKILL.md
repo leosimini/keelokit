@@ -30,8 +30,9 @@ Rules for the whole run:
   person asks for, and at a resume. When the person says what to change, make it, run the auditor
   once more, show that verdict and ask again: only a clean verdict, or each open finding accepted
   by name, approves the gate. On a resume, automatic mode runs the auditor again (a new round)
-  before it approves anything, never acting on a verdict from an earlier session; after a
-  recorded stop it waits for the person instead (below).
+  before it approves anything, never acting on a verdict from an earlier session. A resume after
+  a recorded stop also runs the auditor again, so the person approves on the fresh verdict; while
+  the stop is open, automatic mode waits for the person (below).
 - **Never ask for an approval without showing what is being approved.** At each gate: refresh
   the dashboard, give its link and the section (`#stage-<gate>`), and summarise in the chat what
   the approval covers (the lists below). Then ask.
@@ -95,9 +96,9 @@ comment under `[gates]` in `.keelokit/state.toml`, where the gate's line goes
 (`# backlog stopped <date>: NOT READY`). A `READ: partial` line from the backlog auditor (a partial
 read of the ledger) is a stop too, whatever the verdict. A recorded stop stays open until the person
 approves: on their approval, write the gate's date and remove the stop's comment line. Automatic
-mode never removes a stop: on a resume with an open stop it waits for the person and never reruns
-the auditor to approve the gate by itself. The PRD is always the user's approval. After the backlog
-it continues straight into `/keelokit:build-story` with the recorded build mode.
+mode never removes a stop: on a resume with an open stop it runs the auditor again, then waits for
+the person and never approves the gate by itself. The PRD is always the user's approval. After the
+backlog it continues straight into `/keelokit:build-story` with the recorded build mode.
 
 ## 1. Intake
 

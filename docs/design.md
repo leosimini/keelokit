@@ -393,7 +393,8 @@ verdicts are judgement, so no doctor check enforces them.
 The `context-auditor` reads the context at the end of every intake and the PRD before gate 2. It
 looks for invention, contradictions and gaps without an owner. It also looks for In lines that
 trace to nothing in the context, metrics whose way of measuring can't count them, and users with
-an In line and no journey. It answers as four readers: builder, tester, operator and planner. Its
+an In line and no journey. It answers as four readers: builder, tester, operator and planner.
+With no PRD yet, the planner is skipped. Its
 verdict is `READY` when there are no findings, `READY WITH GAPS` when the only findings are
 honest, non-blocking gaps, and `NOT READY` otherwise. `READY` also needs every reader to have
 nothing left unanswered. A question a reader can't answer is a gap to log, or `NOT READY` when it
@@ -441,10 +442,11 @@ a resume. The latest verdict is the one shown and acted on. The person sees it a
 
 Automatic mode approves the context only with no blocking gap open and on `READY` or
 `READY WITH GAPS`. It approves the backlog only on `READY` with no blocking gap open. Any other
-verdict waits for the person. `project-new` and `project-adopt` record that stop in
-`.keelokit/state.toml`, and so does `plan-backlog` when it runs on its own. A resume then waits
-for the person too. The stop stays open until the person approves, and automatic mode never
-removes it. When the person approves after a stop in a feature intake, `plan-backlog` commits the
+verdict waits for the person, and so does any `READ: partial` line. `project-new`,
+`project-adopt` and `plan-backlog` record that stop in `.keelokit/state.toml`, on every automatic
+run. A resume after a stop starts a new round: the auditor runs again, so the person approves on
+the fresh verdict. The stop stays open until the person approves, and automatic mode never removes
+it. When the person approves after a stop in a feature intake, `plan-backlog` commits the
 amendment and its stories in the same step.
 
 ## Workflows: where the shape of the work is code
