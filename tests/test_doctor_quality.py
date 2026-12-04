@@ -104,6 +104,33 @@ QUAL_SKIPPED_PY = ("import unittest\n\n\nclass T(unittest.TestCase):\n    @unitt
 JRN_SKIPPED_PY = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
                   "    def test_JRN_001_a_client_books_a_slot_and_gets_the_reminder(self):\n"
                   "        self.skipTest('later')\n")
+CONSTRAINTS_PATH = "docs/context/constraints.md"
+
+
+def inactive_citations(iid: str) -> list[tuple[str, str, str]]:
+    """Tests citing `iid` that never run (breaker round 1), as (case, file, text): commented out in JS (`//`, `/* */`,
+    a JSDoc block) and in Python (`#`), and a Python test whose body raises SkipTest (after a docstring too)."""
+    title, name = f"{iid} walks it end to end", f"test_{iid.replace('-', '_')}_walks_it_end_to_end"
+    call = f"it('{title}', () => {{}})"
+    py = "import unittest\n\n\nclass T(unittest.TestCase):\n"
+    return [
+        ("// it(...)", "apps/api/q.test.ts", f"// {call}\n"),
+        ("// test(...)", "apps/api/q.test.ts", f"// test('{title}')\n"),
+        ("/* it(...) */ on one line", "apps/api/q.test.ts", f"/* {call} */\n"),
+        ("/* ... */ over lines", "apps/api/q.test.ts", f"/*\n{call}\ntest('{title}', async () => {{}})\n*/\n"),
+        ("/** ... */ JSDoc lines", "apps/api/q.test.ts", f"/**\n * {call}\n */\n"),
+        ("# def test_...", "tests/test_q.py", py + f"    # def {name}(self):\n    #     pass\n"
+                                                  "    def test_something_else(self):\n        pass\n"),
+        ("raise unittest.SkipTest", "tests/test_q.py", py + f"    def {name}(self):\n"
+                                                           "        raise unittest.SkipTest('later')\n"),
+        ("raise SkipTest", "tests/test_q.py", "from unittest import SkipTest, TestCase\n\n\nclass T(TestCase):\n"
+                                              f"    def {name}(self):\n        raise SkipTest('later')\n"),
+        ("raise SkipTest after a docstring", "tests/test_q.py", py + f"    def {name}(self):\n"
+                                                                    "        \"\"\"Walks it.\"\"\"\n"
+                                                                    "        raise unittest.SkipTest('later')\n"),
+        ("raise SkipTest in a function", "tests/test_q.py", f"import unittest\n\n\ndef {name}():\n"
+                                                            "    raise unittest.SkipTest('later')\n"),
+    ]
 
 
 def clean_env() -> dict:
@@ -395,6 +422,139 @@ class QualityDoctorTest(unittest.TestCase):
         self.assertNotIn("JRN-1", "\n".join(errors_in(self.doctor())))  # open
         self.done("BOOK-004")
         self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+
+    # ── Breaker round 1 ──
+
+    def ci(self) -> tuple[int, str]:
+        run = subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
+                             text=True, env=clean_env())
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        return run.returncode, run.stdout
+
+    def inactive_citations_keep_the_error(self, iid: str, rule: str) -> None:
+        """Each inactive test citing `iid` (inactive_citations) leaves the `rule` error in place, and `--ci` exits 1."""
+        for case, rel, body in inactive_citations(iid):
+            with self.subTest(case):
+                self.write(rel, body)
+                try:
+                    code, out = self.ci()
+                    self.error_naming(out, iid, rule)
+                    self.assertEqual(code, 1, f"INV-006: an error means a non-zero exit\n{out}")
+                finally:
+                    (self.root / rel).unlink()
+
+    def test_PLAN_002_S4_r1_a_commented_out_or_raised_skip_test_proves_no_target(self):
+        """Breaker round 1 (ESC-640, ESC-641): `// it('NFR-001 …')`, the same inside `/* … */`, and a Python test whose
+        body raises SkipTest counted as an active title citing the target, so QUAL-1 passed with no test running."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1")
+
+    def test_PLAN_002_S5_r1_a_commented_out_or_raised_skip_test_walks_no_journey(self):
+        """Breaker round 1 (ESC-640, ESC-641): as QUAL-1, a commented-out or raised-skip test cited the journey."""
+        self.base()
+        self.done("BOOK-001", QUAL_TEST)  # the target is proven: only JRN-1 is at stake
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+        self.inactive_citations_keep_the_error("JRN-001", "JRN-1")
+
+    def test_PLAN_002_S4_r1_an_active_test_right_after_a_commented_one_still_counts(self):
+        """The guard on ESC-640's fix: leaving comments out never takes the active test next to one, nor a title that
+        holds `//` or `/*` itself."""
+        title = "NFR-001 the day list answers within 800 ms"
+        active_py = "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        pass\n"
+        cases = (
+            ("after a // line", "apps/api/q.test.ts",
+             f"// it('NFR-001 old wording', () => {{}})\nit('{title}', () => {{}})\n"),
+            ("after a /* */ block", "apps/api/q.test.ts",
+             f"/*\nit('NFR-001 old wording', () => {{}})\n*/\nit('{title}', () => {{}})\n"),
+            ("on the line a /* */ comment ends", "apps/api/q.test.ts", f"/* old */ it('{title}', () => {{}})\n"),
+            ("a title holding // and /*", "apps/api/q.test.ts",
+             "it('NFR-001 https://shop.example/day answers within 800 ms, /* not a comment */', () => {})\n"),
+            ("after a # line", "tests/test_q.py",
+             "import unittest\n\n\nclass T(unittest.TestCase):\n"
+             "    # def test_NFR_001_old_wording(self):\n    #     pass\n" + active_py),
+            ("after a test that raises SkipTest", "tests/test_q.py",
+             "import unittest\n\n\nclass T(unittest.TestCase):\n"
+             "    def test_NFR_001_old_wording(self):\n        raise unittest.SkipTest('later')\n\n" + active_py),
+        )
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for case, rel, body in cases:
+            with self.subTest(case):
+                self.write(rel, body)
+                try:
+                    out = self.doctor()
+                    self.no_error_naming(out, "QUAL-1")
+                    self.healthy(out)
+                finally:
+                    (self.root / rel).unlink()
+
+    def test_PLAN_002_S5_r1_a_pull_request_deleting_every_story_keeps_jrn_1_from_the_trunks_copy(self):
+        """Breaker round 1 (ESC-642): a pull request that deleted every backlog/stories/*.md left the doctor with no
+        planned story, so it stopped before JRN-1 and the trunk's done BOOK-001, serving JRN-001 with no test citing
+        it, passed. The base's judge (HARN-029) is built as test_doctor_prd.py's PLAN_001_S4_b7 builds it."""
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("GITHUB_", "GIT_"))}
+        env.pop("CI", None)
+
+        def git(*args: str) -> None:
+            out = subprocess.run(["git", *args], cwd=self.root, capture_output=True, text=True, env=env)
+            self.assertEqual(out.returncode, 0, f"git {' '.join(args)}: {out.stderr}")
+
+        self.base()
+        self.done("BOOK-001", QUAL_TEST)  # no test walks JRN-001
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+        git("update-ref", "refs/remotes/origin/main", "HEAD")
+        git("checkout", "-qb", "feature")
+        for story in (self.root / "backlog/stories").glob("*.md"):
+            story.unlink()
+        self.commit("docs: drop the backlog\n\nNo-story: docs")
+        git("checkout", "-q", "--detach", "main")
+        git("merge", "-q", "--no-ff", "-m", "Merge feature", "feature")
+        judge = self.root / ".git/keelokit-judge"
+        judge.mkdir()
+        archive = subprocess.run(["git", "archive", "refs/remotes/origin/main:.keelokit/bin"], cwd=self.root,
+                                 capture_output=True, check=True, env=env).stdout
+        subprocess.run(["tar", "-x", "-C", str(judge)], input=archive, check=True)
+        pr = {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_BASE_REF": "main", "CI": "true"}
+        run = subprocess.run(["python3", ".git/keelokit-judge/doctor.py", "--ci"], cwd=self.root, env={**env, **pr},
+                             capture_output=True, text=True, timeout=120)
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        self.error_naming(run.stdout, "JRN-001", "JRN-1")
+        self.assertEqual(run.returncode, 1, run.stdout)
+
+    def test_PLAN_002_S2_r1_a_malformed_target_id_is_an_error_naming_it(self):
+        """Breaker round 1 (ESC-643): a target line whose id was malformed was never read, so it passed silently; as
+        PRD-1 does for its ids, it is an error naming the token."""
+        self.base()
+        for token in ("[NFR-04]", "[NFR-0001]", "[nfr-001]", "[NFR_004]"):
+            with self.subTest(token):
+                self.constraints(old=NFR_3, new=NFR_3 + f"- {token} [MUST] The list answers within 800 ms "
+                                                        "— check: test (S1)\n")
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, token.strip("[]"))
+
+    def test_PLAN_002_S2_r1_a_target_in_another_list_spelling_is_never_silent(self):
+        """Breaker round 1 (ESC-643): `**[NFR-004]**`, `1. [NFR-004]` and `+ [NFR-004]` were never read, so a target
+        with no level, number or check passed. The doctor may read it as a target (its checks then fail) or report its
+        spelling: either way an error names it."""
+        self.base()
+        for line in ("- **[NFR-004]** The list is quick\n", "1. [NFR-004] The list is quick\n",
+                     "+ [NFR-004] The list is quick\n"):
+            with self.subTest(line.strip()):
+                self.constraints(old=NFR_3, new=NFR_3 + line)
+                self.error_naming(self.doctor(), "NFR-004")
+
+    def test_PLAN_002_S2_r1_the_check_is_the_last_check_on_the_line(self):
+        """Breaker round 1 (ESC-644): the first `check:` on the line was read, so `check:` in the target's own words
+        broke a valid target and an earlier `check: test` hid the declared `— check: hope`."""
+        self.base()
+        self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-005] [MUST] The uptime check: 99.9% a month — check: monitor\n")
+        out = self.doctor()
+        self.no_error_naming(out, "NFR-005")
+        self.healthy(out)
+        self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-006] [MUST] Answers in 800 ms — check: test someday "
+                                                "— check: hope\n")
+        self.error_naming(self.doctor(), "NFR-006")
 
 
 class QualityProcessTextTest(unittest.TestCase):
