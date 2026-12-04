@@ -113,14 +113,15 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 Run `python3 .keelokit/bin/doctor.py` and fix every backlog error (ids, file names, unknown
 dependencies, stray `status`).
 
-Then run the `backlog-auditor` agent. It judges every story file under `backlog/stories/` on
-disk, your drafts included, except the ones the ledger lists past `ready`. It didn't write the
+At the start of each round, record `git rev-parse HEAD` as the round's base and pass it to the
+auditor. Then run the `backlog-auditor` agent. It judges every story file under `backlog/stories/`
+on disk, your drafts included, except the ones the ledger lists past `ready`. It didn't write the
 backlog: it checks that each story delivers the PRD lines it serves, finds hidden dependencies and
 missing touches, and checks the wave order. Fix what it finds and run the doctor, then run the
-auditor again, once more, never a third time. A fix that needs a fact nobody has becomes a gap,
-not a guess. Findings still open after the second run go to the person as they are. The runs are
-counted per round: a round starts at your draft, at a change the person asks for, and at a resume.
-On a resume after a recorded stop (automatic mode stopped on this gate), wait for the person.
+auditor again, once more, never a third time. A fix that needs a fact nobody has becomes a gap, not
+a guess. Findings still open after the second run go to the person as they are. The runs are counted
+per round: a round starts at your draft, at a change the person asks for, and at a resume. On a
+resume after a recorded stop (automatic mode stopped on this gate), wait for the person.
 
 Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
 Then show the user in the chat the auditor's latest verdict and its open findings, the epics, the
@@ -136,4 +137,7 @@ In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order i
 itself only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for
 the person. Run on its own (a re-plan after a feature intake), automatic mode records that stop as
 project-new does: a comment under `[gates]` in `.keelokit/state.toml`
-(`# backlog stopped <date>: NOT READY`). On a resume after it, wait for the person.
+(`# backlog stopped <date>: NOT READY`). A failed fetch the auditor reports is a stop too. A
+recorded stop stays open until the person approves: on their approval, write the new
+`backlog = "<date>"` and remove the stop's comment line. Automatic mode never removes a stop: with
+an open stop under `[gates]`, on a resume or a new run, it waits for the person.

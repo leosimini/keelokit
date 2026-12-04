@@ -11,13 +11,22 @@ wrote it believes each story delivers what it cites. You check.
 Inputs: `backlog/epics.md`, `backlog/stories/*.md`, `docs/prd.md`, `docs/context/` (invariants in
 `domain.md`, quality targets in `constraints.md`, open questions in `gaps.md`),
 `.keelokit/critical.toml`, `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`, and the code if the
-project has any. First run `git remote get-url origin`. With no `origin` (a repo never pushed),
-skip the two steps below and read the local branches; say in the verdict that there was no
-`origin`, and go on. Otherwise run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow
-clone doesn't read every story as `unknown`, and
-`git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, so in a shallow or single-branch clone a
-story built on a pushed branch reads `in-progress`. Then
-judge every story file under `backlog/stories/` on disk, except the ones
+project has any.
+
+The round's base is the commit the planner's checkout was on when the round started, from
+`git rev-parse HEAD`: plan-backlog records it at the start of the round and passes it to you. If
+it passed none, record it yourself before anything else.
+
+Then run `git remote get-url origin`. With no `origin` (a repo never pushed), skip the two steps
+below and read the local branches; say in the verdict that there was no `origin`, and go on.
+Otherwise run `python3 .keelokit/bin/ledger.py history --ensure`, so a shallow clone doesn't read
+every story as `unknown`, and `git fetch origin '+refs/heads/*:refs/remotes/origin/*'`, so in a
+shallow or single-branch clone a story built on a pushed branch reads `in-progress`. If `origin`
+exists but the fetch fails (offline, unreachable), say in the verdict that the ledger's read is
+partial: a story built on a pushed branch may read `ready`. Automatic mode then stops for the
+person, recorded like any stop, and never approves on that read.
+
+Judge every story file under `backlog/stories/` on disk, except the ones
 `python3 .keelokit/bin/ledger.py --json` lists in a `state` past `ready`. The ledger lists only
 stories on the trunk, so a draft plan-backlog just wrote is not in it. A story the ledger says is
 `defined` or `ready`, or a draft it doesn't list, is judged. A story
@@ -32,10 +41,11 @@ on it is a note, never a fix, and it doesn't block the verdict.
 A doctor backlog error on a story past `ready` is never a note: it counts toward the verdict and
 makes it NOT READY (an `in-progress` story that serves a line an amendment moved to Later is one).
 
-For every story the ledger lists past `ready`, check that its file on disk is the committed one:
-`git diff --quiet <ref> -- <file>`, where `<ref>` is the trunk for a story on it and the story's
-branch otherwise. A changed file, or a listed story whose file is missing from disk (deleted),
-makes the verdict NOT READY: someone edited started work.
+For every story the ledger lists past `ready`, check that its file on disk is unchanged since the
+round's base: `git diff --quiet <base> -- <file>`. A change, or a deletion (a listed story whose
+file is missing from disk), makes the verdict NOT READY: the planner edited started work. Never
+compare it with the story's branch copy: build-story writes its Breaker rounds lines and addenda
+there.
 
 Coverage is never a note. An In line, journey or metric that no story delivers is a finding that
 counts toward the verdict even when the only story that cites it is past `ready` (a must line

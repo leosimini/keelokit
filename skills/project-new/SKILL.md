@@ -92,8 +92,11 @@ blocking gap open, and only on the context auditor's `READY` or `READY WITH GAPS
 the backlog only on the backlog auditor's `READY`, with no blocking gap open. Any other verdict
 stops for the person: show the verdict and its findings, and wait for their answer. Automatic
 mode records the stop as a comment under `[gates]` in `.keelokit/state.toml`, where the gate's
-line goes (`# backlog stopped <date>: NOT READY`). On a resume after a recorded stop it waits for
-the person and never reruns the auditor to approve the gate by itself. The PRD is always the
+line goes (`# backlog stopped <date>: NOT READY`); a failed fetch the backlog auditor reports is a
+stop too. A recorded stop stays open until the person approves: on their approval, write the
+gate's date and remove the stop's comment line. Automatic mode never removes a stop: on a resume
+with an open stop it waits for the person and never reruns the auditor to approve the gate by
+itself. The PRD is always the
 user's approval. After the backlog it continues straight into `/keelokit:build-story` with the
 recorded build mode.
 
