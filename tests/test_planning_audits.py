@@ -835,6 +835,19 @@ class PlanningAuditsTest(unittest.TestCase):
                              "on READ: partial the verdict is never READY, and each 'done state unknown' warning is a finding")
         self.assertParagraph(body, [r"git diff --quiet <base>", r"`unknown`"],
                              "the base diff also covers every story that reads unknown")
+    # Breaker round 12 (head 82201e5)
+
+    # ESC-664: a partial read is itself a finding accepted by name; each backlog gate shows the READ line
+    def test_PLAN_004_S1_r12_a_partial_read_is_a_finding_and_every_gate_shows_it(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\bpartial\b", r"\bis itself a finding\b|\bthe read is a finding\b", r"\bby name\b"],
+                             "on a partial read the read is itself a finding, with its reason, accepted by name")
+        for rel, heading in ((PLAN_BACKLOG, r"^\d+\.\s*Check\b"), (PROJECT_NEW, r"^5\.\s*Backlog"), (PROJECT_ADOPT, r"backlog")):
+            with self.subTest(file=rel):
+                sec = section(text(rel), heading)
+                self.assertTrue(sec.strip(), f"{rel} has the section {heading}")
+                self.assertSentence(sec, [r"(?i)\bshow", r"`READ:|\bREAD line\b"],
+                                    "the gate that shows the backlog auditor's verdict shows its `READ:` line too", flags=0)
 
 
 if __name__ == "__main__":
