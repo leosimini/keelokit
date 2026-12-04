@@ -72,9 +72,11 @@ say so to the user: it changes which rules apply and what the bug bash hunts.
 ## 5. Check and hand back
 
 1. If the project has `.keelokit/bin/doctor.py`, run it and fix every `docs/context` error.
-2. For a deep review, delegate to the `context-auditor` agent (it didn't write the context, so it
-   catches invention and vagueness the author misses).
-3. Report: sources used, questions asked, gaps open by owner (blocking first), and the questions
+2. Run the `context-auditor` agent on `docs/context/` (and `docs/prd.md` if it exists), every
+   time. It didn't write the context, so it catches invention and vagueness the author misses.
+   Fix each finding the sources support; what they don't support becomes a gap in `gaps.md`, never
+   a guess. Run the doctor again after the fixes.
+3. Report: the auditor's verdict, sources used, questions asked, gaps open by owner (blocking first), and the questions
    to ask next.
 
 Resumable: the files on disk are the state. On a new session, read `docs/context/` and
@@ -101,10 +103,12 @@ the PRD's Status line. Then go on with step 1.
    in one sentence. A new line gets a Changes row too. A built line (a done story serves it) that
    moves to Out also adds an In line for the removal, e.g. `[SC-031] (must) Remove <capability>`,
    with its own Changes row; the removal story serves that line.
-5. Show the amendment to the person for approval: the new lines, the moved lines and their
+5. Run the `context-auditor` on the delta: the new facts in `docs/context/` and the new and moved
+   PRD lines. Fix what it finds as in section 5.
+6. Show the amendment to the person for approval, with the auditor's verdict: the new lines, the moved lines and their
    Changes rows. For each line moved to Out, list the done stories that serve it (done: `on-trunk`
    or later in `python3 .keelokit/bin/ledger.py`) and say a removal story will follow. Once they
    approve, write their name in `Approved by`. No story is planned before the amendment is
    approved; then hand over to `/keelokit:plan-backlog`.
-6. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
+7. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
    new In lines have no story yet and the doctor fails (PRD-1).

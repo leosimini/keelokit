@@ -104,8 +104,17 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 ## 5. Check
 
 Run `python3 .keelokit/bin/doctor.py` and fix every backlog error (ids, file names, unknown
-dependencies, stray `status`). Refresh the dashboard (`/keelokit:project-dashboard`): it shows the
-stories by wave and by epic. Then show the user in the chat: epics, stories per wave, the first
-ready stories, and any story blocked by a gap — and ask them to approve the order. Talking to the
+dependencies, stray `status`).
+
+Then run the `backlog-auditor` agent. It didn't write the backlog: it checks that each story
+delivers the PRD lines it serves, finds hidden dependencies and missing touches, and checks the
+wave order. Fix what it finds, run the doctor, and run the auditor again, at most once. A fix
+that needs a fact nobody has becomes a gap, not a guess. Findings still open after the second run
+go to the person as they are.
+
+Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
+Then show the user in the chat the auditor's verdict and its open findings, the epics, the
+stories per wave, the first ready stories, and any story blocked by a gap — and ask them to
+approve the order. Talking to the
 user in Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch
 the same files, so they can be built at the same time).

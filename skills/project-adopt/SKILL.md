@@ -29,8 +29,10 @@ before it is the ledger's old history (corrections, LEDGER-004), never a commit 
 skill makes carry `No-story: harness` as their own last paragraph (`git commit -m "…" -m "No-story: harness"`).
 
 Settle the run decisions once, as project-new's step 0 does, and record them in `[run]`. In
-automatic mode the intake and backlog gates can be approved automatically (`"<date> auto"`), but
-the adopt gate never is: every exception needs the user's own yes.
+automatic mode the intake and backlog gates can be approved automatically (`"<date> auto"`), on
+the same clean verdicts as project-new (the context auditor's `READY`, or `READY WITH GAPS` with no
+blocking gap; the backlog auditor's `READY`), but the adopt gate never is: every exception needs
+the user's own yes.
 
 ## 1. Survey (read-only)
 
@@ -84,7 +86,8 @@ before creating `.local-dev/` and adding it to `.gitignore`: that is the one thi
 
 Run `/keelokit:plan-intake`. Harvest first: existing briefs, requirement docs, context packs, ADRs and
 the code itself are the sources; facts derived from code are `inferred` until the user confirms.
-Only then ask the delta.
+Only then ask the delta. plan-intake ends with the `context-auditor`: show its verdict with the
+context when asking for approval.
 
 ## 4. Map the house rules
 
@@ -139,6 +142,8 @@ Write `docs/diagnosis.md`: what the code verifiably does today (with `file:line`
 debt behind each exception, drift between docs and code, and risks. Then run `/keelokit:plan-backlog`
 with two kinds of stories: one per exception (to remove it before its expiry) and the product's
 next slice. Stories already delivered (their ids in git history) are never renumbered.
+plan-backlog runs the `backlog-auditor` before it hands back: show its verdict and open findings
+with the waves when asking for approval of the order.
 
 ## Close
 
