@@ -56,10 +56,28 @@ depends_on = []
 touches = [{touches}]
 dimensions = ["api"]
 +++
+## Context
+Why this story exists.
+
+Does NOT do:
+- Anything else.
+
+## User story
+As a user, I want x, so that y.
+
+## Acceptance criteria
 ```gherkin
 Scenario: [S1] works
 Scenario: [S10] also works
 ```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| x | unit | tests/test_x.py |
+
+## Definition of done
+verify green.
 """
 
 
@@ -542,7 +560,7 @@ class DoctorTest(unittest.TestCase):
         self.write("docs/context/domain.md", "- [INV-001] [MUST] Conserved — class: conservation (S1)\n")
         self.integrity_story("PAY-001", 1, '"apps/api/src/pay/"', '"api", "integrity"', '"INV-001"')
         path = self.root / "backlog/stories/PAY-001-x.md"
-        path.write_text(path.read_text().replace("+++\n```", 'risky = true\nupkeep = "harness-upgrade"\n+++\n```', 1))
+        path.write_text(path.read_text().replace("+++\n## Context", 'risky = true\nupkeep = "harness-upgrade"\n+++\n## Context', 1))
         self.commit("feat: pay\n\nStory: PAY-001")
         out = self.doctor()
         self.assertIn("no active test title cites PAY-001.S1", out)
@@ -696,7 +714,7 @@ class DoctorTest(unittest.TestCase):
             "AUTH-006-bom.md": ("﻿" + valid.replace("{id}", "AUTH-006"), "broken"),
             "AUTH-007-noid.md": ("+++\ntitle = \"x\"\n+++\nScenario: [S1] x\n", "broken"),
             "AUTH-008-notes.md": ("Notes for AUTH-008, not a story.\n", "not a story"),
-            "AUTH-010-eof.md": (valid.replace("{id}", "AUTH-010").split("```")[0].rstrip("\n"), "story"),
+            "AUTH-010-eof.md": (valid.replace("{id}", "AUTH-010").split("\n+++\n")[0] + "\n+++", "story"),
         }
         for name, (text, _) in files.items():
             (self.root / "backlog/stories").mkdir(parents=True, exist_ok=True)
@@ -741,7 +759,7 @@ class DoctorTest(unittest.TestCase):
     def integrity_story(self, sid: str, wave: int, touches: str, dims: str, invariants: str = "") -> None:
         text = STORY.format(id=sid, wave=wave, touches=touches).replace('dimensions = ["api"]', f"dimensions = [{dims}]")
         if invariants:
-            text = text.replace("+++\n```", f"invariants = [{invariants}]\n+++\n```", 1)
+            text = text.replace("+++\n## Context", f"invariants = [{invariants}]\n+++\n## Context", 1)
         self.write(f"backlog/stories/{sid}-x.md", text)
 
     def test_invariants_need_a_class_and_a_test_once_their_story_is_done(self):
