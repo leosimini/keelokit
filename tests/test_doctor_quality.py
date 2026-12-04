@@ -736,6 +736,104 @@ class QualityDoctorTest(unittest.TestCase):
         self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-004] [MUST] Pages load within 2 s (S1, S2) — check: test\n")
         self.no_error_naming(self.doctor(), "NFR-004")
 
+    # ── Breaker round 4 ──
+
+    def test_PLAN_002_S2_r4_a_level_first_target_is_read_as_a_target(self):
+        """Breaker round 4 (ESC-913): `- [MUST] [NFR-001] …`, the level first as constraints.md's other sections write
+        it, was never read: the tested target vanished with no error. Either order of id and level is a target."""
+        level_first = "- [MUST] [NFR-001] The day's bookings list answers within 800 ms at p95 — check: test (S1)\n"
+        self.base()
+        self.constraints(old=NFR_1, new=level_first)
+        out = self.doctor()  # BOOK-001 lists NFR-001: it is defined
+        self.no_error_naming(out, "NFR-001")
+        self.healthy(out)
+        self.backlog(BOOK_001=None)
+        out = self.doctor()  # a tested target no story lists: the warning
+        self.assertTrue([w for w in warnings_in(out) if "NFR-001" in w], out)
+        self.healthy(out)
+        self.constraints(old=NFR_3, new="- [SHOULD] [NFR-003] Every screen can be read with a screen reader "
+                                        "— check: review (S2)\n")
+        self.error_naming(self.doctor(), "NFR-003")  # checked as any target: no number
+        self.constraints(old=NFR_1, new=level_first)
+        self.backlog()
+        self.done("BOOK-001", JRN_TEST)
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")  # its check is a test
+
+    def test_PLAN_002_S2_r4_targets_written_as_a_table_are_an_error(self):
+        """Breaker round 4 (ESC-914): targets written as a table under Quality targets were never read, so a target
+        with no number passed. The error names the id and says to write targets as list items."""
+        self.base()
+        self.backlog(BOOK_001=None)
+        self.constraints(old=NFR_1 + NFR_2 + NFR_3,
+                         new="| Id | Level | Target | Check |\n|---|---|---|---|\n"
+                             "| NFR-001 | MUST | The list answers fast | test |\n"
+                             "| [NFR-002] | MUST | Back soon | monitor |\n")
+        out = self.doctor()
+        line = self.error_naming(out, "NFR-001")
+        self.assertIn("list item", line.lower(), out)
+
+    def test_PLAN_002_S2_r4_an_id_token_is_no_number(self):
+        """Breaker round 4 (ESC-915): the digits of an id in the target's text (`[GAP-003]`, `NFR-001`, `SC-001`, …)
+        passed the number rule."""
+        self.write("docs/context/gaps.md", "| Id | File | Missing | Owner | Question | Blocking |\n"
+                                           "|---|---|---|---|---|---|\n"
+                                           "| GAP-003 | constraints.md | restore time | founder | how fast? | no |\n")
+        self.base()
+        for token in ("[GAP-003]", "as NFR-001 says", "for SC-001", "INV-001 holds", "on JRN-001", "MET-001"):
+            with self.subTest(token):
+                self.constraints(old=NFR_2, new=f"- [NFR-002] [MUST] Service is back quickly after an outage {token} "
+                                                "— check: monitor (S1)\n")
+                self.error_naming(self.doctor(), "NFR-002")
+        self.constraints(old=NFR_2, new="- [NFR-002] [MUST] Service is back within 4 h after an outage [GAP-003] "
+                                        "— check: monitor (S1)\n")
+        self.no_error_naming(self.doctor(), "NFR-002")
+
+    def test_PLAN_002_S4_r4_a_python_test_xfailed_or_skipped_by_pytest_setup_proves_nothing(self):
+        """Breaker round 4 (ESC-916): `pytest.xfail(…)` as the first statement, a class whose `setup_method` or
+        `setup_class` starts with `pytest.skip(…)`, a module whose `setup_module()` starts with `pytest.skip(…)` or
+        whose `setUpModule()` raises SkipTest, and an annotated `pytestmark: list = [pytest.mark.skip]` counted as
+        active. The skip and xfail decorators still make a test inactive."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("pytest.xfail first", "tests/test_q.py", f"import pytest\n\n\ndef {name}():\n    pytest.xfail('not yet')\n"),
+            ("setup_method starts with pytest.skip", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    def setup_method(self):\n        pytest.skip('later')\n\n"
+             f"    def {name}(self):\n        assert True\n"),
+            ("setup_class starts with pytest.skip", "tests/test_q.py",
+             "import pytest\n\n\nclass TestList:\n    @classmethod\n    def setup_class(cls):\n"
+             f"        pytest.skip('later')\n\n    def {name}(self):\n        assert True\n"),
+            ("setup_module starts with pytest.skip", "tests/test_q.py",
+             f"import pytest\n\n\ndef setup_module():\n    pytest.skip('later')\n\n\ndef {name}():\n    assert True\n"),
+            ("setUpModule raises SkipTest", "tests/test_q.py",
+             "import unittest\n\n\ndef setUpModule():\n    raise unittest.SkipTest('later')\n\n\n"
+             f"class T(unittest.TestCase):\n    def {name}(self):\n        pass\n"),
+            ("annotated pytestmark", "tests/test_q.py",
+             f"import pytest\n\npytestmark: list = [pytest.mark.skip(reason='later')]\n\n\ndef {name}():\n    pass\n"),
+            ("@pytest.mark.skip", "tests/test_q.py",
+             f"import pytest\n\n\n@pytest.mark.skip(reason='later')\ndef {name}():\n    pass\n"),
+            ("@pytest.mark.xfail", "tests/test_q.py", f"import pytest\n\n\n@pytest.mark.xfail\ndef {name}():\n    pass\n"),
+            ("@unittest.skip", "tests/test_q.py",
+             f"import unittest\n\n\nclass T(unittest.TestCase):\n    @unittest.skip('later')\n"
+             f"    def {name}(self):\n        pass\n"),
+        ])
+
+    def test_PLAN_002_S4_r4_a_parametrized_test_naming_skip_or_xfail_in_its_cases_is_active(self):
+        """Breaker round 4 (ESC-916): a decorator that only mentions skip or xfail made the test inactive, so a
+        parametrized test with one xfail case, or with "skip" among its values, got a false QUAL-1 error."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.active_citations_count((
+            ("one case marked xfail", "tests/test_q.py",
+             "import pytest\n\n\n"
+             "@pytest.mark.parametrize(\"people\", [10, 50, pytest.param(500, marks=pytest.mark.xfail)])\n"
+             "def test_NFR_001_the_day_list_answers_within_800_ms(people):\n    assert people\n"),
+            ("\"skip\" among the values", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.mark.parametrize(\"op\", [\"skip\", \"limit\"])\n"
+             "def test_NFR_001_the_day_list_pages_within_800_ms(op):\n    assert op\n"),
+        ))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
