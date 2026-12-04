@@ -171,12 +171,12 @@ STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story
 # Matched on a line without its leading blanks: an optional quote, bullet (-, *, +, 1., 1)) and task box, then
 # emphasis (asterisks or underscores, ESC-675). The phrase is a label: after it and its closing emphasis comes a colon
 # or the line's end, so "No hace falta…" is a sentence, not the list (ESC-676). Emphasis marks between its words are
-# ignored (`Does **NOT** do:`, ESC-615), and a run of spaces, tabs or NBSP there is one space (ESC-665); another word
-# is not. Separate, disjoint character classes in a row: linear time on any line (ESC-630).
+# ignored (`Does **NOT** do:`, ESC-615), and a run of spaces, tabs or NBSP there is one space (ESC-665), as at its
+# end (ESC-668); another word is not. Separate, disjoint character classes in a row: linear time on any line (ESC-630).
 NOT_DO_RE = re.compile(r"(?i)(?:>[ \t]*)?(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ x]\][ \t]+)?[*_]{0,3}"
                        r"(?:does[*_]{0,3}[ \t\xa0]+[*_]{0,3}not[*_]{0,3}[ \t\xa0]+[*_]{0,3}do"
                        r"|no[*_]{0,3}[ \t\xa0]+[*_]{0,3}hace)"
-                       r"[*_]{0,3}[ \t]*(?::|$)")
+                       r"[*_]{0,3}[ \t\xa0]*(?::|$)")
 STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
@@ -2442,6 +2442,11 @@ def blanks(text: str) -> str:
     return text[:len(text) - len(text.lstrip(" \t"))]
 
 
+def blank(text: str) -> bool:
+    """Only spaces and tabs: CommonMark's whitespace for block structure; an NBSP is content (ESC-668)."""
+    return not text.strip(" \t")
+
+
 def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, int]:
     """STORY-1 on an open story's body, read as CommonMark reads it: blocks first, then inlines inside each paragraph,
     so a stray backtick or a comment mark in code never reaches across a block (ESC-691, ESC-692). Lines end at \\n
@@ -2477,7 +2482,7 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
     for n, line in enumerate(body.split("\n")):
         line = line.removesuffix("\r")
         if comment is not None and within and (not QUOTE_RE.match(line).end() if within[0] else
-                                                line.strip(" \t") and column(blanks(line)) < within[1]):
+                                                not blank(line) and column(blanks(line)) < within[1]):
             comment = within = None  # its container ended, and the comment with it (ESC-661): the line is read
         if comment is not None:
             if (end := line.find("-->")) >= 0:  # what follows the comment on its last line shows
@@ -2490,18 +2495,18 @@ def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, 
             if fence[2]:  # a fence in a quote ends with the quote
                 quote = QUOTE_RE.match(line).end()
                 fence, rest, start = (fence, line[quote:], column(line[:quote])) if quote else (None, line, 0)
-            elif fence[3] and line.strip() and column(blanks(line)) < fence[3]:
+            elif fence[3] and not blank(line) and column(blanks(line)) < fence[3]:
                 fence = None  # a fence in a list item ends with the item
             if fence:
                 pad = blanks(rest)
                 run = len(rest) - len(pad) - len(rest[len(pad):].lstrip(fence[0]))
-                if column(pad, start) - start <= fence[3] + 3 and run >= fence[1] and not rest[len(pad) + run:].strip():
+                if column(pad, start) - start <= fence[3] + 3 and run >= fence[1] and blank(rest[len(pad) + run:]):
                     fence = None
                 else:
                     seen.append(line)
                 continue
         content = line.lstrip(" \t")
-        if not content:
+        if blank(line):
             flush()
             continue
         col = column(blanks(line))
