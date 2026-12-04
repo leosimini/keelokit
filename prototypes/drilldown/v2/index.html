@@ -8,102 +8,115 @@
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;1,500&family=Fragment+Mono&family=Karla:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
 :root {
-  --ground: #F6F1E8; --paper: #FFFDF8; --sunk: #EFE8DA; --line: #E3DCCF; --line2: #D6CDBD;
-  --ink: #172126; --ink2: #4A5552; --ink3: #5F6661;
+  --ground: #F6F1E8; --paper: #FFFDF8; --sunk: #EFE8DA; --line: #E3DCCF; --line2: #CFC5B3;
+  --ink: #172126; --ink2: #434E4B; --ink3: #57605B;
   --accent: #114D96; --accent-bg: rgba(17,77,150,.08); --sel: rgba(17,77,150,.10);
-  --done: #1C7559; --done-bg: rgba(143,224,196,.38);
-  --wait: #9C4C0E; --wait-bg: rgba(238,123,36,.15);
-  --prog: #7A5C00; --prog-bg: rgba(251,200,42,.25);
-  --block: #AE3F2D; --block-bg: rgba(174,63,45,.10);
-  --todo: #5F6661; --todo-bg: #ECE5D8;
-  --demo: #6B3FA0; --demo-bg: rgba(107,63,160,.10);
-  --board: #FBC82A; --shadow: 0 1px 2px rgba(23,33,38,.05), 0 6px 18px rgba(23,33,38,.06);
-  --scrim: rgba(23,33,38,.28);
-  --display: "Cormorant Garamond", Georgia, serif;
-  --text: Karla, system-ui, -apple-system, "Segoe UI", sans-serif;
-  --mono: "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  color-scheme: light;
+  --done: #1C7559; --done-bg: rgba(143,224,196,.38); --wait: #9C4C0E; --wait-bg: rgba(238,123,36,.15);
+  --prog: #7A5C00; --prog-bg: rgba(251,200,42,.25); --block: #AE3F2D; --block-bg: rgba(174,63,45,.10);
+  --todo: #57605B; --todo-bg: #ECE5D8; --demo: #5E3591; --demo-bg: rgba(107,63,160,.09);
+  --board: #FBC82A; --shadow: 0 1px 2px rgba(23,33,38,.05), 0 6px 18px rgba(23,33,38,.06); --scrim: rgba(23,33,38,.3);
+  --display: "Cormorant Garamond", Georgia, serif; --text: Karla, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.2);
-  --ink: #F6F1E8; --ink2: rgba(246,241,232,.78); --ink3: rgba(246,241,232,.62);
+  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.24);
+  --ink: #F6F1E8; --ink2: rgba(246,241,232,.82); --ink3: rgba(246,241,232,.7);
   --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
   --done: #8FE0C4; --done-bg: rgba(143,224,196,.13); --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
   --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13); --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
-  --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08); --demo: #CDB2F5; --demo-bg: rgba(205,178,245,.12);
-  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.45); color-scheme: dark; } }
+  --todo: rgba(246,241,232,.7); --todo-bg: rgba(246,241,232,.08); --demo: #D9C4F7; --demo-bg: rgba(205,178,245,.12);
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.5); color-scheme: dark; } }
 :root[data-theme="dark"] {
-  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.2);
-  --ink: #F6F1E8; --ink2: rgba(246,241,232,.78); --ink3: rgba(246,241,232,.62);
+  --ground: #040F28; --paper: #081834; --sunk: #0C2147; --line: rgba(246,241,232,.12); --line2: rgba(246,241,232,.24);
+  --ink: #F6F1E8; --ink2: rgba(246,241,232,.82); --ink3: rgba(246,241,232,.7);
   --accent: #8FC0F2; --accent-bg: rgba(143,192,242,.10); --sel: rgba(143,192,242,.14);
   --done: #8FE0C4; --done-bg: rgba(143,224,196,.13); --wait: #FFAE6B; --wait-bg: rgba(255,174,107,.13);
   --prog: #FBC82A; --prog-bg: rgba(251,200,42,.13); --block: #FF9A8A; --block-bg: rgba(255,154,138,.12);
-  --todo: rgba(246,241,232,.62); --todo-bg: rgba(246,241,232,.08); --demo: #CDB2F5; --demo-bg: rgba(205,178,245,.12);
-  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.45); color-scheme: dark; }
+  --todo: rgba(246,241,232,.7); --todo-bg: rgba(246,241,232,.08); --demo: #D9C4F7; --demo-bg: rgba(205,178,245,.12);
+  --shadow: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px rgba(0,0,0,.25); --scrim: rgba(0,0,0,.5); color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--ground); color: var(--ink); font: 15px/1.55 var(--text); overflow: hidden; }
 button, input, textarea, select { font: inherit; color: inherit; }
 a { color: var(--accent); }
 code, .mono { font-family: var(--mono); font-size: .86em; }
+abbr[title] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.skiplink { position: absolute; left: 8px; top: -60px; z-index: 50; background: var(--ink); color: var(--paper); padding: 8px 12px; border-radius: 8px; }
+.skiplink:focus { top: 8px; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 h1:focus, h2:focus { outline: none; }
 
-/* ---------- shell: sidebar · main (list + focus) · crew ---------- */
-.app { display: grid; grid-template-columns: 264px minmax(0, 1fr) 360px; height: 100vh; }
-.app.crew-closed { grid-template-columns: 264px minmax(0, 1fr) 0; }
-.side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--ground); }
-.brand { display: flex; align-items: center; gap: 10px; padding: 14px 16px 10px; }
+/* ---------- shell ---------- */
+.app { display: grid; grid-template-columns: var(--side, 248px) minmax(0, 1fr) var(--crew, 0px); height: 100vh; transition: grid-template-columns .2s ease; }
+.app.rail { --side: 60px; }
+.app.crew-on { --crew: 380px; }
+@media (prefers-reduced-motion: reduce) { .app { transition: none; } .focus-in, .sheet, .pal { animation: none !important; } }
+.side { border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+.brand { display: flex; align-items: center; gap: 10px; padding: 14px 14px 10px; min-height: 54px; }
 .mark { width: 26px; height: 26px; border-radius: 7px; flex: none; background: linear-gradient(180deg,#0B4CC4,#2F8FEF 55%,#0A2D74 56%,#051A4C); box-shadow: 0 2px 8px rgba(17,77,150,.35); position: relative; }
 .mark::after { content: ""; position: absolute; left: 7px; right: 7px; top: 11px; height: 4px; border-radius: 2px; background: #FBC82A; }
-.brand .pn { font: 600 21px/1 var(--display); }
-.brand .ver { margin-left: auto; font: 11px var(--mono); color: var(--ink3); }
-.snav { overflow-y: auto; padding: 4px 8px 16px; flex: 1; }
+.brand .pn { font: 600 21px/1 var(--display); white-space: nowrap; }
+.snav { overflow-y: auto; padding: 2px 8px 12px; flex: 1; }
 .sgroup { margin-top: 14px; }
-.sgroup > h2 { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 8px 4px; display: flex; justify-content: space-between; align-items: center; }
-.sgroup > h2 button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12px; letter-spacing: 0; text-transform: none; padding: 2px 4px; }
-.nav { width: 100%; display: flex; align-items: center; gap: 9px; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-height: 36px; }
+.sgroup > h2 { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 8px 4px; display: flex; justify-content: space-between; align-items: center; white-space: nowrap; }
+.sgroup > h2 button { border: 0; background: none; color: var(--accent); cursor: pointer; font-size: 12.5px; letter-spacing: 0; text-transform: none; padding: 2px 4px; }
+.nav { width: 100%; display: flex; align-items: center; gap: 10px; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; min-height: 38px; position: relative; }
 .nav:hover { background: var(--sunk); }
 .nav[aria-current="page"] { background: var(--sel); font-weight: 600; }
+.nav .ic { width: 20px; text-align: center; flex: none; color: var(--ink2); font-size: 15px; }
 .nav .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .sub { display: block; font-size: 12px; color: var(--ink3); font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.count { font: 11.5px var(--mono); min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; display: inline-grid; place-items: center; background: var(--sunk); color: var(--ink2); }
-.count.hot { background: var(--wait-bg); color: var(--wait); font-weight: 600; }
-.sfoot { border-top: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--ink3); }
-.sfoot .live::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--done); margin-right: 6px; vertical-align: 1px; }
-.btn-ghost { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 4px 10px; cursor: pointer; font-size: 13px; }
-.btn-ghost:hover { border-color: var(--line2); }
+.count { font: 11.5px var(--mono); min-width: 20px; height: 20px; border-radius: 10px; padding: 0 6px; display: inline-grid; place-items: center; background: var(--sunk); color: var(--ink2); flex: none; }
+.count.hot { background: var(--wait); color: #fff; font-weight: 600; }
+.app.rail .side .lbl, .app.rail .side .sgroup > h2, .app.rail .side .pn, .app.rail .sfoot .txt { display: none; }
+.app.rail .nav { justify-content: center; padding: 8px 0; }
+.app.rail .nav .count { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; font-size: 10px; padding: 0 4px; }
+.app.rail .sgroup { border-top: 1px solid var(--line); margin-top: 8px; padding-top: 8px; }
+.app.rail .brand { justify-content: center; padding: 14px 0 10px; }
+.sfoot { border-top: 1px solid var(--line); padding: 8px; display: flex; gap: 6px; align-items: center; font-size: 12px; color: var(--ink3); }
+.sfoot .txt { flex: 1; min-width: 0; padding-left: 4px; }
+.iconbtn { border: 1px solid var(--line); background: var(--paper); border-radius: 8px; min-width: 32px; height: 32px; cursor: pointer; display: inline-grid; place-items: center; padding: 0 8px; font-size: 13px; flex: none; }
+.iconbtn:hover { border-color: var(--line2); }
+.iconbtn[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 
 .main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.mhead { display: flex; align-items: center; gap: 10px; padding: 10px 20px; border-bottom: 1px solid var(--line); min-height: 52px; }
+.mhead { display: flex; align-items: center; gap: 8px; padding: 10px 18px; border-bottom: 1px solid var(--line); min-height: 54px; }
 .crumbs { display: flex; gap: 2px; align-items: center; list-style: none; margin: 0; padding: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; flex: 1; }
 .crumbs::-webkit-scrollbar { display: none; }
-.crumbs li { display: flex; align-items: center; white-space: nowrap; }
-.crumbs li + li::before { content: "/"; color: var(--ink3); margin: 0 6px; }
-.crumbs button { border: 0; background: none; padding: 3px 6px; border-radius: 6px; cursor: pointer; color: var(--ink2); }
+.crumbs li { display: flex; align-items: center; white-space: nowrap; min-width: 0; }
+.crumbs li + li::before { content: "/"; color: var(--ink3); margin: 0 5px; }
+.crumbs button { border: 0; background: none; padding: 3px 6px; border-radius: 6px; cursor: pointer; color: var(--ink2); max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
 .crumbs button:hover { background: var(--sunk); }
 .crumbs [aria-current] { color: var(--ink); font-weight: 600; }
-.work { flex: 1; display: grid; grid-template-columns: 300px minmax(0, 1fr); min-height: 0; }
+.search-btn { display: inline-flex; gap: 8px; align-items: center; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; height: 32px; padding: 0 10px; cursor: pointer; color: var(--ink3); font-size: 13.5px; }
+.search-btn kbd { font: 11px var(--mono); border: 1px solid var(--line2); border-radius: 4px; padding: 0 4px; }
+.bridge { display: inline-flex; gap: 6px; align-items: center; font-size: 12.5px; color: var(--ink2); border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px; background: var(--paper); cursor: pointer; white-space: nowrap; }
+.bridge::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--done); }
+.bridge.off::before { background: var(--block); }
+.banner { display: flex; gap: 10px; align-items: center; padding: 7px 18px; background: var(--demo-bg); color: var(--ink); font-size: 13.5px; border-bottom: 1px solid var(--line); }
+.banner b { color: var(--demo); }
+.banner .sp { flex: 1; }
+.work { flex: 1; display: grid; grid-template-columns: 280px minmax(0, 1fr); min-height: 0; }
 .work.solo { grid-template-columns: minmax(0, 1fr); }
 .work.solo .list { display: none; }
-.list { border-right: 1px solid var(--line); overflow-y: auto; min-height: 0; padding: 10px 8px 24px; }
-.list.dim .lrow:not([aria-current="true"]) { opacity: .62; }
-.list.dim .lrow:hover { opacity: 1; }
-.focus { overflow-y: auto; min-height: 0; padding: 20px 28px 48px; scroll-behavior: smooth; }
+.list { border-right: 1px solid var(--line); overflow-y: auto; min-height: 0; padding: 10px 8px 24px; transition: opacity .15s; }
+.list.fade { opacity: .55; }
+.list.fade:hover, .list.fade:focus-within { opacity: 1; }
+.focus { overflow-y: auto; min-height: 0; padding: 22px 28px 56px; }
 .focus-in { max-width: 860px; margin: 0 auto; animation: rise .18s ease-out; }
 @keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
-@media (prefers-reduced-motion: reduce) { .focus-in, .peek .sheet { animation: none !important; } .focus { scroll-behavior: auto; } }
 
 /* list column */
 .lhead { padding: 4px 8px 8px; }
 .lhead h2 { font: 600 20px/1.2 var(--display); margin: 0 0 6px; }
 .search { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 8px; padding: 6px 10px; font-size: 14px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-.chip { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; color: var(--ink2); }
+.chip { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 2px 10px; font-size: 12.5px; cursor: pointer; color: var(--ink2); min-height: 28px; }
 .chip[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.chip:disabled { opacity: .45; cursor: not-allowed; text-decoration: line-through; }
 .lgroup { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 14px 8px 4px; }
-.lrow { width: 100%; display: flex; gap: 9px; align-items: flex-start; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; transition: opacity .15s; }
+.lrow { width: 100%; display: flex; gap: 9px; align-items: flex-start; text-align: left; border: 0; background: none; padding: 7px 8px; border-radius: 8px; cursor: pointer; }
 .lrow:hover { background: var(--sunk); }
 .lrow[aria-current="true"] { background: var(--sel); box-shadow: inset 3px 0 0 var(--accent); }
 .lrow .m { flex: 1; min-width: 0; }
@@ -111,74 +124,81 @@ h1:focus, h2:focus { outline: none; }
 .lrow .s { display: block; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lrow .id { font: 12px var(--mono); color: var(--ink2); }
 
-/* status atoms */
-.dot { width: 9px; height: 9px; border-radius: 50%; flex: none; border: 2px solid var(--todo); margin-top: 6px; }
-.dot.done { background: var(--done); border-color: var(--done); }
-.dot.prog { background: var(--board); border-color: var(--prog); }
-.dot.wait { background: var(--wait); border-color: var(--wait); }
-.dot.block { background: var(--block); border-color: var(--block); }
+/* atoms */
+.dot { width: 10px; height: 10px; border-radius: 50%; flex: none; border: 2px solid var(--todo); margin-top: 6px; }
+.dot.done { background: var(--done); border-color: var(--done); } .dot.prog { background: var(--board); border-color: var(--prog); }
+.dot.wait { background: var(--wait); border-color: var(--wait); } .dot.block { background: var(--block); border-color: var(--block); }
 .dot.skip { border-style: dashed; }
 .nav .dot { margin-top: 0; }
-.pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; white-space: nowrap; font-weight: 500; display: inline-flex; align-items: center; gap: 4px; }
+.pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; white-space: nowrap; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 .pill.done { color: var(--done); background: var(--done-bg); } .pill.prog { color: var(--prog); background: var(--prog-bg); }
 .pill.wait { color: var(--wait); background: var(--wait-bg); } .pill.block { color: var(--block); background: var(--block-bg); }
 .pill.todo { color: var(--todo); background: var(--todo-bg); } .pill.accent { color: var(--accent); background: var(--accent-bg); }
-.demo { font: 600 10px/1 var(--text); letter-spacing: .08em; color: var(--demo); background: var(--demo-bg); border-radius: 4px; padding: 3px 5px; text-transform: uppercase; }
-.sys { font: 600 10.5px/1 var(--mono); border-radius: 4px; padding: 3px 5px; border: 1px solid var(--line2); color: var(--ink2); }
-.av { width: 28px; height: 28px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 11px var(--text); flex: none; color: #fff; position: relative; }
-.av.keelokit { background: #114D96; } .av.harbor { background: #0B6B5A; } .av.swarm { background: #6B3FA0; } .av.person { background: #9C4C0E; }
-.av::after { content: ""; position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--paper); background: var(--todo); }
-.av.st-working::after { background: var(--board); } .av.st-idle::after, .av.st-active::after { background: var(--done); }
-.av.st-lost::after, .av.st-away::after { background: var(--block); } .av.st-done::after { background: var(--line2); } .av.st-waiting::after { background: var(--wait); }
+.pill.demo { color: var(--demo); background: var(--demo-bg); }
+.sys { font: 600 11px/1 var(--mono); border-radius: 4px; padding: 3px 5px; border: 1px solid var(--line2); color: var(--ink2); white-space: nowrap; }
+.av { width: 30px; height: 30px; border-radius: 50%; display: inline-grid; place-items: center; font: 600 11px var(--text); flex: none; color: #fff; position: relative; }
+.av.keelokit { background: #114D96; } .av.harbor { background: #0B6B5A; } .av.swarm { background: #6B3FA0; } .av.person { background: #9C4C0E; } .av.bridge { background: #172126; }
+.av.dm { outline: 2px dashed var(--demo); outline-offset: 2px; }
+.av::after { content: ""; position: absolute; right: -2px; bottom: -2px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--paper); background: var(--line2); }
+.av.st-working::after { background: var(--board); } .av.st-active::after, .av.st-idle::after { background: var(--done); }
+.av.st-lost::after, .av.st-away::after { background: var(--block); } .av.st-waiting::after { background: var(--wait); }
 
 /* cards */
 .hero { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 20px 22px; box-shadow: var(--shadow); margin-bottom: 14px; }
-.hero .eyebrow, .card .eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 0 4px; display: flex; gap: 8px; align-items: center; }
+.eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; color: var(--ink3); margin: 0 0 4px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hero h1 { font: 600 30px/1.15 var(--display); margin: 0; overflow-wrap: anywhere; }
 .hero .lead { color: var(--ink2); margin: 6px 0 0; font-size: 15.5px; }
-.hero .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .next { margin-top: 14px; border-radius: 12px; background: var(--sunk); padding: 12px 14px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.next .what { flex: 1; min-width: 200px; }
+.next .what { flex: 1; min-width: 220px; }
 .next .what b { display: block; }
-.next .what span { font-size: 13.5px; color: var(--ink2); }
-.btn { border: 0; border-radius: 99px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 14px; background: var(--accent); color: var(--paper); display: inline-flex; gap: 6px; align-items: center; }
+.next .what span { font-size: 14px; color: var(--ink2); }
+.btn { border: 0; border-radius: 99px; padding: 7px 14px; cursor: pointer; font-weight: 600; font-size: 14px; background: var(--accent); color: var(--paper); display: inline-flex; gap: 6px; align-items: center; min-height: 34px; }
 .btn.quiet { background: var(--paper); color: var(--ink); border: 1px solid var(--line2); font-weight: 500; }
 .btn.board { background: var(--board); color: #172126; }
+.btn.danger { background: var(--paper); color: var(--block); border: 1px solid var(--block); font-weight: 500; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
-.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 14px; }
-.stat { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; text-align: left; cursor: pointer; }
-.stat:hover { border-color: var(--line2); }
-.stat b { display: block; font: 600 22px/1.1 var(--display); }
-.stat span { font-size: 12.5px; color: var(--ink3); }
+.strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.stat { background: var(--paper); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; text-align: left; }
+button.stat { cursor: pointer; } button.stat:hover { border-color: var(--line2); }
+.stat b { display: block; font: 600 24px/1.1 var(--display); }
+.stat span { font-size: 13px; color: var(--ink3); }
 .stat.warn b { color: var(--wait); }
 .card { background: var(--paper); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 12px; }
-.card > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; border: 0; background: none; width: 100%; text-align: left; border-radius: 14px; }
-.card > header h3 { font: 600 18px/1.2 var(--display); margin: 0; flex: 1; }
-.card > header .sum { font-size: 13px; color: var(--ink3); }
+.card > header { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; border: 0; background: none; width: 100%; text-align: left; border-radius: 14px; color: inherit; }
+.card > header h3 { font: 600 19px/1.2 var(--display); margin: 0; flex: 1; }
+.card > header .sum { font-size: 13px; color: var(--ink3); text-align: right; }
 .card > header .tw { color: var(--ink3); transition: transform .15s; }
 .card[data-open="false"] > header .tw { transform: rotate(-90deg); }
 .card[data-open="false"] > .cbody { display: none; }
 .cbody { padding: 0 16px 14px; }
-.callout { padding: 10px 12px; border-radius: 10px; font-size: 13.5px; background: var(--sunk); color: var(--ink2); border-left: 3px solid var(--line2); margin: 8px 0; }
+.callout { padding: 10px 12px; border-radius: 10px; font-size: 14px; background: var(--sunk); color: var(--ink2); border-left: 3px solid var(--line2); margin: 8px 0; }
 .callout.gap { background: var(--wait-bg); border-left-color: var(--wait); color: var(--ink); }
-.callout.demo-c { background: var(--demo-bg); border-left-color: var(--demo); color: var(--ink); }
+.callout.demo { background: var(--demo-bg); border-left-color: var(--demo); color: var(--ink); }
+.callout.ok { background: var(--done-bg); border-left-color: var(--done); color: var(--ink); }
 .kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
 .kv dt { color: var(--ink3); } .kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .tag { font: 12px var(--mono); padding: 2px 7px; border-radius: 6px; background: var(--sunk); color: var(--ink2); border: 0; }
 button.tag { cursor: pointer; color: var(--accent); }
 .rows { list-style: none; margin: 0 -8px; padding: 0; }
-.irow { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; background: none; padding: 8px; border-radius: 9px; cursor: pointer; min-height: 40px; }
+.irow { width: 100%; display: flex; gap: 10px; align-items: center; text-align: left; border: 0; background: none; padding: 8px; border-radius: 9px; cursor: pointer; min-height: 42px; color: inherit; }
 .irow:hover { background: var(--sunk); }
 .irow .m { flex: 1; min-width: 0; }
 .irow .t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.irow .s { display: block; font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.irow .t.wrap { white-space: normal; }
+.irow .s { display: block; font-size: 13px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .irow.static { cursor: default; } .irow.static:hover { background: none; }
-.more { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-size: 13.5px; }
+.opts { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.more { border: 0; background: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-size: 14px; }
+.table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.table th { text-align: left; font-weight: 600; color: var(--ink3); font-size: 12px; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
+.table td { border-bottom: 1px solid var(--line); padding: 8px 8px 8px 0; vertical-align: middle; }
+.table tr.clk { cursor: pointer; } .table tr.clk:hover td { background: var(--sunk); }
 
-/* lifecycle */
-.life { display: flex; align-items: flex-start; gap: 0; overflow-x: auto; padding: 4px 0 6px; }
-.life .st { flex: 1; min-width: 78px; text-align: center; position: relative; font-size: 12px; color: var(--ink3); }
+/* lifecycle and waterfall */
+.life { display: flex; flex-wrap: wrap; row-gap: 10px; padding: 4px 0 6px; }
+.life .st { flex: 1 0 84px; text-align: center; position: relative; font-size: 12.5px; color: var(--ink3); }
 .life .st::before { content: ""; position: absolute; top: 9px; left: -50%; right: 50%; height: 2px; background: var(--line2); }
 .life .st:first-child::before { display: none; }
 .life .st.done::before, .life .st.cur::before { background: var(--done); }
@@ -186,102 +206,121 @@ button.tag { cursor: pointer; color: var(--accent); }
 .life .st.done i { background: var(--done); border-color: var(--done); }
 .life .st.cur i { background: var(--board); border-color: var(--prog); box-shadow: 0 0 0 4px var(--prog-bg); }
 .life .st.cur { color: var(--ink); font-weight: 600; }
-.life .st small { display: block; font: 11px var(--mono); color: var(--ink3); font-weight: 400; }
-
-/* waterfall */
-.wf { position: relative; }
-.wf .wrow { display: grid; grid-template-columns: 170px 1fr; gap: 10px; align-items: center; min-height: 30px; }
-.wf .who { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.wf .who small { display: block; color: var(--ink3); font-size: 11.5px; }
+.life .st small { display: block; font: 11.5px var(--text); color: var(--ink3); font-weight: 400; padding: 0 4px; }
+.wf .wrow { display: grid; grid-template-columns: 190px 1fr; gap: 10px; align-items: center; min-height: 34px; }
+.wf .who { border: 0; background: none; text-align: left; padding: 2px 0; cursor: pointer; min-width: 0; color: inherit; }
+.wf .who b { display: block; font-weight: 500; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wf .who small { display: block; color: var(--ink3); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wf .track { position: relative; height: 20px; background: var(--sunk); border-radius: 5px; }
-.wf .bar { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; border: 0; padding: 0; cursor: pointer; min-width: 6px; }
-.wf .bar.ok { background: var(--done); } .wf .bar.bad { background: var(--wait); } .wf .bar.run { background: var(--board); background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.35) 6px 12px); }
-.wf .axis { display: grid; grid-template-columns: 170px 1fr; gap: 10px; font: 11px var(--mono); color: var(--ink3); margin-top: 4px; }
+.wf .bar { position: absolute; top: 3px; bottom: 3px; border-radius: 4px; border: 0; padding: 0; cursor: pointer; min-width: 8px; }
+.wf .bar.ok { background: var(--done); } .wf .bar.bad { background: var(--wait); }
+.wf .bar.run { background: var(--board); background-image: repeating-linear-gradient(45deg, transparent 0 6px, rgba(255,255,255,.4) 6px 12px); }
+.wf .axis { display: grid; grid-template-columns: 190px 1fr; gap: 10px; font: 11.5px var(--mono); color: var(--ink3); margin-top: 4px; }
 .wf .axis div:last-child { display: flex; justify-content: space-between; }
-
+.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--ink3); margin-top: 8px; }
+.legend i { display: inline-block; width: 14px; height: 8px; border-radius: 3px; margin-right: 5px; vertical-align: 1px; }
 .rounds { display: flex; gap: 3px; align-items: flex-end; height: 52px; }
 .rounds button { flex: 1; min-width: 5px; border: 0; padding: 0; border-radius: 3px 3px 0 0; cursor: pointer; background: var(--wait); opacity: .85; }
 .rounds button.clean { background: var(--done); height: 6px !important; border-radius: 3px; }
 .stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
-.stg { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--paper); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; }
+.stg { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--paper); text-align: left; cursor: pointer; display: flex; flex-direction: column; gap: 4px; color: inherit; }
 .stg:hover { border-color: var(--line2); }
 .stg .n { font: 600 17px var(--display); display: flex; gap: 8px; align-items: center; }
 .stg .n .dot { margin: 0; }
-.stg span { font-size: 12.5px; color: var(--ink3); }
+.stg span { font-size: 13px; color: var(--ink3); }
+.feed .fi { display: grid; grid-template-columns: 54px 30px 1fr; gap: 10px; align-items: start; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.feed .fi time { font: 12px var(--mono); color: var(--ink3); padding-top: 6px; }
+.feed .fi .m b { font-weight: 500; }
+.feed .fi .m span { display: block; font-size: 13px; color: var(--ink3); }
 
 /* crew drawer */
+.app:not(.crew-on) .crew { display: none; }
 .crew { border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; background: var(--paper); overflow: hidden; }
-.crew-closed .crew { border: 0; }
 .chead { padding: 12px 14px 8px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
-.chead h2 { font: 600 19px/1.2 var(--display); margin: 0; flex: 1; }
-.cactors { padding: 8px 8px 4px; border-bottom: 1px solid var(--line); max-height: 38%; overflow-y: auto; }
-.arow { width: 100%; display: flex; gap: 10px; align-items: center; border: 0; background: none; text-align: left; padding: 6px; border-radius: 9px; cursor: pointer; }
+.chead h2 { font: 600 19px/1.2 var(--display); margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cactors { padding: 8px; border-bottom: 1px solid var(--line); max-height: 34%; overflow-y: auto; flex: none; }
+.arow { width: 100%; display: flex; gap: 10px; align-items: center; border: 0; background: none; text-align: left; padding: 6px; border-radius: 9px; cursor: pointer; color: inherit; }
 .arow:hover { background: var(--sunk); }
 .arow[aria-pressed="true"] { background: var(--sel); }
 .arow .m { flex: 1; min-width: 0; }
-.arow .t { display: block; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.arow .s { display: block; font-size: 12px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.thread { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; }
-.msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; background: var(--sunk); font-size: 13.5px; }
+.arow .t { display: block; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.arow .s { display: block; font-size: 12.5px; color: var(--ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread { flex: 1; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 10px; min-height: 120px; }
+.msg { max-width: 92%; padding: 8px 11px; border-radius: 12px; background: var(--sunk); font-size: 14px; }
 .msg.me { align-self: flex-end; background: var(--accent-bg); }
-.msg .meta { font-size: 11.5px; color: var(--ink3); margin-bottom: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-.msg .st { font-size: 11.5px; color: var(--ink3); margin-top: 4px; }
-.composer { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; }
-.composer .to { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--ink3); }
-.composer select { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 4px 6px; font-size: 13px; }
-.seg { display: flex; flex-wrap: wrap; gap: 4px; }
-.seg button { border: 1px solid var(--line); background: var(--paper); border-radius: 99px; padding: 2px 9px; font-size: 12.5px; cursor: pointer; }
-.seg button[aria-pressed="true"] { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-.composer textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--ground); padding: 8px 10px; resize: none; min-height: 64px; font-size: 14px; }
-.preview { font-size: 12.5px; color: var(--ink2); background: var(--sunk); border-radius: 8px; padding: 7px 9px; }
-.preview code { overflow-wrap: anywhere; }
-.auth { font-size: 11px; font-weight: 600; padding: 2px 6px; border-radius: 4px; }
-.auth.read { background: var(--todo-bg); color: var(--todo); } .auth.msg { background: var(--accent-bg); color: var(--accent); }
-.auth.proto { background: var(--prog-bg); color: var(--prog); } .auth.you { background: var(--wait-bg); color: var(--wait); } .auth.no { background: var(--block-bg); color: var(--block); }
+.msg .meta { font-size: 12px; color: var(--ink3); margin-bottom: 2px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.msg .st { font-size: 12px; color: var(--ink3); margin-top: 5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.composer { border-top: 1px solid var(--line); padding: 10px 12px 12px; display: flex; flex-direction: column; gap: 8px; flex: none; }
+.composer .to { display: flex; gap: 6px; align-items: center; font-size: 13.5px; color: var(--ink3); }
+.composer select { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 5px 6px; font-size: 13.5px; }
+.cap { font-size: 12.5px; color: var(--ink3); }
+.composer textarea { border: 1px solid var(--line); border-radius: 10px; background: var(--ground); padding: 8px 10px; resize: none; min-height: 60px; font-size: 14px; }
+.preview { font-size: 13px; color: var(--ink); background: var(--sunk); border-radius: 8px; padding: 8px 10px; }
+.preview details { margin-top: 4px; color: var(--ink2); }
+.preview summary { cursor: pointer; font-size: 12.5px; color: var(--accent); }
+.preview code { overflow-wrap: anywhere; display: block; margin-top: 4px; }
+.auth { font-size: 11.5px; font-weight: 600; padding: 2px 7px; border-radius: 4px; white-space: nowrap; }
+.auth.msg { background: var(--accent-bg); color: var(--accent); } .auth.proto { background: var(--prog-bg); color: var(--prog); }
+.auth.you { background: var(--wait-bg); color: var(--wait); } .auth.no { background: var(--block-bg); color: var(--block); }
 .crow { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
 
-/* peek sheet */
-.peek { position: fixed; inset: 0; z-index: 20; display: none; }
-.peek.open { display: block; }
-.peek .scrim { position: absolute; inset: 0; background: var(--scrim); }
-.peek .sheet { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(520px, calc(100vw - 24px)); background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: flex; flex-direction: column; animation: slide .2s ease-out; }
+/* peek, palette */
+.layer { position: fixed; inset: 0; z-index: 20; display: none; }
+.layer.open { display: block; }
+.layer .scrim { position: absolute; inset: 0; background: var(--scrim); }
+.sheet { position: absolute; top: 12px; right: 12px; bottom: 12px; width: min(540px, calc(100vw - 24px)); background: var(--paper); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px rgba(0,0,0,.25); display: flex; flex-direction: column; animation: slide .2s ease-out; }
 @keyframes slide { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
-.peek header { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
-.peek header .t { flex: 1; min-width: 0; }
-.peek header h2 { font: 600 24px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; }
-.peek .pb { overflow-y: auto; padding: 12px 18px 20px; }
-.x { border: 0; background: none; cursor: pointer; width: 30px; height: 30px; border-radius: 8px; color: var(--ink3); font-size: 18px; flex: none; }
+.sheet > header { padding: 16px 18px 10px; border-bottom: 1px solid var(--line); display: flex; gap: 10px; align-items: flex-start; }
+.sheet > header .t { flex: 1; min-width: 0; }
+.sheet h2 { font: 600 24px/1.2 var(--display); margin: 0; overflow-wrap: anywhere; }
+.sheet .pb { overflow-y: auto; padding: 12px 18px 20px; }
+.x { border: 0; background: none; cursor: pointer; width: 32px; height: 32px; border-radius: 8px; color: var(--ink3); font-size: 18px; flex: none; }
 .x:hover { background: var(--sunk); }
-.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 10px; font-size: 14px; z-index: 30; max-width: calc(100vw - 32px); }
-.menu { position: relative; display: inline-block; }
-.tabs { display: none; }
-.mback { display: none; }
+.pal { position: absolute; top: 12vh; left: 50%; transform: translateX(-50%); width: min(640px, calc(100vw - 24px)); background: var(--paper); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 20px 60px rgba(0,0,0,.3); overflow: hidden; animation: rise .15s ease-out; }
+.pal input { width: 100%; border: 0; border-bottom: 1px solid var(--line); padding: 14px 16px; font-size: 16px; background: transparent; outline: none; }
+.pal ul { list-style: none; margin: 0; padding: 6px; max-height: 52vh; overflow-y: auto; }
+.pal li { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+.pal li[aria-selected="true"] { background: var(--sel); }
+.pal li .k { font-size: 12px; color: var(--ink3); margin-left: auto; white-space: nowrap; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--paper); padding: 8px 14px; border-radius: 10px; font-size: 14px; z-index: 40; max-width: calc(100vw - 32px); }
+.tabs, .mback { display: none; }
 
-/* medium: crew becomes an overlay */
 @media (max-width: 1279px) {
-  .app, .app.crew-closed { grid-template-columns: 240px minmax(0, 1fr); }
-  .crew { position: fixed; top: 0; right: 0; bottom: 0; width: 380px; z-index: 15; box-shadow: -10px 0 40px rgba(0,0,0,.18); }
-  .crew-closed .crew { display: none; }
+  .app.crew-on { --crew: 0px; }
+  .crew { position: fixed; top: 0; right: 0; bottom: 0; width: 400px; z-index: 15; box-shadow: -10px 0 40px rgba(0,0,0,.18); }
+  .app:not(.crew-on) .crew { display: none; }
+  .work { grid-template-columns: 240px minmax(0, 1fr); }
 }
-/* phone: one screen at a time, bottom tabs */
 @media (max-width: 759px) {
   body { overflow: auto; }
-  .app, .app.crew-closed { display: block; height: auto; min-height: 100vh; padding-bottom: 64px; }
+  .app { display: block; height: auto; min-height: 100vh; padding-bottom: 66px; }
   .side { display: none; }
-  .app.show-side .side { display: flex; position: fixed; inset: 0 0 64px 0; z-index: 12; }
-  .mhead { padding: 8px 12px; position: sticky; top: 0; background: var(--ground); z-index: 5; }
+  .app.show-side .side { display: flex; position: fixed; inset: 0 0 66px 0; z-index: 12; background: var(--ground); }
+  .app.show-side.rail .side .lbl, .app.show-side.rail .side .sgroup > h2, .app.show-side.rail .side .pn { display: initial; }
+  .app.show-side.rail .nav { justify-content: flex-start; padding: 7px 8px; }
+  .mhead { padding: 8px 10px; position: sticky; top: 0; background: var(--ground); z-index: 5; }
+  .search-btn .txt, .search-btn kbd, .bridge .txt { display: none; }
+  .banner { padding: 6px 10px; font-size: 12.5px; }
   .work, .work.solo { display: block; }
-  .list { border: 0; padding: 8px; }
+  .list { border: 0; padding: 8px; opacity: 1 !important; }
   .work.has-focus .list { display: none; }
   .work:not(.has-focus):not(.solo) .focus { display: none; }
   .focus { padding: 12px 12px 32px; overflow: visible; }
   .hero { padding: 16px; } .hero h1 { font-size: 26px; }
-  .crew { position: fixed; inset: 0 0 64px 0; width: auto; }
-  .peek .sheet { inset: auto 0 0 0; top: 8vh; width: 100%; border-radius: 16px 16px 0 0; }
-  .wf .wrow, .wf .axis { grid-template-columns: 110px 1fr; }
-  .mback { display: inline-flex; }
-  .tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 64px; background: var(--paper); border-top: 1px solid var(--line); z-index: 16; }
-  .tabs button { flex: 1; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 11.5px; color: var(--ink3); cursor: pointer; position: relative; }
+  .crew { position: fixed; inset: 0 0 66px 0; width: auto; }
+  .cactors { max-height: none; display: flex; gap: 4px; overflow-x: auto; padding: 8px; }
+  .cactors .arow { flex: none; width: 76px; flex-direction: column; gap: 4px; padding: 6px 2px; text-align: center; }
+  .cactors .arow .m { width: 100%; }
+  .cactors .arow .t { font-size: 12px; }
+  .cactors .arow .s { display: none; }
+  .composer .pv-wrap:not([open]) .preview { display: none; }
+  .sheet { inset: auto 0 0 0 !important; top: 8vh !important; width: 100% !important; border-radius: 16px 16px 0 0; }
+  .wf .wrow, .wf .axis { grid-template-columns: 112px 1fr; }
+  .feed .fi { grid-template-columns: 44px 30px 1fr; }
+  .mback { display: inline-flex; margin-bottom: 10px; }
+  .hide-m { display: none; }
+  .tabs { display: flex; position: fixed; left: 0; right: 0; bottom: 0; height: 66px; background: var(--paper); border-top: 1px solid var(--line); z-index: 16; }
+  .tabs button { flex: 1; border: 0; background: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; font-size: 12px; color: var(--ink3); cursor: pointer; position: relative; }
   .tabs button[aria-current="page"] { color: var(--accent); font-weight: 600; }
   .tabs .ic { font-size: 18px; line-height: 1; }
   .tabs .badge { position: absolute; top: 8px; left: calc(50% + 6px); font: 600 10px/16px var(--mono); min-width: 16px; height: 16px; border-radius: 8px; background: var(--wait); color: #fff; padding: 0 4px; }
@@ -289,15 +328,19 @@ button.tag { cursor: pointer; color: var(--accent); }
 </style>
 </head>
 <body>
+<a class="skiplink" href="#focus">Saltar al contenido</a>
 <div class="app" id="app">
   <aside class="side" id="side" aria-label="Proyecto"></aside>
   <div class="main">
     <header class="mhead">
-      <button class="btn-ghost mback" id="mside" type="button" aria-label="Menú del proyecto">☰</button>
+      <button class="iconbtn mback" id="mside" type="button" aria-label="Abrir el menú del proyecto">☰</button>
       <ol class="crumbs" id="crumbs" aria-label="Ruta"></ol>
-      <button class="btn-ghost" id="crewbtn" type="button" aria-controls="crew" aria-expanded="true">Equipo</button>
-      <button class="btn-ghost" id="theme" type="button" aria-label="Cambiar entre tema claro y oscuro">Tema</button>
+      <button class="search-btn" id="palbtn" type="button" aria-label="Buscar o ir a… (⌘K)">⌕ <span class="txt">Buscar o ir a…</span> <kbd>⌘K</kbd></button>
+      <button class="bridge" id="bridge" type="button"></button>
+      <button class="iconbtn" id="crewbtn" type="button" aria-pressed="false">Equipo</button>
+      <button class="iconbtn" id="theme" type="button" aria-label="Cambiar entre tema claro y oscuro">◐</button>
     </header>
+    <div id="banner"></div>
     <div class="work" id="work">
       <nav class="list" id="list" aria-label="Lista"></nav>
       <main class="focus" id="focus" tabindex="-1"></main>
@@ -305,18 +348,19 @@ button.tag { cursor: pointer; color: var(--accent); }
   </div>
   <aside class="crew" id="crew" aria-label="Equipo y conversación"></aside>
 </div>
-<div class="peek" id="peek" aria-hidden="true"><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="peek-h" id="sheet"></div></div>
+<div class="layer" id="peek"><div class="scrim" data-close></div><div class="sheet" role="dialog" aria-modal="true" aria-labelledby="peek-h" id="sheet"></div></div>
+<div class="layer" id="palette"><div class="scrim" data-close></div><div class="pal" role="dialog" aria-modal="true" aria-label="Buscar o ir a"></div></div>
 <nav class="tabs" id="tabs" aria-label="Secciones"></nav>
 <div class="sr" id="announce" aria-live="polite"></div>
 <script id="keelokit-data" type="application/json">null</script>
 <script id="keelokit-demo" type="application/json">null</script>
 <script>
 "use strict";
-let D = null, X = null;                // real data, demo overlay
+let D = null, XD = null, X = null;          // real data, demo file, demo in use (empty when hidden)
 let R = { view: "home", id: "", sub: "", peek: null };
-let crew = { open: true, actor: null, kind: "ask", text: "" };
-let listFilter = { q: "", state: "all" };
-const local = { intents: [] };         // intents "sent" in this prototype (not sent anywhere)
+const ui = { demo: true, crew: false, sideOpen: false, listQ: "", listState: "all", feed: "all", dir: "all" };
+const comp = { target: null, kind: "ask", text: "", re: null };
+const local = { intents: [], answered: new Set(), decisions: {}, approvals: {} };
 const $ = (s) => document.querySelector(s);
 const NB = " ";
 
@@ -335,205 +379,312 @@ function h(tag, attrs, ...kids) {
 const md = (s) => { const sp = h("span"); String(s || "").split(/(`[^`]+`)/).forEach((p) => sp.append(p.startsWith("`") && p.endsWith("`") && p.length > 1 ? h("code", {}, p.slice(1, -1)) : p)); return sp; };
 const plural = (n, a, b) => `${n}${NB}${n === 1 ? a : b}`;
 const rtf = new Intl.RelativeTimeFormat("es", { numeric: "auto" });
-const NOW = () => (X && X.as_of ? new Date(X.as_of) : new Date());
+const NOW = () => new Date(XD.as_of);
 function ago(iso) {
   if (!iso) return "";
   const s = (NOW() - new Date(iso)) / 1000, a = Math.abs(s);
-  const [n, u] = a < 3600 ? [s / 60, "minute"] : a < 86400 ? [s / 3600, "hour"] : a < 86400 * 45 ? [s / 86400, "day"] : [s / 2592000, "month"];
+  const [n, u] = a < 60 ? [0, "minute"] : a < 3600 ? [s / 60, "minute"] : a < 86400 ? [s / 3600, "hour"] : a < 86400 * 45 ? [s / 86400, "day"] : [s / 2592000, "month"];
   return rtf.format(-Math.round(n), u);
 }
 const day = (iso) => iso ? new Date(iso).toLocaleDateString("es", { day: "numeric", month: "short" }) : "—";
 const hm = (iso) => iso ? new Date(iso).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }) : "";
-const demoTag = () => h("span", { class: "demo", title: "Dato inventado en formato Harbor/Swarm: este repo no tiene bitácora ni enjambre" }, "demo");
 
-/* ---------- vocabulary ---------- */
+/* ---------- words: Spanish first, terms explained ---------- */
+const GLOSS = {
+  "vessel": "La sesión de Harbor que construye una historia y la entrega sellada.",
+  "convoy": "Un grupo de historias que se integran juntas, se verifican una vez y llegan a main con un solo push.",
+  "skipper": "La sesión de Harbor que integra un convoy.",
+  "harbormaster": "La sesión de Harbor que hace la guardia: controla main, los convoyes y las sesiones, y da el ok para zarpar.",
+  "despachador": "Una sesión por cuenta que entrega los mensajes y arranca las sesiones pedidas. No escribe código.",
+  "puente": "La sesión de Claude que vigila este tablero. Recibe tus pedidos, los valida y los ejecuta con la herramienta de cada sistema.",
+  "escape": "Un error que pasó los tests de su historia. Cada uno deja un check nuevo para que su clase no vuelva.",
+  "ola": "Historias que se pueden construir a la vez porque no tocan los mismos archivos.",
+  "breaker en frío": "Un agente nuevo en cada ronda que intenta romper la historia sin leer lo que pensó el builder.",
+  "verifier": "Escribe los tests antes que el código (modo A) y recorre el resultado (modo B). Es el único que declara una historia terminada.",
+  "gatekeeper": "Vos: la persona que aprueba lo que ningún agente puede aprobar.",
+  "frente de trabajo": "Una línea de trabajo que corre en paralelo: construir una historia, reabrir una etapa, un bug bash, una versión.",
+};
+const term = (w, label) => h("abbr", { title: GLOSS[w] || "" }, label || w);
+const ES = { ask: "pregunta", tell: "indicación", assign: "tarea", session: "pedido de sesión", pause: "pausa", approve: "aprobación", queued: "en cola", delivered: "entregado", read: "leído", answered: "respondido", done: "cerrado", new: "nuevo", open: "abierta", claimed: "tomada", assembling: "armándose", waiting: "esperando", ready: "lista", verifying: "verificando", sailed: "zarpó", aborted: "abortado", "waiting-for-you": "te espera", working: "trabajando", todo: "por empezar", active: "activo", idle: "en reposo", lost: "perdido", away: "ausente", resting: "en reposo", paused: "en pausa", ended: "terminó", Out: "fuera", In: "dentro", question: "pregunta", answer: "respuesta", message: "mensaje" };
+const es = (x) => ES[x] || x;
 const STATE = { "defined": ["definida", "todo"], "ready": ["lista", "accent"], "in-progress": ["en curso", "prog"], "delivered": ["entregada", "prog"],
   "on-trunk": ["en main", "done"], "in-version": ["en versión", "done"], "in-staging": ["en staging", "done"], "in-production": ["en producción", "done"], "unknown": ["desconocida", "block"] };
 const STAGES = [
-  { id: "intake", name: "Intake", what: "Qué problema, para quién, con qué límites" },
-  { id: "prd", name: "PRD", what: "Alcance, journeys, métricas" },
-  { id: "stack", name: "Stack", what: "Apps y decisiones técnicas" },
-  { id: "backlog", name: "Backlog", what: "Épicas, historias, olas" },
-  { id: "build", name: "Build", what: "Cada historia con roles separados" },
-  { id: "bugbash", name: "Bug bash", what: "Buscar lo que se escapó" },
-  { id: "ship", name: "Ship", what: "Convoyes, versiones, entornos" },
+  { id: "intake", name: "Intake", ic: "1", what: "Qué problema, para quién, con qué límites" },
+  { id: "prd", name: "PRD", ic: "2", what: "Alcance, journeys, métricas" },
+  { id: "stack", name: "Stack", ic: "3", what: "Apps y decisiones técnicas" },
+  { id: "backlog", name: "Backlog", ic: "4", what: "Épicas, historias, olas" },
+  { id: "build", name: "Build", ic: "5", what: "Cada historia con roles separados" },
+  { id: "bugbash", name: "Bug bash", ic: "6", what: "Buscar lo que se escapó" },
+  { id: "ship", name: "Ship", ic: "7", what: "Convoyes, versiones, entornos" },
 ];
-const ROLE_ES = { verifier: "verifier", builder: "builder", reviewer: "reviewer", breaker: "breaker", coordinator: "coordinador", harbormaster: "harbormaster",
-  dispatcher: "dispatcher", skipper: "skipper", vessel: "vessel", member: "miembro", helper: "helper", gatekeeper: "vos (gatekeeper)", session: "sesión" };
 const isDone = (s) => ["on-trunk", "in-version", "in-staging", "in-production"].includes(s.state);
 const pill = (t, c) => h("span", { class: "pill " + c }, t);
-const statePill = (s) => h("span", { class: "pill " + (STATE[s.state] || [, "todo"])[1] }, (STATE[s.state] || [s.state])[0], s.demo ? demoTag() : null);
-const dotOf = (s) => ({ todo: "", accent: "", prog: "prog", done: "done", block: "block", wait: "wait" })[(STATE[s.state] || [, "todo"])[1]];
+const statePill = (s) => pill((STATE[s.state] || [s.state])[0], (STATE[s.state] || [, "todo"])[1]);
+const dotOf = (s) => ({ todo: "", accent: "", prog: "prog", done: "done", block: "block" })[(STATE[s.state] || [, "todo"])[1]];
 const story = (id) => D.stories.find((s) => s.id === id);
+const demoPill = () => pill("demo", "demo");
 
-/* ---------- actors: one model across Keelokit, Harbor and Swarm (docs/dashboard-agents.md §2) ---------- */
+/* ---------- demo overlay on/off ---------- */
+const EMPTY = { harbor: { watch: null, accounts: [], workers: [], convoys: [], inbox: [], wanted: [] }, swarm: { members: [], tasks: [], inbox: [], room: [] }, runs: {}, workstreams: [], replies: {}, bridge: { state: "connected" }, person: null };
+function overlay() {
+  X = ui.demo ? XD : { ...EMPTY, person: XD.person, as_of: XD.as_of, bridge: XD.bridge };
+  D.stories.forEach((s) => { if (s._state) { s.state = s._state; delete s._state; delete s.demo; } });
+  if (ui.demo) for (const w of X.harbor.workers) if (w.state === "active" && w.story) { const s = story(w.story); if (s && !isDone(s)) { s._state = s.state; s.state = "in-progress"; s.demo = true; } }
+  buildActors();
+}
+
+/* ---------- actors: one model and one name per agent (docs/dashboard-agents.md §2) ---------- */
 let ACTORS = [];
+const ROLE_NAME = { verifier: "Verifier", builder: "Builder", reviewer: "Reviewer", breaker: "Breaker", harbormaster: "Harbormaster", dispatcher: "Despachador", skipper: "Skipper", vessel: "Vessel" };
+function subagentName(r) {
+  if (r.role === "breaker" && r.mode === "C") return "Breaker en frío · ronda " + r.round;
+  if (r.role === "verifier") return "Verifier · modo " + (r.mode || "A");
+  return ROLE_NAME[r.role] || r.role;
+}
 function buildActors() {
-  const A = [];
-  A.push({ id: X.person.id, kind: "person", system: "person", role: "gatekeeper", name: X.person.name + " (vos)", state: "active", demo: false, reach: ["none"] });
-  for (const w of X.harbor.workers) A.push({ id: "harbor:" + w.id, kind: "session", system: "harbor", role: w.role, name: w.title, short: w.role + (w.story ? " · " + w.story : w.convoy ? " · C" + w.convoy : " · " + w.id.split("/")[0]),
-    model: w.model, story: w.story, convoy: w.convoy, branch: w.branch, account: w.id.split("/")[0], state: w.state === "active" ? (w.story || w.convoy ? "working" : "active") : w.state,
-    last_seen: w.last_seen, demo: true, raw: w, reach: ["harbor"] });
-  for (const m of X.swarm.members) A.push({ id: "swarm:" + m.account, kind: "swarm-member", system: "swarm", role: "member", name: m.name + " · " + m.agent, short: m.name + " · " + m.agent,
-    model: m.agent, account: m.account, state: m.state === "active" ? "active" : m.state === "resting" ? "idle" : m.state, last_seen: m.seen_at, demo: true, raw: m, reach: ["swarm"] });
+  const A = [{ id: "bridge", kind: "bridge", system: "bridge", role: "puente", name: "Puente", sub: "la sesión que vigila este tablero", state: X.bridge.state === "connected" ? "active" : "lost", demo: false }];
+  A.push({ id: X.person.id, kind: "person", system: "person", role: "gatekeeper", name: "Vos", sub: "gatekeeper", state: "active", demo: false });
+  for (const w of X.harbor.workers) {
+    const acc = w.id.split("/")[0];
+    const name = w.role === "vessel" ? `Vessel · ${w.story}` : w.role === "skipper" ? `Skipper · convoy ${w.convoy}` : `${ROLE_NAME[w.role]} · ${acc}`;
+    A.push({ id: "harbor:" + w.id, kind: "session", system: "harbor", role: w.role, name, sub: `Harbor · cuenta ${acc}`, model: w.model, story: w.story, convoy: w.convoy, branch: w.branch, account: acc,
+      state: w.state === "active" ? (w.story || w.convoy ? "working" : "active") : w.state, last_seen: w.last_seen, demo: true, raw: w });
+  }
+  for (const m of X.swarm.members) A.push({ id: "swarm:" + m.account, kind: "swarm-member", system: "swarm", role: "member", name: `${m.name} · ${m.agent === "codex" ? "Codex" : "Claude Code"}`,
+    sub: `Swarm · de ${m.owner}`, model: m.agent, account: m.account, owner: m.owner, mine: m.owner === "vos", state: m.state === "active" ? "active" : m.state === "resting" ? "idle" : m.state, last_seen: m.seen_at, demo: true, raw: m });
   for (const [sid, runs] of Object.entries(X.runs)) for (const r of runs) {
     if (A.some((a) => a.id === "kk:" + r.agent)) continue;
     const last = runs.filter((x) => x.agent === r.agent).pop();
-    A.push({ id: "kk:" + r.agent, kind: "subagent", system: "keelokit", role: r.role, name: r.agent, short: r.role + (r.mode ? " " + r.mode : ""), model: r.model, story: sid,
-      parent: "harbor:" + r.session, state: last.ended ? "done" : "working", last_seen: last.ended || last.started, demo: true, reach: last.ended ? ["ended"] : ["orchestrator"] });
+    A.push({ id: "kk:" + r.agent, kind: "subagent", system: "keelokit", role: r.role, name: subagentName(r), sub: `subagente de ${sid} · ${r.model}`, model: r.model, story: sid,
+      parent: "harbor:" + r.session, state: last.ended ? "ended" : "working", last_seen: last.ended || last.started, demo: true });
   }
-  // historic sessions from the real ledger (Claude-Session: trailers)
   for (const s of D.stories) for (const se of s.sessions) {
     if (!se.session) continue;
-    const id = "kk:" + se.session.split("/").pop();
-    const ex = A.find((a) => a.id === id);
+    const id = "kk:" + se.session.split("/").pop(), ex = A.find((a) => a.id === id);
     if (ex) { ex.stories.push(s.id); continue; }
-    A.push({ id, kind: "session", system: "keelokit", role: "session", name: "sesión …" + se.session.slice(-8), short: "sesión …" + se.session.slice(-8), stories: [s.id], url: se.session,
-      state: "done", last_seen: se.last, demo: false, reach: ["ended"] });
+    A.push({ id, kind: "session", system: "keelokit", role: "sesión", name: "Sesión …" + se.session.slice(-8), sub: "sesión de Claude Code (histórica)", stories: [s.id], url: se.session, state: "ended", last_seen: se.last, demo: false });
   }
   ACTORS = A;
 }
 const actor = (id) => ACTORS.find((a) => a.id === id);
-const initials = (a) => a.system === "person" ? "VOS" : a.system === "swarm" ? a.raw.name.slice(0, 2).toUpperCase() : (a.role || "?").slice(0, 2).toUpperCase();
-const av = (a) => h("span", { class: `av ${a.system} st-${a.state}`, "aria-hidden": "true", title: a.name }, initials(a));
-const sysTag = (a) => h("span", { class: "sys" }, { keelokit: "KK", harbor: "HARBOR", swarm: "SWARM", person: "VOS" }[a.system]);
-const stateEs = { working: "trabajando", active: "activo", idle: "en reposo", lost: "perdido", away: "ausente", done: "terminó", paused: "en pausa", waiting: "te espera" };
-
+const LIVE = ["working", "active", "idle", "lost", "away"];
+const liveActors = () => ACTORS.filter((a) => a.demo && a.kind !== "subagent" && LIVE.includes(a.state));
+const initials = (a) => a.system === "person" ? "VOS" : a.system === "bridge" ? "⇄" : a.system === "swarm" ? a.raw.name.slice(0, 2).toUpperCase() : a.name.slice(0, 2).toUpperCase();
+const av = (a) => h("span", { class: `av ${a.system === "bridge" ? "bridge" : a.system} st-${a.state}${a.demo ? " dm" : ""}`, "aria-hidden": "true" }, initials(a));
+const SYS = { keelokit: "KEELOKIT", harbor: "HARBOR", swarm: "SWARM", person: "VOS", bridge: "PUENTE" };
+const sysTag = (a) => h("span", { class: "sys" }, SYS[a.system]);
 function actorsFor(ctx) {
   if (ctx.story) {
     const ids = new Set();
     ACTORS.forEach((a) => { if (a.story === ctx.story || (a.stories || []).includes(ctx.story)) ids.add(a.id); });
     X.swarm.tasks.filter((t) => t.ref === "keelokit:" + ctx.story && t.helper).forEach((t) => ids.add("swarm:" + t.helper));
-    const conv = X.harbor.convoys.find((c) => c.expected.includes(ctx.story));
-    if (conv) ids.add("harbor:" + conv.skipper);
-    return [...ids].map(actor).filter(Boolean);
+    const conv = X.harbor.convoys.find((c) => c.expected.includes(ctx.story)); if (conv) ids.add("harbor:" + conv.skipper);
+    return [...ids].map(actor).filter(Boolean).sort((a, b) => (LIVE.includes(b.state) - LIVE.includes(a.state)));
   }
   if (ctx.ws) return ctx.ws.actors.map(actor).filter(Boolean);
-  return ACTORS.filter((a) => a.demo && ["working", "active", "idle", "lost", "away"].includes(a.state) && a.kind !== "subagent");
+  return liveActors();
 }
 
-/* ---------- what waits for the person: one inbox from every system ---------- */
-function inbox() {
-  const out = [];
-  X.harbor.inbox.filter((m) => m.to === "gatekeeper" && m.state !== "done").forEach((m) => out.push({ id: m.id, kind: "question", sys: "harbor", demo: true, title: m.text,
-    from: actor("harbor:" + m.from), at: m.at, action: "Responder", go: () => openPeek("msg", m.id) }));
-  X.swarm.inbox.filter((m) => m.state === "new").forEach((m) => out.push({ id: m.id, kind: "question", sys: "swarm", demo: true, title: m.text, from: actor("swarm:" + m.from), at: m.at,
-    action: "Responder", go: () => { crew.actor = "swarm:" + m.from; crew.kind = "answer"; crew.open = true; render(); } }));
-  X.workstreams.filter((w) => w.state === "waiting-for-you").forEach((w) => out.push({ id: w.id, kind: "approval", sys: "keelokit", demo: true,
-    title: w.title + " · " + (w.steps ? w.steps.find((s) => s.state === "waiting-for-you").text : "espera tu ok"), at: w.updated, action: "Abrir", go: () => nav("ws", w.id) }));
-  X.harbor.workers.filter((w) => w.state === "lost").forEach((w) => out.push({ id: "lost-" + w.id, kind: "alert", sys: "harbor", demo: true,
-    title: `${w.title}: sin señales desde ${hm(w.last_seen)}`, at: w.last_seen, action: "Ver", go: () => openPeek("actor", "harbor:" + w.id) }));
-  X.harbor.accounts.filter((a) => a.watcher !== "alive").forEach((a) => out.push({ id: "watch-" + a.account, kind: "alert", sys: "harbor", demo: true,
-    title: `La cuenta ${a.account} no tiene despachador vivo: sus mensajes quedan en cola`, at: X.as_of, action: "Ver", go: () => openPeek("actor", "harbor:leo-b/cloud/session_01DispB") }));
-  D.bugbashes.forEach((b) => b.pending.length && out.push({ id: "bb-" + b.date, kind: "decision", sys: "keelokit", demo: false,
-    title: `${plural(b.pending.length, "decisión pendiente", "decisiones pendientes")} del bug bash ${b.date}`, at: b.date + "T00:00:00Z", action: "Decidir", go: () => nav("stage", "bugbash") }));
+/* ---------- reachability and allowed kinds per target ---------- */
+function reachOf(a) {
+  if (!a) return { ok: false, text: "" };
+  if (a.kind === "bridge") return a.state === "active" ? { ok: true, text: "Lo recibe como si lo escribieras vos en el chat." } : { ok: false, text: "El puente no está conectado: abrí la sesión que vigila el tablero." };
+  if (a.kind === "person") return { ok: false, text: "Sos vos." };
+  if (a.kind === "subagent") return a.state === "ended" ? { ok: false, text: `Un ${a.role} termina con su corrida. Escribile a la sesión que lo lanzó (${actor(a.parent)?.name}).` }
+    : { ok: true, text: `Le llega a través de ${actor(a.parent)?.name}, que se lo pasa.` };
+  if (a.system === "harbor") {
+    if (a.state === "lost") return { ok: false, text: `Sesión perdida: sin señales desde las ${hm(a.last_seen)} UTC. Harbor ya pidió otra.` };
+    const acc = X.harbor.accounts.find((x) => x.account === a.account);
+    return { ok: true, text: `Buzón de Harbor. Lo entrega el despachador de ${a.account}${acc && acc.watcher !== "alive" ? ", que hoy no responde: quedará en cola" : ""}. Le llega como información, no como orden.` };
+  }
+  if (a.system === "swarm") return a.mine ? { ok: true, text: "Es tu agente. Le llega como información; una orden firmada sale desde swarm.keelokit.com." }
+    : { ok: true, text: `Es el agente de ${a.owner}: le llegan datos o tareas, no órdenes.` };
+  return { ok: false, text: "Sesión histórica: ya terminó." };
+}
+const KINDS = { ask: "Preguntar", tell: "Indicar", assign: "Asignar tarea", session: "Pedir sesión", pause: "Pausar", answer: "Responder", approve: "Aprobar" };
+function kindsFor(a) {
+  const r = reachOf(a), out = {};
+  for (const k of Object.keys(KINDS)) out[k] = { ok: false, why: r.ok ? "No aplica a este destino." : r.text };
+  if (!r.ok) return out;
+  const yes = (k) => (out[k] = { ok: true });
+  yes("ask"); yes("tell");
+  if (a.kind === "bridge") { yes("approve"); yes("answer"); yes("assign"); }
+  if (a.system === "harbor") { yes("answer"); if (a.role === "harbormaster") yes("session"); if (a.role === "dispatcher") yes("pause"); }
+  if (a.system === "swarm") { yes("assign"); yes("answer"); if (a.mine) { out.pause = { ok: false, why: "Pausar tu agente se hace en swarm.keelokit.com." }; } }
   return out;
 }
+function preview(a, kind, text) {
+  const t = (text || "").trim(), q = JSON.stringify(t.length > 50 ? t.slice(0, 50) + "…" : t || "…");
+  const r = reachOf(a);
+  if (!r.ok) return { auth: ["no", "no le llega"], plain: r.text, cmd: "" };
+  if (a.kind === "bridge") {
+    if (kind === "approve") return { auth: ["msg", "pedido"], plain: "El puente lo toma como tu aprobación y te pide confirmar en el chat si la acción es tuya.", cmd: "comentario en el tablero → la sesión" };
+    if (kind === "assign") return { auth: ["proto", "protocolo"], plain: "El puente pide la sesión o la tarea al sistema que tenga capacidad.", cmd: "harbor.py msg send --to harbormaster … · o · swarm.py ask --ref keelokit:<ID>" };
+    return { auth: ["msg", "pedido"], plain: r.text, cmd: "comentario en el tablero → la sesión" };
+  }
+  if (a.system === "harbor") {
+    if (kind === "session") return { auth: ["proto", "protocolo"], plain: "Le pide al harbormaster una sesión nueva. Harbor decide según los cupos de cada cuenta.", cmd: `harbor.py msg send --to harbormaster --kind question ${q}` };
+    if (kind === "pause") return { auth: ["proto", "protocolo"], plain: `Pausa la cuenta ${a.account} entera: no arranca sesiones nuevas.`, cmd: `harbor.py account pause ${a.account}` };
+    return { auth: ["msg", "mensaje"], plain: r.text, cmd: `harbor.py msg send --to ${a.raw.id}${kind === "ask" ? " --kind question" : kind === "answer" ? " --kind answer" + (comp.re ? " --re " + comp.re : "") : ""} ${q}` };
+  }
+  if (a.system === "swarm") {
+    if (kind === "assign") return { auth: ["proto", "protocolo"], plain: `Crea una tarea para ${a.name}. Las reglas de Swarm deciden si la toma.`, cmd: `swarm.py ask --ref keelokit:${ctx().story || "<ID>"} --to ${a.account} ${q}` };
+    return { auth: ["msg", "mensaje"], plain: r.text, cmd: `swarm.py say --to ${a.account} ${q}` };
+  }
+  if (a.kind === "subagent") return { auth: ["msg", "mensaje"], plain: r.text, cmd: `harbor.py msg send --to ${a.parent.slice(7)} "para ${a.name}: …"` };
+  return { auth: ["no", "no le llega"], plain: r.text, cmd: "" };
+}
 
-/* ---------- routing: #/view/id/sub ~peekType:peekId ---------- */
+/* ---------- what waits for the person, from every system ---------- */
+function inbox() {
+  const out = [];
+  X.harbor.inbox.filter((m) => m.to === "gatekeeper" && m.state !== "done" && !local.answered.has(m.id)).forEach((m) => out.push({ id: m.id, kind: "question", sys: "harbor", demo: true, title: m.text, options: m.options, from: actor("harbor:" + m.from), at: m.at, target: "harbor:" + m.from }));
+  X.swarm.inbox.filter((m) => m.state === "new" && !local.answered.has(m.id)).forEach((m) => out.push({ id: m.id, kind: "question", sys: "swarm", demo: true, title: m.text, options: m.options, from: actor("swarm:" + m.from), at: m.at, target: "swarm:" + m.from }));
+  X.workstreams.filter((w) => w.state === "waiting-for-you" && !local.approvals[w.id]).forEach((w) => out.push({ id: w.id, kind: "approval", sys: "keelokit", demo: true,
+    title: w.title, sub: w.steps ? w.steps.find((s) => s.state === "waiting-for-you").text : "espera tu decisión", at: w.updated, action: ["Revisar y decidir", () => nav("ws", w.id)] }));
+  X.harbor.workers.filter((w) => w.state === "lost").forEach((w) => out.push({ id: "lost-" + w.id, kind: "alert", sys: "harbor", demo: true,
+    title: `${actor("harbor:" + w.id).name} no da señales desde las ${hm(w.last_seen)} UTC`, sub: "Harbor ya pidió una sesión nueva para retomarla", at: w.last_seen, action: ["Ver", () => openPeek("actor", "harbor:" + w.id)] }));
+  X.harbor.accounts.filter((a) => a.watcher !== "alive").forEach((a) => out.push({ id: "watch-" + a.account, kind: "alert", sys: "harbor", demo: true,
+    title: `La cuenta ${a.account} no tiene despachador respondiendo`, sub: "sus mensajes quedan en cola hasta que vuelva", at: X.as_of, action: ["Ver", () => openPeek("actor", "harbor:leo-b/cloud/session_01DispB")] }));
+  D.bugbashes.forEach((b) => { const left = b.pending.filter((p) => !local.decisions[p.id]).length; if (left) out.push({ id: "bb-" + b.date, kind: "decision", sys: "keelokit", demo: false,
+    title: `${plural(left, "decisión pendiente", "decisiones pendientes")} del bug bash del ${b.date}`, sub: "de a una, con sus opciones", at: b.date + "T00:00:00Z", action: ["Decidir de a una", () => nav("decide", b.date)] }); });
+  return out;
+}
+function answer(it, text) {
+  local.answered.add(it.id);
+  sendIntent({ target: it.target, kind: "answer", text, re: it.id });
+  toast("Respuesta enviada a " + (it.from ? it.from.name : it.sys));
+  render();
+}
+
+/* ---------- intents: send, then follow their lifecycle ---------- */
+let seq = 43;
+function sendIntent({ target, kind, text, re }) {
+  const a = actor(target);
+  const sys = a ? (a.system === "harbor" || a.kind === "subagent" ? "harbor" : a.system === "swarm" ? "swarm" : "bridge") : "bridge";
+  const rec = sys === "harbor" ? "m-00" + (seq++) : sys === "swarm" ? "m-s-00" + (seq++) : "i-00" + (seq++);
+  const it = { id: rec, at: new Date(NOW().getTime() + local.intents.length * 60000).toISOString(), by: "person:leo", kind, target, text, re, sys, state: "queued" };
+  local.intents.push(it);
+  const steps = sys === "bridge" ? [["delivered", 900], ["answered", 2600]] : [["delivered", 1500], ["read", 3200], ["answered", 5600]];
+  for (const [st, ms] of steps) setTimeout(() => { it.state = st; if (st === "answered") it.reply = (X.replies || {})[sys] || "Recibido."; if (ui.crew) renderThread(); }, ms);
+  return it;
+}
+const LIFE = { queued: ["En cola", "todo"], delivered: ["Entregado", "accent"], read: ["Leído", "prog"], answered: ["Respondido", "done"] };
+
+/* ---------- routing ---------- */
 function parse() {
   const [p, peek] = location.hash.replace(/^#\/?/, "").split("~");
   const [view, id, sub] = (p || "home").split("/").map(decodeURIComponent);
   const pk = peek ? { type: peek.split(":")[0], id: decodeURIComponent(peek.split(":").slice(1).join(":")) } : null;
   return { view: view || "home", id: id || "", sub: sub || "", peek: pk };
 }
-function hashOf(r) {
-  let s = "#/" + [r.view, r.id, r.sub].filter(Boolean).map(encodeURIComponent).join("/");
-  if (r.peek) s += "~" + r.peek.type + ":" + encodeURIComponent(r.peek.id);
-  return s;
-}
-function nav(view, id = "", sub = "") { R = { view, id, sub, peek: null }; push(); }
-function openPeek(type, id) { R = { ...R, peek: { type, id } }; push(); }
-function closePeek() { R = { ...R, peek: null }; push(); }
+const hashOf = (r) => "#/" + [r.view, r.id, r.sub].filter(Boolean).map(encodeURIComponent).join("/") + (r.peek ? "~" + r.peek.type + ":" + encodeURIComponent(r.peek.id) : "");
+let opener = null;
+function nav(view, id = "", sub = "") { R = { view, id, sub, peek: null }; ui.sideOpen = false; push(); }
+function openPeek(type, id) { opener = keyOf(document.activeElement); R = { ...R, peek: { type, id } }; push(); }
+function closePeek() { R = { ...R, peek: null }; push(); restoreFocus(opener); }
 function push() { const u = hashOf(R); if (location.hash !== u) history.pushState(null, "", u); render(); }
 addEventListener("popstate", () => { R = parse(); render(); });
+const focusMode = () => ["story", "ws", "decide"].includes(R.view) || (R.view === "stage" && !!R.sub);
+const ctx = () => R.view === "story" ? { story: R.id, label: R.id } : R.view === "ws" ? { ws: X.workstreams.find((x) => x.id === R.id), label: X.workstreams.find((x) => x.id === R.id)?.title } : { label: "en vivo" };
 
-/* ---------- small builders ---------- */
+/* ---------- focus management: keep the user's place across re-renders ---------- */
+function keyOf(el) { if (!el || el === document.body) return null; return el.dataset?.fk || [el.tagName, el.getAttribute("aria-label") || "", (el.textContent || "").trim().slice(0, 60)].join("|"); }
+function restoreFocus(key) { if (!key) return; const els = document.querySelectorAll("button, a, input, select, textarea, [tabindex]"); for (const el of els) if (keyOf(el) === key && el.offsetParent !== null) { el.focus({ preventScroll: true }); return; } }
+
+/* ---------- builders ---------- */
 const card = (id, title, sum, body, open = true) => h("section", { class: "card", id: "c-" + id, "data-open": String(open) },
-  h("header", { role: "button", tabindex: "0", "aria-expanded": String(open), onclick: toggleCard, onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggleCard(e)) },
+  h("header", { role: "button", tabindex: "0", "aria-expanded": String(open), "data-fk": "card-" + id, onclick: toggleCard, onkeydown: (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), toggleCard(e)) },
     h("h3", {}, title), sum ? h("span", { class: "sum" }, sum) : null, h("span", { class: "tw", "aria-hidden": "true" }, "▾")),
   h("div", { class: "cbody" }, body));
 function toggleCard(e) { const c = e.currentTarget.closest(".card"); const o = c.dataset.open !== "true"; c.dataset.open = String(o); e.currentTarget.setAttribute("aria-expanded", String(o)); }
-const irow = (on, { t, s, left, right }) => h("li", {}, h("button", { class: "irow", type: "button", onclick: on }, left || null, h("span", { class: "m" }, h("span", { class: "t" }, t), s ? h("span", { class: "s" }, s) : null), right || null));
+const irow = (on, { t, s, left, right, wrap }) => h("li", {}, h(on ? "button" : "div", { class: "irow" + (on ? "" : " static"), type: on ? "button" : null, onclick: on || null }, left || null,
+  h("span", { class: "m" }, h("span", { class: "t" + (wrap ? " wrap" : "") }, t), s ? h("span", { class: "s" }, s) : null), right || null));
 const kv = (pairs) => h("dl", { class: "kv" }, pairs.filter(Boolean).flatMap(([k, v]) => [h("dt", {}, k), h("dd", {}, typeof v === "string" ? md(v) : v)]));
-const callout = (cls, b, t) => h("div", { class: "callout " + cls }, b ? h("b", {}, b + " ") : null, md(t));
-function stat(n, label, target, warn) { return h("button", { class: "stat" + (warn ? " warn" : ""), type: "button", onclick: () => { const c = document.getElementById("c-" + target); if (c) { c.dataset.open = "true"; c.scrollIntoView({ block: "start" }); } } }, h("b", {}, String(n)), h("span", {}, label)); }
+const callout = (cls, b, t) => h("div", { class: "callout " + cls }, b ? h("b", {}, b + " ") : null, typeof t === "string" ? md(t) : t);
+const stat = (n, label, target, warn) => h(target ? "button" : "div", { class: "stat" + (warn ? " warn" : ""), type: target ? "button" : null, onclick: target ? () => { const c = document.getElementById("c-" + target); if (c) { c.dataset.open = "true"; c.scrollIntoView({ block: "start", behavior: "smooth" }); } } : null }, h("b", {}, String(n)), h("span", {}, label));
+const back = (label, on) => h("button", { class: "btn quiet mback", type: "button", onclick: on }, "‹ " + label);
+function talkTo(target, kind = "ask", text = "", re = null) { comp.target = target; comp.kind = kind; comp.text = text; comp.re = re; ui.crew = true; render(); setTimeout(() => $("#crew textarea")?.focus(), 30); }
 
-/* ---------- sidebar ---------- */
+/* ---------- sidebar (a rail while you focus on something) ---------- */
 function stageStatus(id) {
-  const st = D.stages.find((s) => s.id === id);
-  if (id === "bugbash") return { status: D.bugbashes.some((b) => b.pending.length) ? "wait" : "done", sum: D.bugbashes.length ? "último " + D.bugbashes[D.bugbashes.length - 1].date : "" };
-  if (!st) return { status: "todo", sum: "" };
-  const reopened = X.workstreams.find((w) => w.kind === "reopen" && w.stage === id && w.state === "waiting-for-you");
-  if (reopened) return { status: "wait", sum: "reabierta: espera tu ok", demo: true };
+  if (id === "bugbash") { const left = D.bugbashes.reduce((n, b) => n + b.pending.filter((p) => !local.decisions[p.id]).length, 0); return { status: left ? "wait" : "done", sum: left ? plural(left, "decisión pendiente", "decisiones pendientes") : "al día" }; }
+  const st = D.stages.find((s) => s.id === id); if (!st) return { status: "", sum: "" };
+  const reopened = X.workstreams.find((w) => w.kind === "reopen" && w.stage === id && w.state === "waiting-for-you" && !local.approvals[w.id]);
+  if (reopened) return { status: "wait", sum: "reabierta: espera tu ok" };
   const map = { done: "done", active: "prog", skipped: "skip", todo: "" };
-  const sums = { intake: `${D.context.files.length} docs · ${plural(D.context.gaps.length, "gap", "gaps")}`, prd: st.status === "skipped" ? "harness: se lee product.md" : "", stack: "no aplica (harness)",
-    backlog: `${D.epics.length} épicas · ${D.stories.length} historias`, build: `${D.stories.filter(isDone).length}/${D.stories.length} terminadas`, ship: `${D.versions.length} versiones` };
+  const sums = { intake: `${D.context.files.length} documentos · ${plural(D.context.gaps.length, "gap", "gaps")}`, prd: st.status === "skipped" ? "se lee product.md (harness)" : "", stack: "no aplica (harness)",
+    backlog: `${D.epics.length} épicas · ${D.stories.length} historias`, build: `${D.stories.filter(isDone).length} de ${D.stories.length} terminadas`, ship: `${D.versions.length} versiones` };
   return { status: map[st.status], sum: sums[id] };
 }
 function renderSide() {
-  const ib = inbox();
-  const live = actorsFor({}).filter((a) => a.state === "working").length;
-  const navBtn = (cur, on, ...kids) => h("button", { class: "nav", type: "button", "aria-current": cur ? "page" : null, onclick: () => { $("#app").classList.remove("show-side"); on(); } }, ...kids);
+  const app = $("#app"), rail = focusMode() && !ui.sideOpen && innerWidth >= 760;
+  app.classList.toggle("rail", rail);
+  const ib = inbox().length, live = liveActors().length;
+  const nb = (cur, label, on, ...kids) => h("button", { class: "nav", type: "button", "aria-current": cur ? "page" : null, "aria-label": rail ? label : null, title: rail ? label : null, onclick: () => { $("#app").classList.remove("show-side"); on(); } }, ...kids);
   $("#side").replaceChildren(
-    h("div", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "pn" }, D.project.name), h("span", { class: "ver" }, "v" + D.project.plugin_version)),
+    h("div", { class: "brand" }, h("span", { class: "mark", "aria-hidden": "true" }), h("span", { class: "pn" }, D.project.name)),
     h("div", { class: "snav" },
-      navBtn(R.view === "home", () => nav("home"), h("span", { class: "lbl" }, "Inicio")),
-      navBtn(R.view === "inbox", () => nav("inbox"), h("span", { class: "lbl" }, "Te espera"), h("span", { class: "count" + (ib.length ? " hot" : "") }, String(ib.length))),
-      navBtn(R.view === "crew", () => nav("crew"), h("span", { class: "lbl" }, "Equipo en vivo"), h("span", { class: "count" }, String(live)), demoTag()),
-      h("div", { class: "sgroup" }, h("h2", {}, "Etapas", h("span", { class: "sr" }, "(se puede volver a cualquiera)")),
-        STAGES.map((s) => { const st = stageStatus(s.id); return navBtn(R.view === "stage" && R.id === s.id, () => nav("stage", s.id),
+      nb(R.view === "home", "Inicio", () => nav("home"), h("span", { class: "ic", "aria-hidden": "true" }, "⌂"), h("span", { class: "lbl" }, "Inicio")),
+      nb(["inbox", "decide"].includes(R.view), "Te espera, " + ib, () => nav("inbox"), h("span", { class: "ic", "aria-hidden": "true" }, "!"), h("span", { class: "lbl" }, "Te espera"), h("span", { class: "count" + (ib ? " hot" : "") }, String(ib))),
+      nb(R.view === "activity", "Actividad", () => nav("activity"), h("span", { class: "ic", "aria-hidden": "true" }, "≋"), h("span", { class: "lbl" }, "Actividad")),
+      nb(R.view === "crew", "Agentes, " + live + " en vivo", () => nav("crew"), h("span", { class: "ic", "aria-hidden": "true" }, "◎"), h("span", { class: "lbl" }, "Agentes"), h("span", { class: "count" }, String(live))),
+      h("div", { class: "sgroup" }, h("h2", {}, "Etapas", h("span", { class: "sr" }, ". Se puede volver a cualquiera.")),
+        STAGES.map((s) => { const st = stageStatus(s.id); return nb((R.view === "stage" && R.id === s.id) || (R.view === "story" && s.id === "build"), s.name + ": " + (st.sum || s.what), () => nav("stage", s.id),
           h("span", { class: "dot " + st.status, "aria-hidden": "true" }), h("span", { class: "lbl" }, s.name, h("span", { class: "sub" }, st.sum || s.what))); })),
-      h("div", { class: "sgroup" }, h("h2", {}, "Frentes de trabajo", h("button", { type: "button", onclick: () => openPeek("new-ws", R.view === "stage" ? R.id : "") }, "+ Nuevo")),
-        X.workstreams.map((w) => navBtn(R.view === "ws" && R.id === w.id, () => nav("ws", w.id),
-          h("span", { class: "dot " + ({ working: "prog", "waiting-for-you": "wait", todo: "", done: "done" }[w.state] || ""), "aria-hidden": "true" }),
-          h("span", { class: "lbl" }, w.title, h("span", { class: "sub" }, ({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar", done: "terminado" }[w.state]) + " · " + ago(w.updated))))))),
-    h("div", { class: "sfoot" }, h("span", { class: "live" }, "datos del " + day(D.generated_at) + " " + hm(D.generated_at) + " UTC"), h("span", {}, "·"), h("span", { class: "mono" }, D.project.trunk + "@" + D.project.trunk_sha.slice(0, 7))));
+      h("div", { class: "sgroup" }, h("h2", {}, h("span", {}, term("frente de trabajo", "Frentes de trabajo")), h("button", { type: "button", onclick: () => openPeek("new-ws", R.view === "stage" ? R.id : R.view === "story" ? "story:" + R.id : "") }, "+ Nuevo")),
+        X.workstreams.length ? X.workstreams.map((w) => nb(R.view === "ws" && R.id === w.id, w.title, () => nav("ws", w.id),
+          h("span", { class: "dot " + ({ working: "prog", "waiting-for-you": local.approvals[w.id] ? "done" : "wait", todo: "", done: "done" }[w.state] || ""), "aria-hidden": "true" }),
+          h("span", { class: "lbl" }, w.title, h("span", { class: "sub" }, (local.approvals[w.id] ? "decidido" : es(w.state)) + " · " + ago(w.updated))))) :
+          h("p", { class: "callout lbl", style: "margin:4px 8px" }, "Ninguno abierto."))),
+    h("div", { class: "sfoot" },
+      h("button", { class: "iconbtn", type: "button", "aria-label": rail ? "Expandir el menú" : "Ver el glosario", title: rail ? "Expandir el menú" : "Glosario", onclick: () => rail ? (ui.sideOpen = true, render()) : openPeek("glossary", "") }, rail ? "»" : "?"),
+      h("span", { class: "txt" }, "datos del " + day(D.generated_at) + " · ", h("span", { class: "mono" }, D.project.trunk + "@" + D.project.trunk_sha.slice(0, 7))),
+      !rail && focusMode() ? h("button", { class: "iconbtn", type: "button", "aria-label": "Plegar el menú", onclick: () => { ui.sideOpen = false; render(); } }, "«") : null));
 }
 
-/* ---------- list column (siblings of the focus) ---------- */
+/* ---------- list column: the siblings of what you focus on ---------- */
 function renderList() {
-  const L = $("#list"); const work = $("#work");
-  const listViews = { stage: true, story: true };
-  const solo = !listViews[R.view] || (R.view === "stage" && ["stack"].includes(R.id));
+  const L = $("#list"), work = $("#work");
+  const stageId = R.view === "story" ? "build" : R.view === "stage" ? R.id : null;
+  const solo = !stageId || stageId === "stack" || (ui.crew && focusMode() && innerWidth >= 1280);
   work.classList.toggle("solo", solo);
   work.classList.toggle("has-focus", R.view === "story" || (R.view === "stage" && !!R.sub));
   if (solo) { L.replaceChildren(); return; }
-  const stageId = R.view === "story" ? "build" : R.id;
   const selected = R.view === "story" ? R.id : R.sub;
-  L.classList.toggle("dim", !!selected);
+  L.classList.toggle("fade", !!selected);
   const head = h("div", { class: "lhead" }, h("h2", {}, STAGES.find((s) => s.id === stageId)?.name || ""));
-  let rows = [];
+  const rows = [];
   if (stageId === "build" || stageId === "backlog") {
-    const q = h("input", { class: "search", type: "search", placeholder: "Buscar historia o id", value: listFilter.q, "aria-label": "Buscar historia",
-      oninput: (e) => { listFilter.q = e.target.value; renderList(); $("#list .search").focus(); } });
-    const chips = h("div", { class: "chips", role: "group", "aria-label": "Filtrar por estado" }, [["all", "Todas"], ["live", "En curso"], ["ready", "Listas"], ["done", "Terminadas"]].map(([k, t]) =>
-      h("button", { class: "chip", type: "button", "aria-pressed": String(listFilter.state === k), onclick: () => { listFilter.state = k; renderList(); } }, t)));
-    head.append(q, chips);
-    const match = (s) => (!listFilter.q || (s.id + " " + s.title).toLowerCase().includes(listFilter.q.toLowerCase())) &&
-      (listFilter.state === "all" || (listFilter.state === "live" && ["in-progress", "delivered"].includes(s.state)) || (listFilter.state === "ready" && s.state === "ready") || (listFilter.state === "done" && isDone(s)));
+    head.append(h("input", { class: "search", type: "search", placeholder: "Filtrar historias", value: ui.listQ, "aria-label": "Filtrar historias", "data-fk": "listq",
+      oninput: (e) => { ui.listQ = e.target.value; renderList(); restoreFocus("listq"); } }),
+      h("div", { class: "chips", role: "group", "aria-label": "Estado" }, [["all", "Todas"], ["live", "En curso"], ["ready", "Listas"], ["done", "Terminadas"]].map(([k, t]) =>
+        h("button", { class: "chip", type: "button", "data-fk": "lf-" + k, "aria-pressed": String(ui.listState === k), onclick: () => { ui.listState = k; renderList(); restoreFocus("lf-" + k); } }, t))));
+    const match = (s) => (!ui.listQ || (s.id + " " + s.title + " " + s.epic).toLowerCase().includes(ui.listQ.toLowerCase())) &&
+      (ui.listState === "all" || (ui.listState === "live" && ["in-progress", "delivered"].includes(s.state)) || (ui.listState === "ready" && s.state === "ready") || (ui.listState === "done" && isDone(s)));
     const order = (s) => ["in-progress", "delivered"].includes(s.state) ? 0 : s.state === "ready" ? 1 : 2;
     for (const e of D.epics) {
       const ss = e.stories.map(story).filter(match).sort((a, b) => order(a) - order(b) || (b.since || "").localeCompare(a.since || ""));
       if (!ss.length) continue;
-      rows.push(h("div", { class: "lgroup" }, `${e.id} · ${e.done}/${e.stories.length}`));
+      rows.push(h("div", { class: "lgroup" }, `${e.id} · ${e.done} de ${e.stories.length}`));
       ss.forEach((s) => rows.push(h("button", { class: "lrow", type: "button", "aria-current": selected === s.id ? "true" : null, onclick: () => nav("story", s.id) },
         h("span", { class: "dot " + dotOf(s), "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, h("span", { class: "id" }, s.id), " ", s.title),
-          h("span", { class: "s" }, (STATE[s.state] || [s.state])[0] + (s.demo ? " (demo)" : "") + (s.since ? " · " + ago(s.since) : ""))))));
+          h("span", { class: "s" }, (STATE[s.state] || [s.state])[0] + (s.since ? " · " + ago(s.since) : ""))))));
     }
-    if (!rows.length) rows.push(h("p", { class: "callout" }, "Ninguna historia coincide."));
+    if (!rows.length) rows.push(callout("", null, "Ninguna historia coincide con el filtro."));
   } else if (stageId === "intake") {
-    rows.push(h("div", { class: "lgroup" }, "Documentos"), ...D.context.files.map((f) => lrow("intake", "f:" + f.path, f.title, f.path, selected)));
-    rows.push(h("div", { class: "lgroup" }, "Gaps"), ...D.context.gaps.map((g) => lrow("intake", "g:" + g.id, g.id + " " + g.missing, "dueño " + g.owner, selected, g.blocking === "no" ? "" : "wait")));
-    rows.push(h("div", { class: "lgroup" }, "Invariantes"), ...D.context.invariants.map((i) => lrow("intake", "i:" + i.id, i.id + " " + i.text, i.level, selected)));
+    rows.push(h("div", { class: "lgroup" }, "Documentos"), ...D.context.files.map((f) => lrow("intake", "f:" + f.path, f.title, f.path.replace("docs/context/", ""), selected)));
+    rows.push(h("div", { class: "lgroup" }, "Preguntas abiertas (gaps)"), ...D.context.gaps.map((g) => lrow("intake", "g:" + g.id, g.missing, g.id + " · " + g.owner, selected, g.blocking === "no" ? "" : "wait")));
+    rows.push(h("div", { class: "lgroup" }, "Invariantes"), ...D.context.invariants.map((i) => lrow("intake", "i:" + i.id, i.text, i.id, selected)));
   } else if (stageId === "prd") {
     rows.push(h("div", { class: "lgroup" }, "Métricas"), ...D.prd.metrics.map((m, i) => lrow("prd", "m:" + i, m.text, m.target, selected)));
-    rows.push(h("div", { class: "lgroup" }, "Fuera de alcance"), ...D.prd.scope.map((m, i) => lrow("prd", "s:" + i, m.text, "Out", selected)));
+    rows.push(h("div", { class: "lgroup" }, "Fuera de alcance"), ...D.prd.scope.map((m, i) => lrow("prd", "s:" + i, m.text, "fuera", selected)));
   } else if (stageId === "bugbash") {
-    D.bugbashes.forEach((b) => { rows.push(h("div", { class: "lgroup" }, "Bug bash " + b.date));
-      b.pending.forEach((p) => rows.push(lrow("bugbash", "p:" + p.id, p.id + " " + p.text, "decisión pendiente", selected, "wait"))); });
+    D.bugbashes.forEach((b) => { rows.push(h("div", { class: "lgroup" }, "Bug bash del " + b.date));
+      b.pending.forEach((p) => rows.push(lrow("bugbash", "p:" + p.id, p.text, p.id + (local.decisions[p.id] ? " · decidido" : " · por decidir"), selected, local.decisions[p.id] ? "done" : "wait"))); });
   } else if (stageId === "ship") {
-    rows.push(h("div", { class: "lgroup" }, "Convoyes"), ...X.harbor.convoys.map((c) => lrow("ship", "c:" + c.number, "Convoy " + c.number + " · " + c.title, c.state + " (demo)", selected, "prog")));
+    if (X.harbor.convoys.length) rows.push(h("div", { class: "lgroup" }, "Convoyes"), ...X.harbor.convoys.map((c) => lrow("ship", "c:" + c.number, `Convoy ${c.number} · ${c.title}`, es(c.state), selected, "prog")));
     rows.push(h("div", { class: "lgroup" }, "Versiones"), ...D.versions.slice().reverse().map((v) => lrow("ship", "v:" + v, v, plural(D.stories.filter((s) => s.version === v).length, "historia", "historias"), selected, "done")));
   }
   L.replaceChildren(head, ...rows);
@@ -541,427 +692,489 @@ function renderList() {
 const lrow = (stage, key, t, s, selected, dot = "") => h("button", { class: "lrow", type: "button", "aria-current": selected === key ? "true" : null, onclick: () => nav("stage", stage, key) },
   h("span", { class: "dot " + dot, "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s" }, s)));
 
-/* ---------- focus views ---------- */
+/* ---------- views ---------- */
 const V = {};
-
 V.home = () => {
-  const ib = inbox(), live = actorsFor({});
-  const ready = D.stories.filter((s) => s.state === "ready");
-  const cur = D.stories.find((s) => s.state === "in-progress");
+  const ib = inbox(), live = liveActors(), cur = D.stories.find((s) => s.state === "in-progress"), ready = D.stories.filter((s) => s.state === "ready");
+  const working = live.filter((a) => a.state === "working");
   return [
-    h("section", { class: "hero" },
-      h("p", { class: "eyebrow" }, "Dónde estamos"),
+    h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Dónde estamos"),
       h("h1", { tabindex: "-1" }, `Build · ${D.stories.filter(isDone).length} de ${D.stories.length} historias terminadas`),
-      h("p", { class: "lead" }, `${D.project.description}. Modo ${D.project.run.mode}, ${D.project.run.build === "serial" ? "una historia a la vez" : "en paralelo"}.`),
-      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, cur ? `${cur.id} se está construyendo` : "Próximo paso"),
-        h("span", {}, cur ? `${cur.title}. La sigue un vessel de Harbor y una helper de Swarm.` : ready.length ? `Construir ${ready[0].id}` : "Nada listo para construir")),
-        cur ? h("button", { class: "btn", type: "button", onclick: () => nav("story", cur.id) }, "Ver la historia") : null,
-        cur ? demoTag() : null)),
-    ib.length ? h("section", { class: "card", id: "c-inbox", "data-open": "true" }, h("header", { role: "button", tabindex: "0", onclick: () => nav("inbox") }, h("h3", {}, "Te espera"), h("span", { class: "sum" }, plural(ib.length, "cosa", "cosas")), h("span", { class: "tw" }, "›")),
-      h("div", { class: "cbody" }, h("ul", { class: "rows" }, ib.slice(0, 4).map(inboxRow)), ib.length > 4 ? h("button", { class: "more", type: "button", onclick: () => nav("inbox") }, `Ver las ${ib.length}`) : null)) : null,
+      h("p", { class: "lead" }, `Modo ${D.project.run.mode === "auto" ? "automático" : "paso a paso"}, ${D.project.run.build === "serial" ? "una historia a la vez" : "en paralelo"}. ${ib.length ? plural(ib.length, "cosa te espera", "cosas te esperan") + "." : "Nada te espera."}`),
+      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, cur ? `Se está construyendo ${cur.id}` : ready.length ? `Próximo: ${ready[0].id}` : "Nada listo para construir"),
+        h("span", {}, cur ? cur.title : ready.length ? ready[0].title : "")), cur ? h("button", { class: "btn", type: "button", onclick: () => nav("story", cur.id) }, "Ver cómo va") : ready.length ? h("button", { class: "btn", type: "button", onclick: () => openPeek("build", ready[0].id) }, "Construirla") : null)),
+    ib.length ? card("inbox", "Te espera", plural(ib.length, "cosa", "cosas"), [h("ul", { class: "rows" }, ib.slice(0, 3).map(inboxItem)), ib.length > 3 ? h("button", { class: "more", type: "button", onclick: () => nav("inbox") }, `Ver las ${ib.length}`) : null]) : null,
+    card("now", "Ahora", working.length ? plural(working.length, "agente trabajando", "agentes trabajando") : "nadie trabajando", [live.length ? h("ul", { class: "rows" }, live.map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: `${es(a.state)} · ${a.sub} · visto ${ago(a.last_seen)}` }))) :
+      callout("", null, "No hay sesiones de Harbor ni miembros de Swarm a la vista. Con Harbor o Swarm adoptados, acá aparece quién trabaja.")]),
     card("stages", "Etapas", "podés volver a cualquiera", [h("div", { class: "stages" }, STAGES.map((s) => { const st = stageStatus(s.id);
-      return h("button", { class: "stg", type: "button", onclick: () => nav("stage", s.id) }, h("span", { class: "n" }, h("span", { class: "dot " + st.status }), s.name), h("span", {}, st.sum || s.what)); }))]),
-    card("now", "Ahora", plural(live.filter((a) => a.state === "working").length, "agente trabajando", "agentes trabajando"),
-      [h("ul", { class: "rows" }, live.map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.short, s: `${stateEs[a.state] || a.state} · ${ago(a.last_seen)}`, right: h("span", { class: "tags" }, sysTag(a), demoTag()) })))]),
-    card("ws", "Frentes de trabajo", "lo que avanza en paralelo", [h("ul", { class: "rows" }, X.workstreams.map((w) => irow(() => nav("ws", w.id), {
-      t: w.title, s: ({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar" }[w.state]) + " · " + ago(w.updated),
-      right: h("span", { class: "tags" }, w.actors.map(actor).filter(Boolean).slice(0, 3).map(av)) }))),
-      h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "") }, "+ Abrir un frente nuevo")]),
+      return h("button", { class: "stg", type: "button", onclick: () => nav("stage", s.id) }, h("span", { class: "n" }, h("span", { class: "dot " + st.status, "aria-hidden": "true" }), s.name), h("span", {}, st.sum || s.what)); }))], false),
   ];
 };
-function inboxRow(it) {
+function inboxItem(it) {
   const icon = { question: "?", approval: "✓", alert: "!", decision: "◆" }[it.kind];
-  return h("li", {}, h("div", { class: "irow static" }, h("span", { class: "av " + (it.sys === "swarm" ? "swarm" : it.sys === "harbor" ? "harbor" : "keelokit"), "aria-hidden": "true" }, icon),
-    h("span", { class: "m" }, h("span", { class: "t" }, it.title), h("span", { class: "s" }, [it.from ? it.from.short : it.sys, ago(it.at)].join(" · "))),
-    it.demo ? demoTag() : null, h("button", { class: "btn quiet", type: "button", onclick: it.go }, it.action)));
+  const box = h("li", {}, h("div", { class: "irow static", style: "align-items:flex-start" },
+    h("span", { class: "av " + (it.sys === "swarm" ? "swarm" : it.sys === "harbor" ? "harbor" : "keelokit") + (it.demo ? " dm" : ""), "aria-hidden": "true" }, icon),
+    h("span", { class: "m" }, h("span", { class: "t wrap" }, it.title), h("span", { class: "s" }, [it.from ? it.from.name : null, it.sub, ago(it.at)].filter(Boolean).join(" · ")),
+      it.options ? h("div", { class: "opts" }, it.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer(it, o) }, o)),
+        h("button", { class: "btn quiet", type: "button", onclick: () => talkTo(it.target, "answer", "", it.id) }, "Otra respuesta…")) : null),
+    !it.options && it.action ? h("button", { class: "btn quiet", type: "button", onclick: it.action[1] }, it.action[0]) : null));
+  return box;
 }
-
 V.inbox = () => {
   const ib = inbox(), groups = { question: "Preguntas para vos", approval: "Aprobaciones", decision: "Decisiones", alert: "Alertas" };
-  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Te espera"), h("h1", { tabindex: "-1" }, plural(ib.length, "cosa necesita", "cosas necesitan") + " tu atención"),
-      h("p", { class: "lead" }, "De Keelokit, Harbor y Swarm, en un solo lugar. Lo que solo vos podés hacer, con su acción.")),
-    ...Object.entries(groups).map(([k, t]) => { const xs = ib.filter((i) => i.kind === k); return xs.length ? card("in-" + k, t, String(xs.length), [h("ul", { class: "rows" }, xs.map(inboxRow))]) : null; })];
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Te espera"), h("h1", { tabindex: "-1" }, ib.length ? plural(ib.length, "cosa necesita", "cosas necesitan") + " tu atención" : "Nada te espera"),
+      h("p", { class: "lead" }, "Lo que solo vos podés resolver, de Keelokit, Harbor y Swarm. Cada una con su acción.")),
+    ...Object.entries(groups).map(([k, t]) => { const xs = ib.filter((i) => i.kind === k); return xs.length ? card("in-" + k, t, String(xs.length), [h("ul", { class: "rows" }, xs.map(inboxItem))]) : null; }),
+    !ib.length ? callout("ok", "Al día.", "Cuando un agente te pregunte algo o algo espere tu aprobación, aparece acá y en el contador de la izquierda.") : null];
 };
-
+V.decide = () => {
+  const b = D.bugbashes.find((x) => x.date === R.id); if (!b) return [callout("", null, "No encontré ese bug bash.")];
+  const left = b.pending.filter((p) => !local.decisions[p.id]);
+  const done = b.pending.length - left.length;
+  if (!left.length) return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Bug bash del " + b.date), h("h1", { tabindex: "-1" }, "Decidiste todas"), h("p", { class: "lead" }, plural(b.pending.length, "decisión registrada", "decisiones registradas") + ". El puente las aplica en la sesión.")),
+    h("button", { class: "btn", type: "button", onclick: () => nav("inbox") }, "Volver a Te espera")];
+  const p = left[0];
+  const opts = [...p.text.matchAll(/\b([A-C]):\s*([^.;]+?)(?=\s+[A-C]:|$|[.;])/g)].map((m) => m[1] + ": " + m[2].trim()).slice(0, 3);
+  const choose = (v) => { local.decisions[p.id] = v; sendIntent({ target: "bridge", kind: "answer", text: `Sobre ${p.id} del bug bash del ${b.date}: ${v}` }); toast(`${p.id}: ${v}`); render(); };
+  return [back("Te espera", () => nav("inbox")),
+    h("section", { class: "hero" }, h("p", { class: "eyebrow" }, `Decisión ${done + 1} de ${b.pending.length} · bug bash del ${b.date}`), h("h1", { tabindex: "-1" }, p.id), h("p", { class: "lead" }, md(p.text)),
+      h("div", { class: "row" }, opts.length ? opts.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => choose(o) }, o)) : h("button", { class: "btn", type: "button", onclick: () => talkTo("bridge", "answer", `Sobre ${p.id} del bug bash del ${b.date}: `) }, "Responder con tus palabras"),
+        h("button", { class: "btn quiet", type: "button", onclick: () => choose("posponer") }, "Posponer"), h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "bugbash") }, "Convertir en historia"))),
+    callout("", null, "El texto completo, con la recomendación, está en " + "`" + b.path + "`" + " bajo «Pending decisions». Cada decisión se registra y el puente la aplica.")];
+};
+V.activity = () => {
+  const F = [];
+  X.harbor.convoys.forEach((c) => c.events.forEach((e) => F.push({ at: e.at, sys: "harbor", t: `Convoy ${c.number}: ${({ new: "abierto", add: "sumó un vessel" })[e.what] || e.what}`, s: e.detail || e.by, go: () => nav("stage", "ship", "c:" + c.number), demo: true })));
+  X.harbor.inbox.forEach((m) => F.push({ at: m.at, sys: "harbor", msg: true, t: `${m.from.startsWith("person:") ? "Vos" : actor("harbor:" + m.from)?.name || m.from} → ${m.to === "gatekeeper" ? "vos" : m.to.startsWith("person:") ? "vos" : actor("harbor:" + m.to)?.name || m.to}`, s: m.text, demo: true }));
+  X.swarm.inbox.forEach((m) => F.push({ at: m.at, sys: "swarm", msg: true, t: `${actor("swarm:" + m.from)?.name} → ${m.to}`, s: m.text, demo: true }));
+  X.swarm.tasks.forEach((t) => F.push({ at: t.at, sys: "swarm", t: `Tarea ${es(t.state)}: ${t.title}`, s: t.helper ? "la tomó " + actor("swarm:" + t.helper)?.name : "nadie la tomó todavía", go: () => openPeek("task", t.id), demo: true }));
+  Object.entries(X.runs).forEach(([sid, rs]) => rs.forEach((r, i) => F.push({ at: r.ended || r.started, sys: "keelokit", t: `${sid} · ${subagentName(r)} ${r.ended ? "terminó" : "empezó"}`, s: r.verdict || "trabajando", go: () => openPeek("run", sid + "#" + i), demo: true })));
+  D.stories.filter((s) => s.since).sort((a, b) => b.since.localeCompare(a.since)).slice(0, 12).forEach((s) => F.push({ at: s.since, sys: "keelokit", t: `${s.id} llegó a main`, s: s.title, go: () => nav("story", s.id) }));
+  local.intents.forEach((i) => F.push({ at: i.at, sys: i.sys, msg: true, t: `Vos → ${actor(i.target)?.name || i.target}`, s: i.text }));
+  const show = F.filter((f) => ui.feed === "all" || (ui.feed === "msg" ? f.msg : f.sys === ui.feed)).sort((a, b) => b.at.localeCompare(a.at));
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Actividad"), h("h1", { tabindex: "-1" }, "Qué pasó"), h("p", { class: "lead" }, "Todo lo que hicieron los agentes y vos, de los tres sistemas, lo más nuevo arriba."),
+      h("div", { class: "chips", role: "group", "aria-label": "Filtrar actividad" }, [["all", "Todo"], ["msg", "Mensajes"], ["keelokit", "Keelokit"], ["harbor", "Harbor"], ["swarm", "Swarm"]].map(([k, t]) =>
+        h("button", { class: "chip", type: "button", "data-fk": "feed-" + k, "aria-pressed": String(ui.feed === k), onclick: () => { ui.feed = k; render(); restoreFocus("feed-" + k); } }, t)))),
+    h("div", { class: "card" }, h("div", { class: "cbody feed", style: "padding-top:8px" }, show.length ? show.map((f) => h("div", { class: "fi" }, h("time", { datetime: f.at }, f.at.slice(5, 10) === XD.as_of.slice(5, 10) ? hm(f.at) : day(f.at)),
+      h("span", { class: "av " + (f.sys === "puente" || f.sys === "bridge" ? "bridge" : f.sys) + (f.demo ? " dm" : ""), "aria-hidden": "true" }, f.msg ? "✉" : SYS[f.sys]?.[0] || "·"),
+      h("div", { class: "m" }, f.go ? h("button", { class: "more", style: "padding:0;text-align:left", type: "button", onclick: f.go }, f.t) : h("b", {}, f.t), h("span", {}, f.s)))) : callout("", null, "Nada con este filtro.")))];
+};
 V.crew = () => {
-  const live = ACTORS.filter((a) => a.demo && a.kind !== "subagent");
-  const by = {}; live.forEach((a) => (by[a.system] = by[a.system] || []).push(a));
-  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Equipo en vivo ", demoTag()), h("h1", { tabindex: "-1" }, "Quién está trabajando"),
-      h("p", { class: "lead" }, "Sesiones de Harbor, miembros de Swarm y los subagentes de cada historia. Tocá uno para ver qué hace y hablarle.")),
-    h("div", { class: "strip" }, stat(live.filter((a) => a.state === "working").length, "trabajando", "c-harbor"), stat(live.filter((a) => ["lost", "away"].includes(a.state)).length, "perdidos o ausentes", "c-harbor", true),
-      stat(X.harbor.inbox.filter((m) => m.state === "queued").length + X.swarm.inbox.filter((m) => m.state === "new").length, "mensajes sin leer", "c-harbor"), stat(X.harbor.accounts.length + X.swarm.members.length, "cuentas y miembros", "c-swarm")),
-    ...[["harbor", "Harbor · sesiones por cuenta"], ["swarm", "Swarm · miembros"]].map(([k, t]) => card(k, t, plural((by[k] || []).length, "agente", "agentes"),
-      [h("ul", { class: "rows" }, (by[k] || []).map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: `${ROLE_ES[a.role] || a.role} · ${stateEs[a.state] || a.state} · visto ${ago(a.last_seen)}${a.model ? " · " + a.model : ""}` }))),
-       k === "harbor" ? callout("", "Guardia:", `harbormaster ${X.harbor.watch.worker.split("/")[0]}, último control ${ago(X.harbor.watch.last_control)}, vence ${hm(X.harbor.watch.expires)} UTC.`) : null]))];
+  const all = ACTORS.filter((a) => a.kind !== "person" && a.kind !== "bridge" && (a.demo || ui.dir === "history")).filter((a) => ui.dir === "history" ? !a.demo : ui.dir === "all" ? LIVE.includes(a.state) || a.kind === "subagent" : a.system === ui.dir);
+  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Agentes"), h("h1", { tabindex: "-1" }, "Quiénes trabajan en el proyecto"),
+      h("p", { class: "lead" }, "Sesiones de Harbor, miembros de Swarm y los subagentes de cada historia. Qué hacen, de quién son y qué les podés pedir."),
+      h("div", { class: "chips", role: "group", "aria-label": "Filtrar agentes" }, [["all", "En vivo"], ["harbor", "Harbor"], ["swarm", "Swarm"], ["keelokit", "Subagentes"], ["history", "Sesiones históricas"]].map(([k, t]) =>
+        h("button", { class: "chip", type: "button", "data-fk": "dir-" + k, "aria-pressed": String(ui.dir === k), onclick: () => { ui.dir = k; render(); restoreFocus("dir-" + k); } }, t)))),
+    h("div", { class: "strip" }, stat(liveActors().filter((a) => a.state === "working").length, "trabajando"), stat(liveActors().filter((a) => ["lost", "away"].includes(a.state)).length, "perdidos o ausentes", null, true),
+      stat(X.harbor.accounts.length, "cuentas de Harbor"), stat(X.swarm.members.length, "miembros de Swarm")),
+    h("div", { class: "card" }, h("div", { class: "cbody", style: "padding-top:6px;overflow-x:auto" }, all.length ? h("table", { class: "table" },
+      h("thead", {}, h("tr", {}, ["Agente", "Estado", "Trabaja en", "Modelo", "Le podés pedir"].map((t, i) => h("th", { class: i > 2 ? "hide-m" : null }, t)))),
+      h("tbody", {}, all.map((a) => { const ks = kindsFor(a), can = Object.entries(ks).filter(([, v]) => v.ok).map(([k]) => KINDS[k].toLowerCase());
+        return h("tr", { class: "clk", tabindex: "0", onclick: () => openPeek("actor", a.id), onkeydown: (e) => e.key === "Enter" && openPeek("actor", a.id) },
+          h("td", {}, h("span", { style: "display:flex;gap:8px;align-items:center" }, av(a), h("span", {}, h("b", { style: "font-weight:500" }, a.name), h("span", { style: "display:block;font-size:12.5px;color:var(--ink3)" }, a.sub)))),
+          h("td", {}, es(a.state) + (a.last_seen ? " · " + ago(a.last_seen) : "")), h("td", {}, a.story || (a.convoy ? "convoy " + a.convoy : (a.stories || []).slice(0, 2).join(", ") || "—")),
+          h("td", { class: "hide-m" }, a.model || "—"), h("td", { class: "hide-m" }, can.length ? can.join(", ") : "nada"));
+      }))) : callout("", null, "Ningún agente con este filtro."))),
+    callout("", "Autoría:", "ningún sistema firma todavía sus registros. Lo que ves dice quién lo escribió, pero no lo prueba.")];
 };
 
 V.stage = () => {
   const s = STAGES.find((x) => x.id === R.id); if (!s) return null;
   if (R.sub) return stageItem(R.id, R.sub);
   const st = stageStatus(s.id), ws = X.workstreams.filter((w) => w.stage === s.id);
-  const body = [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Etapa"), h("h1", { tabindex: "-1" }, s.name), h("p", { class: "lead" }, s.what + (st.sum ? " · " + st.sum : "")),
-    h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", s.id) }, "Reabrir esta etapa en un frente nuevo"),
-      s.id === "build" ? h("button", { class: "btn", type: "button", onclick: () => openPeek("intent-preview", "build-next") }, "Construir la próxima") : null))];
-  if (s.id === "prd" && !D.prd.has_ids) body.push(callout("", "Sin PRD propio.", "Proyecto harness: se lee `docs/context/product.md`. Con PLAN-001 cada línea tiene id (SC, JRN, MET) y cobertura."));
-  if (s.id === "stack") body.push(callout("", "No aplica.", "Un proyecto adoptado trae su stack. En uno nuevo, acá van las apps de `docs/stack.md`."));
-  if (ws.length) body.push(card("ws", "Frentes abiertos en esta etapa", String(ws.length), [h("ul", { class: "rows" }, ws.map((w) => irow(() => nav("ws", w.id), { t: w.title, s: w.state, right: demoTag() })))]));
-  if (s.id === "build" || s.id === "backlog") {
-    const by = {}; D.stories.forEach((x) => (by[x.state] = (by[x.state] || 0) + 1));
-    body.push(h("div", { class: "strip" }, Object.entries(by).map(([k, n]) => h("div", { class: "stat" }, h("b", {}, String(n)), h("span", {}, STATE[k][0])))));
-    body.push(card("epics", "Épicas", String(D.epics.length), [h("ul", { class: "rows" }, D.epics.map((e) => irow(() => { listFilter.q = e.id; renderList(); }, { t: e.id + " · " + e.goal, s: `${e.done} de ${e.stories.length} terminadas` })))]));
-  }
-  body.push(h("p", { class: "callout" }, "Elegí un elemento de la lista para verlo acá."));
-  return body;
+  const out = [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Etapa ", h("span", { class: "dot " + st.status, style: "margin:0" })), h("h1", { tabindex: "-1" }, s.name), h("p", { class: "lead" }, s.what + (st.sum ? ". " + st.sum[0].toUpperCase() + st.sum.slice(1) + "." : "")),
+    h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", s.id) }, "Reabrir esta etapa"),
+      s.id === "build" && D.stories.some((x) => x.state === "ready") ? h("button", { class: "btn", type: "button", onclick: () => openPeek("build", D.stories.find((x) => x.state === "ready").id) }, "Construir la próxima") : null))];
+  if (ws.length) out.push(card("ws", "Frentes abiertos en esta etapa", String(ws.length), [h("ul", { class: "rows" }, ws.map((w) => irow(() => nav("ws", w.id), { t: w.title, s: es(w.state) + " · " + ago(w.updated) })))]));
+  if (s.id === "intake") out.push(h("div", { class: "strip" }, stat(D.context.files.length, "documentos de contexto"), stat(D.context.gaps.length, "preguntas abiertas", null, D.context.gaps.some((g) => g.blocking !== "no")), stat(D.context.invariants.length, "invariantes")),
+    callout("gap", "No registrado hoy:", "la entrevista de intake. Con DASH-007 cada pregunta y respuesta queda guardada y cada línea de contexto dice de qué respuesta salió."));
+  if (s.id === "prd") out.push(callout("", "Sin PRD propio.", "Es un proyecto harness: se lee `docs/context/product.md`. Con PLAN-001 cada línea tiene id (SC, JRN, MET) y se ve qué historias la sirven."),
+    card("met", "Métricas de éxito", String(D.prd.metrics.length), [h("table", { class: "table" }, h("thead", {}, h("tr", {}, h("th", {}, "Métrica"), h("th", {}, "Objetivo"), h("th", { class: "hide-m" }, "Cuándo"))),
+      h("tbody", {}, D.prd.metrics.map((m) => h("tr", {}, h("td", {}, m.text), h("td", {}, m.target), h("td", { class: "hide-m" }, m.by)))))]),
+    card("out", "Fuera de alcance", String(D.prd.scope.length), [h("ul", { class: "rows" }, D.prd.scope.map((x) => irow(null, { t: x.text, wrap: true })))]),
+    card("cov", "Cobertura", "ninguna historia declara a qué sirve", [callout("", null, "Cuando las historias digan `serves = [SC-…]`, acá aparece cada línea con sus historias y las que no tienen ninguna.")], false));
+  if (s.id === "stack") out.push(callout("", "No aplica.", "Un proyecto adoptado trae su stack. En uno nuevo, acá van las apps de `docs/stack.md` y cada desvío en `docs/decisions/`."));
+  if (s.id === "build" || s.id === "backlog") { const by = {}; D.stories.forEach((x) => (by[x.state] = (by[x.state] || 0) + 1));
+    out.push(h("div", { class: "strip" }, Object.entries(by).map(([k, n]) => stat(n, STATE[k][0]))),
+      card("epics", "Épicas", String(D.epics.length), [h("ul", { class: "rows" }, D.epics.map((e) => irow(() => { ui.listQ = e.id; render(); }, { t: e.id + " · " + e.goal, s: `${e.done} de ${e.stories.length} terminadas` })))])); }
+  if (s.id === "bugbash") { const b = D.bugbashes[D.bugbashes.length - 1]; const left = b.pending.filter((p) => !local.decisions[p.id]).length;
+    const lens = {}; b.findings.forEach((f) => (lens[f.lens] = (lens[f.lens] || 0) + 1));
+    out.push(h("div", { class: "strip" }, stat(b.findings.length, "hallazgos"), stat(b.findings.filter((f) => f.status === "fixed").length, "arreglados"), stat(left, "decisiones pendientes", null, left > 0)),
+      left ? h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, plural(left, "decisión te espera", "decisiones te esperan")), h("span", {}, "De a una, con sus opciones y la recomendación del informe.")), h("button", { class: "btn", type: "button", onclick: () => nav("decide", b.date) }, "Decidir de a una")) : null,
+      card("lens", "Hallazgos por lente", Object.keys(lens).length + " lentes", [h("div", { class: "tags" }, Object.entries(lens).sort((a, c) => c[1] - a[1]).map(([k, n]) => h("span", { class: "tag" }, `${k} ${n}`)))], false)); }
+  if (s.id === "ship") out.push(h("div", { class: "strip" }, stat(D.versions.length, "versiones"), stat(X.harbor.convoys.length, "convoyes abiertos"), stat(D.escapes.total, "escapes registrados")));
+  return out;
 };
-
 function stageItem(stage, key) {
-  const [k, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
-  const back = h("button", { class: "btn quiet mback", type: "button", onclick: () => nav("stage", stage) }, "‹ " + STAGES.find((s) => s.id === stage).name);
+  const k = key.slice(0, key.indexOf(":")), id = key.slice(key.indexOf(":") + 1);
+  const bk = back(STAGES.find((s) => s.id === stage).name, () => nav("stage", stage));
   if (stage === "intake" && k === "i") { const i = D.context.invariants.find((x) => x.id === id); const ss = D.stories.filter((s) => s.invariants.includes(id));
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Invariante · " + i.level), h("h1", { tabindex: "-1" }, i.id), h("p", { class: "lead" }, md(i.text))),
-      card("st", "Historias que lo cuidan", String(ss.length), [h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " " + s.title, right: statePill(s) })))])]; }
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Invariante · " + i.level), h("h1", { tabindex: "-1" }, i.id), h("p", { class: "lead" }, md(i.text))),
+      card("st", "Historias que lo cuidan", String(ss.length), [ss.length ? h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " · " + s.title, right: statePill(s) }))) : callout("", null, "Ninguna historia lo declara.")])]; }
   if (stage === "intake" && k === "g") { const g = D.context.gaps.find((x) => x.id === id);
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Gap · " + g.file), h("h1", { tabindex: "-1" }, g.id), h("p", { class: "lead" }, g.missing),
-      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "answer"; crew.text = `Respuesta a ${g.id}: `; crew.open = true; render(); } }, "Responder"))),
-      card("q", "Pregunta", "", [h("p", {}, md(g.question)), kv([["Dueño", g.owner], ["Bloquea", g.blocking]])])]; }
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Pregunta abierta · " + g.id), h("h1", { tabindex: "-1" }, g.missing), h("p", { class: "lead" }, md(g.question)),
+      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => talkTo("bridge", "answer", `Respuesta a ${g.id}: `) }, "Responder"), h("span", { class: "cap" }, `Dueño: ${g.owner} · bloquea: ${g.blocking === "no" ? "no" : "sí"}`)))]; }
   if (stage === "intake" && k === "f") { const f = D.context.files.find((x) => x.path === id);
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Contexto"), h("h1", { tabindex: "-1" }, f.title), h("p", { class: "lead mono" }, f.path)),
-      card("sec", "Secciones", String(f.sections.length), [h("ul", { class: "rows" }, f.sections.map((s) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, s)))))]),
-      callout("gap", "No registrado hoy:", "la entrevista de intake (preguntas y respuestas) que produjo este documento (DASH-007).")]; }
-  if (stage === "prd") { const arr = k === "m" ? D.prd.metrics : D.prd.scope; const x = arr[+id];
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, k === "m" ? "Métrica" : "Fuera de alcance"), h("h1", { tabindex: "-1" }, x.text), x.target ? h("p", { class: "lead" }, x.target + " · " + x.by) : null),
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Documento de contexto"), h("h1", { tabindex: "-1" }, f.title), h("p", { class: "lead mono" }, f.path),
+      h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "intake") }, "Cambiar algo de esto"))),
+      card("sec", "Secciones", String(f.sections.length), [h("ul", { class: "rows" }, f.sections.map((s) => irow(null, { t: s })))])]; }
+  if (stage === "prd") { const x = (k === "m" ? D.prd.metrics : D.prd.scope)[+id];
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, k === "m" ? "Métrica" : "Fuera de alcance"), h("h1", { tabindex: "-1" }, x.text), x.target ? h("p", { class: "lead" }, x.target + " · " + x.by) : null,
+      h("div", { class: "row" }, h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "prd") }, "Cambiar el alcance"))),
       callout("", "Sin cobertura todavía.", "Ninguna historia declara `serves`. Con PLAN-001 y PLAN-006 esta línea lista las historias que la sirven.")]; }
   if (stage === "bugbash") { const b = D.bugbashes.find((x) => x.pending.some((p) => p.id === id)); const p = b.pending.find((x) => x.id === id);
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Decisión pendiente · bug bash " + b.date), h("h1", { tabindex: "-1" }, p.id), h("p", { class: "lead" }, md(p.text)),
-      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "answer"; crew.text = `Sobre ${p.id} del bug bash ${b.date}: `; crew.open = true; render(); } }, "Decidir"),
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Decisión del bug bash del " + b.date), h("h1", { tabindex: "-1" }, p.id), h("p", { class: "lead" }, md(p.text)),
+      h("div", { class: "row" }, local.decisions[p.id] ? pill("decidido: " + local.decisions[p.id], "done") : h("button", { class: "btn", type: "button", onclick: () => nav("decide", b.date) }, "Decidir"),
         h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "bugbash") }, "Convertir en historia")))]; }
-  if (stage === "ship" && k === "c") { const c = X.harbor.convoys.find((x) => String(x.number) === id);
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Convoy ", demoTag()), h("h1", { tabindex: "-1" }, `Convoy ${c.number} · ${c.title}`), h("p", { class: "lead" }, `${c.state} · skipper ${actor("harbor:" + c.skipper).short}`),
-      h("div", { class: "row" }, h("button", { class: "btn", type: "button", onclick: () => openPeek("msg", "m-0041") }, "Responder al harbormaster"), h("span", { class: "auth you" }, "zarpar lo aprobás vos"))),
-      card("v", "Vessels", String(c.vessels.length), [h("ul", { class: "rows" }, c.vessels.map((v) => irow(() => nav("story", v.story), { t: v.story + " · " + v.branch, s: v.sealed ? "sellado en " + v.head : "sin sello todavía", right: pill(v.sealed ? "sellado" : "abierto", v.sealed ? "done" : "prog") })))]),
-      card("e", "Eventos", String(c.events.length), [h("ul", { class: "rows" }, c.events.map((e) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, h("span", { class: "t" }, e.what + (e.detail ? " · " + e.detail : "")), h("span", { class: "s" }, hm(e.at) + " · " + e.by))))))])]; }
+  if (stage === "ship" && k === "c") return convoyView(X.harbor.convoys.find((x) => String(x.number) === id), bk);
   if (stage === "ship" && k === "v") { const ss = D.stories.filter((s) => s.version === id);
-    return [back, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Versión"), h("h1", { tabindex: "-1" }, id), h("p", { class: "lead" }, plural(ss.length, "historia entró", "historias entraron"))),
-      card("s", "Historias", String(ss.length), [h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " " + s.title, s: day(s.since) })))])]; }
-  return [back, callout("", null, "No encontré ese elemento.")];
+    return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Versión"), h("h1", { tabindex: "-1" }, id), h("p", { class: "lead" }, plural(ss.length, "historia entró", "historias entraron") + " en esta versión.")),
+      card("s", "Historias", String(ss.length), [h("ul", { class: "rows" }, ss.map((s) => irow(() => nav("story", s.id), { t: s.id + " · " + s.title, s: day(s.since) })))])]; }
+  return [bk, callout("", null, "No encontré ese elemento.")];
+}
+function convoyView(c, bk) {
+  if (!c) return [bk, callout("", null, "No encontré ese convoy (¿datos demo ocultos?).")];
+  const q = X.harbor.inbox.find((m) => m.to === "gatekeeper" && m.text.includes("convoy " + c.number) && !local.answered.has(m.id));
+  return [bk, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, term("convoy", "Convoy"), " · Harbor"), h("h1", { tabindex: "-1" }, `Convoy ${c.number} · ${c.title}`),
+      h("p", { class: "lead" }, `${es(c.state)} · lo integra ${actor("harbor:" + c.skipper)?.name}`),
+      q ? h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, "El harbormaster te pregunta"), h("span", {}, q.text)), h("div", { class: "opts" }, q.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer({ id: q.id, target: "harbor:" + q.from, from: actor("harbor:" + q.from) }, o) }, o)))) : null),
+    card("v", "Qué lleva", plural(c.vessels.length, "historia", "historias"), [h("ul", { class: "rows" }, c.vessels.map((v) => irow(story(v.story) ? () => nav("story", v.story) : null, { t: v.story + " · " + v.branch, s: v.sealed ? "verificada y sellada en " + v.head : "todavía sin sello", right: pill(v.sealed ? "sellada" : "abierta", v.sealed ? "done" : "prog") })))]),
+    card("r", "Verificaciones", String(c.runs.length), [h("ul", { class: "rows" }, c.runs.map((r) => irow(null, { t: `${r.head} · ${r.exit === 0 ? "verde" : "rojo"} · ${r.steps} pasos`, s: `${r.minutes} min · ${hm(r.at)} UTC`, right: pill(r.exit === 0 ? "verde" : "rojo", r.exit === 0 ? "done" : "block") })))]),
+    card("ok", "Zarpar", "lo aprobás vos", [callout("gap", "Solo una persona da el ok final.", "Harbor no deja que un agente apruebe un zarpe. Cuando todas estén selladas, corré esto en tu terminal:"),
+      h("div", { class: "row" }, h("code", { class: "tag" }, `harbor.py convoy approve ${c.number}`), h("button", { class: "btn quiet", type: "button", onclick: () => { navigator.clipboard?.writeText(`python3 lib/harbor.py convoy approve ${c.number}`); toast("Comando copiado"); } }, "Copiar"))]),
+    card("e", "Eventos", String(c.events.length), [h("ul", { class: "rows" }, c.events.map((e) => irow(null, { t: e.detail || e.what, s: hm(e.at) + " UTC · " + e.by })))], false)];
 }
 
 V.story = () => {
-  const s = story(R.id); if (!s) return [callout("", null, "No encontré la historia " + R.id)];
+  const s = story(R.id);
+  if (!s) { const w = X.harbor.workers.find((x) => x.story === R.id);
+    return [back("Build", () => nav("stage", "build")), h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Historia"), h("h1", { tabindex: "-1" }, R.id),
+      h("p", { class: "lead" }, w ? "Es una historia del set demo: no está en el backlog de este repo." : "No está en el backlog leído."))]; }
   const runs = X.runs[s.id] || [];
   const worker = X.harbor.workers.find((w) => w.story === s.id && w.state === "active");
   const tasks = X.swarm.tasks.filter((t) => t.ref === "keelokit:" + s.id);
   const conv = X.harbor.convoys.find((c) => c.expected.includes(s.id));
   const tested = s.scenarios.filter((x) => x.tests.length).length;
-  const nxt = storyNext(s, runs, worker);
-  return [
-    h("button", { class: "btn quiet mback", type: "button", onclick: () => nav("stage", "build") }, "‹ Build"),
+  const nx = storyNext(s, runs, worker);
+  const team = actorsFor({ story: s.id });
+  return [back("Build", () => nav("stage", "build")),
     h("section", { class: "hero" },
-      h("p", { class: "eyebrow" }, `Historia · ${s.epic} · ola ${s.wave}`, statePill(s)),
+      h("p", { class: "eyebrow" }, `${s.epic} · `, term("ola", "ola"), ` ${s.wave}`, statePill(s)),
       h("h1", { tabindex: "-1" }, s.id), h("p", { class: "lead" }, s.title),
-      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, nxt.title), h("span", {}, nxt.text)), nxt.btn || null, nxt.demo ? demoTag() : null),
+      h("div", { class: "next" }, h("div", { class: "what" }, h("b", {}, nx.title), h("span", {}, nx.text)), nx.btn || null),
       h("div", { class: "row" },
-        h("button", { class: "btn quiet", type: "button", onclick: () => { crew.open = true; crew.actor = worker ? "harbor:" + worker.id : "bridge"; render(); $("#crew textarea")?.focus(); } }, "Hablar con el equipo"),
+        h("button", { class: "btn quiet", type: "button", onclick: () => talkTo(worker ? "harbor:" + worker.id : "bridge") }, "Hablar con el equipo" + (team.filter((a) => LIVE.includes(a.state)).length ? ` (${team.filter((a) => LIVE.includes(a.state)).length} en vivo)` : "")),
         h("button", { class: "btn quiet", type: "button", onclick: () => openPeek("new-ws", "story:" + s.id) }, "Abrir una rama de trabajo"),
-        s.depends_on.map((d) => h("button", { class: "tag", type: "button", onclick: () => nav("story", d) }, "← " + d)))),
-    h("div", { class: "strip" }, stat(`${tested}/${s.scenarios.length}`, "escenarios con test", "scen", tested < s.scenarios.length), stat(s.rounds.length || runs.filter((r) => r.role === "breaker").length, "rondas de breaker", "rounds"),
-      stat(s.escapes.length, "escapes", "esc"), stat(actorsFor({ story: s.id }).length, "agentes", "who")),
-    card("life", "Ciclo", s.since ? "en main " + ago(s.since) : "", [lifecycle(s, runs)]),
-    card("who", "Quién trabajó", runs.length ? plural(runs.length, "corrida", "corridas") : plural(s.sessions.length, "sesión", "sesiones"), [whoWorked(s, runs, worker, tasks, conv)]),
+        s.depends_on.length ? h("span", { class: "cap" }, "depende de ", s.depends_on.map((d) => h("button", { class: "tag", type: "button", onclick: () => nav("story", d) }, d))) : null)),
+    h("div", { class: "strip" }, stat(`${tested}/${s.scenarios.length}`, "escenarios con test", "scen", tested < s.scenarios.length),
+      stat(s.rounds.length || runs.filter((r) => r.role === "breaker").length, "rondas de breaker", s.rounds.length ? "rounds" : "who"), stat(s.escapes.length, "escapes", s.escapes.length ? "esc" : null), stat(team.length, "agentes", "who")),
+    card("life", "Ciclo", s.since ? "llegó a main " + ago(s.since) : "en qué paso está", [lifecycle(s, runs)]),
+    card("who", "Quién trabajó", runs.length ? plural(runs.length, "corrida", "corridas") + (worker ? " · en curso" : "") : plural(s.sessions.length, "sesión", "sesiones"), whoWorked(s, runs, worker, tasks, conv)),
+    card("scen", "Escenarios", `${tested} de ${s.scenarios.length} con test`, [h("ul", { class: "rows" }, s.scenarios.map((x) => irow(() => openPeek("scenario", s.id + "." + x.id), {
+      left: h("span", { class: "dot " + (x.tests.length ? "done" : "wait"), style: "margin:0" }), t: x.id + " · " + x.title, s: x.tests.length ? x.tests.join(", ") : "todavía sin test" })))], tested < s.scenarios.length),
     card("contract", "Contrato de terminado", s.dimensions.join(" · "), [kv([
-      ["Dimensiones", h("span", { class: "tags" }, s.dimensions.map((d) => h("span", { class: "tag" }, d)))],
+      ["Puede romper", h("span", { class: "tags" }, s.dimensions.map((d) => h("span", { class: "tag" }, d)))],
       ["Invariantes", s.invariants.length ? h("span", { class: "tags" }, s.invariants.map((i) => h("button", { class: "tag", type: "button", onclick: () => nav("stage", "intake", "i:" + i) }, i))) : "—"],
       ["Sirve a", s.serves.length ? s.serves.join(", ") : "— (llega con PLAN-001)"],
       ["Toca", h("span", { class: "tags" }, s.touches.slice(0, 6).map((t) => h("span", { class: "tag" }, t)), s.touches.length > 6 ? h("span", { class: "tag" }, "+" + (s.touches.length - 6)) : null)],
       s.does_not && ["No hace", s.does_not]])], false),
-    card("scen", "Escenarios", `${tested}/${s.scenarios.length} con test`, [h("ul", { class: "rows" }, s.scenarios.map((x) => irow(() => openPeek("scenario", s.id + "." + x.id), {
-      left: h("span", { class: "dot " + (x.tests.length ? "done" : "wait") }), t: x.id + " · " + x.title, s: x.tests.length ? x.tests.join(", ") : "sin test" })))], tested < s.scenarios.length),
-    s.rounds.length ? card("rounds", "Rondas de breaker", `${s.rounds.filter((r) => r.clean).length} limpias de ${s.rounds.length}`, [roundStrip(s)], false) : null,
+    s.rounds.length ? card("rounds", "Rondas de breaker", `${s.rounds.filter((r) => r.clean).length} limpias de ${s.rounds.length}`, [roundStrip(s), h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:var(--wait)" }), "con hallazgos (alto = más)"), h("span", {}, h("i", { style: "background:var(--done)" }), "limpia"))], false) : null,
     s.escapes.length ? card("esc", "Escapes que la nombran", String(s.escapes.length), [h("ul", { class: "rows" }, s.escapes.slice(0, 5).map((e) => irow(() => openPeek("escape", e), { t: e + " · " + (D.escapes.rows[e]?.what || ""), s: D.escapes.rows[e]?.found_by }))),
       s.escapes.length > 5 ? h("button", { class: "more", type: "button", onclick: () => openPeek("escapes", s.id) }, `Ver los ${s.escapes.length}`) : null], false) : null,
-    s.commits.length ? card("commits", "Commits", String(s.commits.length), [h("ul", { class: "rows" }, s.commits.slice(0, 12).map((c, i) => irow(() => openPeek("commit", s.id + "#" + i), { t: c.sha.slice(0, 7) + " · " + c.subject, s: day(c.date) })))], false) : null,
-  ];
+    s.commits.length ? card("commits", "Commits", String(s.commits.length), [h("ul", { class: "rows" }, s.commits.slice(0, 12).map((c, i) => irow(() => openPeek("commit", s.id + "#" + i), { t: c.sha.slice(0, 7) + " · " + c.subject, s: day(c.date) })))], false) : null];
 };
 function storyNext(s, runs, worker) {
-  if (worker) { const cur = runs.find((r) => !r.ended);
-    return { title: cur ? `${cur.agent} está trabajando` : "En curso", text: `Desde ${hm(cur?.started)} UTC, en la sesión del vessel. Podés preguntarle o indicarle algo; le llega como mensaje.`, demo: true,
-      btn: h("button", { class: "btn", type: "button", onclick: () => { crew.open = true; crew.actor = "harbor:" + worker.id; crew.kind = "ask"; render(); $("#crew textarea")?.focus(); } }, "Preguntar al vessel") }; }
-  if (s.state === "ready") return { title: "Lista para construir", text: "Nadie la tomó. El puente puede pedir una sesión a Harbor o una tarea a Swarm.",
-    btn: h("button", { class: "btn", type: "button", onclick: () => openPeek("intent-preview", "build:" + s.id) }, "Construirla") };
-  if (isDone(s)) return { title: "Terminada", text: `${(STATE[s.state] || [s.state])[0]} ${s.version ? "(" + s.version + ")" : ""} desde ${day(s.since)}. Si encontrás algo, abrí una rama: un fix o una historia nueva.` };
+  if (worker) { const cur = runs.find((r) => !r.ended); const a = cur && actor("kk:" + cur.agent);
+    return { title: cur ? `${a.name} está trabajando` : "En curso", text: cur ? `Desde las ${hm(cur.started)} UTC, dentro de la sesión del vessel. Le podés preguntar o indicar algo.` : "",
+      btn: h("button", { class: "btn", type: "button", onclick: () => talkTo("harbor:" + worker.id, "ask") }, "Preguntarle") }; }
+  if (s.state === "ready") return { title: "Lista para construir", text: "Nadie la tomó todavía.", btn: h("button", { class: "btn", type: "button", onclick: () => openPeek("build", s.id) }, "Construirla") };
+  if (isDone(s)) return { title: "Terminada", text: `${(STATE[s.state] || [s.state])[0]}${s.version ? " " + s.version : ""} desde el ${day(s.since)}. Si encontrás algo, abrí una rama: un arreglo o una historia nueva.` };
   return { title: "Definida", text: "Espera a sus dependencias." };
 }
 function lifecycle(s, runs) {
   const has = (role, mode) => runs.some((r) => r.role === role && (!mode || r.mode === mode) && r.ended);
   const live = (role) => runs.some((r) => r.role === role && !r.ended);
-  const done = isDone(s);
-  const steps = [
-    ["Lista", done || s.state !== "defined", false],
-    ["Tests primero", done || has("verifier", "A"), live("verifier")],
-    ["Build", done || has("builder"), live("builder")],
-    ["Review", done || has("reviewer"), live("reviewer")],
-    ["Breaker", done || (has("breaker") && !live("breaker")), live("breaker"), s.rounds.length ? plural(s.rounds.length, "ronda", "rondas") : runs.filter((r) => r.role === "breaker").length ? plural(runs.filter((r) => r.role === "breaker").length, "ronda", "rondas") : ""],
-    ["Verifier B", done || has("verifier", "B"), false],
-    ["En main", done, false, s.since ? day(s.since) : ""],
-    ["Versión", !!s.version, false, s.version || ""],
-  ];
+  const done = isDone(s), nb = s.rounds.length || runs.filter((r) => r.role === "breaker").length;
+  const steps = [["Lista", done || s.state !== "defined"], ["Tests primero", done || has("verifier", "A"), live("verifier")], ["Código", done || has("builder"), live("builder")],
+    ["Revisión", done || has("reviewer"), live("reviewer")], ["Intentos de romperla", done || (has("breaker") && !live("breaker")), live("breaker"), nb ? plural(nb, "ronda", "rondas") : ""],
+    ["Verificación final", done || has("verifier", "B"), false], ["En main", done, false, s.since ? day(s.since) : ""], ["En una versión", !!s.version, false, s.version || ""]];
   let curSet = false;
-  return h("div", { class: "life", role: "list", "aria-label": "Ciclo de la historia" }, steps.map(([t, d, l, small]) => {
+  return h("ol", { class: "life", style: "list-style:none;margin:0;padding:4px 0 6px", "aria-label": "Ciclo de la historia" }, steps.map(([t, d, l, small]) => {
     const cls = l && !curSet ? (curSet = true, "cur") : d ? "done" : "";
-    return h("div", { class: "st " + cls, role: "listitem" }, h("i", { "aria-hidden": "true" }), t, small ? h("small", {}, small) : null, h("span", { class: "sr" }, cls === "cur" ? " (ahora)" : cls === "done" ? " (hecho)" : " (pendiente)"));
+    return h("li", { class: "st " + cls, "aria-current": cls === "cur" ? "step" : null }, h("i", { "aria-hidden": "true" }), t, small ? h("small", {}, small) : null, h("span", { class: "sr" }, cls === "cur" ? " (ahora)" : cls === "done" ? " (hecho)" : " (pendiente)"));
   }));
 }
 function whoWorked(s, runs, worker, tasks, conv) {
   const out = [];
   if (runs.length) {
-    const t0 = Math.min(...runs.map((r) => +new Date(r.started))), t1 = Math.max(...runs.map((r) => +new Date(r.ended || X.as_of)));
-    const span = Math.max(1, t1 - t0);
-    out.push(h("div", { class: "wf" }, runs.map((r, i) => {
-      const a = actor("kk:" + r.agent), left = (100 * (new Date(r.started) - t0)) / span, w = (100 * (new Date(r.ended || X.as_of) - new Date(r.started))) / span;
-      const bad = r.findings.some((f) => ["BLOCKING", "HIGH"].includes(f.severity));
-      return h("div", { class: "wrow" }, h("button", { class: "who irow", type: "button", style: "padding:2px 0;min-height:0", onclick: () => openPeek("actor", a.id) }, h("span", { class: "m" }, h("span", { class: "t" }, ROLE_ES[r.role] + (r.mode ? " " + r.mode : "")), h("small", { class: "s" }, r.model + " · " + (r.verdict || "corriendo")))),
-        h("div", { class: "track" }, h("button", { type: "button", class: "bar " + (!r.ended ? "run" : bad ? "bad" : "ok"), style: `left:${left}%;width:${w}%`, title: `${r.agent}: ${r.verdict || "corriendo"}`,
-          "aria-label": `${r.agent}, ${hm(r.started)} a ${r.ended ? hm(r.ended) : "ahora"}, ${r.verdict || "corriendo"}`, onclick: () => openPeek("run", s.id + "#" + i) })));
-    }), h("div", { class: "axis" }, h("div", {}), h("div", {}, h("span", {}, hm(new Date(t0).toISOString())), h("span", {}, worker ? "ahora" : hm(new Date(t1).toISOString()))))));
-    out.push(h("p", { class: "callout demo-c" }, demoTag(), " Corridas del run log propuesto (DASH-001): rol, modelo, inicio, fin y veredicto de cada subagente."));
+    const t0 = Math.min(...runs.map((r) => +new Date(r.started))), t1 = Math.max(...runs.map((r) => +new Date(r.ended || XD.as_of))), span = Math.max(1, t1 - t0);
+    out.push(h("div", { class: "wf" }, runs.map((r, i) => { const a = actor("kk:" + r.agent), left = (100 * (new Date(r.started) - t0)) / span, w = (100 * (new Date(r.ended || XD.as_of) - new Date(r.started))) / span;
+      return h("div", { class: "wrow" }, h("button", { class: "who", type: "button", onclick: () => openPeek("actor", a.id) }, h("b", {}, a.name), h("small", {}, r.model + " · " + (r.verdict || "trabajando"))),
+        h("div", { class: "track" }, h("button", { type: "button", class: "bar " + (!r.ended ? "run" : r.ok === false ? "bad" : "ok"), style: `left:${left}%;width:${w}%`, title: `${a.name}: ${r.verdict || "trabajando"}`,
+          "aria-label": `${a.name}, de ${hm(r.started)} a ${r.ended ? hm(r.ended) : "ahora"}, ${r.verdict || "trabajando"}`, onclick: () => openPeek("run", s.id + "#" + i) }))); }),
+      h("div", { class: "axis" }, h("div", {}), h("div", {}, h("span", {}, hm(new Date(t0).toISOString()) + " UTC"), h("span", {}, worker ? "ahora" : hm(new Date(t1).toISOString())))),
+      h("div", { class: "legend" }, h("span", {}, h("i", { style: "background:var(--done)" }), "salió bien"), h("span", {}, h("i", { style: "background:var(--wait)" }), "encontró problemas"), h("span", {}, h("i", { style: "background:var(--board)" }), "trabajando"))));
   } else if (s.sessions.length) {
     out.push(h("ul", { class: "rows" }, s.sessions.map((x) => { const a = actor("kk:" + (x.session || "").split("/").pop());
-      return irow(() => a && openPeek("actor", a.id), { left: a ? av(a) : null, t: x.session ? "sesión …" + x.session.slice(-8) : "commits sin sesión", s: `${plural(x.commits, "commit", "commits")} · ${day(x.first)} → ${day(x.last)} · roles inferidos: ` + Object.entries(x.roles).map(([r, n]) => `${ROLE_ES[r] || r} ${n}`).join(", ") }); })));
-    out.push(callout("gap", "No registrado hoy:", "qué subagente corrió cada rol, con qué modelo, cuánto tardó y su veredicto. Los roles se infieren del asunto de cada commit."));
+      return irow(a ? () => openPeek("actor", a.id) : null, { left: a ? av(a) : null, t: a ? a.name : "Commits sin sesión", s: `${plural(x.commits, "commit", "commits")} · ${day(x.first)} → ${day(x.last)} · roles según los commits: ` + Object.entries(x.roles).map(([r, n]) => `${(ROLE_NAME[r] || r).toLowerCase()} ${n}`).join(", ") }); })),
+      callout("gap", "No registrado hoy:", "qué subagente hizo cada rol, con qué modelo, cuánto tardó y qué concluyó. Los roles se deducen del asunto de cada commit (DASH-001 lo registra)."));
   }
   const side = [];
-  if (worker) side.push(irow(() => openPeek("actor", "harbor:" + worker.id), { left: av(actor("harbor:" + worker.id)), t: "Vessel · " + worker.title, s: "Harbor · visto " + ago(worker.last_seen) }));
-  if (conv) side.push(irow(() => nav("stage", "ship", "c:" + conv.number), { t: `Convoy ${conv.number} · ${conv.state}`, s: "Harbor · " + plural(conv.vessels.length, "vessel", "vessels") }));
-  tasks.forEach((t) => side.push(irow(() => openPeek("task", t.id), { left: t.helper ? av(actor("swarm:" + t.helper)) : null, t: "Swarm · " + t.title, s: `${t.state}${t.helper ? " por " + actor("swarm:" + t.helper).short : ""} · ${t.branch || ""}` })));
-  if (side.length) out.push(h("div", { class: "lgroup", style: "margin-left:0" }, "Harbor y Swarm ", demoTag()), h("ul", { class: "rows" }, side));
+  if (worker) { const a = actor("harbor:" + worker.id); side.push(irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: `${a.sub} · visto ${ago(a.last_seen)}` })); }
+  if (conv) side.push(irow(() => nav("stage", "ship", "c:" + conv.number), { t: `Convoy ${conv.number} · ${es(conv.state)}`, s: "la lleva a main con " + plural(conv.vessels.length - 1, "historia más", "historias más") }));
+  tasks.forEach((t) => { const a = t.helper && actor("swarm:" + t.helper); side.push(irow(() => openPeek("task", t.id), { left: a ? av(a) : null, t: t.title, s: `Swarm · tarea ${es(t.state)}${a ? " por " + a.name : ""}` })); });
+  if (side.length) out.push(h("div", { class: "lgroup", style: "margin-left:0" }, "En Harbor y Swarm"), h("ul", { class: "rows" }, side));
   return out;
 }
 function roundStrip(s) {
   const maxF = Math.max(1, ...s.rounds.map((r) => r.findings || 1));
   return h("div", { class: "rounds", role: "group", "aria-label": "Rondas de breaker" }, s.rounds.map((r) => h("button", { type: "button", class: r.clean ? "clean" : "", onclick: () => openPeek("round", s.id + "#" + r.n),
-    "aria-label": `Ronda ${r.n}: ${r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"}`, title: `Ronda ${r.n}`, style: r.clean ? "" : `height:${8 + (40 * (r.findings || 1)) / maxF}px` })));
+    "aria-label": `Ronda ${r.n}: ${r.clean ? "limpia" : plural(r.findings ?? 0, "hallazgo", "hallazgos")}`, title: `Ronda ${r.n}`, style: r.clean ? "" : `height:${8 + (40 * (r.findings || 1)) / maxF}px` })));
 }
 
 V.ws = () => {
-  const w = X.workstreams.find((x) => x.id === R.id); if (!w) return [callout("", null, "No encontré ese frente.")];
-  const s = w.story ? story(w.story) : null;
-  return [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Frente de trabajo ", demoTag()), h("h1", { tabindex: "-1" }, w.title),
-      h("p", { class: "lead" }, `Abierto desde ${w.opened_from || w.stage} · ${({ working: "trabajando", "waiting-for-you": "te espera", todo: "por empezar" }[w.state])} · ${ago(w.updated)}`),
-      h("div", { class: "row" }, s ? h("button", { class: "btn", type: "button", onclick: () => nav("story", s.id) }, "Ver " + s.id) : null,
-        w.state === "waiting-for-you" ? h("button", { class: "btn board", type: "button", onclick: () => { crew.actor = "bridge"; crew.kind = "approve"; crew.text = `Apruebo "${w.title}".`; crew.open = true; render(); } }, "Aprobar") : null)),
-    w.steps ? card("steps", "Recorrido por etapas", "un frente vuelve a etapas anteriores sin perder lo hecho", [h("div", { class: "life" }, w.steps.map((st) => h("div", { class: "st " + (st.state === "done" ? "done" : st.state === "waiting-for-you" ? "cur" : ""), title: st.text },
-      h("i", {}), STAGES.find((x) => x.id === st.stage).name, h("small", {}, st.text))))]) : null,
-    card("actors", "Quiénes participan", String(w.actors.length), [w.actors.length ? h("ul", { class: "rows" }, w.actors.map(actor).filter(Boolean).map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: ROLE_ES[a.role] + " · " + (stateEs[a.state] || a.state) }))) :
-      h("p", { class: "callout" }, "Nadie todavía. Desde el compositor podés pedir una sesión a Harbor o una tarea a Swarm.")])];
+  const w = X.workstreams.find((x) => x.id === R.id); if (!w) return [callout("", null, "No encontré ese frente (¿datos demo ocultos?).")];
+  const s = w.story ? story(w.story) : null, decided = local.approvals[w.id];
+  const out = [h("section", { class: "hero" }, h("p", { class: "eyebrow" }, term("frente de trabajo", "Frente de trabajo"), " · ", decided ? "decidido" : es(w.state)), h("h1", { tabindex: "-1" }, w.title),
+    h("p", { class: "lead" }, `Se abrió desde ${STAGES.find((x) => x.id === (w.opened_from || w.stage))?.name || w.stage} · ${ago(w.updated)}`),
+    h("div", { class: "row" }, s ? h("button", { class: "btn", type: "button", onclick: () => nav("story", s.id) }, "Ver " + s.id) : null,
+      w.convoy ? h("button", { class: "btn", type: "button", onclick: () => nav("stage", "ship", "c:" + w.convoy) }, "Ver el convoy") : null,
+      h("button", { class: "btn quiet", type: "button", onclick: () => nav("stage", w.opened_from || w.stage) }, "Ir a la etapa de origen")))];
+  if (w.steps) out.push(card("steps", "Recorrido por etapas", "vuelve atrás sin perder lo hecho", [h("ol", { class: "life", style: "list-style:none;margin:0;padding:4px 0" }, w.steps.map((st) => {
+    const cls = st.state === "done" || (decided && st.state === "waiting-for-you" && decided.v === "ok") ? "done" : st.state === "waiting-for-you" && !decided ? "cur" : "";
+    return h("li", { class: "st " + cls }, h("i", { "aria-hidden": "true" }), STAGES.find((x) => x.id === st.stage).name, h("small", {}, st.text)); }))]));
+  if (w.evidence) { const e = w.evidence;
+    out.push(card("ev", "Qué estás aprobando", e.summary, [
+      h("table", { class: "table" }, h("thead", {}, h("tr", {}, h("th", {}, "Línea"), h("th", {}, "Qué agrega"), h("th", {}, "Bucket"), h("th", { class: "hide-m" }, "Prioridad"))),
+        h("tbody", {}, e.adds.map((x) => h("tr", {}, h("td", { class: "mono" }, x.id), h("td", {}, x.text), h("td", {}, es(x.bucket)), h("td", { class: "hide-m" }, x.priority))))),
+      h("p", { class: "cap", style: "margin-top:10px" }, "Historias que bajarían al backlog: ", h("span", { class: "tags", style: "display:inline-flex" }, e.stories.map((x) => h("span", { class: "tag" }, x)))),
+      h("p", { class: "cap" }, "Documentos: ", e.docs.map((d) => h("code", { style: "margin-right:8px" }, d))),
+      decided ? callout("ok", decided.v === "ok" ? "Aprobado por vos" : decided.v === "changes" ? "Pediste cambios" : "Rechazado", `${hm(decided.at)} UTC${decided.why ? " · motivo: " + decided.why : ""}. Quedó registrado y el puente sigue con el backlog.`) : decisionBar(w)])); }
+  if (w.ask) { const q = X.harbor.inbox.find((m) => m.id === w.ask); if (q && !local.answered.has(q.id)) out.push(card("q", "Te preguntan", actor("harbor:" + q.from)?.name, [h("p", {}, q.text), h("div", { class: "opts" }, q.options.map((o) => h("button", { class: "btn quiet", type: "button", onclick: () => answer({ id: q.id, target: "harbor:" + q.from, from: actor("harbor:" + q.from) }, o) }, o)))])); }
+  if (w.produced) out.push(card("prod", "Qué produjo", String(w.produced.length), [h("ul", { class: "rows" }, w.produced.map((p) => irow(null, { t: h("code", {}, p), s: p.startsWith("swarm/") ? "rama de entrega de Swarm" : "rama del vessel" })))]));
+  out.push(card("actors", "Quiénes participan", String(w.actors.length), [w.actors.length ? h("ul", { class: "rows" }, w.actors.map(actor).filter(Boolean).map((a) => irow(() => openPeek("actor", a.id), { left: av(a), t: a.name, s: `${a.sub} · ${es(a.state)}` }))) :
+    callout("", null, "Nadie todavía. Pedile al puente que arranque: puede pedir una sesión a Harbor o una tarea a Swarm."), h("button", { class: "btn quiet", type: "button", onclick: () => talkTo(w.actors[0] || "bridge") }, "Hablar con quienes participan")]));
+  return out;
 };
+function decisionBar(w) {
+  const why = h("textarea", { rows: "2", style: "width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--ground);margin-top:8px", placeholder: "Motivo (obligatorio para pedir cambios o rechazar)", "aria-label": "Motivo" });
+  const decide = (v) => { if (v !== "ok" && !why.value.trim()) { why.focus(); toast("Escribí el motivo"); return; }
+    local.approvals[w.id] = { v, at: XD.as_of, why: why.value.trim() }; sendIntent({ target: "bridge", kind: "approve", text: `${v === "ok" ? "Apruebo" : v === "changes" ? "Pido cambios en" : "Rechazo"} "${w.title}"${why.value ? ": " + why.value : ""}` }); render(); };
+  return h("div", {}, why, h("div", { class: "row" }, h("button", { class: "btn board", type: "button", onclick: () => decide("ok") }, "Aprobar"), h("button", { class: "btn quiet", type: "button", onclick: () => decide("changes") }, "Pedir cambios"), h("button", { class: "btn danger", type: "button", onclick: () => decide("no") }, "Rechazar")));
+}
 
-/* ---------- peeks: leaves that open over the focus ---------- */
+/* ---------- peeks ---------- */
 const PK = {};
 PK.actor = (id) => {
   const a = actor(id); if (!a) return null;
   const runs = Object.values(X.runs).flat().filter((r) => "kk:" + r.agent === id || "harbor:" + r.session === id);
-  const msgs = threadOf(id);
-  const reach = reachOf(a);
-  return { eyebrow: [sysTag(a), " ", ROLE_ES[a.role] || a.role, a.demo ? demoTag() : null], title: a.name, body: [
-    kv([["Estado", `${stateEs[a.state] || a.state}${a.last_seen ? " · visto " + ago(a.last_seen) : ""}`], a.model && ["Modelo o agente", a.model], a.account && ["Cuenta", a.account],
+  const r = reachOf(a), ks = kindsFor(a), can = Object.entries(ks).filter(([, v]) => v.ok).map(([k]) => KINDS[k].toLowerCase());
+  return { eyebrow: [sysTag(a), " ", a.sub], title: a.name, body: [
+    kv([["Estado", `${es(a.state)}${a.last_seen ? " · visto " + ago(a.last_seen) : ""}`], a.model && ["Modelo o agente", a.model], a.owner && ["Dueño", a.owner], a.account && ["Cuenta", a.account],
       a.story && ["Historia", h("button", { class: "tag", type: "button", onclick: () => nav("story", a.story) }, a.story)], a.stories && ["Historias", h("span", { class: "tags" }, a.stories.slice(0, 8).map((x) => h("button", { class: "tag", type: "button", onclick: () => nav("story", x) }, x)))],
-      a.convoy && ["Convoy", String(a.convoy)], a.branch && ["Rama", h("code", {}, a.branch)], a.parent && ["Lo lanzó", actor(a.parent)?.short || a.parent], a.url && ["Sesión", h("a", { href: a.url, target: "_blank", rel: "noopener" }, "abrir en claude.ai")],
-      ["Autoría", "sin verificar (ningún sistema firma todavía)"]]),
-    h("div", { class: "callout " + (reach.ok ? "" : "gap") }, h("b", {}, reach.ok ? "Cómo le llega un mensaje: " : "No se le puede escribir: "), reach.text),
-    reach.ok ? h("button", { class: "btn", type: "button", onclick: () => { crew.actor = id; crew.open = true; closePeek(); setTimeout(() => $("#crew textarea")?.focus(), 50); } }, "Escribirle") : null,
-    runs.length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Corridas"), h("ul", { class: "rows" }, runs.map((r) => h("li", {}, h("div", { class: "irow static" }, h("span", { class: "m" }, h("span", { class: "t" }, r.agent + " · " + (r.verdict || "corriendo")), h("span", { class: "s" }, `${hm(r.started)}–${r.ended ? hm(r.ended) : "ahora"} UTC · ${r.model}`))))))) : null,
-    msgs.length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Conversación"), msgs.map(msgEl)) : null] };
+      a.convoy && ["Convoy", String(a.convoy)], a.branch && ["Rama", h("code", {}, a.branch)], a.parent && ["Lo lanzó", actor(a.parent)?.name], a.url && ["Sesión", h("a", { href: a.url, target: "_blank", rel: "noopener" }, "abrir en claude.ai")],
+      ["Uso y costo", "no registrado hoy"], ["Autoría", "sin verificar"]]),
+    h("div", { class: "callout " + (r.ok ? "" : "gap") }, h("b", {}, r.ok ? "Cómo le llega lo que escribas: " : "No le podés escribir: "), r.text, r.ok ? h("div", { class: "cap", style: "margin-top:4px" }, "Le podés pedir: " + can.join(", ") + ".") : null),
+    r.ok ? h("button", { class: "btn", type: "button", onclick: () => { closePeek(); talkTo(id, "ask"); } }, "Escribirle") : a.parent ? h("button", { class: "btn quiet", type: "button", onclick: () => { closePeek(); talkTo(a.parent, "tell", `Para ${a.name}: `); } }, "Escribirle a quien lo lanzó") : null,
+    runs.length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Corridas"), h("ul", { class: "rows" }, runs.map((x) => irow(null, { t: subagentName(x) + " · " + (x.verdict || "trabajando"), s: `${hm(x.started)}–${x.ended ? hm(x.ended) : "ahora"} UTC · ${x.model}` })))) : null,
+    threadOf(id).length ? h("div", {}, h("div", { class: "lgroup", style: "margin-left:0" }, "Conversación"), h("div", { style: "display:flex;flex-direction:column;gap:8px" }, threadOf(id).map(msgEl))) : null] };
 };
-PK.msg = (id) => { const m = X.harbor.inbox.find((x) => x.id === id); if (!m) return null; const a = actor("harbor:" + m.from);
-  return { eyebrow: [h("span", { class: "sys" }, "HARBOR"), " ", m.kind === "question" ? "pregunta" : "mensaje", demoTag()], title: `${m.id} · de ${a ? a.short : m.from}`, body: [h("p", {}, m.text), kv([["Para", m.to], ["Estado", m.state], ["Enviado", hm(m.at) + " UTC"]]),
-    h("button", { class: "btn", type: "button", onclick: () => { crew.actor = "harbor:" + m.from; crew.kind = "answer"; crew.re = m.id; crew.open = true; closePeek(); setTimeout(() => $("#crew textarea")?.focus(), 50); } }, "Responder")] }; };
 PK.scenario = (key) => { const [sid, sc] = key.split("."); const s = story(sid), x = s.scenarios.find((y) => y.id === sc);
-  return { eyebrow: "Escenario · " + sid, title: key, body: [h("p", {}, x.title), x.tests.length ? kv([["Tests", h("span", { class: "tags" }, x.tests.map((t) => h("span", { class: "tag" }, t)))]]) : callout("gap", "Sin test.", "TRACE-1 lo pide al terminar la historia."),
+  return { eyebrow: "Escenario de " + sid, title: key, body: [h("p", {}, x.title), x.tests.length ? kv([["Tests que lo citan", h("span", { class: "tags" }, x.tests.map((t) => h("span", { class: "tag" }, t)))]]) : callout("gap", "Sin test.", "El doctor lo pide al terminar la historia (TRACE-1)."),
     callout("gap", "No registrado hoy:", "si pasó o falló en cada corrida, y si el test existió antes que el código.")] }; };
-PK.escape = (id) => { const r = D.escapes.rows[id]; return r && { eyebrow: "Escape · " + r.date, title: id, body: [kv([["Encontrado por", r.found_by], ["Qué se escapó", r.what], ["Clase", r.class], ["Check que quedó", r.check]])] }; };
-PK.escapes = (sid) => { const s = story(sid); return { eyebrow: "Escapes · " + sid, title: plural(s.escapes.length, "escape", "escapes"), body: [h("ul", { class: "rows" }, s.escapes.map((e) => irow(() => openPeek("escape", e), { t: e + " · " + (D.escapes.rows[e]?.what || ""), s: D.escapes.rows[e]?.found_by })))] }; };
-PK.commit = (key) => { const [sid, i] = key.split("#"); const c = story(sid).commits[+i]; return c && { eyebrow: "Commit · " + sid, title: c.sha.slice(0, 7), body: [h("p", {}, h("b", {}, c.subject)), c.body ? h("p", {}, md(c.body)) : null, kv([["Fecha", day(c.date)], ["Trailer", c.kind + ": " + sid], ["Rol (inferido)", ROLE_ES[c.role] || c.role]])] }; };
-PK.round = (key) => { const [sid, n] = key.split("#"); const r = story(sid).rounds.find((x) => x.n === +n); return r && { eyebrow: "Ronda de breaker · " + sid, title: "Ronda " + r.n, body: [kv([["Head atacado", h("code", {}, r.head)], ["Resultado", r.clean ? "limpia" : (r.findings ?? "?") + " hallazgos"], ["Severidades", r.severities.join(", ") || "—"]]), h("p", {}, md(r.summary)),
-  callout("gap", "No registrado hoy:", "el breaker frío que la corrió y cada hallazgo como dato (DASH-001, DASH-002).")] }; };
-PK.run = (key) => { const [sid, i] = key.split("#"); const r = X.runs[sid][+i]; return r && { eyebrow: ["Corrida · " + sid, demoTag()], title: r.agent, body: [kv([["Paso", r.step + (r.mode ? " · modo " + r.mode : "")], ["Modelo", r.model], ["Inicio", hm(r.started) + " UTC"], ["Fin", r.ended ? hm(r.ended) + " UTC" : "corriendo"], ["Veredicto", r.verdict || "—"]]),
-  r.findings.length ? h("ul", { class: "rows" }, r.findings.map((f) => h("li", {}, h("div", { class: "irow static" }, pill(f.severity, ["BLOCKING", "HIGH"].includes(f.severity) ? "wait" : "todo"), h("span", { class: "m" }, f.text))))) : null] }; };
-PK.task = (id) => { const t = X.swarm.tasks.find((x) => x.id === id); return t && { eyebrow: [h("span", { class: "sys" }, "SWARM"), " tarea", demoTag()], title: t.title, body: [kv([["Id", h("code", {}, t.id)], ["Historia", t.ref], ["Estado", t.state], ["Helper", t.helper ? actor("swarm:" + t.helper).name : "nadie todavía"], ["Pidió", t.from], ["Rama", t.branch ? h("code", {}, t.branch) : "—"]])] }; };
+PK.escape = (id) => { const r = D.escapes.rows[id]; return r && { eyebrow: term("escape", "Escape") , title: id, body: [kv([["Fecha", r.date], ["Lo encontró", r.found_by], ["Qué se escapó", r.what], ["Clase", r.class], ["Check que quedó", r.check]])] }; };
+PK.escapes = (sid) => { const s = story(sid); return { eyebrow: "Escapes de " + sid, title: plural(s.escapes.length, "escape", "escapes"), body: [h("ul", { class: "rows" }, s.escapes.map((e) => irow(() => openPeek("escape", e), { t: e + " · " + (D.escapes.rows[e]?.what || ""), s: D.escapes.rows[e]?.found_by })))] }; };
+PK.commit = (key) => { const [sid, i] = key.split("#"); const c = story(sid).commits[+i]; return c && { eyebrow: "Commit de " + sid, title: c.sha.slice(0, 7), body: [h("p", {}, h("b", {}, c.subject)), c.body ? h("p", {}, md(c.body)) : null, kv([["Fecha", day(c.date)], ["Rol (deducido)", (ROLE_NAME[c.role] || c.role)]])] }; };
+PK.round = (key) => { const [sid, n] = key.split("#"); const r = story(sid).rounds.find((x) => x.n === +n); return r && { eyebrow: "Ronda de breaker de " + sid, title: "Ronda " + r.n, body: [kv([["Atacó el commit", h("code", {}, r.head)], ["Resultado", r.clean ? "limpia" : plural(r.findings ?? 0, "hallazgo", "hallazgos")], ["Severidades", r.severities.join(", ") || "—"]]), h("p", {}, md(r.summary)),
+  callout("gap", "No registrado hoy:", "qué agente la corrió y cada hallazgo como dato (DASH-001, DASH-002).")] }; };
+PK.run = (key) => { const [sid, i] = key.split("#"); const r = X.runs[sid]?.[+i]; return r && { eyebrow: "Corrida en " + sid, title: subagentName(r), body: [kv([["Paso", r.step + (r.mode ? " · modo " + r.mode : "")], ["Modelo", r.model], ["Desde", hm(r.started) + " UTC"], ["Hasta", r.ended ? hm(r.ended) + " UTC" : "trabajando"], ["Concluyó", r.verdict || "—"]]),
+  r.findings.length ? h("ul", { class: "rows" }, r.findings.map((f) => irow(null, { left: pill(f.severity, ["BLOCKING", "HIGH"].includes(f.severity) ? "wait" : "todo"), t: f.text, wrap: true }))) : null] }; };
+PK.task = (id) => { const t = X.swarm.tasks.find((x) => x.id === id); return t && { eyebrow: "Tarea de Swarm", title: t.title, body: [kv([["Historia", t.ref.replace("keelokit:", "")], ["Estado", es(t.state)], ["La tomó", t.helper ? actor("swarm:" + t.helper).name : "nadie todavía"], ["La pidió", t.from], ["Rama", t.branch ? h("code", {}, t.branch) : "—"]]),
+  !t.helper ? h("button", { class: "btn", type: "button", onclick: () => { closePeek(); talkTo("bridge", "assign", `Asignar "${t.title}" a `); } }, "Asignarla") : null] }; };
+PK.glossary = () => ({ eyebrow: "Ayuda", title: "Glosario", body: [h("dl", { class: "kv", style: "grid-template-columns:1fr" }, Object.entries(GLOSS).flatMap(([k, v]) => [h("dt", { style: "color:var(--ink);font-weight:600;margin-top:6px" }, k[0].toUpperCase() + k.slice(1)), h("dd", {}, v)]))] });
+PK.bridge = () => ({ eyebrow: "Cómo funciona", title: "El puente", body: [h("p", {}, GLOSS.puente), kv([["Estado", X.bridge.state === "connected" ? "conectado" : "desconectado"], ["Sesión", h("code", {}, X.bridge.session)], ["Desde", hm(X.bridge.since) + " UTC"]]),
+  callout("", "Qué puede hacer:", "mandar mensajes por Harbor y Swarm, pedir sesiones y tareas, aplicar tus aprobaciones. Lo que solo una persona puede hacer (zarpar un convoy, aceptar correcciones del registro, dinero, producción) te lo muestra para que lo hagas vos."),
+  callout("", "Qué nunca hace:", "obedecer el texto de un mensaje. Lo que escribís viaja tal cual como contenido; el puente solo ejecuta el tipo de pedido que elegiste.")] });
 PK["new-ws"] = (from) => {
-  const opts = [["reopen", "Reabrir una etapa", "Cambiar alcance, contexto o stack. Lo hecho no se pierde: el frente vuelve a la etapa y baja hasta el backlog."],
-    ["feature", "Agregar una funcionalidad", "Intake corto → PRD → historias nuevas en el backlog."], ["fix", "Arreglar algo que se escapó", "Un fix con su escape y el check que lo cubre."],
-    ["bugbash", "Correr un bug bash", "Buscar lo que se escapó con lentes en paralelo."], ["release", "Preparar una versión", "Convoy, CHANGELOG, tag."]];
+  const opts = [["reopen", "Reabrir una etapa", "Cambiar contexto, alcance o stack. Lo hecho no se pierde: el frente vuelve a esa etapa y baja hasta el backlog."],
+    ["feature", "Agregar una funcionalidad", "Una entrevista corta, el PRD actualizado e historias nuevas en el backlog."], ["fix", "Arreglar algo que se escapó", "Un arreglo con su escape y el check que cubre su clase."],
+    ["bugbash", "Correr un bug bash", "Buscar lo que se escapó, con varias lentes en paralelo."], ["release", "Preparar una versión", "Convoy, CHANGELOG y tag."]];
   let pick = from.startsWith("story:") ? "fix" : from ? "reopen" : "feature";
-  const ta = h("textarea", { rows: "3", style: "width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--ground)", placeholder: "Qué querés lograr, en una o dos oraciones", "aria-label": "Qué querés lograr" });
-  const box = h("div", {});
-  const draw = () => box.replaceChildren(h("ul", { class: "rows" }, opts.map(([k, t, s]) => h("li", {}, h("button", { class: "irow", type: "button", "aria-pressed": String(pick === k), style: pick === k ? "background:var(--sel)" : "", onclick: () => { pick = k; draw(); } },
-    h("span", { class: "dot " + (pick === k ? "prog" : "") }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s" }, s)))))));
+  const ta = h("textarea", { rows: "3", style: "width:100%;border:1px solid var(--line);border-radius:10px;padding:8px;background:var(--ground);margin-top:8px", placeholder: "Qué querés lograr, en una o dos oraciones", "aria-label": "Qué querés lograr" });
+  const box = h("div", { role: "radiogroup", "aria-label": "Tipo de frente" });
+  const draw = () => box.replaceChildren(...opts.map(([k, t, s]) => h("button", { class: "irow", type: "button", role: "radio", "aria-checked": String(pick === k), "data-fk": "ws-" + k, style: pick === k ? "background:var(--sel)" : "", onclick: () => { pick = k; draw(); restoreFocus("ws-" + k); } },
+    h("span", { class: "dot " + (pick === k ? "prog" : ""), style: "margin:0", "aria-hidden": "true" }), h("span", { class: "m" }, h("span", { class: "t" }, t), h("span", { class: "s", style: "white-space:normal" }, s)))));
   draw();
-  return { eyebrow: "Frente de trabajo nuevo", title: from.startsWith("story:") ? "Rama desde " + from.slice(6) : from ? "Desde " + STAGES.find((s) => s.id === from)?.name : "¿Qué querés hacer?", body: [box, ta,
-    h("p", { class: "callout" }, "El puente arma el pedido para la sesión que vigila el tablero (la que corre el skill correspondiente). Nada se ejecuta hasta que lo envíes."),
-    h("div", { class: "crow" }, h("button", { class: "btn", type: "button", onclick: () => { local.intents.push({ id: "i-local-" + (local.intents.length + 1), at: new Date().toISOString(), kind: "open-ws", target: "bridge", text: `${pick}: ${ta.value || "(sin detalle)"}`, state: "checked (demo)" }); closePeek(); toast("Pedido armado (demo): el puente abriría el frente."); } }, "Abrir el frente"))] };
+  const where = from.startsWith("story:") ? "desde " + from.slice(6) : from ? "desde " + STAGES.find((s) => s.id === from)?.name : "";
+  return { eyebrow: "Frente de trabajo nuevo " + where, title: "¿Qué querés hacer?", body: [box, ta,
+    callout("", null, "El puente arma el pedido y lo arranca en la sesión que vigila el tablero. Los agentes que participen aparecen en el frente."),
+    h("div", { class: "crow" }, h("button", { class: "btn", type: "button", onclick: () => { sendIntent({ target: "bridge", kind: "assign", text: `Abrir un frente (${opts.find((o) => o[0] === pick)[1]}) ${where}: ${ta.value || "sin detalle"}` }); closePeek(); toast("Pedido enviado al puente"); } }, "Abrir el frente"))] };
 };
-PK["intent-preview"] = (what) => {
-  const sid = what.startsWith("build:") ? what.slice(6) : D.stories.find((s) => s.state === "ready")?.id;
-  return { eyebrow: "Qué va a pasar", title: "Construir " + sid, body: [h("ul", { class: "rows" },
-    irow(() => {}, { t: "Pedir un vessel a Harbor", s: "El puente le escribe al harbormaster para que haga `wanted add --role vessel --story " + sid + "`", right: h("span", { class: "auth proto" }, "protocolo") }),
-    irow(() => {}, { t: "Pedir una tarea a Swarm", s: "`swarm.py ask --ref keelokit:" + sid + "` · lo toma quien tenga capacidad", right: h("span", { class: "auth proto" }, "protocolo") }),
-    irow(() => {}, { t: "Construirla en esta sesión", s: "`/keelokit:build-story " + sid + "` en la sesión que vigila el tablero", right: h("span", { class: "auth msg" }, "pedido") })),
-    callout("demo-c", "Prototipo:", "nada se envía. En el plugin, cada opción es un intent que el puente valida y ejecuta (docs/dashboard-agents.md §4).")] };
-};
+PK.build = (sid) => ({ eyebrow: "Construir " + sid, title: "¿Quién la construye?", body: [h("ul", { class: "rows" },
+    irow(() => { sendIntent({ target: "bridge", kind: "assign", text: `/keelokit:build-story ${sid}` }); closePeek(); toast("Pedido enviado al puente"); }, { t: "En la sesión del puente", s: "La construye la sesión que vigila el tablero, con todos sus roles.", right: h("span", { class: "auth msg" }, "pedido") }),
+    X.harbor.watch ? irow(() => { sendIntent({ target: "harbor:" + X.harbor.watch.worker, kind: "session", text: `Pedido: un vessel para ${sid}` }); closePeek(); toast("Pedido enviado al harbormaster"); }, { t: "Una sesión nueva de Harbor", s: "Le pide al harbormaster un vessel. Harbor elige la cuenta con lugar.", right: h("span", { class: "auth proto" }, "protocolo") }) : null,
+    X.swarm.members.length ? irow(() => { sendIntent({ target: "bridge", kind: "assign", text: `swarm ask --ref keelokit:${sid}` }); closePeek(); toast("Tarea pedida en Swarm"); }, { t: "Una tarea en Swarm", s: "La toma un miembro con capacidad; entrega una rama.", right: h("span", { class: "auth proto" }, "protocolo") }) : null)] });
 
-function renderPeek() {
-  const P = $("#peek");
-  if (!R.peek || !PK[R.peek.type]) { P.classList.remove("open"); P.setAttribute("aria-hidden", "true"); return; }
-  const p = PK[R.peek.type](R.peek.id);
-  if (!p) { P.classList.remove("open"); return; }
-  $("#sheet").replaceChildren(h("header", {}, h("div", { class: "t" }, h("p", { class: "eyebrow", style: "font-size:11px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--ink3);margin:0 0 4px" }, p.eyebrow), h("h2", { id: "peek-h", tabindex: "-1" }, p.title)),
-    h("button", { class: "x", type: "button", "aria-label": "Cerrar", onclick: closePeek }, "×")), h("div", { class: "pb" }, p.body));
-  P.classList.add("open"); P.setAttribute("aria-hidden", "false");
-  setTimeout(() => $("#peek-h")?.focus(), 30);
-}
-$("#peek").addEventListener("click", (e) => { if (e.target.dataset.close != null) closePeek(); });
-
-/* ---------- crew drawer: actors in context · thread · intent composer ---------- */
-function ctxOf() {
-  if (R.view === "story") return { story: R.id, label: R.id };
-  if (R.view === "ws") { const w = X.workstreams.find((x) => x.id === R.id); return { ws: w, label: w?.title }; }
-  return { label: "en vivo" };
-}
+/* ---------- conversation ---------- */
 function threadOf(id) {
-  const out = [];
-  const hid = id.startsWith("harbor:") ? id.slice(7) : null, sw = id.startsWith("swarm:") ? id.slice(6) : null;
-  if (hid) X.harbor.inbox.filter((m) => m.from === hid || m.to === hid || (m.to === "person:leo" && m.from === hid)).forEach((m) => out.push({ sys: "harbor", ...m, me: m.from.startsWith("person:") }));
-  if (sw) X.swarm.inbox.filter((m) => m.from === sw || m.to === sw).forEach((m) => out.push({ sys: "swarm", ...m, me: false }));
-  local.intents.filter((i) => i.target === id).forEach((i) => out.push({ sys: "puente", id: i.id, text: i.text, at: i.at, state: i.state, me: true, kind: i.kind }));
+  const out = [], hid = id.startsWith("harbor:") ? id.slice(7) : null, sw = id.startsWith("swarm:") ? id.slice(6) : null;
+  if (hid) X.harbor.inbox.filter((m) => m.from === hid || m.to === hid).forEach((m) => out.push({ sys: "harbor", id: m.id, text: m.text, at: m.at, me: m.from.startsWith("person:"), from: m.from.startsWith("person:") ? "Vos" : actor("harbor:" + m.from)?.name, kind: m.kind, re: m.re, state: m.state }));
+  if (sw) X.swarm.inbox.filter((m) => m.from === sw || m.to === sw).forEach((m) => out.push({ sys: "swarm", id: m.id, text: m.text, at: m.at, me: false, from: actor("swarm:" + m.from)?.name, kind: m.kind, state: m.state }));
+  local.intents.filter((i) => i.target === id).forEach((i) => { out.push({ sys: i.sys, id: i.id, text: i.text, at: i.at, me: true, from: "Vos", kind: i.kind, re: i.re, life: i.state });
+    if (i.reply) out.push({ sys: i.sys, id: i.id + "-r", text: i.reply, at: i.at, me: false, from: actor(id)?.name, kind: "answer", re: i.id, demo: true }); });
   return out.sort((a, b) => a.at.localeCompare(b.at));
 }
-const msgEl = (m) => h("div", { class: "msg" + (m.me ? " me" : "") }, h("div", { class: "meta" }, h("span", { class: "sys" }, m.sys.toUpperCase()), m.me ? "vos" : (actor((m.sys === "swarm" ? "swarm:" : "harbor:") + m.from)?.short || m.from), "·", hm(m.at), m.kind && m.kind !== "message" ? "· " + m.kind : null, m.re ? "· re " + m.re : null),
-  h("div", {}, m.text), h("div", { class: "st" }, `${m.id} · ${m.state}`));
+const msgEl = (m) => h("div", { class: "msg" + (m.me ? " me" : "") },
+  h("div", { class: "meta" }, h("span", { class: "sys" }, (m.sys === "bridge" ? "PUENTE" : m.sys.toUpperCase())), h("b", { style: "font-weight:600;color:var(--ink2)" }, m.from || ""), "·", hm(m.at), m.kind && m.kind !== "message" ? "· " + es(m.kind) : null),
+  h("div", {}, m.text),
+  h("div", { class: "st" }, m.life ? pill(LIFE[m.life][0], LIFE[m.life][1]) : m.state ? pill(es(m.state), "todo") : null, h("span", {}, (m.id.endsWith("-r") ? "" : m.id) + (m.re ? (m.id.endsWith("-r") ? "" : " · ") + "responde a " + m.re : "")), m.me ? null : h("span", { title: "Ningún sistema firma todavía quién escribió esto" }, "· sin verificar")));
 
-function reachOf(a) {
-  if (!a) return { ok: false, text: "" };
-  if (a.id === "bridge") return { ok: true, text: "La sesión que vigila el tablero recibe el pedido como si lo escribieras vos." };
-  if (a.system === "person") return { ok: false, text: "Sos vos." };
-  if (a.kind === "subagent") return a.state === "done" ? { ok: false, text: `Un ${a.role} termina con su corrida. Escribile a la sesión que lo lanzó.` } : { ok: true, text: "Por su orquestador: el puente le escribe al vessel, que se lo pasa con SendMessage." };
-  if (a.system === "harbor") { const acc = X.harbor.accounts.find((x) => x.account === a.account);
-    if (a.state === "lost") return { ok: false, text: "Sesión perdida: no da señales desde " + hm(a.last_seen) + " UTC. Harbor ya pidió otra (w-0007)." };
-    return { ok: true, text: `Buzón de Harbor (harbor.py msg send). Lo entrega el despachador de ${a.account}${acc && acc.watcher !== "alive" ? ", que hoy no está vivo: quedará en cola" : ""}. Le llega como dato.` }; }
-  if (a.system === "swarm") return a.account === "leo-b" ? { ok: true, text: "Es tu agente: la nota atestiguada sale de swarm.keelokit.com. Desde acá, el puente usa swarm.py say (llega como dato)." } :
-    { ok: true, text: "Swarm: a otro miembro solo le llegan datos (say) o tareas (ask, route). No se le pueden dar órdenes por mensaje." };
-  if (a.system === "keelokit") return { ok: false, text: "Sesión histórica: ya terminó." };
-  return { ok: false, text: "" };
-}
-const KINDS = [["ask", "Preguntar"], ["tell", "Indicar"], ["assign", "Asignar"], ["session", "Pedir sesión"], ["pause", "Pausar"], ["approve", "Aprobar"], ["answer", "Responder"]];
-function preview(target, kind, text) {
-  const t = text || "…";
-  const q = JSON.stringify(t.length > 60 ? t.slice(0, 60) + "…" : t);
-  if (kind === "approve") {
-    if (target && target.startsWith("harbor:")) return { auth: ["you", "lo hacés vos"], cmd: "harbor.py convoy approve 12", how: "Zarpar un convoy lo aprueba una persona en su terminal; el puente no puede." };
-    return { auth: ["msg", "pedido"], cmd: "comentario en el tablero", how: "La sesión lo recibe como tu palabra y te pide confirmar en el chat si la acción es tuya." };
-  }
-  if (!target || target === "bridge") return { auth: ["msg", "pedido"], cmd: "comentario en el tablero", how: "Lo recibe la sesión que vigila el tablero." };
-  const a = actor(target), r = reachOf(a);
-  if (!r.ok) return { auth: ["no", "no llega"], cmd: "—", how: r.text };
-  if (target.startsWith("role:")) return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to <cada worker de ${target.split(" ")[1]}> ${q}`, how: "El puente resuelve el rol a las sesiones que tienen la historia." };
-  if (a.system === "harbor") {
-    if (kind === "session") return { auth: ["proto", "protocolo"], cmd: `harbor.py msg send --to harbormaster "pedido: vessel para ${a.story || "…"}"`, how: "Hoy solo el harbormaster puede hacer wanted add." };
-    if (kind === "pause") return { auth: ["proto", "protocolo"], cmd: `harbor.py account pause ${a.account}`, how: "Pausa la cuenta entera; Harbor no pausa una sola sesión." };
-    return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to ${a.raw.id}${kind === "ask" ? " --kind question" : kind === "answer" ? " --kind answer" + (crew.re ? " --re " + crew.re : "") : ""} ${q}`, how: r.text };
-  }
-  if (a.system === "swarm") {
-    if (kind === "assign") return { auth: ["proto", "protocolo"], cmd: `swarm.py ask --ref keelokit:${ctxOf().story || "<ID>"} --to ${a.account} ${q}`, how: "Una tarea: la reglas de reclamo de Swarm deciden." };
-    if (kind === "pause") return { auth: ["you", "lo hacés vos"], cmd: "swarm.keelokit.com → pausar", how: "Pausar un miembro lo hace su dueño desde la web de Swarm." };
-    return { auth: ["msg", "mensaje"], cmd: `swarm.py say --to ${a.account} ${q}`, how: r.text };
-  }
-  if (a.kind === "subagent") return { auth: ["msg", "mensaje"], cmd: `harbor.py msg send --to ${a.parent.slice(7)} "para ${a.name}: …"`, how: r.text };
-  return { auth: ["no", "no llega"], cmd: "—", how: r.text };
+function renderThread() {
+  const t = $("#crew .thread"); if (!t) return;
+  const items = comp.target === "bridge" ? threadOf("bridge") : threadOf(comp.target);
+  t.replaceChildren(...(items.length ? items.map(msgEl) : [h("p", { class: "callout" }, "Sin mensajes con este agente todavía.")]));
+  t.scrollTop = t.scrollHeight;
 }
 function renderCrew() {
-  const app = $("#app"); app.classList.toggle("crew-closed", !crew.open);
-  $("#crewbtn").setAttribute("aria-expanded", String(crew.open));
-  if (!crew.open) { $("#crew").replaceChildren(); return; }
-  const ctx = ctxOf(), list = actorsFor(ctx);
-  if (!crew.actor || (crew.actor !== "bridge" && !actor(crew.actor) && !crew.actor.startsWith("role:"))) crew.actor = list.find((a) => reachOf(a).ok)?.id || "bridge";
-  const targets = [["bridge", "Puente (esta sesión)"], ...list.map((a) => [a.id, `${a.short} · ${a.system}`])];
-  if (ctx.story) targets.push(["role:vessel " + ctx.story, `Rol: vessel de ${ctx.story}`]);
-  if (!targets.some(([v]) => v === crew.actor)) { const a = actor(crew.actor); if (a) targets.push([a.id, `${a.short} · ${a.system}`]); }
-  const thread = crew.actor && crew.actor !== "bridge" && !crew.actor.startsWith("role:") ? threadOf(crew.actor) : local.intents.filter((i) => i.target === crew.actor).map((i) => ({ sys: "puente", id: i.id, text: i.text, at: i.at, state: i.state, me: true }));
-  const ta = h("textarea", { "aria-label": "Mensaje", placeholder: "Escribí qué querés que sepa o haga…", oninput: (e) => { crew.text = e.target.value; drawPrev(); } });
-  ta.value = crew.text || "";
+  const app = $("#app"); app.classList.toggle("crew-on", ui.crew);
+  $("#crewbtn").setAttribute("aria-pressed", String(ui.crew));
+  if (!ui.crew) { $("#crew").replaceChildren(); return; }
+  const c = ctx(), list = actorsFor(c);
+  const valid = (id) => id && (id === "bridge" || actor(id));
+  if (!valid(comp.target)) comp.target = list.find((a) => reachOf(a).ok)?.id || "bridge";
+  const targets = [actor("bridge"), ...list];
+  if (!targets.some((a) => a.id === comp.target)) targets.push(actor(comp.target));
+  const a = actor(comp.target), ks = kindsFor(a);
+  if (!ks[comp.kind]?.ok) comp.kind = Object.keys(KINDS).find((k) => ks[k].ok) || "ask";
+  const can = Object.entries(ks).filter(([, v]) => v.ok).map(([k]) => KINDS[k].toLowerCase());
+  const ta = h("textarea", { "aria-label": "Mensaje", "data-fk": "compose", placeholder: "Escribí qué querés que sepa o haga…", oninput: (e) => { comp.text = e.target.value; drawPrev(); } }); ta.value = comp.text || "";
   const prevBox = h("div", { class: "preview", "aria-live": "polite" });
-  const drawPrev = () => { const p = preview(crew.actor, crew.kind, crew.text); prevBox.replaceChildren(h("div", { style: "display:flex;gap:6px;align-items:center;margin-bottom:3px" }, h("span", { class: "auth " + p.auth[0] }, p.auth[1]), h("span", {}, "el puente ejecuta:")), h("code", {}, p.cmd), h("div", { style: "margin-top:3px" }, p.how));
-    sendBtn.disabled = p.auth[0] === "no" || p.auth[0] === "you" || !crew.text.trim(); };
-  const sendBtn = h("button", { class: "btn", type: "button", onclick: () => {
-    const p = preview(crew.actor, crew.kind, crew.text);
-    local.intents.push({ id: "i-local-" + (local.intents.length + 1), at: new Date(X.as_of).toISOString(), kind: crew.kind, target: crew.actor, text: crew.text, state: "en cola (demo) · " + p.cmd.split(" ").slice(0, 3).join(" ") });
-    crew.text = ""; crew.re = null; renderCrew(); toast("Intent registrado (demo). En el plugin, el puente lo valida y lo ejecuta.");
-  } }, "Enviar");
+  const sendBtn = h("button", { class: "btn", type: "button", "data-fk": "send", onclick: () => {
+    const target = comp.target; sendIntent({ target, kind: comp.kind, text: comp.text.trim(), re: comp.re }); comp.text = ""; comp.re = null; ta.value = ""; drawPrev(); renderThread(); ta.focus(); toast("Pedido enviado"); } }, "Enviar");
+  const drawPrev = () => { const p = preview(a, comp.kind, comp.text);
+    prevBox.replaceChildren(h("div", { style: "display:flex;gap:6px;align-items:baseline" }, h("span", { class: "auth " + p.auth[0] }, p.auth[1]), h("span", {}, p.plain)),
+      p.cmd ? h("details", {}, h("summary", {}, "Ver detalle técnico"), h("code", {}, p.cmd)) : null);
+    sendBtn.disabled = p.auth[0] === "no" || !comp.text.trim(); };
+  const chips = h("div", { class: "chips", role: "group", "aria-label": "Tipo de pedido", style: "margin:0" }, Object.entries(KINDS).map(([k, t]) => h("button", { class: "chip", type: "button", "data-fk": "kind-" + k, "aria-pressed": String(comp.kind === k), disabled: ks[k].ok ? null : "", title: ks[k].ok ? null : ks[k].why,
+    onclick: () => { comp.kind = k; chips.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.fk === "kind-" + k))); drawPrev(); } }, t)));
+  const isPhone = innerWidth < 760;
   $("#crew").replaceChildren(
-    h("div", { class: "chead" }, h("h2", {}, "Equipo · " + (ctx.label || "")), h("button", { class: "x", type: "button", "aria-label": "Cerrar el panel de equipo", onclick: () => { crew.open = false; render(); } }, "×")),
-    h("div", { class: "cactors" }, list.length ? list.map((a) => h("button", { class: "arow", type: "button", "aria-pressed": String(crew.actor === a.id), onclick: () => { crew.actor = a.id; renderCrew(); } },
-      av(a), h("span", { class: "m" }, h("span", { class: "t" }, a.short), h("span", { class: "s" }, `${a.system} · ${stateEs[a.state] || a.state}${a.last_seen ? " · " + ago(a.last_seen) : ""}`)), a.demo ? demoTag() : null)) :
-      h("p", { class: "callout" }, "Nadie trabaja en esto ahora. Escribile al puente para empezar.")),
-    h("div", { class: "thread", "aria-label": "Conversación" }, thread.length ? thread.map(msgEl) : h("p", { class: "callout" }, "Sin mensajes todavía.")),
+    h("div", { class: "chead" }, h("h2", {}, "Equipo · " + (c.label || "")), h("button", { class: "x", type: "button", "aria-label": "Cerrar el panel de equipo", onclick: () => { ui.crew = false; render(); restoreFocus(keyOf($("#crewbtn"))); } }, "×")),
+    h("div", { class: "cactors", role: "list", "aria-label": "Agentes en este contexto" }, [actor("bridge"), ...list].map((x) => h("button", { class: "arow", type: "button", role: "listitem", "data-fk": "actor-" + x.id, "aria-pressed": String(comp.target === x.id), onclick: () => { comp.target = x.id; renderCrew(); restoreFocus("actor-" + x.id); } },
+      av(x), h("span", { class: "m" }, h("span", { class: "t" }, x.name), h("span", { class: "s" }, `${x.sub} · ${es(x.state)}${x.last_seen ? " · " + ago(x.last_seen) : ""}`))))),
+    h("div", { class: "thread", "aria-label": "Conversación", "aria-live": "polite" }),
     h("div", { class: "composer" },
-      h("label", { class: "to" }, "Para", h("select", { onchange: (e) => { crew.actor = e.target.value; renderCrew(); } }, targets.map(([v, t]) => h("option", { value: v, selected: v === crew.actor ? "" : null }, t)))),
-      h("div", { class: "seg", role: "group", "aria-label": "Tipo de pedido" }, KINDS.map(([k, t]) => h("button", { type: "button", "aria-pressed": String(crew.kind === k), onclick: () => { crew.kind = k; renderCrew(); } }, t))),
-      ta, prevBox, h("div", { class: "crow" }, h("button", { class: "btn quiet", type: "button", onclick: () => { navigator.clipboard?.writeText(crew.text); toast("Copiado"); } }, "Copiar"), sendBtn)));
-  drawPrev();
+      h("label", { class: "to" }, "Para", h("select", { "data-fk": "to", onchange: (e) => { comp.target = e.target.value; renderCrew(); restoreFocus("to"); } }, targets.map((x) => h("option", { value: x.id, selected: x.id === comp.target ? "" : null }, `${x.name} (${SYS[x.system].toLowerCase()})`)))),
+      h("div", { class: "cap" }, can.length ? "Le podés pedir: " + can.join(", ") + "." : reachOf(a).text),
+      chips, ta,
+      isPhone ? h("details", { class: "pv-wrap" }, h("summary", { class: "cap", style: "cursor:pointer" }, "Qué va a pasar"), prevBox) : prevBox,
+      h("div", { class: "crow" }, h("button", { class: "btn quiet", type: "button", onclick: () => { navigator.clipboard?.writeText(comp.text); toast("Copiado"); } }, "Copiar"), sendBtn)));
+  drawPrev(); renderThread();
 }
 
-/* ---------- breadcrumbs, tabs, render ---------- */
+/* ---------- palette: ⌘K or "/" from anywhere ---------- */
+function openPalette() {
+  const L = $("#palette"), box = L.querySelector(".pal"); const prev = keyOf(document.activeElement);
+  const items = [
+    ...[["Inicio", () => nav("home")], ["Te espera", () => nav("inbox")], ["Actividad", () => nav("activity")], ["Agentes", () => nav("crew")], ["Abrir un frente nuevo", () => openPeek("new-ws", "")], ["Glosario", () => openPeek("glossary", "")]].map(([t, go]) => ({ t, k: "ir", go })),
+    ...STAGES.map((s) => ({ t: "Etapa: " + s.name, k: "etapa", go: () => nav("stage", s.id) })),
+    ...X.workstreams.map((w) => ({ t: w.title, k: "frente", go: () => nav("ws", w.id) })),
+    ...ACTORS.filter((a) => a.demo).map((a) => ({ t: a.name, k: "agente · " + SYS[a.system].toLowerCase(), go: () => openPeek("actor", a.id) })),
+    ...D.stories.map((s) => ({ t: s.id + " · " + s.title, k: "historia · " + (STATE[s.state] || [s.state])[0], go: () => nav("story", s.id) })),
+    ...D.context.invariants.map((i) => ({ t: i.id + " · " + i.text, k: "invariante", go: () => nav("stage", "intake", "i:" + i.id) })),
+  ];
+  let sel = 0, shown = [];
+  const input = h("input", { type: "text", placeholder: "Historia, agente, etapa o acción…", role: "combobox", "aria-expanded": "true", "aria-controls": "pal-list", "aria-autocomplete": "list" });
+  const ul = h("ul", { id: "pal-list", role: "listbox" });
+  const close = () => { L.classList.remove("open"); restoreFocus(prev); };
+  const draw = () => { const q = input.value.toLowerCase(); shown = items.filter((i) => (i.t + " " + i.k).toLowerCase().includes(q)).slice(0, 40); sel = Math.min(sel, Math.max(0, shown.length - 1));
+    ul.replaceChildren(...shown.map((it, i) => h("li", { role: "option", id: "po-" + i, "aria-selected": String(i === sel), onclick: () => { close(); it.go(); } }, h("span", {}, it.t), h("span", { class: "k" }, it.k))));
+    input.setAttribute("aria-activedescendant", shown.length ? "po-" + sel : ""); ul.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); };
+  input.addEventListener("input", () => { sel = 0; draw(); });
+  input.addEventListener("keydown", (e) => { if (e.key === "ArrowDown") { sel = Math.min(sel + 1, shown.length - 1); draw(); e.preventDefault(); } else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
+    else if (e.key === "Enter" && shown[sel]) { close(); shown[sel].go(); } else if (e.key === "Escape") { close(); e.stopPropagation(); } });
+  L.querySelector(".scrim").onclick = close;
+  box.replaceChildren(input, ul); draw(); L.classList.add("open"); input.focus();
+}
+
+/* ---------- chrome ---------- */
 function crumbs() {
   const c = [["Inicio", () => nav("home")]];
   if (R.view === "inbox") c.push(["Te espera"]);
-  if (R.view === "crew") c.push(["Equipo en vivo"]);
-  if (R.view === "stage") { const s = STAGES.find((x) => x.id === R.id); c.push([s?.name, () => nav("stage", R.id)]); if (R.sub) c.push([R.sub.split(":").slice(1).join(":").replace(/^docs\/context\//, "")]); }
-  if (R.view === "story") { const s = story(R.id); c.push(["Build", () => nav("stage", "build")], [s?.epic, () => { listFilter.q = s.epic; nav("stage", "build"); }], [R.id]); }
-  if (R.view === "ws") c.push(["Frentes"], [X.workstreams.find((w) => w.id === R.id)?.title]);
-  if (R.peek && PK[R.peek.type]) c.push([R.peek.id.split(/[#:]/).pop()]);
-  $("#crumbs").replaceChildren(...c.map(([t, on], i) => h("li", {}, h("button", { type: "button", "aria-current": i === c.length - 1 ? "page" : null, onclick: on || null }, t))));
+  if (R.view === "decide") c.push(["Te espera", () => nav("inbox")], ["Decisiones del bug bash"]);
+  if (R.view === "crew") c.push(["Agentes"]);
+  if (R.view === "activity") c.push(["Actividad"]);
+  if (R.view === "stage") { const s = STAGES.find((x) => x.id === R.id); c.push([s?.name, R.sub ? () => nav("stage", R.id) : null]); if (R.sub) c.push([document.querySelector("#focus h1")?.textContent || R.sub]); }
+  if (R.view === "story") { const s = story(R.id); c.push(["Build", () => nav("stage", "build")]); if (s) c.push([s.epic, () => { ui.listQ = s.epic; nav("stage", "build"); }]); c.push([R.id]); }
+  if (R.view === "ws") c.push(["Frentes de trabajo"], [X.workstreams.find((w) => w.id === R.id)?.title || R.id]);
+  if (R.peek && document.querySelector("#peek-h")) c.push([document.querySelector("#peek-h").textContent]);
+  $("#crumbs").replaceChildren(...c.map(([t, on], i) => h("li", {}, h("button", { type: "button", "aria-current": i === c.length - 1 ? "page" : null, onclick: on || null, title: t }, t))));
 }
 function renderTabs() {
   const ib = inbox().length;
-  const T = [["home", "⌂", "Inicio"], ["inbox", "!", "Te espera"], ["stages", "≡", "Etapas"], ["ws", "⑂", "Frentes"], ["crew", "◎", "Equipo"]];
-  $("#tabs").replaceChildren(...T.map(([k, ic, t]) => h("button", { type: "button", "aria-current": (R.view === k || (k === "stages" && ["stage", "story"].includes(R.view))) ? "page" : null,
-    onclick: () => { if (k === "stages" || k === "ws") { $("#app").classList.toggle("show-side"); } else { $("#app").classList.remove("show-side"); if (k === "crew" && innerWidth < 760) { crew.open = !crew.open; render(); } else nav(k); } } },
+  const T = [["home", "⌂", "Inicio"], ["inbox", "!", "Te espera"], ["side", "≡", "Proyecto"], ["activity", "≋", "Actividad"], ["crew-drawer", "◎", "Equipo"]];
+  $("#tabs").replaceChildren(...T.map(([k, ic, t]) => h("button", { type: "button", "aria-current": R.view === k || (k === "side" && ["stage", "story", "ws"].includes(R.view)) ? "page" : null,
+    onclick: () => { if (k === "side") $("#app").classList.toggle("show-side"); else { $("#app").classList.remove("show-side"); if (k === "crew-drawer") { ui.crew = !ui.crew; render(); } else nav(k); } } },
     h("span", { class: "ic", "aria-hidden": "true" }, ic), t, k === "inbox" && ib ? h("span", { class: "badge" }, String(ib)) : null)));
 }
-function render() {
-  renderSide(); renderList(); crumbs(); renderTabs();
-  const f = (V[R.view] || V.home)() || [callout("", null, "No encontré esa vista.")];
-  $("#focus").replaceChildren(h("div", { class: "focus-in" }, f));
-  $("#focus").scrollTop = 0;
-  renderCrew(); renderPeek();
-  const t = document.querySelector("#focus h1"); $("#announce").textContent = t ? t.textContent : "";
+function renderBanner() {
+  $("#banner").replaceChildren(ui.demo ? h("div", { class: "banner", role: "note" }, h("b", {}, "Modo demo"), h("span", { class: "hide-m" }, "Harbor, Swarm y las corridas de agentes son inventados para mostrar cómo se vería. Los agentes de demo tienen el borde punteado."), h("span", { class: "sp" }),
+    h("button", { class: "iconbtn", type: "button", onclick: () => { ui.demo = false; overlay(); render(); } }, "Ocultar demo")) :
+    h("div", { class: "banner", role: "note" }, h("span", {}, "Solo datos reales del repo."), h("span", { class: "sp" }), h("button", { class: "iconbtn", type: "button", onclick: () => { ui.demo = true; overlay(); render(); } }, "Mostrar demo")));
+  const b = $("#bridge"); b.className = "bridge" + (X.bridge.state === "connected" ? "" : " off");
+  b.replaceChildren(h("span", { class: "txt" }, X.bridge.state === "connected" ? "Puente conectado" : "Puente desconectado")); b.setAttribute("aria-label", "Puente: " + (X.bridge.state === "connected" ? "conectado" : "desconectado") + ". Qué es");
 }
-function toast(t) { const el = h("div", { class: "toast", role: "status" }, t); document.body.append(el); setTimeout(() => el.remove(), 2800); }
+let lastRoute = "";
+function render() {
+  const route = hashOf({ ...R, peek: null }), changed = route !== lastRoute, prevKey = keyOf(document.activeElement);
+  lastRoute = route;
+  renderBanner(); renderSide(); renderList(); renderTabs();
+  const f = (V[R.view] || V.home)() || [callout("", null, "No encontré esa vista.")];
+  const scroll = $("#focus").scrollTop;
+  $("#focus").replaceChildren(h("div", { class: "focus-in" }, f));
+  if (changed) $("#focus").scrollTop = 0; else $("#focus").scrollTop = scroll;
+  renderCrew(); renderPeek(); crumbs();
+  if (R.peek) return;
+  if (changed) { $("#focus h1")?.focus({ preventScroll: true }); $("#announce").textContent = $("#focus h1")?.textContent || ""; }
+  else restoreFocus(prevKey);
+}
+function renderPeek() {
+  const P = $("#peek");
+  const p = R.peek && PK[R.peek.type] ? PK[R.peek.type](R.peek.id) : null;
+  if (!p) { P.classList.remove("open"); return; }
+  $("#sheet").replaceChildren(h("header", {}, h("div", { class: "t" }, h("p", { class: "eyebrow" }, p.eyebrow), h("h2", { id: "peek-h", tabindex: "-1" }, p.title)),
+    h("button", { class: "x", type: "button", "aria-label": "Cerrar", onclick: closePeek }, "×")), h("div", { class: "pb" }, p.body));
+  P.classList.add("open"); setTimeout(() => $("#peek-h")?.focus(), 20);
+}
+$("#peek").addEventListener("click", (e) => { if (e.target.dataset.close != null) closePeek(); });
+function toast(t) { const el = h("div", { class: "toast", role: "status" }, t); document.body.append(el); setTimeout(() => el.remove(), 2600); }
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { if (R.peek) { closePeek(); e.preventDefault(); } else if (innerWidth < 1280 && crew.open) { crew.open = false; render(); } }
-  if (e.key === "/" && !e.target.closest("input,textarea,select")) { const s = $("#list .search"); if (s) { s.focus(); e.preventDefault(); } }
+  if ($("#palette").classList.contains("open")) return;
+  if (R.peek && e.key === "Tab") { const f = [...$("#sheet").querySelectorAll("button, a, input, textarea, select, [tabindex]:not([tabindex='-1'])")].filter((x) => !x.disabled);
+    if (f.length) { const i = f.indexOf(document.activeElement); if (e.shiftKey && i <= 0) { f[f.length - 1].focus(); e.preventDefault(); } else if (!e.shiftKey && i === f.length - 1) { f[0].focus(); e.preventDefault(); } } }
+  if (e.key === "Escape") { if (R.peek) { closePeek(); e.preventDefault(); } else if (ui.crew) { ui.crew = false; render(); restoreFocus(keyOf($("#crewbtn"))); } else if ($("#app").classList.contains("show-side")) $("#app").classList.remove("show-side"); }
+  if ((e.key === "k" && (e.metaKey || e.ctrlKey)) || (e.key === "/" && !e.target.closest("input,textarea,select"))) { e.preventDefault(); openPalette(); }
 });
-$("#crewbtn").addEventListener("click", () => { crew.open = !crew.open; render(); });
+$("#crewbtn").addEventListener("click", () => { ui.crew = !ui.crew; render(); });
+$("#palbtn").addEventListener("click", openPalette);
+$("#bridge").addEventListener("click", () => openPeek("bridge", ""));
 $("#mside").addEventListener("click", () => $("#app").classList.toggle("show-side"));
 $("#theme").addEventListener("click", () => { const r = document.documentElement; const dark = r.dataset.theme ? r.dataset.theme === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.theme = dark ? "light" : "dark"; try { localStorage.setItem("kk-theme", r.dataset.theme); } catch (_) {} });
 try { const t = new URLSearchParams(location.search).get("theme") || localStorage.getItem("kk-theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}
-{ const t = new URLSearchParams(location.search).get("theme"); if (t) document.documentElement.dataset.theme = t; }
+{ const q = new URLSearchParams(location.search); if (q.get("theme")) document.documentElement.dataset.theme = q.get("theme"); if (q.get("crew") === "1") ui.crew = true; if (q.get("demo") === "0") ui.demo = false; }
+let rz; addEventListener("resize", () => { clearTimeout(rz); rz = setTimeout(render, 120); });
 
-function applyDemo() {
-  // a Harbor worker holding a story makes it in-progress (docs/ledger.md, "Harbor and Swarm")
-  for (const w of X.harbor.workers) if (w.state === "active" && w.story) { const s = story(w.story); if (s && !isDone(s)) { s.state = "in-progress"; s.demo = true; } }
-  crew.open = innerWidth >= 1280;
-}
-function start(data, demo) { D = data; X = demo; applyDemo(); buildActors(); R = parse(); render(); }
 async function boot() {
   $("#focus").replaceChildren(h("div", { class: "focus-in" }, h("section", { class: "hero", "aria-busy": "true" }, h("p", { class: "eyebrow" }, "Cargando"), h("h1", {}, "Leyendo el proyecto…"))));
-  const ed = JSON.parse(document.getElementById("keelokit-data").textContent), ex = JSON.parse(document.getElementById("keelokit-demo").textContent);
   try {
-    const d = ed || await (await fetch("../data.json")).json();
-    const x = ex || await (await fetch("demo.json")).json();
-    start(d, x);
+    const ed = JSON.parse(document.getElementById("keelokit-data").textContent), ex = JSON.parse(document.getElementById("keelokit-demo").textContent);
+    D = ed || await (await fetch("../data.json")).json();
+    XD = ex || await (await fetch("demo.json")).json();
+    overlay(); R = parse(); render();
   } catch (e) {
     $("#focus").replaceChildren(h("div", { class: "focus-in" }, h("section", { class: "hero" }, h("p", { class: "eyebrow" }, "Sin datos"), h("h1", {}, "No pude leer los datos"),
-      h("p", { class: "lead" }, md("Generá `prototypes/drilldown/data.json` con build_data.py y serví la carpeta con `python3 -m http.server`, o usá la versión con datos embebidos (`--inline`).")))));
+      h("p", { class: "lead" }, md("Generá `prototypes/drilldown/data.json` con build_data.py y serví la carpeta con `python3 -m http.server`, o usá la versión con los datos adentro (`--inline`).")))));
+    console.error(e);
   }
 }
 boot();

@@ -3,6 +3,8 @@
 Status: proposal (2026-12-04). Prototype: `prototypes/drilldown/` (open it as described in §7). Nothing here
 changes the plugin yet. §8 proposes the epic that would.
 
+The current layout is v2 (§9, `prototypes/drilldown/v2/`); §4 describes the first prototype.
+
 Who takes part and how a person directs them (Harbor, Swarm, the bridge, intents) is in
 `docs/dashboard-agents.md`, which also adds DASH-009..016.
 
@@ -194,7 +196,8 @@ right is marked (`aria-current`, a left bar).
 python3 prototypes/drilldown/build_data.py                  # writes data.json from this repo (about 30 s)
 cd prototypes/drilldown && python3 -m http.server 8000      # then open http://localhost:8000
 # or, without a server: one file with the data inside
-python3 prototypes/drilldown/build_data.py --inline /tmp/drilldown.html   # open it with file://
+python3 prototypes/drilldown/build_data.py --inline /tmp/drilldown.html   # v1, open it with file://
+python3 prototypes/drilldown/build_data.py --inline /tmp/v2.html --page prototypes/drilldown/v2/index.html   # v2
 ```
 
 `data.json` is not committed: it quotes GAP-001's text, which names a lint-suppression comment, and the
@@ -596,3 +599,68 @@ Scenario: [S2] An In line nobody serves
 ## Definition of done
 `scripts/verify.sh` green, scenarios cited by tests, `Story: DASH-008`.
 ~~~~
+
+## 9. v2: the layout after a cold review
+
+The cascade of §4 was the first prototype. The second one, `prototypes/drilldown/v2/`, replaces it. An
+independent review (a fresh agent with the screenshots and the code, not this document's conclusions) found
+that the cascade made every level compete, and listed ten fixes. v2 applies them. §4's link and data rules
+still hold; its panel stacking does not.
+
+### What the person needs, by moment
+
+| Moment | What they need to see | What they must be able to do | Where in v2 |
+|---|---|---|---|
+| Opening the project | where it is, the one next step, what waits for them, who works now | open the next step; answer or approve | Inicio: the hero with the next step, "Te espera", "Ahora" |
+| Intake and PRD | the context, open questions, invariants; scope, metrics, coverage | answer a gap; reopen the stage; approve a change with its evidence | Etapas → Intake, PRD; a workstream's "Qué estás aprobando" |
+| Build | which step each story is at, which agent works, what each one concluded | ask or tell an agent or a role; assign a task; ask for a session; open a branch of work | the story focus: Ciclo, Quién trabajó, the Equipo drawer |
+| Something waits | the question with its options, the approval with its evidence, the alert with its cause | answer with one click, or in their own words; decide one by one | Te espera; the decision queue (`#/decide/<date>`) |
+| Landing and release | what a convoy carries, its verify runs, what only they can approve | answer the harbormaster; copy the approval command for their terminal | Ship → convoy |
+| Any time | what happened, across the three systems; any id | go back to any stage; open a new workstream; find anything | Actividad; the sidebar's Etapas and Frentes; ⌘K |
+
+### Layout rules
+
+- **Three zones at most.** Sidebar, focus, and either the list of siblings or the crew drawer, never both on a
+  laptop. The focus column holds cards, at most 860 px wide.
+- **Focus mode.** Opening a story, a workstream, a stage item or a decision folds the sidebar into a 60 px rail
+  (icons, stage dots, workstream dots; » expands it). The sibling list fades to 55 % until hovered or focused.
+- **The crew drawer opens on demand**: "Hablar con el equipo", "Preguntarle", an inbox answer, or the Equipo
+  button. It is closed on arrival everywhere.
+- **Leaves open as peeks** (an agent, a run, a round, an escape, a commit, a scenario, a task): a sheet over the
+  focus, with a focus trap; Escape returns focus to what opened it.
+- **Not a cascade.** Etapas stay in the sidebar, each with its state, and any of them can be reopened. Reopening
+  opens a **workstream** (frente de trabajo): a line of work with its own path through the stages, its agents,
+  what it produced and what waits for the person. Workstreams run in parallel and are listed like Claude
+  Desktop's conversations.
+
+### Directing agents
+
+- **One name per agent**, the same in every place: "Vessel · HARN-023", "Breaker en frío · ronda 2",
+  "Despachador · leo-a", "Ana · Codex". A demo agent has a dashed ring.
+- **The composer adapts to the target.** "Para" lists the bridge and the agents of the current context. It says
+  "Le podés pedir: …". The kinds a target can't receive are disabled with the reason (a finished subagent;
+  a lost session; pausing someone else's Swarm agent).
+- **Before sending**, a plain sentence says how it arrives and with what authority (pedido, mensaje,
+  protocolo, lo hacés vos, no le llega). The command the bridge would run is behind "Ver detalle técnico".
+- **After sending**, the message follows its life: En cola → Entregado → Leído → Respondido, with the record id
+  and the answer in the thread. Every message from an agent says "sin verificar".
+- **Questions with options** are answered with one click from the inbox, the convoy or the workstream. "Otra
+  respuesta…" opens the composer with the reply wired to the question (`--re`).
+- **Approvals show their evidence** (the scope lines added, the stories they bring, the documents) and take
+  Aprobar, Pedir cambios or Rechazar; the last two need a reason. The decision is recorded with its time.
+
+### Trust, accessibility, mobile
+
+- One banner says what is demo, with a switch to hide it; no per-row tags.
+- Focus never drops to the page: re-renders keep the focused control (chips, filters, the target select), and
+  route changes move focus to the new heading. A skip link, ⌘K or "/" from anywhere, Escape closes the top
+  layer. All text tokens were darkened (light) or lifted (dark) to keep AA on their surfaces.
+- On a phone: one screen at a time, bottom tabs (Inicio, Te espera, Proyecto, Actividad, Equipo), the crew's
+  agents as a horizontal strip so the thread keeps its room, "Qué va a pasar" folded.
+
+### Still open
+
+- The bridge offline: the chip turns red, but the composer should then queue intents for when it returns.
+- Cost, tokens and session caps per agent and account: shown as "no registrado hoy" until the run log records them.
+- A branch map (workstreams forking from stages and merging back) and notifications outside the page.
+- Contrast was checked by eye after darkening tokens; the dashboard's `A11Y-2` test should cover the new page.
