@@ -22,7 +22,8 @@ list, by heading, in English or Spanish. And a warning when a story looks bigger
 Headings, case and accents ignored: `## Context` / `## Contexto`; `## User story` / `## Historia de usuario`;
 `## Acceptance criteria` / `## Criterios de aceptación`; `## Testable units` / `## Unidades testeables`;
 `## Definition of done` / `## Definición de terminado`. The "Does NOT do" list is a line in the Context section
-starting with `Does NOT do` or `No hace` (case ignored, a bold or list marker allowed before it).
+starting with `Does NOT do` or `No hace` and followed by a colon or the end of the line (case ignored, a bold
+or list marker allowed before it).
 
 Does NOT do:
 - Judge the quality of a section (that is PLAN-004's backlog auditor).
@@ -78,3 +79,6 @@ below, `Story: PLAN-003` trailer on the completing commit.
 - Round 2 · head 7f55ba409c6b84fb60d7ef7ede92b701b0e595dc · 4 findings: ESC-670, ESC-671, ESC-672, ESC-673 · fixed in 0c4f8a4 (tests), f1aea2f
   - MEDIUM: a fence opened inside a list item or a quote hid the headings after it (ESC-670). LOW: comment marks inside a code span hid sections (ESC-671); a heading or Does NOT do line after a tab, an NBSP or 4 spaces counted, and U+2028 split lines (ESC-672); scenarios inside a comment counted toward the size warning (ESC-673). The pre-existing quadratic scenario pattern on blank lines (ESC-674) fixed in the same commit.
   - Held: round 1's fixes, EN/ES headings, done and upkeep stories, the thresholds, INV-006, both copies alike.
+- Round 3 · head 5be29dfb4d5d1733844b218e826793f7c08a8113 · 2 findings: ESC-675, ESC-676 · fixed in 87da3a3 (tests), 09a95f3
+  - LOW: underscore emphasis around the Does NOT do label was refused (ESC-675); a Spanish sentence starting "No hace falta" passed for the list, so the label now needs a colon or the end of the line (ESC-676).
+  - Held: round 1 and 2's fixes, fences in lists and quotes, code spans, CRLF, done and upkeep stories, the thresholds, INV-006, linear time on 40 MB inputs, both copies alike, TRACE-1 unchanged.
