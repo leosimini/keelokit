@@ -2,8 +2,15 @@
 The skills and the PRD template are prose: these tests read them and check the rules are written.
 Run: python3 -m unittest tests.test_feature_intake -q"""
 import re
+import shutil
+import sys
+import tempfile
+import textwrap
 import unittest
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_doctor_prd as prd_fixture  # noqa: E402  (the module, not its class: its tests don't run twice)
 
 REPO = Path(__file__).resolve().parents[1]
 PLAN_INTAKE = "skills/plan-intake/SKILL.md"
@@ -34,6 +41,11 @@ def sentences(body: str) -> list[str]:
     return re.split(r"(?<=[.;])\s+|\s+(?=- )", flat)
 
 
+def paragraphs(body: str) -> list[str]:
+    """Blocks split at blank lines and at the start of each bullet or numbered step."""
+    return re.split(r"\n\s*\n|\n(?=\s*(?:- |\d+\. ))", body)
+
+
 def feature_mode(test: unittest.TestCase) -> str:
     sec = section(text(PLAN_INTAKE), r"feature mode")
     test.assertTrue(sec.strip(), f"{PLAN_INTAKE} has a heading with 'feature mode' in it, and text under it")
@@ -46,7 +58,10 @@ class FeatureIntakeTest(unittest.TestCase):
     def test_PLAN_005_S1_plan_intake_has_a_feature_mode_that_starts_from_the_prd(self):
         sec = feature_mode(self)
         self.assertIn("docs/prd.md", sec, "feature mode starts from an existing docs/prd.md")
-        self.assertRegex(sec, r"(?i)gate 2|approved", "feature mode is for a PRD already approved at gate 2")
+        self.assertRegex(sec, r"(?is)\bstatus\b.{0,80}\bapproved\b",
+                         "feature mode's precondition: the PRD's Status line says approved")
+        self.assertRegex(sec, r"(?i)\bapprov\w*\b[^.|\n]{0,60}\bfirst\b|\bfirst\b[^.|\n]{0,60}\bapprov",
+                         "feature mode says what to do when the PRD is not approved: approve it first")
         self.assertIn("docs/context", sec, "feature mode reads the existing context first")
 
     def test_PLAN_005_S1_feature_mode_asks_only_the_delta(self):
@@ -97,6 +112,7 @@ class FeatureIntakeTest(unittest.TestCase):
                 and re.search(r"(?i)\b(why|reason)\b", s)]
         self.assertTrue(hits, "one sentence says a line that moves bucket gets a Changes row with the reason why")
         self.assertRegex(both, r"(?i)keeps? its id", "a line that moves keeps its id")
+        self.assertRegex(feature_mode(self), r"(?i)keeps? its id", "feature mode says a line that moves keeps its id")
 
     def test_PLAN_005_S2_the_amendment_is_approved_before_any_story(self):
         sec = feature_mode(self)
@@ -130,6 +146,137 @@ class FeatureIntakeTest(unittest.TestCase):
         rows = [line for line in text(ROUTER).splitlines()
                 if "plan-intake" in line and re.search(r"(?i)feature mode", line) and re.search(r"(?i)\bPRD\b|prd\.md", line)]
         self.assertTrue(rows, f"{ROUTER} has a route: a new feature on a project with a PRD → plan-intake's feature mode")
+
+    # Reviewer findings (PLAN-005 review)
+    def test_PLAN_005_S1_r4_the_router_and_feature_mode_need_an_approved_prd_status(self):
+        router = text(ROUTER)
+        rows = [line for line in router.splitlines()
+                if re.search(r"(?i)feature mode", line) and re.search(r"(?i)\bstatus\b.{0,80}\bapproved\b", line)]
+        self.assertTrue(rows, f"{ROUTER}: the feature-mode route is taken when the PRD's Status line says approved")
+        self.assertRegex(router, r"(?i)\bapprov\w*\b[^.|\n]{0,60}\bfirst\b|\bfirst\b[^.|\n]{0,60}\bapprov",
+                         f"{ROUTER} says what to do when the PRD is not approved: approve it first")
+
+    def test_PLAN_005_S3_r1_a_move_to_out_of_a_built_line_adds_an_in_line_for_the_removal(self):
+        def says_it(body: str) -> bool:
+            return any(re.search(r"\bOut\b", p) and re.search(r"(?i)\b(built|done)\b", p)
+                       and re.search(r"\bIn\b", p) and re.search(r"(?i)remov", p) and re.search(r"(?i)\bserv", p)
+                       for p in paragraphs(body))
+        for where, body in (("plan-intake's feature mode", feature_mode(self)),
+                            (PLAN_BACKLOG, text(PLAN_BACKLOG)), (PRD_TEMPLATE, text(PRD_TEMPLATE))):
+            with self.subTest(where):
+                self.assertTrue(says_it(body), f"{where}: one paragraph says a built (done) line moved to Out "
+                                               "adds an In line for the removal, which the removal story serves")
+
+    def test_PLAN_005_S2_r2_the_amendment_shown_lists_the_done_stories_of_each_line_moved_to_out(self):
+        hits = [p for p in paragraphs(feature_mode(self))
+                if re.search(r"(?i)\b(show|present)", p) and re.search(r"(?i)done stor", p)
+                and re.search(r"\bOut\b", p) and re.search(r"(?i)remov", p)]
+        self.assertTrue(hits, "the step that shows the amendment lists the done stories serving each line moved to "
+                              "Out, and the removal")
+
+    def test_PLAN_005_S3_r3_moving_a_line_back_to_in_goes_through_feature_mode(self):
+        hits = [p for p in paragraphs(text(PLAN_BACKLOG))
+                if re.search(r"(?i)\bback\b", p) and "plan-intake" in p and re.search(r"(?i)feature mode", p)
+                and re.search(r"\bChanges\b", p) and re.search(r"(?i)approv", p)]
+        self.assertTrue(hits, "plan-backlog: moving a line back to In goes through plan-intake's feature mode "
+                              "(a Changes row and the person's approval), not done in plan-backlog")
+
+    def test_PLAN_005_S3_r5_an_open_story_whose_line_moved_to_later_or_out_is_dropped_or_re_pointed(self):
+        hits = [p for p in paragraphs(text(PLAN_BACKLOG))
+                if re.search(r"(?i)\bopen stor", p) and re.search(r"\bLater\b", p) and re.search(r"\bOut\b", p)
+                and re.search(r"(?i)\bdrop", p) and re.search(r"\bIn\b", p)]
+        self.assertTrue(hits, "plan-backlog: one bullet says an open story whose line moved to Later or Out is "
+                              "dropped or re-pointed to In ids")
+
+    def test_PLAN_005_S2_r6_the_amendment_is_committed_with_its_stories(self):
+        hits = [s for s in sentences(feature_mode(self))
+                if re.search(r"(?i)commit", s) and re.search(r"(?i)amend|PRD", s) and re.search(r"(?i)stor", s)
+                and re.search(r"(?i)together|same commit|one commit", s)]
+        self.assertTrue(hits, "feature mode: the PRD amendment is committed together with its stories")
+
+
+class RemovalStoryDoctorTest(unittest.TestCase):
+    """S3, reviewer finding 1: the removal path passes the doctor. A built line moved to Out, an In line added for
+    the removal, the done story still serving the old line and an open removal story serving the new one: no
+    PRD-1 error. Fixture as tests/test_doctor_prd.py's PrdDoctorTest."""
+
+    BUILT = "- [SC-004] (must) Pick the hairdresser — for the client\n"
+    REMOVAL = "- [SC-031] (must) Remove picking the hairdresser — for the client\n"
+    CHANGES = ("\n## Changes\n| Date | Change | Why | Approved by |\n|---|---|---|---|\n"
+               "| 2030-01-15 | SC-004 moved from In to Out; SC-031 added to In (must) | one hairdresser only now | Ana |\n")
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.write(".keelokit/bin/doctor.py", prd_fixture.DOCTOR.read_text())
+        self.write(".keelokit/bin/ledger.py", prd_fixture.LEDGER.read_text())
+        self.write(".github/workflows/ci.yml", prd_fixture.CI)
+        self.write("eslint.config.mjs", "rules: { 'no-explicit-any': 'error', 'no-console': 'off' }")
+        for f in ("product", "domain", "constraints", "environments"):
+            self.write(f"docs/context/{f}.md", f"# {f}\n")
+        self.write("docs/context/gaps.md",
+                   "| Id | File | Missing | Owner | Question | Blocking |\n|---|---|---|---|---|---|\n")
+        self.write(".keelokit/harness/rules.toml", prd_fixture.PRD_RULE)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.com")
+        self.git("config", "user.name", "T")
+
+    def write(self, rel: str, body: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(body))
+
+    def git(self, *args: str) -> str:
+        return prd_fixture.sh(self.root, "git", *args)
+
+    def commit(self, message: str) -> None:
+        self.git("add", "-A")
+        self.git("commit", "-qm", message, "--allow-empty")
+
+    def doctor(self) -> str:
+        return prd_fixture.sh(self.root, "python3", ".keelokit/bin/doctor.py")
+
+    def story(self, sid: str, serves: str, extra: str = "") -> None:
+        epic, slug = sid.split("-")[0], sid.lower()
+        self.write(f"backlog/stories/{sid}-x.md",
+                   prd_fixture.STORY.format(id=sid, epic=epic, slug=slug, extra=f"serves = {serves}\n{extra}"))
+
+    def done(self, sid: str, journey: str = "") -> None:
+        title = f"it('{journey} the client books a slot', () => {{}})\n" if journey else ""  # JRN-1
+        self.write(f"apps/api/{sid.lower()}.test.ts", f"it('{sid}.S1 works', () => {{}})\n" + title)  # TRACE-1
+        self.commit(f"feat: {sid}\n\nStory: {sid}")
+
+    def errors(self, out: str, *words: str) -> list[str]:
+        return [e for e in prd_fixture.errors_in(out) if any(w in e for w in words)]
+
+    def test_PLAN_005_S3_r1_the_removal_story_passes_the_doctor(self):
+        prd = prd_fixture.PRD
+        built = prd.replace("\n**Later:**\n", self.BUILT + "\n**Later:**\n", 1)
+        self.write("docs/prd.md", built)
+        for sid, serves in prd_fixture.SERVES.items():
+            self.story(sid, serves)
+        self.story("BOOK-004", '["SC-004"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        for sid in (*prd_fixture.SERVES, "BOOK-004"):
+            self.done(sid, "JRN-001" if sid == "BOOK-001" else "")
+        out = self.doctor()
+        self.assertEqual(prd_fixture.errors_in(out), [], "fixture: the built project is healthy\n" + out)
+
+        # The amendment: SC-004 moves to Out, SC-031 is added to In for the removal.
+        amended = prd.replace("\n**Later:**\n", self.REMOVAL + "\n**Later:**\n", 1)
+        amended = amended.replace("**Out (explicitly):**\n",
+                                  "**Out (explicitly):**\n" + self.BUILT.replace("(must) ", ""), 1) + self.CHANGES
+        self.write("docs/prd.md", amended)
+        self.commit("docs: SC-004 moves to Out, SC-031 removes it\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertTrue(self.errors(out, "SC-031"), "fixture: the removal line is In, so it needs a story\n" + out)
+
+        self.story("BOOK-005", '["SC-031"]', 'origin = "feature:2030-01-15"\n')
+        self.commit("docs: the removal story\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertEqual(self.errors(out, "PRD-1", "SC-004", "SC-031", "BOOK-004", "BOOK-005", "serves"), [], out)
+        self.assertEqual(prd_fixture.errors_in(out), [], out)
+        self.assertIn("harness healthy", out)
 
 
 if __name__ == "__main__":
