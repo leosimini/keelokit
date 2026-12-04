@@ -779,15 +779,17 @@ class StoryShapeTest(unittest.TestCase):
             with self.subTest(sid):
                 self.missing(out, sid, "does not do")
 
-    def test_PLAN_003_S2_r7_an_unclosed_comment_opened_on_a_bullet_is_an_error(self):
-        """Breaker round 7 (ESC-660): `- <!-- draft below`, never closed, is a STORY-1 error naming its line, as at
-        column 0."""
+    def test_PLAN_003_S2_r7_an_unclosed_comment_opened_on_a_bullet_hides_the_rest_of_its_item(self):
+        """Breaker round 7 (ESC-660), changed in round 8 (ESC-661): `- <!-- draft below`, never closed, hides the rest
+        of its list item, as CommonMark ends the comment with the item: the item's Does NOT do label is hidden, the
+        sections after the item are read, and there is no "never closed" error."""
         out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n- <!-- draft below\n\n"
                                                                   "  Does NOT do:\n  - x\n"})})
-        text = (self.root / "backlog/stories/AUTH-001-s.md").read_text(encoding="utf-8")
-        line = next(n for n, t in enumerate(text.split("\n"), start=1) if t.startswith("- <!--"))
+        self.missing(out, "AUTH-001", "does not do")
         errs = self.story1(out, "AUTH-001")
-        self.assertTrue(any("comment" in e.lower() and re.search(rf"\bline {line}\b", e) for e in errs), (line, out))
+        self.assertFalse(any("comment" in e.lower() for e in errs), out)
+        for section in ("user story", "acceptance criteria", "testable units", "definition of done"):
+            self.assertFalse(any(self.names(e, section) for e in errs), (section, out))
 
     def test_PLAN_003_S2_r7_a_one_line_comment_on_a_bullet_hides_only_itself(self):
         """Breaker round 7 (ESC-660): `- <!-- note -->` closes on its line; a real `Does NOT do:` line after it counts
