@@ -829,6 +829,77 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog(BOOK_002='["SC-002", "SC-010"]')
                 self.error_naming(self.doctor(), "SC-010", "Later")
 
+    # ── Round 4 findings (breaker round 4), reproduced ──
+
+    def test_PLAN_001_S1_r4_a_deeper_heading_naming_nothing_keeps_its_section_and_bucket(self):
+        """Breaker round 4 (ESC-659): a subheading that names no section or bucket (`### Payments at the counter` under
+        In, `#### Booking` under `### In (MVP)`, `### Client` under Key journeys, `### Product` under Success metrics)
+        ended the section, so the lines under it were never read: an unserved must line, a journey naming an Out line,
+        a metric with no target and a whole backlog without serves passed. A heading of the section's own level
+        (`## Risks`) still ends it."""
+        self.base()
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        for sub in ("### Payments at the counter", "### Reminders"):
+            with self.subTest(sub):
+                self.prd(old=sc3, new=f"{sc3}\n{sub}\n- [SC-004] (must) Record a cash payment — for the owner\n")
+                self.backlog()
+                self.error_naming(self.doctor(), "SC-004", "no story")
+                self.backlog(BOOK_003='["SC-003", "SC-004"]')
+                self.healthy(self.doctor())
+        with self.subTest("### In (MVP) then #### Booking"):
+            self.prd(old="**In (MVP):**\n", new="### In (MVP)\n\n#### Booking\n")
+            self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
+            out = self.doctor()
+            self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+            self.error_naming(out, "BOOK-001", "serves")
+            self.error_naming(out, "SC-001", "(must)", "no story")
+        with self.subTest("### Client under Key journeys"):
+            self.prd(PRD.replace("## Key journeys\n", "## Key journeys\n### Client\n")
+                     .replace("(SC-001, SC-002)\n", "(SC-001, SC-002)\n- [JRN-002] Client: pay online — pay (SC-020)\n"
+                                                    "- [JRN-003] Client: browse\n"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001", "JRN-002", "JRN-003", "MET-001"]')
+            out = self.doctor()
+            self.error_naming(out, "JRN-002", "SC-020")
+            self.error_naming(out, "JRN-003", "names no")
+        with self.subTest("### Product under Success metrics"):
+            self.prd(PRD.replace("## Success metrics\n", "## Success metrics\n### Product\n")
+                     .replace("| 30 a week | 2030-03-31 | one event per booking, weekly query |", "| lots | soon |  |"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
+            self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("guard: ## Risks after a subheading ends Scope"):
+            self.prd(PRD.replace(sc3, f"{sc3}\n### Payments at the counter\n- [SC-004] (could) Record a cash payment\n")
+                     + "\n## Risks\n- Few clients book online at first — a flyer in the shop\n")
+            self.backlog()
+            self.no_error_naming(self.doctor(), "without an id")
+
+    def test_PLAN_001_S1_r4_a_note_starting_with_a_bucket_word_is_no_bucket(self):
+        """Breaker round 4 (ESC-680): `**Out of hours:** bookings after 20:00 are refused.` inside In, or a
+        `### Out of hours` subheading, switched the bucket to Out, so the In lines after it needed no priority and no
+        story. A bucket label is the bucket's word, maybe a parenthetical, and a colon; `**Out (explicitly):**`,
+        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets."""
+        self.base()
+        for note in ("**Out of hours:** bookings after 20:00 are refused.", "### Out of hours",
+                     "**Fuera de horario:** no se toman turnos después de las 20:00."):
+            with self.subTest(note):
+                self.prd(old="- [SC-003] (could)",
+                         new=f"{note}\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
+                self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
+                out = self.doctor()
+                self.error_naming(out, "SC-004", "(must), (should) or (could)")
+                self.error_naming(out, "SC-003", "(could)", "no story")
+        out_bucket = "**Out (explicitly):**\n"
+        for label in ("**Out (explicitly):**", "**Out:**", "**Fuera:**", "### Out", "## Out of scope"):
+            with self.subTest(f"guard: {label}"):
+                self.prd(old=out_bucket, new=f"{label}\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        with self.subTest("guard: **Later:**"):
+            self.prd()
+            self.backlog(BOOK_002='["SC-002", "SC-010"]')
+            self.error_naming(self.doctor(), "SC-010", "Later")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
