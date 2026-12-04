@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The dashboard shows what serves each PRD line, journey and metric (PLAN-006).** The backlog stage has a table of
+  every `SC`, `JRN` and `MET` id with its bucket and priority and the stories that serve it, with their state; an In
+  line or a journey no story serves reads "No story serves it". The product stage counts Later lines too.
 - **Every line of the PRD has an id, and the doctor checks the backlog covers it (PLAN-001).** The PRD template numbers
   its metrics (`MET-nnn`), key journeys (`JRN-nnn`) and scope lines (`SC-nnn`, under In, Later or Out, each In line
   with must, should or could), and every open story lists the ids it delivers in `serves`. New rule PRD-1: the doctor

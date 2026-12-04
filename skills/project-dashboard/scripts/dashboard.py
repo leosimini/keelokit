@@ -76,6 +76,10 @@ T = {
         "gaps": "Preguntas abiertas (gaps)",
         "gaps_none": "No hay preguntas abiertas.",
         "gap_cols": ["Id", "Falta", "Quién responde", "Pregunta", "Bloquea"],
+        "cov_caption": "Qué sirve a cada línea, recorrido y métrica del PRD",
+        "cov_cols": ["Id", "Línea del PRD", "Grupo", "La sirven"],
+        "cov_buckets": {"in": "Dentro", "later": "Más adelante", "out": "Fuera"},
+        "cov_uncovered": "Ninguna historia la sirve",
         "yes": "sí",
         "no": "no",
         "invariants": "Reglas que nunca se pueden romper (invariantes)",
@@ -282,7 +286,7 @@ T = {
         "n_open_q": ("{n} pregunta abierta", "{n} preguntas abiertas"),
         "n_blocking": ("{n} bloquea", "{n} bloquean"),
         "n_inv": ("{n} invariante", "{n} invariantes"),
-        "sum_product": "{metrics} · {inn} en el alcance · {out} afuera",
+        "sum_product": "{metrics} · {inn} en el alcance · {later} para después · {out} afuera",
         "n_metrics": ("{n} métrica", "{n} métricas"),
         "sum_stack": "Aplicaciones: {apps}",
         "sum_skeleton": "Primer commit {commit}",
@@ -321,6 +325,10 @@ T = {
         "gaps": "Open questions (gaps)",
         "gaps_none": "No open questions.",
         "gap_cols": ["Id", "Missing", "Who answers", "Question", "Blocking"],
+        "cov_caption": "What serves each PRD line, journey and metric",
+        "cov_cols": ["Id", "PRD line", "Bucket", "Served by"],
+        "cov_buckets": {"in": "In", "later": "Later", "out": "Out"},
+        "cov_uncovered": "No story serves it",
         "yes": "yes",
         "no": "no",
         "invariants": "Rules that must never break (invariants)",
@@ -527,7 +535,7 @@ T = {
         "n_open_q": ("{n} open question", "{n} open questions"),
         "n_blocking": ("{n} blocking", "{n} blocking"),
         "n_inv": ("{n} invariant", "{n} invariants"),
-        "sum_product": "{metrics} · {inn} in scope · {out} out",
+        "sum_product": "{metrics} · {inn} in scope · {later} later · {out} out",
         "n_metrics": ("{n} metric", "{n} metrics"),
         "sum_stack": "Apps: {apps}",
         "sum_skeleton": "First commit {commit}",
@@ -666,13 +674,14 @@ def answers(root: Path) -> dict:
 # writes them in its own language (project-new writes English unless the user asks otherwise),
 # whatever the page's language, so each one is found by its name in every language of T, ignoring
 # case and accents. A section's heading matches a name as whole words and may go on after it ("In
-# (MVP):", "Decisiones pendientes (2)"); `**Label:**` lines are headings too for "in" and "out", which
-# the PRD writes that way inside Scope. A field is a `Label: value` line (or `**Label:** value`) naming
+# (MVP):", "Decisiones pendientes (2)"); `**Label:**` lines are headings too for "in", "later" and
+# "out", which the PRD writes that way inside Scope. A field is a `Label: value` line (or `**Label:** value`) naming
 # it exactly, or for "status" a heading naming it with the value on the next line.
 HEADINGS = {
     "metrics": {"en": ("Success metrics",), "es": ("Métricas de éxito", "Métricas")},
     "scope": {"en": ("Scope",), "es": ("Alcance",)},
     "in": {"en": ("In",), "es": ("Dentro", "Incluido")},
+    "later": {"en": ("Later",), "es": ("Más adelante", "Después")},
     "out": {"en": ("Out",), "es": ("Afuera", "Fuera", "Excluido")},
     "pending": {"en": ("Pending decisions",), "es": ("Decisiones pendientes",)},
     "status": {"en": ("Status",), "es": ("Estado",)},
@@ -733,6 +742,60 @@ def table_rows(text: str) -> list[list[str]]:
         if s.startswith("|") and not re.match(r"^\|[\s:|-]+\|?$", s):
             rows.append([c.strip() for c in s.strip("|").split("|")])
     return rows
+
+
+# The PRD's ids (PLAN-001, read as doctor.py's PRD-1 reads them): `- [SC-001] (must) …` scope lines under a
+# bold In, Later or Out label, `- [JRN-001] …` journeys and `| MET-001 | …` rows of the metrics table.
+PRD_LINE_RE = re.compile(r"^\s*[-*]\s*\[((?:SC|JRN)-\d{3})\]\s*(.*)$")
+PRD_MET_RE = re.compile(r"^\s*\|\s*(MET-\d{3})\s*\|")
+PRD_BOLD_RE = re.compile(r"^\s*\*\*([^*]+)\*\*\s*:?\s*$")
+PRIORITIES = ("must", "should", "could")
+BUCKETS = ("in", "later", "out")
+
+
+def coverage(prd: str, stories: list[dict]) -> list[dict]:
+    """One row per SC, JRN and MET id of the PRD (scope lines, then journeys, then metrics, each in PRD
+    order; an id defined twice counts once): its text, its bucket and priority (a scope line's), the
+    stories whose `serves` names it as {id, status}, and whether it is uncovered (an In line or a
+    journey no story serves). A `serves` that is not a list serves nothing."""
+    rows: dict[str, dict] = {}
+    bucket = ""
+    for line in re.sub(r"(?s)<!--.*?-->", "", prd).splitlines():
+        if line.startswith("#"):
+            bucket = ""
+            continue
+        if m := PRD_BOLD_RE.match(line):  # another bold label leaves its lines in no bucket, as PRD-1 reads it
+            bucket = next((b for b in BUCKETS if is_named(m.group(1).strip(), b)), "")
+            continue
+        if m := PRD_LINE_RE.match(line):
+            iid, text = m.group(1), m.group(2).strip()
+        elif m := PRD_MET_RE.match(line):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")] + [""]
+            iid, text = m.group(1), cells[1]
+        else:
+            continue
+        if iid in rows:
+            continue
+        kind, priority = iid.split("-")[0], ""
+        if kind == "SC" and (p := re.match(r"\((\w+)\)\s*", text)) and p.group(1) in PRIORITIES:
+            priority, text = p.group(1), text[p.end():]
+        rows[iid] = {"id": iid, "kind": kind, "text": text, "bucket": bucket if kind == "SC" else "",
+                     "priority": priority, "stories": []}
+    for st in stories:
+        serves = st.get("serves")
+        ids = {i for i in serves if isinstance(i, str)} if isinstance(serves, list) else set()
+        for iid in ids & rows.keys():
+            rows[iid]["stories"].append({"id": st["id"], "status": st.get("status", "")})
+    for r in rows.values():
+        r["uncovered"] = not r["stories"] and (r["kind"] == "JRN" or r["bucket"] == "in")
+    order = {"SC": 0, "JRN": 1, "MET": 2}
+    return sorted(rows.values(), key=lambda r: order[r["kind"]])
+
+
+def serves_of(meta: dict) -> list[str]:
+    """A story's `serves`: the ids it lists, or none when it lists none or is not a list."""
+    serves = meta.get("serves")
+    return [i for i in serves if isinstance(i, str)] if isinstance(serves, list) else []
 
 
 def split_story(text: str) -> tuple[dict, str]:
@@ -893,6 +956,7 @@ def collect(root: Path) -> dict:
             "depends_on": list(meta.get("depends_on", [])),
             "gaps": sorted(set(GAP_REF_RE.findall(body)) & open_gaps),
             "path": path.relative_to(root).as_posix(), "body": body, "origin": str(meta.get("origin", "")),
+            "serves": serves_of(meta),
         })
     # The ledger's stories with no file here (`[ledger] stories` elsewhere, or a branch behind the trunk) are
     # listed too, from their records: the page counts what the ledger counts (one reader).
@@ -910,7 +974,7 @@ def collect(root: Path) -> dict:
             "depends_on": [d for d in meta.get("depends_on", []) if isinstance(d, str)]
             if isinstance(meta.get("depends_on"), list) else [],
             "gaps": sorted(set(GAP_REF_RE.findall(body)) & open_gaps), "path": rel, "body": body,
-            "origin": str(meta.get("origin", "")),
+            "origin": str(meta.get("origin", "")), "serves": serves_of(meta),
         })
     by_id = {s["id"]: s for s in stories}
     for s in stories:
@@ -1102,15 +1166,12 @@ def collect(root: Path) -> dict:
     except json.JSONDecodeError:
         plugin_version = ""
 
-    # **In (MVP):** is a heading; other bold lines (**Buyers**) stay text inside In or Out.
+    # **In (MVP):**, **Later:** and **Out:** are headings; other bold lines (**Buyers**) stay text inside them.
     scope = re.sub(r"(?m)^\*\*([^*\n]+?)\*\*\s*$",
-                   lambda m: f"## {m[1]}" if is_named(m[1], "in") or is_named(m[1], "out") else m[0], md_section(prd, "scope"))
-    scope_in = md_section(scope, "in")
-    scope_out = md_section(scope, "out")
+                   lambda m: f"## {m[1]}" if any(is_named(m[1], b) for b in BUCKETS) else m[0], md_section(prd, "scope"))
     counts = {
         "metrics": max(len(table_rows(md_section(prd, "metrics"))) - 1, 0),
-        "in": len(re.findall(r"(?m)^\s*[-*]\s", scope_in)),
-        "out": len(re.findall(r"(?m)^\s*[-*]\s", scope_out)),
+        **{b: len(re.findall(r"(?m)^\s*[-*]\s", md_section(scope, b))) for b in BUCKETS},
         "exceptions": len(re.findall(r"(?m)^\s*\[\[exception\]\]", read(root / ".keelokit/exceptions.toml"))),
     }
 
@@ -1120,6 +1181,7 @@ def collect(root: Path) -> dict:
         "invariants": invariants, "decisions": [d.relative_to(root).as_posix() for d in decisions],
         "stack_doc": read(root / "docs/stack.md"), "diagnosis": read(root / "docs/diagnosis.md"),
         "stories": stories, "by_id": by_id, "epics": epics, "done": done,
+        "coverage": coverage(prd, stories) if prd else [],
         "has_commits": has_commits, "first_commit": first_commit, "github": github_base(root),
         "doctor": doctor, "errors": errors, "run": run, "counts": counts,
         "adrs": adrs, "bugbashes": bugbashes, "history": history, "security": security,
@@ -1520,6 +1582,9 @@ details[open]>summary .chev{transform:rotate(225deg) translateY(-2px)}
 table{border-collapse:collapse;width:100%;min-width:520px;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
 th{font:600 11px/1.3 var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+caption{text-align:left;caption-side:top;padding:0 0 10px;font:600 12px/1.2 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.served-by{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.served{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 details.doc{border:1px solid var(--line);border-radius:10px;background:var(--ground)}
 details.doc>summary{list-style:none;cursor:pointer;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 details.doc>summary::-webkit-details-marker{display:none}
@@ -1760,7 +1825,8 @@ def stage_summary(s: dict, stage: dict, t: dict) -> str:
                                       blocking=plural(t, "n_blocking", sum(g["blocking"] for g in s["gaps"])),
                                       inv=plural(t, "n_inv", len(s["invariants"])))
     if sid == "product" and s["prd"]:
-        return t["sum_product"].format(metrics=plural(t, "n_metrics", c["metrics"]), inn=c["in"], out=c["out"])
+        return t["sum_product"].format(metrics=plural(t, "n_metrics", c["metrics"]), inn=c["in"], later=c["later"],
+                                       out=c["out"])
     if sid == "stack":
         apps = s["answers"].get("apps", "")
         apps = apps or md_field(s["stack_doc"], "apps")
@@ -1827,7 +1893,26 @@ def stage_body(s: dict, stage: dict, links: Links, t: dict) -> str:
             parts.append(block(esc(t["docs"]), "".join(doc_block(rel, read(root / rel), links, t) for rel in stage["outputs"])))
     elif sid == "backlog" and s["stories"]:
         parts.append(backlog_block(s, links, t))
+        parts.append(coverage_block(s, t))
     return "".join(parts) or f'<p class="muted">{esc(t["not_yet"])}</p>'
+
+
+def story_label(st: dict, t: dict) -> str:
+    """A story's state as its pill says it: "Done · 0.3.0", "Waits for AUTH-001"."""
+    return {
+        "done": t["story_done"] + (f' · {st["version"]}' if st.get("version") else ""), "ready": t["story_ready"],
+        "progress": t["story_progress"] + (f' · {", ".join(st["branches"])}' if st.get("branches") else ""),
+        "blocked": t["story_blocked"].format(deps=", ".join(st.get("waits", []))),
+        "gap": t["story_gap"].format(gaps=", ".join(st["gaps"])),
+        "unknown": t["story_unknown"],
+    }[st["status"]]
+
+
+def story_pill(st: dict, t: dict) -> str:
+    status = st["status"]
+    why_key = "story_unknown_why" + ("_ledger" if st.get("unknown_kind") == "ledger" else "")
+    why = f' title="{esc(t[why_key])}"' if status == "unknown" else ""
+    return f'<span class="pill {"unk" if status == "unknown" else status}"{why}>{esc(story_label(st, t))}</span>'
 
 
 def story_row(st: dict, links: Links, t: dict, view: str = "") -> str:
@@ -1835,23 +1920,14 @@ def story_row(st: dict, links: Links, t: dict, view: str = "") -> str:
     by epic, a bug bash's history), so only the backlog's copies get an id, one per view:
     story-wave-X and story-epic-X. A link to #story-X lands on the copy in the view showing (UI-2)."""
     status = st["status"]
-    label = {
-        "done": t["story_done"] + (f' · {st["version"]}' if st.get("version") else ""), "ready": t["story_ready"],
-        "progress": t["story_progress"] + (f' · {", ".join(st["branches"])}' if st.get("branches") else ""),
-        "blocked": t["story_blocked"].format(deps=", ".join(st.get("waits", []))),
-        "gap": t["story_gap"].format(gaps=", ".join(st["gaps"])),
-        "unknown": t["story_unknown"],
-    }[status]
     link = ext_link(links.href(st["path"]), links, t, st["path"])
     build = f'<div class="acts">{ask(t["act_build_one"], "/keelokit:build-story " + st["id"], True)}</div>' if status == "ready" else ""
     deps = (f'<p class="muted">{esc(t["depends"])}: ' + ", ".join(f"<code>{esc(d)}</code>" for d in st["depends_on"]) + "</p>") \
         if st["depends_on"] else ""
     anchor = f' id="story-{view}-{esc(st["id"])}"' if view else ""
-    why_key = "story_unknown_why" + ("_ledger" if st.get("unknown_kind") == "ledger" else "")
-    why = f' title="{esc(t[why_key])}"' if status == "unknown" else ""
     return (f'<details class="doc story"{anchor}><summary><span class="sid">{esc(st["id"])}</span>'
             f'<span class="stitle">{esc(st["title"])}</span><span class="epic">{esc(st["epic"])}</span>'
-            f'<span class="pill {"unk" if status == "unknown" else status}"{why}>{esc(label)}</span>{CHEV}</summary>'
+            f'{story_pill(st, t)}{CHEV}</summary>'
             f'<div class="md">{f"<p>{link}</p>" if link else ""}{deps}{build}'
             f'{markdown(st["body"], links, st["path"])}</div></details>')
 
@@ -1900,6 +1976,29 @@ def backlog_block(s: dict, links: Links, t: dict) -> str:
             f'<span class="seg" role="group"><button type="button" data-show="wave" aria-pressed="true">{esc(t["by_wave"])}</button>'
             f'<button type="button" data-show="epic" aria-pressed="false">{esc(t["by_epic"])}</button></span></div>'
             f'<div data-view="wave">{by_wave}</div><div data-view="epic" hidden>{by_epic}</div>{epics_doc}')
+
+
+def coverage_block(s: dict, t: dict) -> str:
+    """PLAN-006: each PRD id (scope line, journey, metric) with the stories that serve it and their state; an In
+    line or a journey no story serves says so in words, not only in colour. Empty for a PRD without ids."""
+    if not s["coverage"]:
+        return ""
+    rows = []
+    for r in s["coverage"]:
+        where = esc(t["cov_buckets"][r["bucket"]]) if r["bucket"] else ""
+        if r["priority"]:
+            where += f' · <code>{esc(r["priority"])}</code>' if where else f'<code>{esc(r["priority"])}</code>'
+        served = "".join(
+            f'<span class="served"><a href="#story-wave-{esc(x["id"])}"><code>{esc(x["id"])}</code></a> '
+            f'{story_pill(s["by_id"][x["id"]], t)}</span>' if x["id"] in s["by_id"] else
+            f'<span class="served"><code>{esc(x["id"])}</code></span>' for x in r["stories"])
+        if r["uncovered"]:
+            served += f'<span class="pill gap">{esc(t["cov_uncovered"])}</span>'
+        rows.append(f'<tr><td><span class="tag">{esc(r["id"])}</span></td><td>{inline(r["text"])}</td>'
+                    f'<td>{where}</td><td><div class="served-by">{served}</div></td></tr>')
+    head = "".join(f'<th scope="col">{esc(c)}</th>' for c in t["cov_cols"])
+    return (f'<div class="block"><div class="scroll"><table class="coverage"><caption>{esc(t["cov_caption"])}</caption>'
+            f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div></div>')
 
 
 def modes_block(s: dict, t: dict) -> str:
