@@ -900,6 +900,103 @@ class PrdDoctorTest(unittest.TestCase):
             self.backlog(BOOK_002='["SC-002", "SC-010"]')
             self.error_naming(self.doctor(), "SC-010", "Later")
 
+    # ── Round 5 findings (breaker round 5), reproduced ──
+
+    def test_PLAN_001_S1_r5_a_bucket_label_may_say_scope_or_add_a_note(self):
+        """Breaker round 5 (ESC-681): `**In scope (MVP):**`, `**Out of scope:**`, `**Dentro del alcance:**` or
+        `**Later — after the first 100 bookings:**` named no bucket, so the lines under it kept the bucket above: an Out
+        line read as Later or In, and a story serving it passed. A bucket label is, after optional numbering, the
+        bucket's word, maybe `scope` / `of scope` / `alcance` / `del alcance` / `de alcance`, then the end, a
+        parenthetical, a colon, or a dash and free text; bold or heading. Round 4's notes (`**Out of hours:**`) stay
+        notes (test_PLAN_001_S1_r4_a_note_starting_with_a_bucket_word_is_no_bucket)."""
+        self.base()
+        for label in ("**In scope (MVP):**", "### In scope (MVP)", "**Dentro del alcance:**", "**In — must ship:**"):
+            with self.subTest(label):
+                self.prd(old="**In (MVP):**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(PRD.replace("**In (MVP):**", label).replace("(should) Reminder", "Reminder"))
+                self.error_naming(self.doctor(), "SC-002", "(must), (should) or (could)")
+        for label in ("**Out of scope:**", "**Fuera del alcance:**", "**Out — not this year:**", "### 5. Out of scope"):
+            with self.subTest(label):
+                self.prd(old="**Out (explicitly):**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        with self.subTest("**Out of scope:** right after In, an Out line keeping its (could)"):
+            self.prd(PRD.replace("**Later:**\n- [SC-010] Online payment — after the first 100 bookings\n\n", "")
+                     .replace("**Out (explicitly):**\n- [SC-020]", "**Out of scope:**\n- [SC-020] (could)"))
+            self.backlog(BOOK_002='["SC-002", "SC-020"]')
+            self.error_naming(self.doctor(), "SC-020", "Out")
+        for label in ("**Later — after the first 100 bookings:**", "### Later — v2", "**Después (v2):**", "### 4.2 Later"):
+            with self.subTest(label):
+                self.prd(old="**Later:**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "Later")
+
+    def test_PLAN_001_S3_r5_ids_define_themselves_whatever_the_section_heading(self):
+        """Breaker round 5 (ESC-682): the Scope section headed `## Features`, journeys under `## User flows` and the
+        metrics table under `## KPIs` were never read: PRD-1 went off ("no scope ids yet"), or a journey nobody serves
+        and a metric with no date passed. An id defines itself wherever it is: [SC-nnn] starting a list item or line,
+        [JRN-nnn] starting a list item, a table row whose first cell is MET-nnn; PRD-1 is on whenever the PRD has an SC
+        id. Guards: a PRD with no SC token still gets only the one "PRD-1 is off" warning (S4), and ids cited mid-line
+        (a Changes row, a journey's parentheses) are references."""
+        self.base()
+        for heading in ("## Features", "## What we build", "## 3. Funcionalidades"):
+            with self.subTest(heading):
+                self.prd(old="## Scope\n", new=f"{heading}\n")
+                self.backlog(BOOK_002='["SC-020"]', BOOK_003='["SC-001"]')  # SC-002, SC-003 unserved; SC-020 is Out
+                out = self.doctor()
+                self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+                self.error_naming(out, "SC-020", "Out")
+                self.error_naming(out, "SC-002", "(should)", "no story")
+                self.error_naming(out, "SC-003", "(could)", "no story")
+        for heading in ("## User flows", "## Flujos clave"):
+            with self.subTest(heading):
+                self.prd(PRD.replace("## Key journeys\n", f"{heading}\n")
+                         .replace("(SC-001, SC-002)\n", "(SC-001, SC-002)\n- [JRN-002] Owner: see the day — open → list (SC-001)\n"))
+                self.backlog()
+                self.error_naming(self.doctor(), "JRN-002", "no story")
+        with self.subTest("## KPIs"):
+            self.prd(PRD.replace("## Success metrics\n", "## KPIs\n").replace("| 2030-03-31 |", "| soon |"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
+            self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("guard: ids cited mid-line are references"):
+            self.prd(PRD + "\n## Changes\n| Date | Change |\n|---|---|\n"
+                           "| 2030-01-02 | [SC-003] moved from Later; MET-001 target raised to 30; JRN-001 walks SC-002 |\n"
+                           "\nSee [SC-001] and [JRN-001] for the first release.\n")
+            self.backlog()
+            out = self.doctor()
+            self.assertNotIn("twice", out)
+            self.healthy(out)
+        with self.subTest("guard: no SC token at all"):
+            self.prd(PRD_OLD)
+            out = self.doctor()
+            self.assertEqual(errors_in(out), [], out)
+            self.assertEqual(len([w for w in warnings_in(out) if "PRD-1" in w]), 1, out)
+
+    def test_PLAN_001_S1_r5_an_indented_sub_bullet_belongs_to_its_item(self):
+        """Breaker round 5 (ESC-683): an indented sub-bullet (a note under a scope line, numbered steps under a journey)
+        read as a line of its own: "scope line without an id" or "journey without an id" on a valid PRD."""
+        self.base()
+        sc1 = "- [SC-001] (must) Book a slot — for the client\n"
+        jrn = "get the reminder (SC-001, SC-002)\n"
+        for case, old, new in (
+            ("a note under a scope line", sc1, sc1 + "  - done when a booking takes 3 taps or fewer\n"),
+            ("a deeper note, four spaces", sc1, sc1 + "    * the slot is held for 10 minutes\n"),
+            ("steps under a journey", jrn, jrn + "  1. open the link\n  2. pick a slot\n"),
+            ("a note under an Out line", "- [SC-020] Several branches — one shop only\n",
+             "- [SC-020] Several branches — one shop only\n  - revisit after a second shop opens\n"),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "without an id")
+                self.healthy(out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
