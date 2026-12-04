@@ -844,6 +844,39 @@ class StoryShapeTest(unittest.TestCase):
             with self.subTest(sid):
                 self.assertEqual(self.story1(out, sid), [], (sid, out))
 
+    # ── Round 9: cold breaker 9 ───────────────────────────────────────────────────────────────────────────────
+    P2_CONTEXT = ("## Context\nTo reproduce:\n\n1. Run the doctor:\n\t```bash\n\t# from the repo root\n"
+                  "\tpython3 .keelokit/bin/doctor.py\n\t```\n\nDoes NOT do:\n- x.\n")
+
+    def test_PLAN_003_S2_r9_a_tab_indented_fence_in_a_list_item_stays_code(self):
+        """Breaker round 9 (ESC-663): a fence in `1. ` indented by a tab was measured at column 0, so its `# from the
+        repo root` read as an h1 that ended the Context: a false missing Does NOT do error. A tab advances to the next
+        multiple of 4, so the fence is in the item and the comment is code."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": self.P2_CONTEXT})})
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
+    def test_PLAN_003_S2_r9_a_label_in_a_tab_indented_fence_in_a_list_item_does_not_count(self):
+        """Breaker round 9 (ESC-663): the only `Does NOT do:` in the Context sits in a tab-indented fence in a list
+        item, which a renderer shows as code; it was read as text and counted: a false pass."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nA story file looks like:\n\n"
+                                                                  "- the Context, e.g.\n\t```markdown\n\tDoes NOT do:\n"
+                                                                  "\t- y\n\t```\n"})})
+        self.missing(out, "AUTH-001", "does not do")
+
+    def test_PLAN_003_S2_r9_a_tab_recipe_line_does_not_close_a_fence_in_a_list_item(self):
+        """Breaker round 9 (ESC-663): a Makefile recipe line (a tab, as Make requires) inside a fence in a list item
+        closed the fence, so `# then deploy` read as an h1 and the closing fence opened a new one: a false error."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": "## Context\nSteps:\n\n- add the target:\n\n  ```make\n"
+                                                                  "  build:\n\tgo build ./...\n  # then deploy\n  ```\n\n"
+                                                                  "Does NOT do:\n- x.\n"})})
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
+    def test_PLAN_003_S2_r9_the_same_fence_indented_by_spaces_still_passes(self):
+        """Breaker round 9 (ESC-663), control: the round-9 list-item fence indented by 4 spaces instead of a tab passes
+        today and keeps passing."""
+        out = self.judged({"AUTH-001": body(EN, swap={"context": self.P2_CONTEXT.replace("\t", "    ")})})
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+
 
 class StoryRuleShipsTest(unittest.TestCase):
     """S5: the rule and the texts that tell a planner about it ship."""
