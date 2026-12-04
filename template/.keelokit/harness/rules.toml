@@ -249,6 +249,22 @@ why = "Money, quotas and notices broke in ways no scenario described; the rules 
 enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks", "review:verifier"]
 
 [[rule]]
+id = "QUAL-1"
+level = "MUST"
+rule = "Give every quality target in docs/context/constraints.md an id (NFR-nnn), [MUST] or [SHOULD], a number and `check: test`, `monitor` or `review`; list it in `nfrs` on each story that can break it, and prove each `check: test` target a done story lists with an active test whose title cites its id."
+why = "No stage before the story said how many people, how fast or how much data loss was fine, so each story invented its own budget, or none."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/context/constraints.md"
+
+[[rule]]
+id = "JRN-1"
+level = "MUST"
+rule = "Walk every key journey (JRN-nnn in docs/prd.md) whose serving stories are all done with an active end-to-end test whose title cites its id."
+why = "Each story's scenarios passed on their own, and nobody walked the journey they made up from its first step to its last."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
+
+[[rule]]
 id = "CRIT-1"
 level = "MUST"
 rule = "Declare `integrity` and its invariants on any story that touches a critical area (.keelokit/critical.toml), build it in full mode, and never put two stories of the same area in one wave."
