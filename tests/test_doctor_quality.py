@@ -431,9 +431,11 @@ class QualityDoctorTest(unittest.TestCase):
         self.assertNotIn("Traceback", run.stdout + run.stderr)
         return run.returncode, run.stdout
 
-    def inactive_citations_keep_the_error(self, iid: str, rule: str) -> None:
-        """Each inactive test citing `iid` (inactive_citations) leaves the `rule` error in place, and `--ci` exits 1."""
-        for case, rel, body in inactive_citations(iid):
+    def inactive_citations_keep_the_error(self, iid: str, rule: str,
+                                          cases: list[tuple[str, str, str]] | None = None) -> None:
+        """Each inactive test citing `iid` (`cases`, by default inactive_citations) leaves the `rule` error in place,
+        and `--ci` exits 1."""
+        for case, rel, body in inactive_citations(iid) if cases is None else cases:
             with self.subTest(case):
                 self.write(rel, body)
                 try:
@@ -614,6 +616,125 @@ class QualityDoctorTest(unittest.TestCase):
         self.healthy(out)
         self.done("BOOK-001", JRN_TEST)
         self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
+    # ── Breaker round 3 ──
+
+    def active_citations_count(self, cases: tuple[tuple[str, str, str], ...]) -> None:
+        """Each file in `cases` holds an active test citing NFR-001 (BOOK-001 done, the journey walked): healthy."""
+        for case, rel, body in cases:
+            with self.subTest(case):
+                self.write(rel, body)
+                try:
+                    out = self.doctor()
+                    self.no_error_naming(out, "QUAL-1")
+                    self.healthy(out)
+                finally:
+                    (self.root / rel).unlink()
+
+    def test_PLAN_002_S4_r3_an_odd_backtick_in_a_regex_or_a_bom_changes_nothing(self):
+        """Breaker round 3 (ESC-648): a regex literal with an odd number of backticks (`/`([^`]+)`/`, `/^```/m`) made
+        the reader take the rest of the file for a template literal, so a line-start `// it('NFR-001 …')` after it
+        counted; a BOM before a line-start `//` hid the comment too. An active title after such a regex still counts."""
+        commented = "// it('NFR-001 renders 1000 lines within 50 ms', () => {})\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("after /`([^`]+)`/", "apps/web/md.test.ts",
+             "it('renders inline code', () => {\n  expect(render('a `b` c')).toMatch(/`([^`]+)`/)\n})\n" + commented),
+            ("after /^```/m", "apps/web/md.test.ts", "it('renders a fence', () => {\n  expect(md).toMatch(/^```/m)\n})\n"
+                                                     + commented),
+            ("after a BOM", "apps/web/md.test.ts", "﻿" + commented + "it('something else', () => {})\n"),
+        ])
+        self.active_citations_count((
+            ("a template title after /^```ts$/m", "apps/web/md.test.ts",
+             "expect(md).toMatch(/^```ts$/m)\n"
+             "it(`NFR-001 fetches https://api.example.com within 800 ms`, () => {})\n"),
+            ("a title after /`([^`]+)`/", "apps/web/md.test.ts",
+             "expect(render('a `b` c')).toMatch(/`([^`]+)`/)\nit('NFR-001 renders 1000 lines within 50 ms', () => {})\n"),
+            ("a title after a BOM", "apps/web/md.test.ts",
+             "﻿it('NFR-001 renders 1000 lines within 50 ms', () => {})\n"),
+        ))
+
+    def test_PLAN_002_S4_r3_a_python_test_skipped_by_setup_the_module_or_a_bare_skip_proves_nothing(self):
+        """Breaker round 3 (ESC-700): a test skipped by `setUp` calling `self.skipTest(…)`, by `setUpClass` raising
+        SkipTest, by a module-level `raise unittest.SkipTest(…)` or `pytest.skip(…, allow_module_level=True)`, or by a
+        bare `skip(…)` from pytest as its first statement counted as active. A test raising an error class that is not
+        SkipTest, or a class whose setUp does other work, still counts."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        unit = "import unittest\n\n\nclass T(unittest.TestCase):\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("setUp calls self.skipTest", "tests/test_q.py",
+             unit + "    def setUp(self):\n        self.skipTest('later')\n\n"
+                    f"    def {name}(self):\n        pass\n"),
+            ("setUpClass raises SkipTest", "tests/test_q.py",
+             unit + "    @classmethod\n    def setUpClass(cls):\n        raise unittest.SkipTest('needs a database')\n\n"
+                    f"    def {name}(self):\n        pass\n"),
+            ("module-level raise unittest.SkipTest", "tests/test_q.py",
+             f"import unittest\n\nraise unittest.SkipTest('not yet')\n\n\ndef {name}():\n    pass\n"),
+            ("module-level pytest.skip", "tests/test_q.py",
+             f"import pytest\n\npytest.skip('not yet', allow_module_level=True)\n\n\ndef {name}():\n    pass\n"),
+            ("a bare skip() from pytest", "tests/test_q.py",
+             f"from pytest import skip\n\n\ndef {name}():\n    skip('later')\n"),
+        ])
+        self.active_citations_count((
+            ("raises SkipTestError, no SkipTest", "tests/test_q.py",
+             f"class SkipTestError(Exception):\n    pass\n\n\ndef {name}():\n    raise SkipTestError('x')\n"),
+            ("a setUp that does other work", "tests/test_q.py",
+             unit + "    def setUp(self):\n        self.rows = []\n\n"
+                    f"    def {name}(self):\n        self.assertEqual(self.rows, [])\n"),
+        ))
+
+    def test_PLAN_002_S2_r3_an_id_with_a_space_or_an_en_dash_is_a_malformed_id(self):
+        """Breaker round 3 (ESC-649): `[NFR 003]` and `[NFR–003]` (an en dash) under Quality targets were never read."""
+        self.base()
+        for token in ("[NFR 004]", "[NFR–004]"):
+            with self.subTest(token):
+                self.constraints(old=NFR_3, new=NFR_3 + f"- {token} [SHOULD] Every form answers within 2 s "
+                                                        "— check: review (S2)\n")
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, token.strip("[]"))
+
+    def test_PLAN_002_S2_r3_a_subsection_keeps_the_quality_targets_section(self):
+        """Breaker round 3 (ESC-649): a `###` heading inside Quality targets ended the section, so a malformed id
+        under it passed silently. A target there is still read (a story may list it) and checked."""
+        self.base()
+        sub = "### Accessibility\n"
+        self.constraints(old=NFR_3, new=NFR_3 + sub + "- [NFR-04] [SHOULD] Every form answers within 2 s "
+                                                      "— check: review (S2)\n")
+        self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-04")
+        self.constraints(old=NFR_3, new=NFR_3 + sub + "- [NFR-004] [SHOULD] Every form answers within 2 s (S2)\n")
+        self.error_naming(self.doctor(), "NFR-004")
+        self.constraints(old=NFR_3, new=NFR_3 + sub + "- [NFR-004] [SHOULD] Every form answers within 2 s "
+                                                      "— check: review (S2)\n")
+        self.backlog(BOOK_002='["NFR-004"]')
+        self.healthy(self.doctor())
+
+    def test_PLAN_002_S2_r3_an_unclosed_fence_hides_nothing(self):
+        """Breaker round 3 (ESC-701): a ``` fence never closed made the rest of constraints.md an example, so the targets
+        after it were neither read nor checked."""
+        self.base()
+        fence = "```\n"
+        for case, line, nid in (
+                ("a target with no number", "- [NFR-004] [MUST] Pages load fast — check: test (S1)\n", "NFR-004"),
+                ("a malformed id", "- [NFR-04] [MUST] Pages load within 2 s — check: test (S1)\n", "NFR-04")):
+            with self.subTest(case):
+                self.constraints(old=NFR_3, new=NFR_3 + fence + line)
+                self.error_naming(self.doctor(), nid)
+        with self.subTest("a well formed target is still defined"):
+            self.constraints(old=NFR_3, new=NFR_3 + fence + "- [NFR-005] [MUST] Pages load within 2 s "
+                                                            "— check: review (S1)\n")
+            self.backlog(BOOK_002='["NFR-005"]')
+            self.no_error_naming(self.doctor(), "NFR-005")
+
+    def test_PLAN_002_S2_r3_a_source_note_with_several_scenarios_is_no_number(self):
+        """Breaker round 3 (ESC-702): the number rule left out `(S1)` but not `(S1, S2)`, so `Pages load fast (S1, S2)`
+        passed as a target with a number."""
+        self.base()
+        self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-004] [MUST] Pages load fast (S1, S2) — check: test\n")
+        self.error_naming(self.doctor(), "NFR-004")
+        self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-004] [MUST] Pages load within 2 s (S1, S2) — check: test\n")
+        self.no_error_naming(self.doctor(), "NFR-004")
 
 
 class QualityProcessTextTest(unittest.TestCase):
