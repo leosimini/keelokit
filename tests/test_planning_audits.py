@@ -654,7 +654,7 @@ class PlanningAuditsTest(unittest.TestCase):
     def test_PLAN_004_S1_r6_the_auditor_checks_started_stories_match_their_committed_copy(self):
         _, body = self.agent(BACKLOG_AUDITOR)
         self.assertIn("git diff --quiet", body, "the file on disk is compared with the committed copy")
-        self.assertParagraph(body, [r"git diff", r"past `?ready", r"\b(missing|deleted)\b", r"NOT READY"],
+        self.assertParagraph(body, [r"git diff", r"past `?ready", r"\bmissing\b|\bdelet", r"NOT READY"],
                              "a changed or missing file of a story past ready makes the verdict NOT READY")
 
     # ESC-785: plan-backlog run on its own records its automatic stop; the CHANGELOG and design.md agree
