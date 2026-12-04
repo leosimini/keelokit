@@ -26,6 +26,17 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_dashboard as dash  # a module, not its TestCase classes, so they don't run twice here
 
+DOCTOR = Path(__file__).resolve().parents[1] / "template/.keelokit/bin/doctor.py"
+PRD_RULE = """\
+[[rule]]
+id = "PRD-1"
+level = "MUST"
+rule = "r"
+why = "w"
+enforced_by = ["script:.keelokit/bin/doctor.py"]
+when = "docs/prd.md"
+"""
+
 STORY = """\
 +++
 id = "{id}"
@@ -86,6 +97,46 @@ OLD_PRD = """\
 **Out (explicitly):**
 - Gift cards
 """
+
+
+# The same PRD in shapes the doctor's reader accepts since PLAN-001's breaker rounds and the first reading did not:
+# a `## KPIs` table known by its header, `## User flows`, a Scope section renamed, bucket labels as headings and as a
+# bold line with a note, a `**[SC-003]**` line, a note line and a change row that cite ids without defining them.
+NEW_PRD = """\
+# Shop — PRD
+
+## KPIs
+| Id | KPI | Goal | Deadline | How |
+|---|---|---|---|---|
+| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |
+| MET-002 | Reminders opened | 50 % | 2030-03-31 | one event per opened reminder |
+
+## User flows
+- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm (SC-001, SC-002)
+- [JRN-002] Owner: see the day's bookings — open the app → read the list (SC-003)
+
+## What we build
+### In scope (MVP)
+- [SC-001] (must) Book a slot — for the client
+- [SC-002] (should) Reminder the day before — for the client
+
+Note: [SC-002] needs SMS credits before launch.
+
+- **[SC-003]** (could) Day list — for the owner
+
+**Later — after the first 100 bookings:**
+- [SC-010] Online payment
+
+### Out of scope
+- [SC-020] Several branches — one shop only
+
+## Changes
+| Date | Change | Why | Approved by |
+|---|---|---|---|
+| 2030-01-10 | Moved [SC-010] from In to Later | payments provider not ready | Ana |
+"""
+
+BUCKETS = {"SC-001": "in", "SC-002": "in", "SC-003": "in", "SC-010": "later", "SC-020": "out"}
 
 
 class CoverageProject(unittest.TestCase):
@@ -367,6 +418,106 @@ class CoverageLabelsTest(CoverageProject):
                 self.assertIn(t["cov_buckets"]["later"], seen)
                 self.assertNotIn(o["cov_uncovered"], seen, f"the {lang} table says {other}'s uncovered label")
                 self.assertNotIn(o["cov_caption"], seen)
+
+
+class CoverageDoctorTest(CoverageProject):
+    """The coverage reads the PRD with the project's doctor (read_prd), so the page shows what the doctor checks."""
+
+    def with_doctor(self, source: str | None = None) -> None:
+        self.write(".keelokit/bin/doctor.py", DOCTOR.read_text() if source is None else source)
+        self.write(".keelokit/harness/rules.toml", PRD_RULE)
+
+    def doctor_unserved(self) -> set[str]:
+        """The In lines and journeys the doctor says no story serves (an error, or a warning while a done story has
+        no serves)."""
+        out = dash.sh(self.root, "python3", ".keelokit/bin/doctor.py")
+        for wrong in ("PRD-1 is off", "defined twice", "doesn't define", "under no bucket", "without an id", "malformed"):
+            self.assertNotIn(wrong, out, f"the doctor reads the fixture PRD otherwise:\n{out}")
+        return set(re.findall(r"\b((?:SC|JRN)-\d{3})\b[^\n]*?is served by no story", out))
+
+    def test_PLAN_006_S1_the_coverage_reads_a_new_format_prd_as_the_doctor_does(self):
+        self.with_doctor()
+        self.project(prd=NEW_PRD)
+        s = self.state()
+        rows = by_id(s["coverage"])
+        self.assertEqual(set(rows), ALL_IDS)
+        self.assertEqual({i: r["bucket"] for i, r in rows.items() if r["kind"] == "SC"}, BUCKETS)
+        self.assertEqual({i: rows[i]["priority"] for i in ("SC-001", "SC-002", "SC-003", "SC-010")},
+                         {"SC-001": "must", "SC-002": "should", "SC-003": "could", "SC-010": ""})
+        self.assertEqual([r["kind"] for r in s["coverage"]], ["SC"] * 5 + ["JRN"] * 2 + ["MET"] * 2)
+        self.assertEqual(rows["SC-003"]["text"], "Day list — for the owner")
+        self.assertEqual(rows["SC-002"]["text"], "Reminder the day before — for the client")  # not the note citing it
+        self.assertEqual(rows["MET-001"]["text"], "Bookings made through the app")  # the KPI column, by its header
+        self.assertIn("see the day's bookings", rows["JRN-002"]["text"])
+        self.assertEqual({i for i, r in rows.items() if r["uncovered"]}, {"SC-003", "JRN-002"})
+        self.assertEqual({k: s["counts"][k] for k in ("metrics", "in", "later", "out")},
+                         {"metrics": 2, "in": 3, "later": 1, "out": 1})
+        self.assertFalse((self.root / ".keelokit/bin/__pycache__").exists(), "loading the doctor left a __pycache__")
+        t = self.d.T["en"]
+        table = coverage_table(self.page("en"))
+        self.assertIn("could", row_text(table, "SC-003").lower())
+        self.assertIn(t["cov_uncovered"], row_text(table, "SC-003"))
+        self.assertRegex(row_text(table, "SC-010"), rf"\b{re.escape(t['cov_buckets']['later'])}\b")
+        self.assertRegex(row_text(table, "SC-020"), rf"\b{re.escape(t['cov_buckets']['out'])}\b")
+        self.assertIn("Bookings made through the app", row_text(table, "MET-001"))
+
+    def test_PLAN_006_S1_the_page_and_the_doctor_agree_on_what_nothing_serves(self):
+        self.with_doctor()
+        for name, prd in (("template format", PRD), ("new format", NEW_PRD)):
+            with self.subTest(name):
+                self.project(prd=prd)
+                uncovered = {r["id"] for r in self.state()["coverage"] if r["uncovered"]}
+                self.assertEqual(uncovered, {"SC-003", "JRN-002"})
+                self.assertEqual(self.doctor_unserved(), uncovered)
+                self.story("SHOP-005", 3, '["SC-003", "JRN-002"]')
+                self.assertEqual({r["id"] for r in self.state()["coverage"] if r["uncovered"]}, set())
+                self.assertEqual(self.doctor_unserved(), set())
+                (self.root / "backlog/stories/SHOP-005-x.md").unlink()
+
+    def test_PLAN_006_S1_the_template_format_reads_the_same_with_or_without_the_doctor(self):
+        self.with_doctor()
+        self.write("docs/prd.md", PRD)
+        stories = [{"id": "SHOP-001", "status": "done", "serves": ["SC-001", "JRN-001", "MET-001"]},
+                   {"id": "SHOP-003", "status": "blocked", "serves": ["MET-002"]}]
+        read = self.d.doctor_prd(self.root)
+        self.assertIsNotNone(read, "the doctor's read_prd was not loaded")
+        self.assertEqual(self.d.coverage(PRD, stories, read), self.d.coverage(PRD, stories))
+
+    def test_PLAN_006_S2_a_project_whose_doctor_has_no_read_prd_reads_as_before(self):
+        broken = DOCTOR.read_text().replace("def read_prd() -> dict | None:\n", "def read_prd() -> dict | None:\n    raise OSError\n", 1)
+        for name, source in (("an older doctor", "print('doctor')\n"), ("a read_prd that fails", broken),
+                             ("one that exits at import", "import sys\nsys.exit(3)\ndef read_prd(): pass\n")):
+            with self.subTest(name):
+                self.with_doctor(source)
+                self.assertIsNone(self.d.doctor_prd(self.root))
+                self.project(prd=PRD)
+                s = self.state()
+                self.assertEqual(set(by_id(s["coverage"])), ALL_IDS)
+                self.assertEqual({k: s["counts"][k] for k in ("metrics", "in", "later", "out")},
+                                 {"metrics": 2, "in": 3, "later": 1, "out": 1})
+                self.assertTrue(coverage_table(self.page("en")))
+
+    def test_PLAN_006_S2_a_prd_without_ids_counts_as_before_with_the_doctor(self):
+        self.with_doctor()
+        self.gates()
+        self.write("docs/prd.md", OLD_PRD)
+        self.story("SHOP-001", 1, None)
+        self.commit("chore: skeleton")
+        s = self.state()
+        self.assertEqual(s["coverage"], [])
+        self.assertEqual({k: s["counts"][k] for k in ("metrics", "in", "later", "out")},
+                         {"metrics": 1, "in": 2, "later": 0, "out": 1})
+
+    def test_PLAN_006_S2_loading_the_doctor_leaves_the_command_line_alone(self):
+        self.with_doctor()
+        self.write("docs/prd.md", PRD)
+        argv = ["dashboard.py", "--root", str(self.root), "--json"]
+        saved, dash.sys.argv = dash.sys.argv, list(argv)
+        try:
+            self.assertIsNotNone(self.d.doctor_prd(self.root))
+            self.assertEqual(dash.sys.argv, argv, "the doctor took --root out of the dashboard's sys.argv")
+        finally:
+            dash.sys.argv = saved
 
 
 if __name__ == "__main__":
