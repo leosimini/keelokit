@@ -47,7 +47,13 @@ Scenario: [S3] What bash keeps is not joined
 Scenario: [S4] Everyday multi-line commands pass, in time
   When a long command is split over lines with continuations (a commit message, a test run, a docker run)
   Then the Claude hook lets it through
-  And an 80 KB line of continuations is decided well within the hook's timeout
+  And an 80 KB line of up to 500 continuations is decided well within the hook's timeout
+  And a command of more than 500 continuations, a heredoc's included, is refused with what to do instead
+  And a command without continuations is read once, as written, as main read it
+
+Scenario: [S5] A continuation is judged joined however the lexer reads it
+  When the lexer misreads where a quote, a comment or a heredoc starts or ends
+  Then the command is also judged with every continuation removed, and refused if that reading is
 ```
 The guard still only blocks or lets a call through (INV-002).
 
@@ -67,7 +73,11 @@ removes them outside quotes, in double quotes, in backticks and in an unquoted h
 single quotes, `$'…'`, a comment (which ends at its newline) and a quoted heredoc's body; an escaped backslash before
 a newline, a backslash before a carriage return and a newline, and a backslash ending the command are no
 continuation (the last is dropped). `bash_problem` judges that reading, and, where it differs, also main's reading
-(each continuation a blank), so a line the lexer misreads is judged at least as main judged it. Every rule and
+(each continuation a blank), so a line the lexer misreads is judged at least as main judged it, and the naive
+reading (every continuation removed; round 2, the coordinator's call after two rounds in a row found misreads), so a
+continuation the lexer keeps where bash removes it is still judged joined. Each distinct text is judged once; a
+command without continuations is read once, as written. A command of more than 500 continuations, counted on the
+text as written, is refused: join the lines, or write the script to a file and run it. Every rule and
 helper reads the same text, the named-write, git, settings and inline-config routes included, and a shell's command
 string is read again, with its own continuations, as before. The guard area of `.keelokit/critical.toml` lists the
 new test file, so the lexer's mutants meet its tests (MUT-1).
@@ -89,9 +99,14 @@ Known limitations (fail-closed, or no worse than main thanks to the second readi
 - Where unsure, the lexer joins (round 1): an escaped character, a substitution or arithmetic just closed, and
   anything inside `${…}` start no comment and open no heredoc, and `$$` opens no ANSI-C quote.
 - Speed (fail-closed): main's `commit -n` pattern scans from every `commit` word to the end of its segment, so a line
-  of thousands of `commit` words in one segment that ends with a flag almost like `-n` takes about 24 s at 80 KB (main
-  takes as long on the same words in quotes). The joined reading can make such words where main's reading had split
-  ones; a line without a `-…n` flag is not scanned at all (round 1). Past the hook's 60 s the call is blocked.
+  of thousands of `commit` words in one segment that ends with a flag almost like `-n` takes tens of seconds at 80 KB
+  on main already. A line holding continuations is judged in up to three readings, so such a line can take two to
+  three times main's time; a line without a `-…n` flag is not scanned at all (round 1), and past the hook's 60 s the
+  call is blocked.
+- Over-block (round 2): the naive reading joins continuations in single quotes and comments too, so such text that a
+  join turns into a flag next to git is refused (main over-reads comments the same way).
+- Cap (round 2): a command of more than 500 continuations is refused, a heredoc's body included (a long script written
+  through a heredoc with many continuations is refused: write it with the Write tool instead).
 
 ## Breaker rounds
 - Round 1 · head 6184864c34ed67155b840bbf7d2558fc135107dd · 6 findings (3 HIGH, 3 MEDIUM): ESC-851 to ESC-854 · fixed in the commit that records this round
@@ -104,3 +119,10 @@ Known limitations (fail-closed, or no worse than main thanks to the second readi
   - MEDIUM, in scope, a speed regression against main (fail-closed): the joined reading fed main's quadratic
     `commit -n` pattern many more `commit` words. A line with no `-…n` flag skips that pattern; the near-miss case is
     a known limitation above. ESC-854.
+- Round 2 · head 732b7efa5e43905513a471d0d94c16dc9abda757 · 5 findings (3 HIGH, 2 MEDIUM): ESC-855 to ESC-857 · fixed in the commit that records this round
+  - HIGH, in scope, open on main too (four constructs, one cause): the lexer believed it was in a quoted heredoc body
+    or a quote where bash was not (heredoc delimiters and bodies, arithmetic, substitutions), so it kept a
+    continuation bash removes. Each misread is fixed, and, the coordinator's call as the stopping principle's simpler conservative
+    rule, the naive reading is judged too (S5). ESC-855, ESC-856.
+  - MEDIUM, in scope, a speed regression against main (fail-closed): the near-miss case of round 1 measured over
+    30 s. A command of more than 500 continuations is refused (S4). ESC-857.

@@ -3,6 +3,7 @@ python3 -m unittest discover -s tests"""
 import shutil
 import subprocess
 import unittest
+import unittest.mock
 
 import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
 
@@ -68,6 +69,53 @@ class ContinuationTest(unittest.TestCase):
         # A subshell's closing parenthesis does end a word: a comment may follow it, as in bash.
         self.assertEqual(self.module().join_continuations(f"(ls)#c{NL}ls"), "(ls)#c\nls")
 
+    def test_HARN_039_S2_a_misread_heredoc_or_arithmetic_keeps_no_continuation(self):
+        # Breaker round 2: an ANSI-C quoted delimiter, a quoted body's line of the delimiter and a backslash, a shift in
+        # `$[…]` or in a group inside arithmetic, and a substitution holding a subshell. Each left the lexer in a
+        # heredoc body or a quote bash had closed; the naive reading (every continuation removed) is judged too.
+        for cmd in (f"cat <<$'E'\nhi\nE\ngit commit -{NL}n -m x", f"cat <<'E'\nE{NL}it's\nE\ngit commit -{NL}n -m x",
+                    f"cat <<'E'\nE{NL}it's\nE\necho hi >.cla{NL}ude/settings.json",
+                    f'echo $[1<<"2"]\ngit commit -{NL}n -m x', f'echo $(( (1<<"2") ))\ngit commit -{NL}n -m x',
+                    f'(( (1<<"2") ))\ngit commit -{NL}n -m x', f"x=$((echo a) )\ncat <<'E'\nit's\nE\ngit commit -{NL}n -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_039_S4_a_command_of_too_many_continuations_is_refused(self):
+        # Round 2: 500 continuations are read, 501 refused, wherever they sit (a heredoc's body counts too).
+        guard = self.module()
+        self.assertEqual(guard.MAX_CONTINUATIONS, 500)
+        self.assertIsNone(guard.bash_problem("echo " + "a \\\n" * 500, []))
+        for cmd in ("echo " + "a \\\n" * 501, "cat <<'E'\n" + "a \\\n" * 501 + "E"):
+            with self.subTest(cmd=cmd[:12]):
+                why = guard.bash_problem(cmd, [])
+                self.assertEqual(why, guard.CONTINUATIONS_WHY)
+                self.assertIn("join the lines, or write the script to a file and run it", why)
+
+    def test_HARN_039_S5_a_continuation_is_judged_joined_however_the_lexer_reads_it(self):
+        # Round 2: even a lexer that kept every continuation (the worst misread) leaves the naive reading, where every
+        # continuation is removed, to see the word bash runs.
+        guard = self.module()
+        with unittest.mock.patch.object(guard, "join_continuations", side_effect=lambda cmd: cmd):
+            for cmd in (f"gi{NL}t commit -n -m x", f"git push --for{NL}ce", f"echo x > .cla{NL}ude/settings.json"):
+                with self.subTest(cmd=cmd):
+                    self.assertIsNotNone(guard.bash_problem(cmd, []))
+        # The naive reading's over-block: a comment that a join turns into a flag next to git (main over-reads
+        # comments the same way: `git commit -m x # -n` is refused there too).
+        self.assertIsNotNone(guard.bash_problem(f"git commit -m x # skip -{NL}n later", []))
+        self.assertIsNotNone(self.module().bash_problem("git commit -m x # skip -n later", []))
+
+    def test_HARN_039_S4_a_line_without_continuations_is_read_once_as_written(self):
+        # Main's ESC-279 lines hold no continuation: the guard reads them once, unchanged, as main did, so they cost
+        # main's time plus one linear pass of the lexer.
+        guard = self.module()
+        for pre, piece in (("git ", "-C "), ("git -C ", "-c "), ("git ", "--git-dir "), ("", "git "), ("git ", "-c a=b "),
+                           ("", "\n"), ("git ", "|"), ("echo x > ", "|"), ("", "echo x|")):
+            cmd = pre + piece * (2000 // len(piece))
+            with self.subTest(pre=pre, piece=piece), \
+                    unittest.mock.patch.object(guard, "reading_problem", wraps=guard.reading_problem) as reading:
+                guard.bash_problem(cmd, [])
+                self.assertEqual([c.args[0] for c in reading.call_args_list], [cmd])
+
     def test_HARN_039_S2_heredoc_bodies_are_read_as_bash_reads_them(self):
         # An apostrophe in a heredoc body opens no quote, so a continuation after the heredoc still joins.
         for cmd in (f"cat <<EOF\ndon't\nEOF\ngi{NL}t commit -n -m x", f"cat <<'EOF'\ndon't {NL}x\nEOF\ngi{NL}t push -f",
@@ -119,15 +167,16 @@ class ContinuationTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
     def test_HARN_039_S4_a_long_line_full_of_continuations_is_decided_in_time(self):
-        # As ESC-279's: the whole guard, both readings, on an 80 KB line of continuations in the contexts slowest to
+        # As ESC-279's: the whole guard, every reading, on an 80 KB line of 500 continuations in the contexts slowest to
         # read (a word, a comment, a heredoc opener, a substitution), within the subprocess's timeout (the hook's is 60 s).
         code = ("import sys; sys.argv = ['g']\n"
                 f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
                 "pre, piece = sys.stdin.read().split('\\0')\n"
-                "guard.bash_problem(pre + piece * (80_000 // len(piece)), [])\n")
+                "guard.bash_problem(pre + piece * 500, [])\n")
         # Round 1: joined `commit` words, no flag, for the hook-skip pattern (ESC-854).
-        for pre, piece in (("git ", f"a{NL}b "), ("", f"# c{NL}"), ("", f"cat <<E{NL}\n"), ("", f"$(a{NL}"),
-                           ("echo ", f"gi{NL}t commit <<E ")):
+        pad = "w " * 75  # 500 continuations, the most read, over 80 KB
+        for pre, piece in (("git ", f"a{NL}b {pad}"), ("", f"# c{NL}{pad}"), ("", f"cat <<E{NL}\n{pad}"),
+                           ("", f"$(a{NL}{pad}"), ("echo ", f"gi{NL}t commit <<E {pad}")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=20, env=self.env())

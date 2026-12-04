@@ -2737,7 +2737,11 @@ def strip_message_heredocs(cmd: str) -> str:
     return "\n".join(out)
 
 
-COMMENT_AFTER = " \t\n;&|()<>"  # a `#` after one of these, or first, starts a comment
+COMMENT_AFTER = " \t\n;&|()<>"
+ARITHMETIC = ("A", "a", "B", "P")
+MAX_CONTINUATIONS = 500  # more, and the command is refused: each reading grows with them (round 2)
+CONTINUATIONS_WHY = (f"QA-2: more than {MAX_CONTINUATIONS} line continuations (a backslash ending a line) are more than "
+                     "the guard reads: join the lines, or write the script to a file and run it")  # a `#` after one of these, or first, starts a comment
 WORD_END = " \t\n;&|()<>"
 
 
@@ -2752,8 +2756,10 @@ def heredoc_word(cmd: str, i: int) -> tuple[int, str, bool]:
                 quoted = True
                 word.append(cmd[i + 1])
             i += 2
-        elif c in "'\"":
+        elif c in "'\"" or (c == "$" and cmd.startswith(("$'", '$"'), i)):
             quoted = True
+            if c == "$":  # bash's delimiter is the quoted text, without the dollar (round 2)
+                i, c = i + 1, cmd[i + 1]
             end = cmd.find(c, i + 1)
             end = n if end < 0 else end
             word.append(cmd[i + 1:end])
@@ -2778,14 +2784,15 @@ def heredoc_body(cmd: str, i: int, out: list[str], delimiter: str, quoted: bool,
                 nxt = cmd.find("\n", end + 1)
                 nxt = n if nxt < 0 else nxt
                 line, end = line[:-1] + cmd[end + 1:nxt], nxt
-        elif line.endswith("\\") and end < n:
+        done = (line.lstrip("\t") if tabs else line) == delimiter  # a quoted body's line as written (round 2)
+        if quoted and line.endswith("\\") and end < n:
             line = line[:-1]
         out.append(line)
         i = end
         if i < n:
             out.append("\n")
             i += 1
-        if (line.lstrip("\t") if tabs else line) == delimiter:
+        if done:
             break
     return i
 
@@ -2798,7 +2805,8 @@ def join_continuations(cmd: str) -> str:
     Where unsure, it joins: a continuation kept where bash removes it would split a word for both of bash_problem's
     readings, while one joined where bash keeps it only changes text main's reading still sees apart (round 1)."""
     out: list[str] = []
-    # What is open: ' $' " ` ( a subshell, S a substitution ($( <( >( ), A arithmetic, { a ${…} outside double quotes.
+    # What is open: ' $' " ` ( a subshell, S a substitution ($( <( >( ), { a ${…} outside double quotes, and arithmetic,
+    # where << is a shift: A $((…)), a ((…)), B $[…], P a group inside arithmetic.
     stack: list[str] = []
     heredocs: list[tuple[str, bool, bool]] = []  # read once the line ends: (delimiter, quoted, tabs stripped)
     prev, i, n = "\n", 0, len(cmd)  # prev: the last character read, "a" after one that can't end a word
@@ -2832,6 +2840,9 @@ def join_continuations(cmd: str) -> str:
         elif cmd.startswith("$((", i):
             stack.append("A")
             piece = "$(("
+        elif cmd.startswith("$[", i):
+            stack.append("B")
+            piece = "$["
         elif cmd.startswith("$(", i):
             stack.append("S")
             piece = "$("
@@ -2848,13 +2859,17 @@ def join_continuations(cmd: str) -> str:
         elif cmd.startswith("${", i):
             stack.append("{")
             piece = "${"
-        elif top == "A":
+        elif top in ARITHMETIC:
             piece = c
-            if cmd.startswith("))", i):
+            if c == "(":
+                stack.append("P")
+            elif top == "B" and c == "]" or top == "P" and c == ")":
+                stack.pop()
+            elif top in "Aa" and cmd.startswith("))", i):
                 stack.pop()
                 piece = "))"
-            elif c == "(":
-                stack.append("(")
+            elif top in "Aa" and c == ")":  # `$((cmd) )`: a substitution holding a subshell, not arithmetic (round 2)
+                stack[-1] = "S" if top == "A" else "("
         elif top == "{":
             piece = c
             if c == "}":
@@ -2863,8 +2878,8 @@ def join_continuations(cmd: str) -> str:
             stack.append("S")
             piece = cmd[i:i + 2]
         elif c == "(":
-            stack.append("A" if cmd.startswith("((", i) else "(")
-            piece = "((" if stack[-1] == "A" else "("
+            stack.append("a" if cmd.startswith("((", i) else "(")
+            piece = "((" if stack[-1] == "a" else "("
         elif c == ")":
             piece = c
             if top in ("(", "S"):
@@ -2903,22 +2918,30 @@ def join_continuations(cmd: str) -> str:
         else:
             piece = c
         out.append(piece)
-        prev = "a" if piece == "))" else piece[-1]  # arithmetic is part of a word too
+        prev = "a" if piece in ("))", "]") and top in ARITHMETIC else piece[-1]  # arithmetic is part of a word too
         i += len(piece)
     return "".join(out)
 
 
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
     """Why the guard refuses a shell command, or None. HARN-039: the command is read with its continuations as bash
-    reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293): a
-    line the lexer misreads (a `case` pattern in `$(…)`, quotes nested in `${…}`) is still judged as main judged it."""
+    reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293), and
+    with every continuation removed (round 2): a line the lexer misreads (a `case` pattern in `$(…)`, quotes nested in
+    `${…}`) is still judged as main judged it, and a continuation the lexer keeps where bash removes it is judged
+    joined. A command of more than MAX_CONTINUATIONS continuations is refused."""
+    if cmd.count("\\\n") > MAX_CONTINUATIONS:  # every one, a heredoc's included: the lexer isn't trusted to count
+        return CONTINUATIONS_WHY
     allow = committed_registry() if allow is None else allow
-    joined = join_continuations(cmd)
-    why = reading_problem(joined, cmd, allow, depth)
-    blanked = re.sub(r"\\\r?\n", " ", cmd)
-    if why is None and blanked != joined:
-        why = reading_problem(blanked, cmd, allow, depth)
-    return why
+    readings = [cmd]  # no continuation and no backslash at the end: read once, as written, as main read it
+    if "\\\n" in cmd or cmd.endswith("\\"):
+        readings = []
+        for reading in (join_continuations(cmd), re.sub(r"\\\r?\n", " ", cmd), cmd.replace("\\\n", "")):
+            if reading not in readings:  # each distinct text judged once
+                readings.append(reading)
+    for reading in readings:
+        if why := reading_problem(reading, cmd, allow, depth):
+            return why
+    return None
 
 
 def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str | None:
