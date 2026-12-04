@@ -86,5 +86,21 @@ Known limitations (fail-closed, or no worse than main thanks to the second readi
   read as a heredoc, as bash reads it.
 - A backslash ending the command is dropped (bash keeps it under `-c`, drops it at the end of a file): the guard
   reads the word without it, which can only make a flag look like itself.
+- Where unsure, the lexer joins (round 1): an escaped character, a substitution or arithmetic just closed, and
+  anything inside `${…}` start no comment and open no heredoc, and `$$` opens no ANSI-C quote.
+- Speed (fail-closed): main's `commit -n` pattern scans from every `commit` word to the end of its segment, so a line
+  of thousands of `commit` words in one segment that ends with a flag almost like `-n` takes about 24 s at 80 KB (main
+  takes as long on the same words in quotes). The joined reading can make such words where main's reading had split
+  ones; a line without a `-…n` flag is not scanned at all (round 1). Past the hook's 60 s the call is blocked.
 
 ## Breaker rounds
+- Round 1 · head 6184864c34ed67155b840bbf7d2558fc135107dd · 6 findings (3 HIGH, 3 MEDIUM): ESC-851 to ESC-854 · fixed in the commit that records this round
+  - HIGH, in scope, open on main too: an escaped blank or operator, the closing parenthesis of a substitution and a
+    blank inside a parameter expansion were read as the start of a comment, so a later continuation was kept and the
+    word it split hidden from both readings. Only a `#` that starts a word outside `${…}` starts a comment. ESC-851.
+  - HIGH, in scope, open on main too: the shell's pid parameter followed by a quote was read as ANSI-C quoting. ESC-852.
+  - MEDIUM, in scope, open on main too: a heredoc opener inside a parameter expansion, and a heredoc delimiter split by
+    a continuation (read as quoted), left the lexer in a heredoc body bash had closed. ESC-853.
+  - MEDIUM, in scope, a speed regression against main (fail-closed): the joined reading fed main's quadratic
+    `commit -n` pattern many more `commit` words. A line with no `-…n` flag skips that pattern; the near-miss case is
+    a known limitation above. ESC-854.

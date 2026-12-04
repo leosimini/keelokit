@@ -54,6 +54,20 @@ class ContinuationTest(unittest.TestCase):
         # A `#` inside a word starts no comment: the continuation after it still joins.
         self.assertTrue(self.refused(f"echo a#b{NL}c; gi{NL}t commit -n -m x"))
 
+    def test_HARN_039_S2_only_a_real_comment_or_quote_keeps_a_continuation(self):
+        # Breaker round 1: an escaped blank or operator, a substitution's closing parenthesis and `${…}` start no
+        # comment; `$$` opens no ANSI-C quote; `<<` in `${…}` is no heredoc; a delimiter split by a continuation is
+        # unquoted. Each kept a later continuation, so neither reading saw the word bash ran.
+        for cmd in (f"echo \\ #x; gi{NL}t push -f", f"echo \\;#x; gi{NL}t push -f",
+                    f"echo \\ #x; echo x > .claude/sett{NL}ings.json", f"echo $(echo)#x; gi{NL}t push -f",
+                    f"echo <(echo)#x; gi{NL}t push -f", f"echo $((1))#x; gi{NL}t push -f",
+                    f"echo ${{x:- #}}; gi{NL}t push -f", f"echo $$'\\'; gi{NL}t push -f #'",
+                    f"echo ${{x:-<<'E'}}\ngi{NL}t push -f", f"cat <<E{NL}OF\nx\nEO{NL}F\ngi{NL}t push -f"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        # A subshell's closing parenthesis does end a word: a comment may follow it, as in bash.
+        self.assertEqual(self.module().join_continuations(f"(ls)#c{NL}ls"), "(ls)#c\nls")
+
     def test_HARN_039_S2_heredoc_bodies_are_read_as_bash_reads_them(self):
         # An apostrophe in a heredoc body opens no quote, so a continuation after the heredoc still joins.
         for cmd in (f"cat <<EOF\ndon't\nEOF\ngi{NL}t commit -n -m x", f"cat <<'EOF'\ndon't {NL}x\nEOF\ngi{NL}t push -f",
@@ -111,7 +125,9 @@ class ContinuationTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
                 "pre, piece = sys.stdin.read().split('\\0')\n"
                 "guard.bash_problem(pre + piece * (80_000 // len(piece)), [])\n")
-        for pre, piece in (("git ", f"a{NL}b "), ("", f"# c{NL}"), ("", f"cat <<E{NL}\n"), ("", f"$(a{NL}")):
+        # Round 1: joined `commit` words, no flag, for the hook-skip pattern (ESC-854).
+        for pre, piece in (("git ", f"a{NL}b "), ("", f"# c{NL}"), ("", f"cat <<E{NL}\n"), ("", f"$(a{NL}"),
+                           ("echo ", f"gi{NL}t commit <<E ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=20, env=self.env())

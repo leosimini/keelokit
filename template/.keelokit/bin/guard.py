@@ -237,6 +237,9 @@ GIT_NO_HOOKS = [
      r"|--m(i(r(r(or?)?)?)?)?(?![\w-]))", "QA-2: no force-push (use --force-with-lease on your own branch)"),
     (rf"{GIT}push\b{GIT_ARGS}\s\+[\w./:@$-]+", "QA-2: `+ref` is a force-push"),
 ]
+# What a pattern above can't match without: a text that lacks it is not searched, so a line of many `commit` words
+# and no `-…n` flag costs no scan per word (HARN-039 round 1; the scan is the same where the flag is there).
+GIT_NO_HOOKS_NEEDS = {"QA-2: `commit -n` skips the git hooks": re.compile(r"\s-[aeiopqsvz]*n")}
 WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\btruncate\b|\brm\b|\btouch\b|\bln\b|\bdd\b)")
 
 
@@ -2739,13 +2742,14 @@ WORD_END = " \t\n;&|()<>"
 
 
 def heredoc_word(cmd: str, i: int) -> tuple[int, str, bool]:
-    """The delimiter word of a heredoc starting at cmd[i]: (where it ends, the delimiter, whether it is quoted)."""
+    """The delimiter word of a heredoc starting at cmd[i]: (where it ends, the delimiter, whether it is quoted). A
+    continuation inside it joins, as everywhere outside quotes, and quotes nothing (round 1)."""
     word, quoted, n = [], False, len(cmd)
     while i < n and cmd[i] not in WORD_END:
         c = cmd[i]
         if c == "\\" and i + 1 < n:
-            quoted = True
             if cmd[i + 1] != "\n":
+                quoted = True
                 word.append(cmd[i + 1])
             i += 2
         elif c in "'\"":
@@ -2790,11 +2794,14 @@ def join_continuations(cmd: str) -> str:
     """HARN-039: the command with its line continuations read as bash reads them. A backslash-newline is removed
     outside quotes, in double quotes and in backticks, joining what it splits into one word (`gi\\<newline>t` is git);
     it is kept in single quotes and `$'…'`, and a comment or a quoted heredoc's line ends at the newline (the backslash
-    is dropped there, so the next line stays a line of its own). A backslash ending the command is dropped. One pass."""
+    is dropped there, so the next line stays a line of its own). A backslash ending the command is dropped. One pass.
+    Where unsure, it joins: a continuation kept where bash removes it would split a word for both of bash_problem's
+    readings, while one joined where bash keeps it only changes text main's reading still sees apart (round 1)."""
     out: list[str] = []
-    stack: list[str] = []  # what is open: ' $' " ` ( and A (arithmetic, where << is a shift)
+    # What is open: ' $' " ` ( a subshell, S a substitution ($( <( >( ), A arithmetic, { a ${…} outside double quotes.
+    stack: list[str] = []
     heredocs: list[tuple[str, bool, bool]] = []  # read once the line ends: (delimiter, quoted, tabs stripped)
-    prev, i, n = "\n", 0, len(cmd)
+    prev, i, n = "\n", 0, len(cmd)  # prev: the last character read, "a" after one that can't end a word
     while i < n:
         top, c = stack[-1] if stack else "", cmd[i]
         if top in ("'", "$'"):
@@ -2810,7 +2817,9 @@ def join_continuations(cmd: str) -> str:
             if cmd[i + 1] == "\n":
                 i += 2
                 continue
-            piece = cmd[i:i + 2]
+            out.append(cmd[i:i + 2])
+            prev, i = "a", i + 2  # an escaped character is part of a word: no comment starts after it
+            continue
         elif top == "`":
             piece = c
             if c == "`":
@@ -2818,11 +2827,13 @@ def join_continuations(cmd: str) -> str:
         elif c == "`":
             stack.append("`")
             piece = c
+        elif cmd.startswith("$$", i):
+            piece = "$$"  # the shell's pid: a quote after it is a plain one
         elif cmd.startswith("$((", i):
             stack.append("A")
             piece = "$(("
         elif cmd.startswith("$(", i):
-            stack.append("(")
+            stack.append("S")
             piece = "$("
         elif top == '"':
             piece = c
@@ -2834,6 +2845,9 @@ def join_continuations(cmd: str) -> str:
         elif c in "'\"":
             stack.append(c)
             piece = c
+        elif cmd.startswith("${", i):
+            stack.append("{")
+            piece = "${"
         elif top == "A":
             piece = c
             if cmd.startswith("))", i):
@@ -2841,13 +2855,23 @@ def join_continuations(cmd: str) -> str:
                 piece = "))"
             elif c == "(":
                 stack.append("(")
+        elif top == "{":
+            piece = c
+            if c == "}":
+                stack.pop()
+        elif cmd.startswith(("<(", ">("), i):
+            stack.append("S")
+            piece = cmd[i:i + 2]
         elif c == "(":
             stack.append("A" if cmd.startswith("((", i) else "(")
             piece = "((" if stack[-1] == "A" else "("
         elif c == ")":
-            if top == "(":
-                stack.pop()
             piece = c
+            if top in ("(", "S"):
+                if stack.pop() == "S":
+                    out.append(c)
+                    prev, i = "a", i + 1  # a substitution is part of a word
+                    continue
         elif c == "#" and prev in COMMENT_AFTER:
             end = cmd.find("\n", i)
             end = n if end < 0 else end
@@ -2867,7 +2891,7 @@ def join_continuations(cmd: str) -> str:
             if delimiter or quoted:
                 heredocs.append((delimiter, quoted, tabs))
             out.append(cmd[i:end])
-            prev, i = (cmd[end - 1] if end > i else prev), end
+            prev, i = "a", end
             continue
         elif c == "\n" and heredocs:
             out.append(c)
@@ -2879,7 +2903,7 @@ def join_continuations(cmd: str) -> str:
         else:
             piece = c
         out.append(piece)
-        prev = piece[-1]
+        prev = "a" if piece == "))" else piece[-1]  # arithmetic is part of a word too
         i += len(piece)
     return "".join(out)
 
@@ -2910,6 +2934,8 @@ def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> st
             return "QA-4: only a human may allow a skipped test or silenced check"
     words_read = dequoted(cmd)
     for pattern, why in GIT_NO_HOOKS:
+        if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
+            continue
         if re.search(pattern, bare) or re.search(pattern, words_read):
             return why
     if alias_bypass(cmd):
