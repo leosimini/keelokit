@@ -707,6 +707,49 @@ class PlanningAuditsTest(unittest.TestCase):
                              "when the person approves after a stop, write the new backlog date and remove the stop's comment")
         self.assertParagraph(body, [r"\bautomatic", r"\bopen\b[^.]{0,20}\bstop|\bstop\b[^.]{0,40}\bopen\b", r"\bwaits?\b"],
                              "with an open stop comment, automatic mode waits for the person")
+    # Breaker round 8 (head daff695)
+
+    # ESC-790: history --ensure can stop at its cap; only `ledger.py history` after the fetch says complete
+    def test_PLAN_004_S1_r8_a_capped_history_makes_the_read_partial(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"history --ensure", r"\bcap\b|\bcut\b|other than [`\"]?completed|anything but [`\"]?completed",
+                                    r"\bpartial\b"],
+                             "any history --ensure result other than completed makes the read partial")
+
+    def test_PLAN_004_S1_r8_the_history_is_checked_again_after_the_fetch(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        fetch = body.find("git fetch origin")
+        self.assertGreaterEqual(fetch, 0, "the auditor fetches origin")
+        after = re.search(r"ledger\.py history(?! --ensure)", body[fetch:])
+        self.assertTrue(after, "`ledger.py history` runs again after the fetch")
+        self.assertParagraph(body, [r"ledger\.py history(?! --ensure)", r"\bcomplete\b", r"\bpartial\b"],
+                             "anything but complete from `ledger.py history` is partial")
+        self.assertSentence(body, [r"--json", r"\bhistory\b",
+                                   r"(?i)\b(not|never|don't)\b[^.]{0,30}\btrust|\bwhatever\b|\bon its own\b"],
+                            "--json's history field is not trusted on its own", flags=0)
+
+    # ESC-791: feature mode commits the amendment and its stories only once the order is approved
+    def test_PLAN_004_S4_r8_feature_mode_commits_only_after_the_order_is_approved(self):
+        sec = section(text(PLAN_INTAKE), r"feature mode")
+        self.assertParagraph(sec, [r"\bcommit", r"\bapprov", r"\bstop", r"\buncommitted\b|\bnot committed\b"],
+                             "while a stop is open the amendment and its stories stay on disk, uncommitted")
+
+    # ESC-792: a checkout behind origin is not deleted started work
+    def test_PLAN_004_S1_r8_plan_backlog_fast_forwards_before_recording_the_base(self):
+        body = text(PLAN_BACKLOG)
+        self.assertIn("git pull --ff-only", body, "plan-backlog fast-forwards the trunk when origin is reachable")
+        self.assertLess(body.find("git pull --ff-only"), body.find("git rev-parse HEAD"),
+                        "the fast-forward comes before the round's base is recorded")
+        self.assertParagraph(body, [r"git pull --ff-only", r"\bcan't\b|\bcannot\b|\bfails?\b", r"\bstops?\b"],
+                             "if it can't fast-forward, it stops for the person")
+
+    def test_PLAN_004_S1_r8_a_story_missing_but_not_in_the_base_means_behind_origin(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("git cat-file -e", body, "a missing file counts as deleted only if it was in the base")
+        self.assertParagraph(body, [r"git cat-file -e", r"\bbehind\b", r"\bpull", r"NOT READY"],
+                             "otherwise the checkout is behind origin and must be pulled: NOT READY with that cause")
+        self.assertSentence(body, [r"(?i)\bbehind\b", r"(?i)\b(never|not)\b[^.]{0,40}\bdelet"],
+                            "a checkout behind origin is never called a deletion", flags=0)
 
 
 if __name__ == "__main__":
