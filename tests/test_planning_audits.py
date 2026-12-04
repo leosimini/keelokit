@@ -65,6 +65,31 @@ def output_block(body: str) -> str:
     return block.group(1) if block else ""
 
 
+def prose(body: str) -> str:
+    """The text with its fenced code blocks removed."""
+    return re.sub(r"(?s)```.*?```", "", body)
+
+
+def verdict_rules(body: str) -> str:
+    """An auditor's verdict definitions: from the first line outside a code block that starts with
+    'Verdict' (a heading, bold or plain) up to the 'Output' line."""
+    text_only = prose(body)
+    start = re.search(r"(?im)^[#*\s]*verdicts?\b", text_only)
+    if not start:
+        return ""
+    rest = text_only[start.start():]
+    end = re.search(r"(?im)^[#*\s]*output\b", rest)
+    return rest[: end.start()] if end else rest
+
+
+def numbered_item(body: str, needle: str) -> str:
+    """The numbered or bulleted item of `body` that contains `needle`, line breaks joined."""
+    for item in re.split(r"\n(?=\s*(?:\d+\.|-) )", body):
+        if needle in item:
+            return re.sub(r"\s+", " ", item)
+    return ""
+
+
 class PlanningAuditsTest(unittest.TestCase):
 
     def agent(self, rel: str) -> tuple[dict, str]:
@@ -253,6 +278,160 @@ class PlanningAuditsTest(unittest.TestCase):
         self.assertRegex(para, r"(?i)\b(any|every)? ?other verdict\b[^.]{0,100}\b(stops?|waits?|asks?)\b"
                                r"|\b(stops?|waits?)\b[^.]{0,100}\bother verdict\b",
                          "any other verdict stops for the person")
+
+    # Breaker round 1 and the review (head f92fffb)
+
+    # 1. (breaker M1, reviewer B1) the context auditor defines its verdicts; a blocking gap is never READY
+    def test_PLAN_004_S2_r1_context_auditor_defines_each_verdict(self):
+        _, body = self.agent(CONTEXT_AUDITOR)
+        rules = verdict_rules(body)
+        self.assertTrue(rules.strip(), f"{CONTEXT_AUDITOR} defines its verdicts in a 'Verdict' paragraph before Output")
+        self.assertSentence(rules, [r"\bREADY\b(?! WITH)", r"(?i)\bno findings?\b"], "READY means no findings", flags=0)
+        self.assertSentence(rules, [r"\bREADY WITH GAPS\b", r"gaps\.md", r"(?i)\b(none|no|not)\b[^.;]{0,40}\bblocking"],
+                            "READY WITH GAPS: only gaps recorded in gaps.md, none blocking", flags=0)
+        for section in ("BLOCKERS", "INVENTION", "CONTRADICTIONS"):
+            self.assertIn(section, rules, f"READY WITH GAPS has nothing under {section}")
+        self.assertRegex(rules, r"(?i)PRD id|\bSC-|\bJRN-|\bMET-", "READY WITH GAPS has no finding on a PRD id")
+        self.assertSentence(rules, [r"\bNOT READY\b", r"(?i)anything else|any other|otherwise|every other"],
+                            "anything else is NOT READY", flags=0)
+        self.assertSentence(rules, [r"(?i)blocking gap", r"(?i)\b(never|not)\b", r"\bREADY\b"],
+                            "an open blocking gap is never READY", flags=0)
+
+    def test_PLAN_004_S4_r1_no_blocking_gap_guards_every_automatic_context_approval(self):
+        para = self.automatic_mode()
+        self.assertSentence(para, [r"(?i)context", r"(?i)\bno blocking gap"], "the context guard names no blocking gap")
+        for rel, body in ((PROJECT_NEW, para), (PROJECT_ADOPT, text(PROJECT_ADOPT))):
+            with self.subTest(file=rel):
+                self.assertNotRegex(body, r"READY WITH GAPS`?\s+with\s+no\s+blocking\s+gap",
+                                    "'no blocking gap' binds READY too, not only READY WITH GAPS")
+
+    # 2. (breaker M2, reviewer 3) after the fixes the auditor runs exactly once more; the latest verdict counts
+    def test_PLAN_004_S3_r1_both_skills_rerun_the_auditor_exactly_once_and_show_the_latest_verdict(self):
+        for rel, heading, agent in ((PLAN_INTAKE, r"hand back", "context-auditor"),
+                                    (PLAN_BACKLOG, r"^\d+\.\s*Check\b", "backlog-auditor")):
+            with self.subTest(file=rel):
+                sec = section(text(rel), heading)
+                self.assertIn(agent, sec)
+                self.assertParagraph(sec, [r"\bfix", r"\bonce more\b|\bexactly once\b|\ba second time\b"],
+                                     "after fixing, run the auditor once more")
+                self.assertNotRegex(sec, r"(?i)at most once", "the rerun is not optional ('at most once')")
+                self.assertRegex(sec, r"(?i)\b(never|not|no)\b[^.]{0,30}\bthird\b", "never a third run")
+                self.assertRegex(sec, r"(?i)\b(latest|last|second)\b[^.]{0,30}\bverdict\b"
+                                      r"|\bverdict\b[^.]{0,40}\b(latest|last|second) run\b", "show the latest verdict")
+
+    def test_PLAN_004_S4_r1_automatic_mode_acts_on_the_latest_verdict(self):
+        para = self.automatic_mode()
+        self.assertRegex(para, r"(?i)\b(latest|last)\b[^.]{0,40}\bverdict\b|\bverdict\b[^.]{0,40}\b(latest|last) run\b",
+                         "automatic mode acts on the latest verdict")
+
+    # 3. (reviewer B2) no gate approves NOT READY or open findings on a bare yes
+    def test_PLAN_004_S3_r1_open_findings_are_accepted_by_name_and_recorded(self):
+        new = text(PROJECT_NEW)
+        self.assertParagraph(new, [r"NOT READY", r"\baccept", r"\bby name\b", r"\brecord"],
+                             "project-new: on NOT READY or open findings the person accepts each finding by name, recorded")
+        self.assertRegex(new, r"(?i)bare yes|plain yes|just a yes|a yes alone", "project-new: never on a bare yes")
+        places = [(PROJECT_NEW, r"^1\.\s*Intake"), (PROJECT_NEW, r"^2\.\s*Product"), (PROJECT_NEW, r"^5\.\s*Backlog"),
+                  (PLAN_BACKLOG, r"^\d+\.\s*Check\b"), (PROJECT_ADOPT, r"backlog")]
+        for rel, heading in places:
+            with self.subTest(file=rel, gate=heading):
+                sec = section(text(rel), heading)
+                self.assertTrue(sec.strip(), f"{rel} has the section {heading}")
+                self.assertRegex(sec, r"(?i)\bby name\b|bare yes|plain yes",
+                                 "the gate does not approve open findings on a bare yes: each is accepted by name")
+
+    # 4. (breaker L3) a user whose only PRD lines are Later needs no journey yet
+    def test_PLAN_004_S2_r1_a_user_with_only_later_lines_needs_no_journey(self):
+        _, body = self.agent(CONTEXT_AUDITOR)
+        self.assertParagraph(body, [r"journey", r"\busers?\b", r"\bLater\b",
+                                    r"\bonly\b[^.]{0,60}\bLater\b|\bLater\b[^.]{0,40}\bonly\b|\ball\b[^.]{0,40}\bLater\b",
+                                    r"needs? no journey|no journey yet|not a finding|no finding|need not"],
+                             "a product.md user whose only PRD lines are Later needs no journey yet")
+
+    # 5. (breaker L4, reviewer 6) lenses the project gets, a bound on uncomfortable cases, STORY-1's size
+    def test_PLAN_004_S1_r1_dimension_checks_use_only_the_projects_lenses(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"\blens", r"profile|which lenses"],
+                             "only the lenses the project gets (dimensions.md 'Which lenses a project gets')")
+
+    def test_PLAN_004_S1_r1_uncomfortable_cases_have_a_bound(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"uncomfortable", r"dimension", r"scenario",
+                                    r"\bat least one\b|\bone or two\b|\bnot every\b|\bnever every\b|\bnot all\b"],
+                             "uncomfortable cases judged per declared dimension against the scenarios, with a bound")
+
+    def test_PLAN_004_S1_r1_size_limit_agrees_with_story_1(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertRegex(body, r"(?i)\b12\b[^.]{0,30}scenarios", "more than 12 scenarios, as STORY-1 warns")
+        self.assertRegex(body, r"(?i)\b10\b[^.]{0,40}touches|touches[^.]{0,30}\b10\b", "more than 10 touches, as STORY-1")
+        self.assertNotRegex(body, r"(?i)about six|~ ?6\b", "not the old 'about six scenarios'")
+
+    # 6. (breaker L5) implied dimensions come from the scenarios and the context, not only touches
+    def test_PLAN_004_S1_r1_implied_dimensions_read_scenarios_and_context(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertParagraph(body, [r"dimension", r"\bimpl", r"touches", r"scenario", r"\bcontext\b"],
+                             "the implied-dimension check reads the scenarios and the context, not only touches")
+
+    # 7. (breaker L6) core journeys defined, verdicts that don't overlap, backlog errors named by rule
+    def test_PLAN_004_S1_r1_core_journeys_are_defined(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertRegex(body, r"(?i)core journeys?\b[^.]{0,20}\b(are|is|means)\b[^.]{0,120}(\bmust\b|\bfirst\b)",
+                         "the core journeys are defined (all their SC lines must, or the first journey per user)")
+
+    def test_PLAN_004_S1_r1_verdicts_do_not_overlap(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        rules = verdict_rules(body)
+        self.assertTrue(rules.strip(), f"{BACKLOG_AUDITOR} defines its verdicts before Output")
+        self.assertSentence(rules, [r"\bREADY WITH FIXES\b",
+                                    r"(?i)\b(any|every|all)\b[^.]{0,20}\bother\b|\bnone of\b|\bnot (in|on) (that|this|the) list\b"
+                                    r"|\boutside\b|\botherwise\b|\bthe rest\b"],
+                            "READY WITH FIXES is every finding outside the NOT READY list", flags=0)
+
+    def test_PLAN_004_S1_r1_backlog_errors_are_named_by_rule(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        for rule in ("PRD-1", "STORY-1", "QUAL-1", "JRN-1", "TRACE-1"):
+            self.assertIn(rule, body, f"a backlog error is a doctor error under {rule}")
+        self.assertIn("backlog/", body, "or a doctor error on a backlog/ file")
+
+    # 8. (reviewer 4) done stories come from the ledger's JSON
+    def test_PLAN_004_S1_r1_done_stories_come_from_the_ledger_json(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertIn("ledger.py --json", body)
+        for state in ("on-trunk", "in-version", "in-staging", "in-production"):
+            self.assertIn(state, body, f"done states include {state}")
+
+    # 9. (reviewer 5) the auditors leave the doctor's shape checks to the doctor
+    def test_PLAN_004_S1_r1_auditors_leave_shape_checks_to_the_doctor(self):
+        shape = {CONTEXT_AUDITOR: [r"(?i)\bnumber\b[^.;]{0,40}\bdate\b", r"(?i)walks? a Later",
+                                   r"(?i)check: ?test|`monitor`|\bnumber with its unit\b"],
+                 BACKLOG_AUDITOR: [r"(?i)\bcritical\b[^;]{0,80}\bintegrity\b"]}
+        for rel, patterns in shape.items():
+            with self.subTest(file=rel):
+                _, body = self.agent(rel)
+                self.assertSentence(prose(body), [r"(?i)doctor", r"(?i)\bshape\b"], "says the doctor covers the shape")
+                for s in sentences(prose(body)):
+                    for pat in patterns:
+                        if re.search(pat, s):
+                            self.assertRegex(s, r"(?i)doctor", f"a shape check the doctor makes is left to it: {s[:120]}")
+
+    # 10. (reviewer 7-9) tighter checks
+    def test_PLAN_004_S4_r1_backlog_approval_names_no_ready_with_fixes_after_only(self):
+        para = self.automatic_mode()
+        hits = [s for s in sentences(para) if re.search(r"(?i)backlog", s) and re.search(r"\bonly\b", s)
+                and re.search(r"\bREADY\b(?! WITH)", s)]
+        self.assertTrue(hits, "a sentence approves the backlog only on READY")
+        self.assertTrue(any("READY WITH FIXES" not in s[s.find("only"):] for s in hits),
+                        "no READY WITH FIXES after 'only' in the backlog approval sentence")
+
+    def test_PLAN_004_S3_r1_plan_intake_runs_the_auditor_with_no_condition(self):
+        item = numbered_item(section(text(PLAN_INTAKE), r"hand back"), "context-auditor")
+        self.assertTrue(item, "a step names the context-auditor")
+        before = item[: item.index("context-auditor")]
+        self.assertTrue("every time" in item or not re.search(r"(?i)\b(if|when|unless|for a)\b", before),
+                        f"no condition before the auditor runs: {item[:160]}")
+
+    def test_PLAN_004_S4_r1_project_adopt_automatic_mode_names_both_clean_verdicts(self):
+        self.assertParagraph(text(PROJECT_ADOPT), [r"(?i)automatic", r"\bREADY\b(?! WITH)", r"READY WITH GAPS"],
+                             "project-adopt's automatic mode names READY and READY WITH GAPS")
 
 
 if __name__ == "__main__":
