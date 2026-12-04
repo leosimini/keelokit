@@ -1336,19 +1336,36 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog(BOOK_003='["SC-003", "SC-020"]')
                 self.error_naming(self.doctor(), "SC-020", "Out")
 
-    def test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above(self):
-        """Breaker round 7 (ESC-824) first made `**Won't do:**`, `**Non-goals:**` or `**Nice to have (later):**` inside
-        a scope region one "unknown bucket label" error that closed the region. Breaker round 8 (ESC-617, ESC-628)
-        replaced that guess with an explicit rule: a bold line alone that names no bucket and no note area is a group
-        line, in any bucket; its list items are lines of the bucket above and get that bucket's checks. So an In line
-        under it needs its priority, and a story serving a line under it is told the bucket it is in."""
+    def test_PLAN_001_S1_r7_an_unknown_bucket_label_is_one_error_and_closes_the_region(self):
+        """Breaker round 7 (ESC-824): `**Won't do:**`, `**Nice to have (later):**` or `**Not now:**` named no bucket,
+        so the lines under them silently kept the bucket above. Inside a scope region a bold line that is no recognised
+        label but has a bucket-like word (won't, wont, nice to have, later, future, out, not, excluded, excluido, fuera,
+        después, futuro, no; whole words, any case) is one error: unknown bucket label "…": use In, Later or Out
+        (Dentro, Después, Fuera). It closes the region: its id lines get no In or priority error. Any other bold line
+        is a group line (test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above, ESC-628)."""
         self.base()
-        with self.subTest("**Nice to have (later):** inside In"):
-            self.prd(PRD.replace("**Later:**", "**Nice to have (later):**"))  # SC-010, no priority, is now an In line
+        for old, label, name in (("**Out (explicitly):**", "**Won't do:**", "Won't do"),
+                                 ("**Out (explicitly):**", "**Not now:**", "Not now"),
+                                 ("**Later:**", "**Nice to have (later):**", "Nice to have (later)")):
+            with self.subTest(label):
+                self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
+                out = self.doctor()
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
+
+    def test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above(self):
+        """Breaker round 8 (ESC-628, ESC-617): a bold line alone inside a scope region that names no bucket, no note
+        area and has no bucket-like word (`**For the owner:**`, `**Booking:**`) is a group line, in any bucket: its list
+        items are lines of the bucket above and get that bucket's checks. So an In line under it needs its priority,
+        and a story serving a line under it is told the bucket it is in. A bold line with a bucket-like word stays the
+        ESC-824 error (test_PLAN_001_S1_r7_an_unknown_bucket_label_is_one_error_and_closes_the_region)."""
+        self.base()
+        with self.subTest("**For the owner:** inside In"):
+            self.prd(PRD.replace("**Later:**", "**For the owner:**"))  # SC-010, no priority, is now an In line
             out = self.doctor()
             self.no_error_naming(out, "unknown bucket label")
             self.error_naming(out, "SC-010", "(must), (should) or (could)")
-        for label in ("**Won't do:**", "**Non-goals:**"):
+        for label in ("**Booking:**", "**For the owner:**"):
             with self.subTest(f"{label} inside Later"):
                 self.prd(PRD.replace("**Out (explicitly):**", label))  # SC-020 is now a Later line
                 self.backlog()
@@ -1455,6 +1472,18 @@ class PrdDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "without an id")
                 self.healthy(out)
 
+    def test_PLAN_001_S1_r8_a_table_row_starting_with_a_bracketed_id_is_an_error_saying_what_to_write(self):
+        """Breaker round 8, part of ESC-821: in the In region a table row whose first cell is a bracketed id
+        (`| [SC-004] | (must) | Owner sees bookings |`), alone or under a header, was skipped without a word, so an
+        unserved must line passed. It gets the same error as `| SC-004 | … |`: write it as a list item."""
+        self.base()
+        for case, rows in (("a lone row", "| [SC-004] | (must) | Owner sees bookings |\n"),
+                           ("under a header", "| Id | Priority | Capability |\n|---|---|---|\n"
+                                              "| [SC-004] | (must) | Owner sees bookings |\n")):
+            with self.subTest(case):
+                self.prd(old="\n**Later:**", new=f"\n{rows}\n**Later:**")
+                self.error_naming(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
+
     def test_PLAN_001_S1_r8_a_journey_list_item_defines_its_journey_under_any_heading(self):
         """Breaker round 8 (ESC-618): `- [JRN-002] Owner: see today's bookings — open the app → see the list`, with no
         (SC-…) list, under `### Key journeys` inside `## Product` or under `## Use cases`, was never read: the journey
@@ -1501,7 +1530,8 @@ class PrdDoctorTest(unittest.TestCase):
     def test_PLAN_001_S2_r8_a_bold_group_line_keeps_the_region_in_every_bucket(self):
         """Breaker round 8 (ESC-628): `**For the client:**` under `**Later:**`, or under `**Out (explicitly):**`, was an
         unknown bucket label; a bold group line kept the region only in In. It keeps the region in any bucket: the
-        lines under it are Later or Out lines, and a story serving one is told so."""
+        lines under it are Later or Out lines, and a story serving one is told so. A bold line with a bucket-like word
+        (`**Won't do:**`) stays one unknown bucket label error (ESC-824)."""
         self.base()
         later = "- [SC-010] Online payment — after the first 100 bookings\n"
         for case, text, iid, bucket in (
@@ -1519,6 +1549,12 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(out)
                 self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
                 self.error_naming(self.doctor(), iid, f"puts in {bucket}")
+        with self.subTest("guard: **Won't do:** after the Later lines is one unknown bucket label"):
+            self.prd(PRD.replace("**Out (explicitly):**", "**Won't do:**"))
+            self.backlog()
+            out = self.doctor()
+            self.assertEqual(len(errors_in(out)), 1, out)
+            self.error_naming(out, 'unknown bucket label "Won\'t do', "use In, Later or Out")
 
     def test_PLAN_001_S2_r8_a_plain_bucket_label_alone_on_its_line_is_read(self):
         """Breaker round 8 (ESC-629): `Later:` or `Out (explicitly):` written as plain text alone on its line named no
