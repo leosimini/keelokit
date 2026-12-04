@@ -572,7 +572,7 @@ class PrdDoctorTest(unittest.TestCase):
     # ── Round 2 findings (breaker round 2), reproduced ──
 
     def test_PLAN_001_S1_b6_a_scope_bullet_without_an_id_is_an_error(self):
-        """Breaker round 2 (ESC-627): a bullet under a bucket heading with no [SC-nnn] first (a line a founder adds by
+        """Breaker round 2 (ESC-650): a bullet under a bucket heading with no [SC-nnn] first (a line a founder adds by
         hand) was never read, so a must line passed unplanned."""
         self.base()
         for line in ("- (must) Pay at the door — for the client", "- Pay at the door — for the client",
@@ -582,7 +582,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "docs/prd.md", "without an id")
 
     def test_PLAN_001_S1_b6_an_id_like_scope_token_is_malformed(self):
-        """Breaker round 2 (ESC-627): `[sc-004]`, `[SC_004]`, `[SC 004]`, an en dash, spaces inside the brackets or a
+        """Breaker round 2 (ESC-650): `[sc-004]`, `[SC_004]`, `[SC 004]`, an en dash, spaces inside the brackets or a
         letter among the digits were never read: each is a malformed id."""
         self.base()
         for token in ("[sc-004]", "[SC_004]", "[SC 004]", "[SC–004]", "[ SC-004 ]", "[SC-00a]"):
@@ -591,7 +591,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S1_b6_a_journey_bullet_needs_a_valid_jrn_id(self):
-        """Breaker round 2 (ESC-627): a Key journeys bullet must start with a valid [JRN-nnn]."""
+        """Breaker round 2 (ESC-650): a Key journeys bullet must start with a valid [JRN-nnn]."""
         self.base()
         old = "## Key journeys\n"
         with self.subTest("no id"):
@@ -603,7 +603,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S1_b6_a_metric_row_whose_id_cell_is_no_met_id_is_malformed(self):
-        """Breaker round 2 (ESC-627): a metrics row whose Id cell is not a valid MET id was skipped."""
+        """Breaker round 2 (ESC-650): a metrics row whose Id cell is not a valid MET id was skipped."""
         self.base()
         row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n"
         for cell in ("met-002", "MET_002", "MET 002"):
@@ -612,7 +612,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S4_b7_in_a_pull_request_a_done_storys_serves_includes_the_trunks_copy(self):
-        """Breaker round 2 (ESC-628): a pull request that deleted serves from a done story turned every "served by no
+        """Breaker round 2 (ESC-651): a pull request that deleted serves from a done story turned every "served by no
         story" error into a warning (ESC-620's rule), so a new must line nobody plans passed. In a pull request the
         base's judge (HARN-029, built as tests/test_doctor_switches.py builds it) reads a done story's serves as the
         tree's and the trunk's copy together; a local run of the same merge reads the tree, as every other check."""
@@ -654,7 +654,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.error_naming(run(pull_request=True), "SC-004", "must")
 
     def test_PLAN_001_S1_b8_an_id_outside_its_own_section_is_a_reference_not_a_definition(self):
-        """Breaker round 2 (ESC-629): `[SC-002]` in Open questions, `[JRN-001]` in Requirements or a MET-001 row in
+        """Breaker round 2 (ESC-652): `[SC-002]` in Open questions, `[JRN-001]` in Requirements or a MET-001 row in
         another table read as a second definition ("defined twice") on a valid PRD."""
         self.base()
         for case, tail in (
@@ -670,7 +670,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(out)
 
     def test_PLAN_001_S1_b9_a_journey_naming_a_malformed_id_is_an_error(self):
-        """Breaker round 2 (ESC-630): a journey's `(SC-001, SC-0002)` or `(SC-001, sc-099)` read only SC-001 and passed."""
+        """Breaker round 2 (ESC-653): a journey's `(SC-001, SC-0002)` or `(SC-001, sc-099)` read only SC-001 and passed."""
         self.base()
         for token in ("SC-0002", "sc-099"):
             with self.subTest(token):
@@ -678,7 +678,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), token)
 
     def test_PLAN_001_S1_b9_a_bracketed_metric_id_is_read_with_its_checks(self):
-        """Breaker round 2 (ESC-630): a metrics row whose Id cell is `[MET-002]` was never read: its vague target and
+        """Breaker round 2 (ESC-653): a metrics row whose Id cell is `[MET-002]` was never read: its vague target and
         date passed, and a story serving it was told the PRD doesn't define it."""
         self.base()
         row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n"
@@ -691,7 +691,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.healthy(out)
 
     def test_PLAN_001_S1_b10_many_distinct_malformed_tokens_are_read_in_linear_time(self):
-        """Breaker round 2 (ESC-631): each malformed token was looked up in a list of the ones seen, so 80k distinct
+        """Breaker round 2 (ESC-654): each malformed token was looked up in a list of the ones seen, so 80k distinct
         tokens took about 27 s. Bound as test_PLAN_001_S1_b5_the_prd_is_read_in_linear_time bounds it."""
         self.base()
         self.prd(PRD + "\n## Notes\n" + " ".join(f"[SC-{1000 + i}]" for i in range(80000)) + "\n")
