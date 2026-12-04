@@ -3,6 +3,9 @@
 Status: proposal (2026-12-04). Prototype: `prototypes/drilldown/` (open it as described in §7). Nothing here
 changes the plugin yet. §8 proposes the epic that would.
 
+Who takes part and how a person directs them (Harbor, Swarm, the bridge, intents) is in
+`docs/dashboard-agents.md`, which also adds DASH-009..016.
+
 The dashboard today is one long page by stage (`skills/project-dashboard/scripts/dashboard.py`). This design
 turns it into cascading panels, like Claude Desktop: each click opens a panel to the right, older panels fold
 into narrow rails, and a breadcrumb holds the whole path. The page fills in as the project moves, from the
