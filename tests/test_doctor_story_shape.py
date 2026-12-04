@@ -104,7 +104,7 @@ class StoryShapeTest(unittest.TestCase):
     def write(self, rel: str, text: str) -> None:
         path = self.root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text)
+        path.write_text(text, encoding="utf-8")
 
     def commit(self, message: str) -> None:
         self.git("add", "-A")
@@ -485,6 +485,104 @@ class StoryShapeTest(unittest.TestCase):
             self.assertEqual(self.lines(out, "ERROR", sid), [], (sid, out))
             self.assertTrue(self.lines(out, "warn", sid, "STORY-1"), (sid, out))
         self.assertIn("harness healthy", out)
+
+    # ── Round 2: cold breaker 2 ───────────────────────────────────────────────────────────────────────────────
+    def test_PLAN_003_S1_r2_a_fence_in_a_list_item_or_quote_opens_and_closes(self):
+        """Breaker round 2 F1 (ESC-670): a fence opened on a list item's own line (`- ```toml`) was not seen, and its
+        indented close (`  ````) opened one that hid every heading after it. A fence after a list marker or `>` opens,
+        an indented closing fence closes it, and a fence left open closes with its list item or quote."""
+        out = self.judged({
+            # the list item's fence opens and its indented fence closes: the headings after it count
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\nDoes NOT do:\n- ```toml\n  a = 1\n  ```\n"}),
+            # a heading inside a list item's fence is code: Testable units is missing
+            "AUTH-002": body(EN, swap={"testable units": "- ```md\n  ## Testable units\n  ```\n"}),
+            # a fence in a quote, closed in the quote: the headings after it count
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n\nDoes NOT do:\n- x\n\n> ```\n> code\n> ```\n"}),
+            # a fence in a quote, left open: it ends with the quote, the headings after it count
+            "AUTH-004": body(EN, swap={"context": "## Context\nWhy.\n\nDoes NOT do:\n- x\n\n> ```\n> code\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-003", "AUTH-004"):
+            self.assertEqual(self.story1(out, sid), [], (sid, out))
+        self.missing(out, "AUTH-002", "testable units")
+
+    def test_PLAN_003_S1_r2_comment_marks_in_inline_code_are_literal(self):
+        """Breaker round 2 F2 (ESC-671): `<!--` in a code span in the Context and `-->` in one in the Definition of done
+        were read as one comment, and four sections vanished. In a code span they are text; a real comment still
+        hides what it holds."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nThe parser skips `<!--` comments.\n\nDoes NOT do:\n- x\n",
+                                       "definition of done": "## Definition of done\nCloses on `-->`.\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nSee `<!--`.\n\nDoes NOT do:\n- x\n",
+                                       "testable units": "<!--\n## Testable units\n-->\n"}),
+        })
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
+        self.missing(out, "AUTH-002", "testable units")
+        for present in ("user story", "acceptance criteria", "does not do"):  # the code span opened no comment
+            self.assertFalse(any(present in e.lower() for e in self.story1(out, "AUTH-002")), (present, out))
+
+    def test_PLAN_003_S1_r2_an_indented_heading_is_no_heading(self):
+        """Breaker round 2 F3 (ESC-672): a tab, an NBSP or 4 spaces before `##`, or a heading after a U+2028 on a
+        paragraph's line, counted as a section; CommonMark reads none of them as a heading. Up to 3 spaces is a heading,
+        and a file with CRLF line ends reads as one with LF."""
+        tu = EN["testable units"]
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"definition of done": "\t## Definition of done\nverify green.\n"}),
+            "AUTH-002": body(EN, swap={"definition of done": " ## Definition of done\nverify green.\n"}),
+            "AUTH-003": body(EN, swap={"definition of done": "    ## Definition of done\nverify green.\n"}),
+            "AUTH-004": body(EN, swap={"testable units": tu.rstrip("\n") + " ## Definition of done\nverify green.\n",
+                                       "definition of done": ""}),
+            "AUTH-005": body(EN, swap={"definition of done": "   ## Definition of done\nverify green.\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002", "AUTH-003", "AUTH-004"):
+            self.missing(out, sid, "definition of done")
+        self.assertEqual(self.story1(out, "AUTH-005"), [], out)
+        crlf = FRONT.format(sid="AUTH-006", epic="AUTH", touches=touches("AUTH-006", 1)) + body(EN)
+        self.write("backlog/stories/AUTH-006-s.md", crlf.replace("\n", "\r\n"))
+        self.commit("docs: a story with CRLF line ends\n\nNo-story: docs")
+        out = self.doctor()
+        self.assertEqual(self.story1(out, "AUTH-006"), [], out)
+        self.assertNotIn("AUTH-006-s.md", out)
+
+    def test_PLAN_003_S2_r2_an_indented_does_not_do_line_is_code(self):
+        """Breaker round 2 F3 (ESC-672): a Does NOT do line indented 4 spaces or a tab (an indented code block) passed
+        as the list. Up to 3 spaces still counts."""
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"context": "## Context\nWhy.\n\n    Does NOT do: (an indented code block)\n"}),
+            "AUTH-002": body(EN, swap={"context": "## Context\nWhy.\n\n\tDoes NOT do: x\n"}),
+            "AUTH-003": body(EN, swap={"context": "## Context\nWhy.\n\n   Does NOT do: x\n"}),
+        })
+        for sid in ("AUTH-001", "AUTH-002"):
+            self.missing(out, sid, "does not do")
+        self.assertEqual(self.story1(out, "AUTH-003"), [], out)
+
+    def test_PLAN_003_S4_r2_scenarios_in_a_comment_are_not_counted(self):
+        """Breaker round 2 F4 (ESC-673): 13 scenarios left inside an HTML comment made the size warning fire on a story
+        with one live scenario. Scenarios in the gherkin fence still count."""
+        old = "".join(f"Scenario: [S{i}] old {i}\n" for i in range(2, 15))
+        out = self.judged({
+            "AUTH-001": body(EN, swap={"acceptance criteria": EN["acceptance criteria"] + f"\n<!--\n{old}-->\n"}),
+            "AUTH-002": body(EN, n=13),
+        })
+        self.assertEqual(self.lines(out, "warn", "AUTH-001", "split"), [], out)
+        self.assertEqual(len(self.lines(out, "warn", "AUTH-002", "split")), 1, out)
+
+    def test_PLAN_003_S1_r2_blank_lines_are_read_in_linear_time(self):
+        """Breaker round 2 (ESC-674, the class of ESC-630): the scenario-id match in read_story was quadratic on blank
+        lines: 40,000 newlines took about 17 s. A healthy run takes about a second; the run is cut at 60 s."""
+        self.story("AUTH-001", body(EN) + "\n" * 40000)
+        self.commit("docs: blank lines\n\nNo-story: docs")
+        start = time.monotonic()
+        try:
+            run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True, text=True,
+                                 env=self.env, timeout=60)
+            out = run.stdout + run.stderr
+        except subprocess.TimeoutExpired:
+            out = None
+        took = time.monotonic() - start
+        self.assertIsNotNone(out, "the doctor ran past 60 s")
+        self.assertNotIn("Traceback", out)
+        self.assertLess(took, 10, f"the doctor took {took:.1f}s on 40,000 blank lines")
+        self.assertEqual(self.story1(out, "AUTH-001"), [], out)
 
 
 class StoryRuleShipsTest(unittest.TestCase):
