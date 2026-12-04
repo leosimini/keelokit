@@ -750,6 +750,42 @@ class PlanningAuditsTest(unittest.TestCase):
                              "otherwise the checkout is behind origin and must be pulled: NOT READY with that cause")
         self.assertSentence(body, [r"(?i)\bbehind\b", r"(?i)\b(never|not)\b[^.]{0,40}\bdelet"],
                             "a checkout behind origin is never called a deletion", flags=0)
+    # Breaker round 9 (head 67a1f40)
+
+    # ESC-793: the output says READ: complete or partial; automatic mode stops on any partial read
+    def test_PLAN_004_S1_r9_the_output_block_has_a_read_line(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        block = output_block(body)
+        self.assertRegex(block, r"READ: +complete", "the output has `READ: complete`")
+        self.assertRegex(block, r"READ: +[^\n]*\bpartial\b", "or `READ: partial — <reason>`")
+
+    def test_PLAN_004_S4_r9_automatic_mode_stops_on_any_partial_read(self):
+        for rel in (PROJECT_NEW, PLAN_BACKLOG):
+            with self.subTest(file=rel):
+                self.assertParagraph(text(rel), [r"\bautomatic", r"READ: partial|partial read", r"\bstops?\b"],
+                                     "automatic mode stops on any `READ: partial`, not only a failed fetch")
+        for rel, body in (("docs/design.md", text("docs/design.md")), ("CHANGELOG.md", self.changelog_entry("PLAN-004"))):
+            with self.subTest(file=rel):
+                self.assertRegex(body, r"READ: partial", f"{rel} names the `READ: partial` line")
+
+    # ESC-794: the context auditor answers READY only when every UNANSWERABLE line is none
+    def test_PLAN_004_S2_r9_ready_needs_every_unanswerable_line_to_be_none(self):
+        _, body = self.agent(CONTEXT_AUDITOR)
+        self.assertParagraph(prose(body), [r"UNANSWERABLE", r"\bREADY\b", r"\bnone\b", r"\bgap"],
+                             "READY only when every reader's UNANSWERABLE line is none; any other question is a gap")
+        self.assertSentence(prose(body), [r"(?i)unanswerable", r"READY WITH GAPS", r"(?i)\bnever\b[^.]{0,20}\bREADY\b"],
+                            "a non-essential unanswerable question gives READY WITH GAPS, never READY", flags=0)
+
+    # ESC-795: approving the backlog after a stop in feature mode commits the amendment with its stories
+    def test_PLAN_004_S4_r9_approval_after_a_stop_commits_the_amendment(self):
+        self.assertParagraph(text(PLAN_BACKLOG), [r"\bapprov", r"\bstop", r"\bcommits?\b", r"\bamendment\b|\bfeature\b"],
+                             "the approval after a stop commits the amendment and its stories, with the new date")
+
+    # ESC-796: with no PRD the auditor skips the coverage checks and says so
+    def test_PLAN_004_S1_r9_no_prd_skips_coverage(self):
+        _, body = self.agent(BACKLOG_AUDITOR)
+        self.assertSentence(body, [r"(?i)\bno (PRD|`?docs/prd\.md`?)\b", r"(?i)\bskips?\b|\bnot judged\b", r"(?i)\bcoverage\b"],
+                            "with no docs/prd.md it skips the checks that need the PRD: no PRD, coverage not judged", flags=0)
 
 
 if __name__ == "__main__":
