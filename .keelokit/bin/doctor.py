@@ -1077,7 +1077,11 @@ try {
     const results = await prober.lintFiles(pending.map((p) => p.file));
     const fatal = new Set(results.filter((r) => (r.messages || []).some((m) => m.fatal)).map((r) => path.resolve(cwd, r.filePath)));
     const comments = (seen) => {
-      if (seen.configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
+      // ESLint 8.0 to 8.49 has no applyInlineConfig: in eslintrc mode, name the version limit (ESC-968)
+      if (seen.configs === null) done({ error: legacy
+        ? `ESLint before 8.50 (here ${ESLint.version || '?'}) can't say which configuration comments it applies; `
+          + 'upgrade ESLint to 8.57 or later'
+        : 'this ESLint does not say which configuration comments it applies' });
       return seen.configs;
     };
     const byPhysical = new Map();  // physical file → its code blocks' reads (a processor's), grouped once
