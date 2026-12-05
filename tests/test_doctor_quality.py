@@ -2804,6 +2804,157 @@ class QualityDoctorTest(unittest.TestCase):
                     self.assertEqual(found, {"NFR-001": check}, target)
                     self.assertEqual(errors, [], target)
 
+    # ── Breaker round 24 ──
+    # Leo's refinement of ESC-922, inside the fail-safe decision: the "only a `— check:` line may join" rule holds only
+    # for a plain `check:` that is not counted (its next word, brackets skipped, is not test, monitor or review, and it
+    # does not end the line). A counted plain check wraps with every continuation rule, as dash-led checks do (ESC-923).
+    # The ambiguous wrap stays the needs-check error, whose message names the plain check and the fix (ESC-924).
+    # Numeric dash entities, `<del>`/`<s>` text and footnote markers never supply the number; numeric dash entities
+    # lead a check; a number inside brackets is named as such in the error (ESC-925).
+
+    R24_PAGES = "- [NFR-001] [MUST] Pages load within 800 ms"
+    # A counted plain check wrapped onto the next line: (case, first line, next line). Each reads test.
+    R24_WRAPPED = (("Check: monitor, / test (S1)", R24_PAGES + ". Check: monitor,", "test (S1)"),
+                   ("; check: monitor and / test (S1)", R24_PAGES + "; check: monitor and", "test (S1)"),
+                   ("check: monitor / and test (S1)", R24_PAGES + "; check: monitor", "and test (S1)"),
+                   ("check: monitor / (Grafana p95 alert) and test (S1)", R24_PAGES + "; check: monitor",
+                    "(Grafana p95 alert) and test (S1)"),
+                   ("check: monitor (Grafana / p95 alert) and test (S1)", R24_PAGES + "; check: monitor (Grafana",
+                    "p95 alert) and test (S1)"),
+                   ("Check: review and / test (S1)", R24_PAGES + ". Check: review and", "test (S1)"),
+                   ("check: at the line end / test (S1)", R24_PAGES + "; check:", "test (S1)"))
+    R24_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 200 ms at p95 for every\n" \
+                 "  region — check: monitor (S1)\n"
+    R24_HINT = ("start the next line with '— check:'", "keep the check on the target's first line")
+    R24_FAST = "- [NFR-001] [MUST] Pages load fast"
+    # Targets whose only digits sit in a numeric dash entity, `<del>`/`<s>` text or a footnote marker: (case, target).
+    R24_NO_NUMBER = (("&#8212;", R24_FAST + " &#8212; check: test (S1)\n"),
+                     ("&#x2014;", R24_FAST + " &#x2014; check: test (S1)\n"),
+                     ("<del>800 ms</del>",
+                      "- [NFR-001] [MUST] Pages load within <del>800 ms</del> a time ops will set — check: test (S1)\n"),
+                     ("<s>800 ms</s>",
+                      "- [NFR-001] [MUST] Pages load within <s>800 ms</s> a time ops will set — check: test (S1)\n"),
+                     ("[^1]", R24_FAST + "[^1] — check: test (S1)\n"))
+    # A numeric dash entity leads a check (ESC-897): with a later dash-led check, the two are their union.
+    R24_ENTITY_DASH = (("&#8212;", R24_PAGES + " &#8212; check: test — check: monitor (S1)\n"),
+                       ("&#x2014;", R24_PAGES + " &#x2014; check: test — check: monitor (S1)\n"))
+    R24_BRACKETED = "- [NFR-001] [MUST] Checkout responds fast (p95 under 800 ms) — check: test (S1)\n"
+
+    def r24_wrapped(self, indent: str) -> list[tuple[str, str]]:
+        return [(f"{case}{', lazy' * (not indent)}", f"{first}\n{indent}{rest}\n")
+                for case, first, rest in self.R24_WRAPPED]
+
+    def test_PLAN_002_S4_r24_a_counted_plain_check_wraps_like_a_dash_led_one(self):
+        """Breaker round 24 (ESC-923, a regression from ESC-922): a plain `check:` whose next word is known, or which
+        ends the line, cut the target at its line end, so `Check: monitor,` / `test (S1)`, `check: monitor and` /
+        `test (S1)`, `check: monitor` / `and test (S1)`, `check: monitor` / `(Grafana p95 alert) and test (S1)`, `check:
+        monitor (Grafana` / `p95 alert) and test (S1)` read as monitor and `Check: review and` / `test (S1)` as review:
+        QUAL-1 stayed silent on a done story with no test. `…800 ms; check:` / `test (S1)` was a false needs-check
+        error. A counted plain check wraps with every continuation rule, as a dash-led one does: each reads test and
+        keeps the QUAL-1 error, indented or not."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        for case, new in self.r24_wrapped("  ") + self.r24_wrapped(""):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.error_naming(out, "NFR-001", "QUAL-1")
+                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
+
+    def test_PLAN_002_S2_r24_both_doctor_copies_wrap_a_counted_plain_check(self):
+        """Breaker round 24 (ESC-923): both doctor copies read each wrapped counted plain check as test (monitor plus
+        test, review plus test, or test alone), with no error."""
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in self.r24_wrapped("  ") + self.r24_wrapped(""):
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    self.assertEqual(self.doctor_targets(head + target, doctor), ({"NFR-001": "test"}, []), target)
+
+    def test_PLAN_002_S2_r24_guard_an_uncounted_plain_check_still_joins_only_a_dash_led_line(self):
+        """Breaker round 24, guard (ESC-922 kept): a plain `check:` with an unknown word, `Check: TBD` or `; check:
+        tests`, with `Grafana alert — check: monitor` under it, indented or not, is still one needs-check error in both
+        doctor copies; the ESC-889 `Health check: GET …` with `— check: monitor (S1)` under it still reads monitor."""
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            copy = doctor.relative_to(REPO).as_posix()
+            for case, first in self.R23_PLAIN:
+                for indent in ("  ", ""):
+                    with self.subTest(case, indent=bool(indent), doctor=copy):
+                        found, errors = self.doctor_targets(head + f"{first}\n{indent}{self.R23_NOTE}\n", doctor)
+                        self.assertEqual(found, {"NFR-001": "?"})
+                        self.assertEqual(len(errors), 1, errors)
+                        self.assertIn("needs '— check: test'", errors[0])
+            with self.subTest("the ESC-889 health check", doctor=copy):
+                found = self.doctor_targets(head + self.r19_health("monitor (S1)", "  "), doctor)
+                self.assertEqual(found, ({"NFR-001": "monitor"}, []))
+
+    def test_PLAN_002_S2_r24_an_ambiguous_wrap_names_the_plain_check_and_the_fix(self):
+        """Breaker round 24 (ESC-924): `Health check: GET /health answers within 200 ms at p95 for every` with `region
+        — check: monitor (S1)` under it is ambiguous, like `Check: TBD` with a note, and stays the needs-check error
+        (fail-safe). The error said only "needs '— check: test'…", so the writer could not see why a target with a
+        check failed. It names the plain check it stopped at and the fix: start the next line with `— check:` or keep
+        the check on the target's first line. Both doctor copies alike."""
+        self.base()
+        self.constraints(old=NFR_1, new=self.R24_HEALTH)
+        error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs")
+        for words in ("Health check: GET", *self.R24_HINT):
+            self.assertIn(words, error)
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
+                found, errors = self.doctor_targets(head + self.R24_HEALTH, doctor)
+                self.assertEqual(found, {"NFR-001": "?"})
+                self.assertEqual(len(errors), 1, errors)
+                for words in ("needs '— check: test'", "Health check: GET", *self.R24_HINT):
+                    self.assertIn(words, errors[0])
+
+    def test_PLAN_002_S2_r24_dash_entities_struck_html_and_footnotes_never_supply_the_number(self):
+        """Breaker round 24 (ESC-925): a target with no number of its own passed when its only digits sat in a numeric
+        dash entity (`&#8212;`, `&#x2014;`), in `<del>…</del>` or `<s>…</s>` struck text, or in a footnote marker
+        (`[^1]`). Each is blanked before the number is read, as brackets and `~~…~~` are (ESC-921): the "needs a
+        number" error with the check read as test, in both doctor copies."""
+        self.base()
+        for case, new in self.R24_NO_NUMBER:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.r23_needs_number(self.doctor())
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in self.R24_NO_NUMBER:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": "test"}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("a number", errors[0], target)
+
+    def test_PLAN_002_S2_r24_a_numeric_dash_entity_leads_a_check(self):
+        """Breaker round 24 (ESC-925): `&#8212;` and `&#x2014;` are dash separators, as `&mdash;` is (ESC-897), so
+        `800 ms &#8212; check: test — check: monitor (S1)` holds two dash-led checks, their union test, not the plain
+        fallback's monitor. Both doctor copies alike."""
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in self.R24_ENTITY_DASH:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    self.assertEqual(self.doctor_targets(head + target, doctor), ({"NFR-001": "test"}, []), target)
+
+    def test_PLAN_002_S2_r24_a_number_inside_brackets_is_named_in_the_error(self):
+        """Breaker round 24 (ESC-925): `Checkout responds fast (p95 under 800 ms) — check: test (S1)` stays the "needs
+        a number" error, since a bracket never holds the target's number (ESC-921), but the error did not say so, and
+        800 ms is in plain sight. The error adds that numbers inside brackets do not count. Both doctor copies alike."""
+        self.base()
+        self.constraints(old=NFR_1, new=self.R24_BRACKETED)
+        out = self.doctor()
+        self.r23_needs_number(out)
+        self.assertIn("inside brackets", self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "a number"))
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
+                found, errors = self.doctor_targets(head + self.R24_BRACKETED, doctor)
+                self.assertEqual(found, {"NFR-001": "test"})
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn("a number", errors[0])
+                self.assertIn("inside brackets", errors[0])
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""

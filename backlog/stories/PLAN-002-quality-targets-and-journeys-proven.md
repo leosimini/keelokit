@@ -180,6 +180,6 @@ the completing commit.
   - Held: no false error on canonical targets (`— check: test (S1)`, `**test**`, `(S1, S2)`, the context-format.md examples), joined checks (`test and monitor`, `test, monitor (S2)`), common wrappings, misspelled, empty, struck, bracketed and quoted checks all error, ESC-889 and ESC-891 shapes, both copies byte-identical, linear time.
 
 ## Known limits
-- Dash characters other than those of ESC-897 are not read as separators before `check:`: `&#8212;`, `―` (U+2015),
+- Dash characters other than those of ESC-897 and ESC-925 are not read as separators before `check:`: `―` (U+2015),
   `−` (U+2212), `‐` (U+2010), or a dash followed by a narrow no-break space (U+202F). A check after one of them is
   plain text, not a dash-led check.
