@@ -226,10 +226,10 @@ Scenario: [S8] scripts/release.sh asks the gate first
     the summary and `show`, while the release gate passes it.
   - Held: two open stories on one commit, deciders added later, a reverted close, 345 fuzzed histories with no crash
     and no other disagreement.
-- Round 14 · head 69f04ee9ff50a882445e45ba8baf10cba1bffffb · 2 findings: ESC-953, ESC-954 · ESC-953 to fix, ESC-954 recorded under Does NOT do
+- Round 14 · head 69f04ee9ff50a882445e45ba8baf10cba1bffffb · 2 findings: ESC-953, ESC-954 · ESC-953 fixed in 4009bea (tests), a28536e; ESC-954 recorded under Does NOT do
   - ESC-953 (LOW, a regression from 36e1657, a false error): a commit naming a closed and an open story that is risky
     only by a risky.toml widened later under the closed story is refused by the gate as RISKY_OPEN of the open story,
-    while `check`, the summary and `show` (the rules in force when it landed) call it not risky. To fix: the open
+    while `check`, the summary and `show` (the rules in force when it landed) call it not risky. Fixed: the open
     stories judge a commit alone only where it is risky by the rules in force, as `check` reads it.
   - ESC-954 (LOW, older than 36e1657): closing the open story with no round lifts the gate's refusal, since a commit
     naming only closed stories is cleared by any named story's cover; `check` fails it BREAKER_MISSING in CI.
