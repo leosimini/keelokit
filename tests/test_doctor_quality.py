@@ -1601,10 +1601,10 @@ class QualityDoctorTest(unittest.TestCase):
     # ── Breaker round 14 ──
 
     @staticmethod
-    def doctor_titles(text: str, path: str = "e2e/book.spec.ts") -> list[str]:
-        """The doctor's own test-title reader (test_titles), called on `text`."""
+    def doctor_titles(text: str, path: str = "e2e/book.spec.ts", doctor: Path = DOCTOR) -> list[str]:
+        """The doctor's own test-title reader (test_titles), called on `text`; the shipped copy unless `doctor`."""
         import importlib.util
-        spec = importlib.util.spec_from_file_location("keelokit_doctor_r14", DOCTOR)
+        spec = importlib.util.spec_from_file_location("keelokit_doctor_r14", doctor)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module.test_titles(text, path)
@@ -1823,6 +1823,93 @@ class QualityDoctorTest(unittest.TestCase):
             out = self.doctor()
             self.no_error_naming(out, "QUAL-1")
             self.healthy(out)
+
+    # ── Breaker round 16 ──
+
+    @staticmethod
+    def r16_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 16 (ESC-882, ESC-883): JS tests citing `title` that never run (inactive), and guards that do
+        (active), by case."""
+        deep = "!existsSync(join(dir, 'db'))"
+        inactive = {
+            "in-body ctx.skip()": f"test('{title}', (ctx) => {{\n  ctx.skip()\n}})\n",
+            "in-body ctx.skip() after a statement": (f"test('{title}', async (ctx) => {{\n  await seed()\n"
+                                                     "  ctx.skip()\n})\n"),
+            "in-body t.skip(cond, why)": f"test('{title}', async (t) => {{\n  t.skip(!process.env.DB, 'needs a db')\n}})\n",
+            "in-body context.skip() with it": f"it('{title}', (context) => {{\n  context.skip()\n}})\n",
+            "in-body skip() destructured": f"test('{title}', ({{ skip }}) => {{\n  skip()\n}})\n",
+            "in-body skip() destructured among others": (f"test('{title}', async ({{ expect, skip }}) => {{\n"
+                                                         "  skip(!process.env.DB)\n  expect(1).toBe(1)\n})\n"),
+            "Mocha this.skip()": f"it('{title}', function () {{\n  this.skip()\n}})\n",
+            "Mocha this.skip() after a statement": (f"it('{title}', async function () {{\n  await seed()\n"
+                                                    "  this.skip()\n})\n"),
+            "describe.skipIf(deep)(...)": f"describe.skipIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "describe.skipIf(deeper)(...)": (f"describe.skipIf(!ok(load(join(dir, 'db'))))('perf', () => {{\n"
+                                             f"  it('{title}', () => {{}})\n}})\n"),
+            "describe.skipIf(deep) over lines": (f"describe.skipIf(\n  {deep}\n)('perf', () => {{\n"
+                                                 f"  it('{title}', () => {{}})\n}})\n"),
+            "describe.skipIf(30 deep)(...)": (f"describe.skipIf({'f(' * 30}x{')' * 30})('perf', () => {{\n"
+                                              f"  it('{title}', () => {{}})\n}})\n"),
+            "guard: describe.skipIf(!process.env.DB)(...)": (f"describe.skipIf(!process.env.DB)('perf', () => {{\n"
+                                                             f"  it('{title}', () => {{}})\n}})\n"),
+        }
+        active = {
+            "ctx.skip() inside an if": (f"test('{title}', (ctx) => {{\n  if (!process.env.DB) {{\n    ctx.skip()\n"
+                                        "  }\n})\n"),
+            "skip() destructured, inside an if": (f"test('{title}', ({{ skip }}) => {{\n  if (!process.env.DB) {{\n"
+                                                  "    skip()\n  }\n})\n"),
+            "this.skip() inside an if": (f"it('{title}', function () {{\n  if (!process.env.DB) {{\n    this.skip()\n"
+                                         "  }\n})\n"),
+            "ctx.skip() inside another function": (f"test('{title}', async (ctx) => {{\n"
+                                                   "  bus.on('down', () => { ctx.skip() })\n  await seed()\n})\n"),
+            "another object's skip": (f"test('{title}', (ctx) => {{\n  const player = new Player(songs)\n"
+                                      "  player.skip()\n})\n"),
+            "skip() not taken from the first parameter": f"test('{title}', ({{ page }}) => {{\n  skip()\n}})\n",
+            "skip() on a name that is not the first parameter": (f"test('{title}', (ctx) => {{\n"
+                                                                 "  context.skip()\n})\n"),
+            "this.skip() in an arrow body": f"it('{title}', () => {{\n  this.skip()\n}})\n",
+            "after a sibling test that calls ctx.skip()": (f"test('the old flow', (ctx) => {{\n  ctx.skip()\n}})\n\n"
+                                                           f"test('{title}', (ctx) => {{\n  expect(ctx).toBeTruthy()\n}})\n"),
+            "describe.runIf(deep)(...)": f"describe.runIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "after a closed describe.skipIf(deep)": (f"describe.skipIf({deep})('old', () => {{\n"
+                                                     "  it('the old flow', () => {})\n})\n\n"
+                                                     f"describe('perf', () => {{\n  it('{title}', () => {{}})\n}})\n"),
+        }
+        return inactive, active
+
+    def test_PLAN_002_S4_r16_the_reader_drops_a_js_test_that_skips_through_its_context_or_a_deep_skipif(self):
+        """Breaker round 16 (ESC-882, ESC-883): a Vitest test whose body calls its context's skip (`(ctx) => {
+        ctx.skip() }`, `({ skip }) => { skip() }`) or a Mocha test whose `function` body calls `this.skip()` kept its
+        title active, and so did a test under `describe.skipIf(<condition>)(…)` whose condition nests brackets two or
+        more deep. A top-level statement of a test body that calls `<first parameter>.skip(…)`, a `skip(…)`
+        destructured from the first parameter, or `this.skip(…)` in a `function` body makes the title inactive, as
+        `test.skip()` does; the skipIf / runIf condition is matched by bracket depth, to any depth. Such a call inside
+        an `if` or another function, another object's `skip`, and `describe.runIf` with a deep condition stay active."""
+        title = "NFR-001 the day list answers within 800 ms"
+        inactive, active = self.r16_cases(title)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):  # both copies have the reader
+            for case, text in inactive.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    self.assertNotIn(title, self.doctor_titles(text, "apps/api/perf.test.ts", doctor), text)
+            for case, text in active.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    self.assertIn(title, self.doctor_titles(text, "apps/api/perf.test.ts", doctor), text)
+
+    def test_PLAN_002_S4_r16_a_js_test_that_skips_through_its_context_or_a_deep_skipif_proves_no_target(self):
+        """Breaker round 16 (ESC-882, ESC-883), end to end: QUAL-1 passed on a test that skips through its context
+        (`ctx.skip()`, a destructured `skip()`, Mocha's `this.skip()`) and on one under a `describe.skipIf` with a deep
+        condition. Each keeps the QUAL-1 error; the active guards prove the target."""
+        nfr = "NFR-001 the day list answers within 800 ms"
+        inactive, active = self.r16_cases(nfr)
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            (case, "apps/api/perf.test.ts", inactive[case]) for case in (
+                "in-body ctx.skip()", "in-body skip() destructured", "Mocha this.skip()", "describe.skipIf(deep)(...)",
+                "guard: describe.skipIf(!process.env.DB)(...)")])
+        self.active_citations_count(tuple(
+            (case, "apps/api/perf.test.ts", active[case]) for case in (
+                "ctx.skip() inside an if", "skip() not taken from the first parameter", "describe.runIf(deep)(...)")))
 
 
 class QualityProcessTextTest(unittest.TestCase):
