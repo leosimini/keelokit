@@ -118,8 +118,15 @@ Known limitations (fail-closed, or no worse than main, since main's reading is j
 - Speed (fail-closed): main's `commit -n` pattern scans from every `commit` word to the end of its segment, so a line
   of thousands of `commit` words in one segment that ends with a flag almost like `-n` takes tens of seconds at 80 KB
   on main already. A line holding continuations is judged in up to three readings (the bare one up to three times
-  the command's length), so such a line can take two to three times main's time; a line without a `-…n` flag is not scanned at all (round 1), and past the hook's 60 s the
-  call is blocked.
+  the command's length), so such a line can take two to three times main's time (measured at 80 KB: 64 s against main's
+  30 s); a line without a `-…n` flag is not scanned at all (round 1). Claude Code lets a call through when a hook
+  outlives its 60 s timeout (ESC-276), so the bound is not that timeout but the plugin's hook entry: `hooks/trusted.py`
+  runs the guard in a child process and, past `GUARD_SECONDS` (45 s), kills it and blocks the call (ESC-279). Earlier
+  notes here that said "past the hook's 60 s" meant that budget.
+- Speed on cheap lines (round 4, accepted by the coordinator): where main is fast because it never sees the joined
+  words, the extra readings cost more than three times main, all under about 3.5 s at 80 KB: heredoc openers 2.2 s
+  against 0.6 s (3.6x), joined `commit` words 0.36 s against 0.09 s (4.2x), `$(` substitutions 3.1 s against 0.65 s
+  (4.8x); a word split by continuations 1.9x; main's ESC-279 lines unchanged (1.0x).
 - Over-block (round 4): in a command that holds a continuation, the bare reading reads quoted text, comments and
   heredoc bodies as commands, so one that names a refused action (a message quoting `git commit -n`, a script body
   that writes a protected path) is refused: join the lines, or write the script to a file and run it. Without a
