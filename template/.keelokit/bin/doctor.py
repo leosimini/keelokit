@@ -2783,8 +2783,13 @@ def read_prd() -> dict | None:
     ESC-837); a label with an In and a Later word is one too, "choose In or Later" (ESC-865). By Leo's fail-safe
     decision (round 19, ESC-932) the [SC-nnn] ids under a line that closes a region without naming a bucket (a plain
     colon line, a bold group line, a prose line ending in a colon, in Scope or after a bold label's region outside it)
-    are loose. With a Scope section, a definition inside it wins: one outside it is then a reference, never defined
-    twice, and defines no bucket (ESC-933). Ids are read with bold stripped, italics not (ESC-836). A line starting
+    are loose. A lazy continuation line (unindented, right after a list item's text, no blank line between) that
+    names no bucket never closes a region; a bucket label there still opens its bucket, and a bold line stays a
+    label line (ESC-936). With a Scope section, any occurrence of an id inside it, under a bucket or loose, wins: one
+    outside it is then a reference and defines no bucket, so an id loose in Scope stays loose (ESC-933, ESC-934). An
+    outside occurrence under a bucket heading (`## Out of scope`, `## Later`) is still defined twice when Scope
+    defines the id under a bucket; one under a bold or plain label, or under no bucket, is not (ESC-935). Ids are
+    read with bold stripped, italics not (ESC-836). A line starting
     with a MET id in the metrics
     section is an error unless the table defines it: a metric is a table row (ESC-839); anywhere else it is a
     reference (ESC-861). A JRN line in a region is an error:
@@ -2839,6 +2844,7 @@ def read_prd() -> dict | None:
     read_lines: list[str] = []
     section, level, depth, area = None, 0, 0, 0  # the section, its heading's level, the last heading's level and line
     bucket, bucket_level = None, 0  # the bucket region and the level of the heading that bounds it
+    bucket_head = False  # the bucket region was opened by a bucket heading, not a label (ESC-935)
     header, table, last, columns, item = False, False, "", None, None
     metric_table = False
     lazy, journey = False, None  # the line before belongs to a list item (ESC-826); the open journey: [id, names]
@@ -2854,6 +2860,8 @@ def read_prd() -> dict | None:
     met_items: list[tuple[str, int, str]] = []  # MET ids starting a line in the metrics section, not in its table
     outside: set[str] = set()  # SC ids defined, while the PRD has a Scope section, only outside it (ESC-933)
     twice_outside: list[str] = []  # SC ids defined twice outside the Scope section: twice unless Scope defines them
+    headed_outside: set[str] = set()  # SC ids written outside the Scope section under a bucket heading (ESC-935)
+    loose_inside: set[str] = set()  # SC ids loose inside the Scope section: they stay loose (ESC-934)
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, ("scope" if bucket or scope_at else section,
@@ -3029,7 +3037,7 @@ def read_prd() -> dict | None:
                 if not (section is not None and depth > level and found in (None, section)):
                     section, level = found, depth  # a level 1-2 heading at the section's level or higher ends it
             if named:  # `### Later`, `## Out of scope`: a bucket region bounded by its own level
-                bucket, bucket_level, unknown = named, depth, None
+                bucket, bucket_level, unknown, bucket_head = named, depth, None, True
             elif bucket and (depth <= bucket_level or (depth <= 2 and found not in (None, "scope"))):
                 bucket = None
             if unknown and (depth <= unknown_level or depth <= 2):
@@ -3093,6 +3101,12 @@ def read_prd() -> dict | None:
             plain = prd_bucket(body)  # `Later` alone: the whole line a bucket word (ESC-857)
         if emph and (named := prd_bucket(" ".join(emph.group(1).split()).rstrip(":").rstrip())):
             plain, emph = named, None  # `*Later:*`: an emphasized label is a plain one
+        if lazy and not plain:  # a plain line right after an item's text, naming no bucket or note word, is its lazy
+            # continuation: it never closes the region (ESC-936); a bucket label there still opens its bucket, and a
+            # bold line stays a label line (ESC-837)
+            if emph and not PRD_NOTE_RE.fullmatch(" ".join(emph.group(1).split()).rstrip(":").rstrip()):
+                emph = None
+            colon = colon and bool(PRD_NOTE_RE.fullmatch(body))
         if plain and not scope_at:  # Leo's cut-back decision (ESC-906): outside the Scope section a plain label
             if note is not None:    # opens no bucket; in a note area it is a note (ESC-894), else it ends the bold
                 plain = None        # label's region it stands in, so the ids under it are loose (fail-safe)
@@ -3113,7 +3127,7 @@ def read_prd() -> dict | None:
             note = None  # a bold line or a label ends a note area (a plain one only inside Scope, ESC-895)
         if plain:
             close_journey()
-            bucket, bucket_level, unknown, item, lazy = plain, depth, None, None, False
+            bucket, bucket_level, unknown, item, lazy, bucket_head = plain, depth, None, None, False, False
             continue
         if note is not None and not is_row and not (alone or lead):  # a note area: notes, references (ESC-617, ESC-627)
             close_journey()
@@ -3145,6 +3159,8 @@ def read_prd() -> dict | None:
                         group = None
                 else:  # under no bucket label, or one naming no bucket: loose (ESC-872, ESC-932)
                     loose.setdefault(valid)
+                    if scope_at:  # loose inside Scope: it stays loose (ESC-934)
+                        loose_inside.add(valid)
             elif valid and valid.startswith("JRN-") and bucket:
                 close_journey()
                 journey_in_scope(valid, number)
@@ -3199,6 +3215,8 @@ def read_prd() -> dict | None:
                     line_id, rest = valid, start.group(2)
                 else:  # under no bucket label, or one naming no bucket: loose (ESC-872, ESC-932)
                     loose.setdefault(valid)
+                    if scope_at:  # loose inside Scope: it stays loose (ESC-934)
+                        loose_inside.add(valid)
             elif unknown and not bucket and (idlike or PRD_BARE_SC_RE.match(body)):
                 token = start.group(1) if idlike else PRD_BARE_SC_RE.match(body).group(1)
                 unplaced(re.sub(r"[-_ ]", "-", token.strip().upper(), count=1))  # one error, no reference (ESC-849)
@@ -3210,7 +3228,7 @@ def read_prd() -> dict | None:
                     "scope", f"scope line without an id on line {number}: '{one_line(line.strip(), 60)}' starts with "
                              f"{token} without brackets — write it {form} (PRD-1)"))))
             elif (bold := prd_bold_bucket(body))[1]:  # a bucket label, a list item's too (ESC-694)
-                bucket, bucket_level, unknown = bold[1], depth, None
+                bucket, bucket_level, unknown, bucket_head = bold[1], depth, None, False
                 item = None  # the items nested under a label item are the region's own lines
                 after = body[PRD_BOLD_RE.match(body).end():]
                 after = re.sub(r"^\s*(?:\([^()]*\))?\s*[:—–]?\s*", "", after, count=1)
@@ -3224,7 +3242,7 @@ def read_prd() -> dict | None:
             elif lead:  # `**Later** releases:`, `**Changes** since v1:`, `**For the owner:**` (ESC-837, ESC-843)
                 label = " ".join((bold_run.group(1) or bold_run.group(2)).split()).rstrip(":").rstrip()
                 if named := prd_bucket(label):
-                    bucket, bucket_level, unknown, item = named, depth, None, None
+                    bucket, bucket_level, unknown, item, bucket_head = named, depth, None, None, False
                 elif PRD_NOTE_RE.fullmatch(label):
                     note, note_name = 99, label  # a note area, never an unknown bucket label (ESC-627)
                 else:
@@ -3268,9 +3286,11 @@ def read_prd() -> dict | None:
                 steps, journey = [*journey, 99], None
             continue
         # With a Scope section, a definition inside it wins; one outside it is a reference when Scope defines the id
-        # too, with no defined twice (ESC-933)
+        # too, with no defined twice (ESC-933) unless it sits under a bucket heading (ESC-935)
         inside = not scope_lines or bool(scope_at)
         sc = line_id.startswith("SC-")
+        if sc and not inside and bucket_head:
+            headed_outside.add(line_id)
         if line_id in seen and line_id in outside and inside:  # Scope defines it after an outside definition
             outside.discard(line_id)
         elif line_id in seen:
@@ -3292,7 +3312,12 @@ def read_prd() -> dict | None:
             prd["metrics"][line_id] = (target, by, how)
     close_journey()
     close_steps()
+    for iid in loose_inside & outside:  # loose in Scope beats a definition outside it (ESC-934)
+        outside.discard(iid)
+        del prd["scope"][iid]
     prd["twice"].extend(iid for iid in twice_outside if iid in outside)  # Scope never defined it (ESC-933)
+    prd["twice"].extend(iid for iid in sorted(headed_outside) if iid in prd["scope"] and iid not in outside
+                        and iid not in prd["twice"])  # Scope defines it, and a bucket heading outside (ESC-935)
     prd["on"] = prd["on"] or bool(prd["metrics"])  # or a MET-nnn row in a metrics table (ESC-870)
     for iid, how, args in shapes:  # an id defined elsewhere is a reference: no complaint, no advice (ESC-869)
         if iid in prd["scope"] or iid in loose or iid in prd["journeys"] or iid in prd["metrics"]:
