@@ -100,7 +100,7 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     is still no delivery of its own (no on-trunk entry from a multi-task commit).
   - Held: ESC-943's single-task squash and pick, work added after the landing, hostile trailers (U+2028, CR,
     control and bidi characters), linear time to 4000 squashed branches, the SWARM_MERGES cap.
-- Round 6 · head 6331d3f241a005388fa506fd0146e9b64c7f8dca · 3 findings: ESC-957, ESC-958, ESC-959 · a person's Decision is needed
+- Round 6 · head 6331d3f241a005388fa506fd0146e9b64c7f8dca · 3 findings: ESC-957, ESC-958, ESC-959 · to fix as one class, by Leo's call (2026-12-05: fix all three, one last round; a Decision if it is not clean)
   - ESC-957 (MEDIUM, a gap in d9f1aa8): git's own SQUASH_MSG indents every squashed message by four spaces, so its
     `Swarm-Task:` lines are not read and the landed delivery stays `in-progress` (the shallow path drops it by story).
   - ESC-958 (LOW to MEDIUM): a GitHub squash carrying deliveries of two stories; the shallow path reads only the
