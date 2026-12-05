@@ -188,6 +188,18 @@
   that ships risky work no valid breaker round covers, of an open story or a closed one (a last round left with
   findings, a missing or stale round, work after the close, work naming no story), with one error line each and
   what to do in docs/releasing.md.
+- Fixed (HARN-027): the release gate passed a risky commit that names a closed story and an open one when the
+  closed story's round or Decision covered it, while `check` warned `RISKY_OPEN`. Such a commit is the open
+  story's work, so the gate now refuses it as `RISKY_OPEN` until the open story's own round reaches it. A commit
+  risky only by rules the closed story widened later is no open story's work, as `check` reads it, so the gate does
+  not refuse it as `RISKY_OPEN`: only the closed stories whose closing rules make it risky judge it, so an open
+  story's round no longer clears it, and the gate refuses it as `BREAKER_STALE` of that closed story, as `check` does.
+  The gate now clears a commit only when every story judging it covers it: a closed story whose round misses the
+  commit, or that closed with no round, no longer passes on another named story's round, and the gate refuses it as
+  `BREAKER_STALE` or `BREAKER_MISSING`, as `check` does. Each refused commit is now named with the code `check`
+  gives for it: a parallel delivery no close reaches is `BREAKER_STALE`, a risky change inside a re-close is
+  `RISKY_AFTER_CLOSE`, and an invalid round head followed by a Decision is `BREAKER_STALE`. Parallel work under a
+  story closed before the rule is `RISKY_AFTER_CLOSE`, and an open story with two files is `RISKY_OPEN`.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file

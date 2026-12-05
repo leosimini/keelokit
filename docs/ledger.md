@@ -387,7 +387,8 @@ and into a release, with no round. So:
 - Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
   `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
-  closed story and an open one is the open one's work.
+  closed story and an open one is the open one's work: the closed story's round or Decision does not clear it, in
+  `check` or at the release gate.
 - The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it. The summary asks the
   risky paths of the open stories' commits only (one `diff-tree --stdin`), so its cost grows with that work, not
   the history; a blob a partial clone lacks makes `risky_open` null (it cannot say), never a failed summary.
@@ -412,13 +413,19 @@ and into a release, with no round. So:
     the reverter's ancestors, is none (a later revert on the trunk changes nothing it ships; a "revert" made where
     its target never was reverts nothing; when this clone had to take any revert message at its word, a partial or
     shallow one, none counts); a `No-story: release` commit of the release files only is none;
-  - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
-    round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
+  - **judged**: each story judging it (below; its one story file as the trunk has it now, else as the tag has it)
+    records a last round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
     story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
     closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
     the tag have it, over every commit of either); with two `deciders` lists that share no name,
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
-    changes nothing;
+    changes nothing. Every story judging a commit must cover it, as `check` reads it (ESC-967): each open story it
+    names, where it is risky by the rules in force when it landed (a closed story's round never covers that), and
+    each closed story it names that it does not come after, where it is risky by the rules in force or by that
+    story's closing rules (one risky only by closing rules is no open story's work). It is refused under the first
+    of them that does not cover it, with the code `check` gives (`RISKY_OPEN`, `BREAKER_STALE`, `BREAKER_MISSING`…).
+    A commit that comes after the close of every story it names is `RISKY_AFTER_CLOSE`'s: a later round of any of
+    them clears it, as `check` reads it;
   - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
     `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
     that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).
