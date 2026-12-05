@@ -344,7 +344,7 @@ trailer on the completing commit, addendum if the result differs.
     rule off for all code reads as enforced under `--ci`; nested `root: true` holes and the future-scope reading are lost.
   - Held: 29da6aa's flat check per version, 8.57.1 in eslintrc mode, 86322fc's skips, Plug'n'Play only when ESLint is
     missing, identical copies, no traceback, hang or unbounded output.
-- Round 14 · head df8c866ba7fa7f51ddb9bd03aac72f39316ae49e · 1 finding: ESC-968 · named unsupported in 0d4cc52 (tests) and the fix commit after it; Leo's Decision (2026-12-05)
+- Round 14 · head df8c866ba7fa7f51ddb9bd03aac72f39316ae49e · 1 finding: ESC-968 · named unsupported in 0d4cc52 (tests), 90ca47f; Leo's Decision (2026-12-05)
   - ESC-968 (MEDIUM, a false error, older than 60e6377): ESLint 8.0 to 8.49 has no `SourceCode#applyInlineConfig`, so
     in eslintrc mode any script holding "eslint " (a lint-staged config, a prose comment, a configuration comment)
     stops the probe pass: every rule "couldn't resolve" and `--ci` fails, where `eslint .` passes. 8.50 and later read.
