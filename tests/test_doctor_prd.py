@@ -3148,6 +3148,88 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(f"{case}: SC-002 unserved, an error"):
                 self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-002 (should) is served by no story")
 
+    # ── Round 19 findings (breaker round 18 on fadc901), reproduced ──
+    # ESC-901 and ESC-902. The coordinator's decision: one definition of the Scope section, shared by the pre-pass and
+    # the main loop. A heading is a Scope heading when, at any level, it matches the scope section pattern, it does not
+    # match the note-area pattern (PRD_NOTE_RE: Risks, Changes, Open questions), prd_bucket does not read it as a bucket
+    # heading (`## Out of scope`, `### Not in scope`), a journeys heading is never one, and it is not the document
+    # title: the first heading of the file when it is level 1 and another level 1 heading follows it, or when it is the
+    # only level 1 heading. The Scope section runs from a Scope heading to the next heading of the same or a higher
+    # level; within it plain labels open their bucket, even after a note line (ESC-895). The PRD has a Scope section
+    # exactly when such a heading exists; otherwise the no-Scope rule of round 16 applies (ESC-872).
+
+    R19_JOURNEYS = "## Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+    R19_FEATURES = ("## Features\nIn:\n- [SC-001] (must) Book\n- [SC-002] (must) Reminder\nLater:\n"
+                    "- [SC-010] Payments\n")
+    R19_NOT_SCOPE = (  # case, docs/prd.md
+        ("## Risks and scope creep", f"# Shop\n{R19_JOURNEYS}{R19_FEATURES}## Risks and scope creep\n- payments\n"),
+        ("## Changes to scope", f"# Shop\n{R19_JOURNEYS}{R19_FEATURES}## Changes to scope\n- payments\n"),
+        ("## Open questions about scope",
+         f"# Shop\n{R19_JOURNEYS}{R19_FEATURES}## Open questions about scope\n- payments\n"),
+        ("### Scope of the journeys under journeys",
+         "# Shop\n## Key journeys\n### Scope of the journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+         f"{R19_FEATURES}## Risks\n- payments\n"),
+        ("### Not in scope", f"# Shop\n{R19_JOURNEYS}{R19_FEATURES}### Not in scope\n- payments\n"),
+    )
+
+    def test_PLAN_001_S3_r19_a_note_journey_or_bucket_heading_naming_scope_is_not_the_scope_section(self):
+        """Breaker round 18 on fadc901 (ESC-901, HIGH): `## Features` holds plain `In:` and `Later:` labels, and
+        `## Risks and scope creep` follows. ESC-896's pre-pass counted any heading of level 2 or deeper the scope
+        pattern matches, so a note heading naming scope (`## Risks and scope creep`, `## Changes to scope`,
+        `## Open questions about scope`), `### Scope of the journeys` under Key journeys, or `### Not in scope` made the
+        PRD count as scoped: the plain labels under Features opened nothing and the unserved In line SC-002 passed
+        silently. None of them is a Scope heading: with SC-002 unserved the doctor gives the ERROR, and with every In
+        line served the PRD is healthy."""
+        for case, text in self.R19_NOT_SCOPE:
+            with self.subTest(f"{case}: every In line and the journey served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{case}: SC-002 unserved, an error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001", "JRN-001"]'),
+                                  "SC-002 (must) is served by no story")
+
+    R19_NESTED = (  # case, docs/prd.md
+        ("### Scope under ## Requirements",
+         f"# Shop\n{R19_JOURNEYS}## Requirements\n### Scope\nIn:\n- [SC-001] (must) Book\n"
+         "- [SC-002] (must) Reminder\nLater:\n- [SC-010] Payments\n"),
+        ("### Alcance under ## Producto",
+         "# Tienda\n## Recorridos clave\n- [JRN-001] Cliente: reservar — abrir → elegir (SC-001)\n## Producto\n"
+         "### Alcance\nDentro:\n- [SC-001] (must) Reservar\n- [SC-002] (must) Recordatorio\nDespués:\n"
+         "- [SC-010] Pagos\n"),
+    )
+
+    def test_PLAN_001_S3_r19_a_nested_scope_heading_is_the_scope_section(self):
+        """Breaker round 18 on fadc901 (ESC-901): a nested `### Scope` under `## Requirements` (or `### Alcance` under
+        `## Producto`) made the PRD count as scoped, but the main loop changes the section only at a level 1 or 2
+        heading, so the plain `In:` and `Later:` labels under it opened nothing: an unserved In line passed and a story
+        serving SC-010 was told it sits under no bucket label. With one definition of the Scope section the nested
+        heading is the Scope section and its plain labels open their buckets."""
+        for case, text in self.R19_NESTED:
+            with self.subTest(f"{case}: every In line served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{case}: SC-002 unserved, an error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001", "JRN-001"]'),
+                                  "SC-002 (must) is served by no story")
+            with self.subTest(f"{case}: a story serving SC-010 is told it is Later"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]', C_001='["SC-010"]')
+                self.error_naming(out, "C-001", "SC-010", "puts in Later")
+
+    def test_PLAN_001_S3_r19_a_level_1_scope_heading_that_is_not_the_title_is_the_scope_section(self):
+        """Breaker round 18 on fadc901 (ESC-902): in a PRD whose sections are all level 1, `# Overview` holds `Next:`
+        and `- [SC-002] reminders`, and `# Scope` (or a setext `Scope` over equals signs) holds `**In:**` with SC-001
+        (must) and SC-002 (should). ESC-896's pre-pass skipped every level 1 heading, so the PRD counted as unscoped,
+        `Next:` opened a Later region and SC-002 was first defined there: the unserved In line passed silently, and a
+        story serving it was told the PRD puts it in Later. A level 1 Scope heading that is not the title (here the
+        title is `# Overview`) is the Scope section."""
+        for case, heading in (("# Scope", "# Scope"), ("setext Scope", "Scope\n=====")):
+            text = (f"# Overview\nNext:\n- [SC-002] reminders\n\n{heading}\n**In:**\n- [SC-001] (must) Book\n"
+                    "- [SC-002] (should) Reminder\n")
+            with self.subTest(f"{case}: SC-002 unserved, an error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-002 (should) is served by no story")
+            with self.subTest(f"{case}: both served, healthy and never Later"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.healthy(out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
