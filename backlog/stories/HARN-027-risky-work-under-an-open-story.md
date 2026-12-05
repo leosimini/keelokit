@@ -245,4 +245,11 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - Held: identical copies; 208 fuzzed histories comparing `check`, the summary, `show --json` and the gate (no crash,
     no exit 2, only the settled two-open-stories case differs); 66 comparing a tag at the tip with `--tip`; ESC-948
     and ESC-953.
+- Round 16 · head 242227f637b9fff22fd5b68966ebe9a1400c0f3d · 1 finding: ESC-967 · not clean after the last round Leo allowed: a person's Decision is needed
+  - ESC-967 (LOW, older than 36e1657): the gate clears a commit when any judging story's round covers it, so a closed
+    story whose own round misses the commit, or that closed with no round, passes the gate on another named story's
+    round (an open one's, or in the ESC-960 branch another closed one's); `check` refuses it in CI as BREAKER_STALE or
+    BREAKER_MISSING. ESC-954's note covers only commits naming closed stories alone that are risky by the rules in force.
+  - Held: ESC-948, ESC-953, ESC-960 as fixed; identical copies; 320 fuzzed histories with no crash or exit 2, the
+    summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`; the other differences settled or older.
 
