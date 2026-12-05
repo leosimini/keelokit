@@ -1787,7 +1787,7 @@ def read_all(state: dict, rules_sha: str | None = None, show: str | None = None)
         asked |= {c["sha"] for sid, entry in branches.items() if same([sid]) for c in entry["commits"]}
     authors: dict = {}
     facts["swarm"] = {"error": apply_swarm({r["id"]: r for r in facts["stories"]}, branches, log, graph, placed,
-                                           refs, book, asked, authors)}
+                                           refs, book, asked, authors, corrected_stories(corrections["active"]))}
     facts["unattributed"] = unattributed(cfg, log, graph, placed[0], corrected(corrections))
     facts["diffs"] += corrections["diffs"]
     records = {r["id"]: r for r in facts["stories"]}
@@ -2087,6 +2087,19 @@ def landing_tasks(commit: dict) -> set[str]:
     return tasks | {task} if task else tasks
 
 
+def landings(log: list[dict], graph: dict, arrival_of: dict, fixed: dict) -> dict[str, tuple[set, set]]:
+    """Non-merge trunk commit that names a task (landing_tasks) -> (those tasks, the stories it belongs to): its own
+    Story:/Part-of:, an active ledger-corrections row on it (`fixed`: commit -> stories), and, with no trailer of its
+    own, the merges that attribute it. One rule for every squash format: a commit that belongs to a story lands every
+    task it names (ESC-956, ESC-957, ESC-966). The full history and the snapshot path read it alike."""
+    named = {c["sha"]: (c, tasks) for c in log if len(c["parents"]) < 2 and (tasks := landing_tasks(c))}
+    via = attributing_merges(graph, log, arrival_of, [sha for sha, (c, _) in named.items()
+                                                       if not (c["story"] or c["part_of"])])
+    return {sha: (tasks, set(c["story"]) | set(c["part_of"]) | fixed.get(sha, set())
+                  | (set() if c["story"] or c["part_of"] else via.get(sha, set())))
+            for sha, (c, tasks) in named.items()}
+
+
 def authors_of(shas: list[str], anchor: str) -> dict[str, str]:
     """commit -> its author's name as recorded (no mailmap: a .mailmap is a file the branch under judgment writes),
     control characters shown as ?, cut to SWARM_AUTHOR. Always one `git log` (with no commit, of `anchor` alone), so
@@ -2205,15 +2218,18 @@ def group_order(parents_of: dict[str, list[str]]) -> list[str]:
 
 
 def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph: dict, placed: tuple, refs: dict,
-                book: dict, asked: set = frozenset(), known: dict | None = None) -> str | None:
+                book: dict, asked: set = frozenset(), known: dict | None = None, fixed: dict | None = None) -> str | None:
     """Fill each story's `swarm` list (docs/ledger.md, "Harbor and Swarm"): a delivery not yet integrated is an origin
     branch swarm/<task> holding commits off the trunk with `Part-of: <ID>` and `Swarm-Task: <task>` (that task, the
-    branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless a trunk commit
-    names that task on a `Swarm-Task: <task>` line and is some story's (a squash or cherry-pick landed it: ESC-359's
-    rule, as the shallow path; ESC-943; a squash of several tasks lands each, ESC-956, indented lines too, ESC-957); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
-    Story:/Part-of:, else the merges that attribute them), by the convoy that brought them (`reverted` once a revert on
-    the trunk undid them; a reverted landing lists each task it named, ESC-959). Merges are no deliveries. Never raises: whatever is wrong, the lists stay empty and the
-    answer is the error."""
+    branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless that task
+    landed: a non-merge trunk commit that belongs to a story (its own Story:/Part-of:, an active corrections row on it,
+    `fixed`: commit -> stories, else the merges that attribute it) lands every task it names, by its trailer or a
+    `Swarm-Task: <task>` line, indented or not (landings: ESC-359's rule, as the shallow path; ESC-943, ESC-956,
+    ESC-957, ESC-966). Each landed task is listed once, on-trunk (`reverted` once a revert on the trunk undid that
+    commit), by the convoy that brought it, under its own story: the one its swarm/<task> branch's deliveries name
+    while that branch is on origin, else the landing's stories; never under a story its branch does not name
+    (ESC-964, ESC-965). A commit on a swarm branch naming two tasks is no delivery; merges are no deliveries. Never
+    raises: whatever is wrong, the lists stay empty and the answer is the error."""
     try:
         for rec in records.values():
             rec["swarm"] = []
@@ -2238,37 +2254,38 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                     if run is not None and run["exit"] == 0:
                         open_heads[(v["branch"], v["head"])] = n
         arrival_of = placed[0]
-        pieces = [(c, task) for c in log if len(c["parents"]) < 2 and (task := swarm_task(c["trailers"]))]
-        # every task a non-merge trunk commit names on a `Swarm-Task:` line, trailer block or not (ESC-956), indented
-        # or not (ESC-957)
-        named = {c["sha"]: tasks for c in log if len(c["parents"]) < 2 and (tasks := landing_tasks(c))}
-        by_sha = {c["sha"]: c for c in log if c["sha"] in named}
-        via = attributing_merges(graph, log, arrival_of, [sha for sha, c in by_sha.items()
-                                                           if not (c["story"] or c["part_of"])])
-        stories_of = {sha: sorted((set(c["story"]) | set(c["part_of"]) or via.get(sha, set())) & records.keys())
-                      for sha, c in by_sha.items()}
-        # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-943), each
-        # task of a squash of several (ESC-956); a multi-task commit is still no delivery of its own
-        landed = {task for sha, tasks in named.items() if stories_of[sha] for task in tasks}
+        # every non-merge trunk commit that names a task (its trailer, or a `Swarm-Task:` line in its trailer block or
+        # not, ESC-956, indented or not, ESC-957) and the stories it belongs to (corrections too, ESC-966)
+        landing = {sha: (tasks, members & records.keys())
+                   for sha, (tasks, members) in landings(log, graph, arrival_of, fixed or {}).items()}
+        # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-943)
+        landed = {task for tasks, members in landing.values() if members for task in tasks}
+        # each task's own story: the stories its swarm/<task> branch's deliveries name, while that branch is on origin
+        own: dict[str, set] = {}
         for sid, entry in sorted(branches.items()):
-            if sid not in records:
-                continue
             for c in entry["commits"]:
                 task = swarm_task(c["trailers"])
                 ref = f"{SWARM_BRANCH}{task}"
-                if (task is None or task in landed or ref not in names or not c["mask"] >> names[ref] & 1
+                if (task is None or ref not in names or not c["mask"] >> names[ref] & 1
                         or len(graph.get(c["sha"], ())) > 1):
                     continue
-                branch, head = f"swarm/{task}", refs[ref]
-                add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
+                own.setdefault(task, set()).add(sid)
+                if sid in records and task not in landed:
+                    branch, head = f"swarm/{task}", refs[ref]
+                    add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
         places = convoy_places(book, log, placed)
         reverted = revert_status(log, graph)
-        # a reverted landing lists each task it named `reverted`, as a one-task delivery shows (ESC-959)
-        pieces += [(by_sha[sha], task) for sha, tasks in named.items() if reverted.get(sha) for task in sorted(tasks)]
-        for c, task in pieces:
-            for sid in stories_of[c["sha"]]:
-                add(sid, task, "reverted" if reverted.get(c["sha"]) else "on-trunk",
-                    convoy_sailed(places, arrival_of[c["sha"]]), None, None, c)
+        by_sha = {c["sha"]: c for c in log if c["sha"] in landing}
+        # each task a landing names is listed once, under its own story (else the landing's stories), on-trunk or
+        # `reverted` once a revert undid that commit, whatever the squash format (ESC-959, ESC-964, ESC-965)
+        for sha, (tasks, members) in landing.items():
+            if not members:
+                continue
+            c = by_sha[sha]
+            state = "reverted" if reverted.get(sha) else "on-trunk"
+            for task in sorted(tasks):
+                for sid in sorted(own[task] & records.keys() if task in own else members):
+                    add(sid, task, state, convoy_sailed(places, arrival_of[sha]), None, None, c)
         wanted = {sha for e in entries.values() for sha in e["commits"]} | set(asked)
         authors = authors_of(sorted(wanted), placed_anchor(placed))
         if known is not None:  # what `show` reuses: the commits asked and their authors (`asked` and `names`)
@@ -3473,6 +3490,16 @@ def category(value: str) -> str:
 def corrected(corrections: dict | None) -> set:
     """The commits an active correction row names: attributed late (`ledger.py correct`, then `backfill --accept`)."""
     return {r["commit"] for r in (corrections or {}).get("active", ()) if isinstance(r.get("commit"), str)}
+
+
+def corrected_stories(rows) -> dict[str, set]:
+    """commit -> the stories rows attribute it to (the active rows, or a file's rows read as they are, retracts aside)."""
+    found: dict[str, set] = {}
+    for r in rows or ():
+        if (isinstance(r, dict) and r.get("kind") != "retract" and isinstance(r.get("commit"), str)
+                and isinstance(r.get("story"), str)):
+            found.setdefault(r["commit"], set()).add(r["story"])
+    return found
 
 
 def unattributed_fix(c: dict, on_trunk: bool) -> str:
@@ -6212,6 +6239,7 @@ def snapshot_view(cfg: dict, trunk: str, trunk_sha: str, refs: dict, graph: dict
     if not (isinstance(undone_shas, dict) and all(isinstance(v, list) for v in undone_shas.values())):
         undone_shas = None
     cut = shallow_marks() & set(graph)
+    read = None   # the trunk's corrections file, when read: (blob, rows or None, why not)
     records = {}
     for story in stories:
         rec = new_story(story)
@@ -6259,8 +6287,13 @@ def snapshot_view(cfg: dict, trunk: str, trunk_sha: str, refs: dict, graph: dict
             settle_newer(records, log, graph, cut, trunk_sha, moves, story_shas, undone_shas)
         if not complete or any(c["reverts_said"] for c in log):  # ESC-349: what landed since may undo a delivery
             trunk_swarm_stale(records)
-        in_progress_stale(records, newer if complete else None, log)
-    settle_corrections(records, tree or [], trunk_sha, meta)
+        if complete:
+            read = trunk_corrections(tree or [], trunk_sha)
+            changed = not (isinstance(meta, dict) and meta.get("corrections") == read[0])
+            in_progress_stale(records, newer, log, graph, trunk_sha, read[1], changed)
+        else:
+            in_progress_stale(records, None)
+    settle_corrections(records, tree or [], trunk_sha, meta, read)
     settle_refs(records, refs, graph, cut, meta.get("refs") if isinstance(meta.get("refs"), dict) else {})
     settle_snapshot_states(stories, records)
     return {"sha": sha, "stories": list(records.values()), "diffs": diffs, "seen": seen}
@@ -6274,15 +6307,26 @@ def trunk_swarm_stale(records: dict) -> None:
         rec["swarm"] = [e for e in rec["swarm"] if e["state"] == "in-progress"]
 
 
-def in_progress_stale(records: dict, landed: set | None, log: list[dict] = ()) -> None:
+def in_progress_stale(records: dict, landed: set | None, log: list[dict] = (), graph: dict | None = None,
+                      trunk_sha: str = "", rows: list | None = None, changed: bool = False) -> None:
     """Leave out a snapshot's in-progress deliveries that may have landed since (HARN-022): one whose head or any commit
-    is among the trunk commits after the snapshot's (`landed`), or that a trunk commit since (`log`) names by its task
-    (a `Swarm-Task:` line or trailer, landing_tasks) or its story (`Story:`/`Part-of:`) — a squash, rebase or cherry-pick lands new commits (ESC-359) —
-    or every one when this clone cannot list those (None: the trunk was rewritten, or what landed since is past the
-    clone). A delivery that landed is on the trunk or was reverted, never in progress; information only, so it is
-    dropped, never guessed (as ESC-349)."""
-    tasks = {task for c in log for task in landing_tasks(c)}   # the full history's reading of a landing (ESC-958)
-    named = {sid for c in log for sid in c["story"] + c["part_of"]}
+    is among the trunk commits after the snapshot's (`landed`), or whose task a trunk commit since (`log`) lands as the
+    full history reads it (landings: the commit belongs to a story by its own Story:/Part-of:, a merge that attributes
+    it or a row of the trunk's corrections file, `rows`, and names the task; ESC-958, ESC-966), or whose story such a
+    commit names (`Story:`/`Part-of:`, a row) — a squash, rebase or cherry-pick lands new commits (ESC-359) — or whose
+    story a row names when the corrections file `changed` since the snapshot (a row may make an older commit a
+    landing), or every one when this clone cannot list those (None: the trunk was rewritten, or what landed since is
+    past the clone). A delivery that landed is on the trunk or was reverted, never in progress; information only, so it
+    is dropped, never guessed (as ESC-349)."""
+    tasks: set = set()
+    named: set = set()
+    if landed is not None and log:
+        fixed = corrected_stories(rows)
+        found = landings(log, graph, arrivals(graph, trunk_sha)[0], fixed) if graph else {}
+        tasks = {task for ts, members in found.values() if members for task in ts}
+        named = {sid for c in log for sid in c["story"] + c["part_of"] + sorted(fixed.get(c["sha"], ()))}
+    if landed is not None and changed:
+        named |= {sid for stories in corrected_stories(rows).values() for sid in stories}
     for sid, rec in records.items():
         rec["swarm"] = [e for e in rec["swarm"] if e["state"] != "in-progress" or landed is not None
                         and e["head"] not in landed and not landed.intersection(e["commits"])
@@ -6346,11 +6390,23 @@ def settle_newer(records: dict, log: list[dict], graph: dict, cut: set, trunk_sh
                 rec["since"], rec["since_exact"] = moves[arrival]["seen"], moves[arrival]["exact"]
 
 
-def settle_corrections(records: dict, tree: list, trunk_sha: str, meta: dict | None = None) -> None:
+def trunk_corrections(tree: list, trunk_sha: str) -> tuple:
+    """(the corrections file's blob in the trunk's tree or None, its rows or None, why they cannot be read or None)."""
+    blob = next((sha for path, sha in tree if path == CORRECTIONS), None)
+    if blob is None:
+        return None, [], None
+    content = read_blobs([blob], trunk_sha).get(blob)
+    rows, err = parse_rows(content) if content is not None else (None, "not in this clone")
+    return blob, rows, err
+
+
+def settle_corrections(records: dict, tree: list, trunk_sha: str, meta: dict | None = None,
+                       read: tuple | None = None) -> None:
     """The trunk's corrections file, which this clone can read even when its history is cut, against the one the
     snapshot was computed with (`meta["corrections"]`, its blob). The same file: nothing to do. Otherwise (ESC-214,
     ESC-252) a reconstructed story may have lost its row, and a story a row names that the snapshot has no commit for
-    may have gained one: unknown. An unreadable file makes every story without a commit unknown too."""
+    may have gained one: unknown. An unreadable file makes every story without a commit unknown too. `read`: the file
+    as trunk_corrections already read it."""
     blob = next((sha for path, sha in tree if path == CORRECTIONS), None)
     if isinstance(meta, dict) and "corrections" in meta and meta["corrections"] == blob:
         return
@@ -6360,8 +6416,7 @@ def settle_corrections(records: dict, tree: list, trunk_sha: str, meta: dict | N
             mark_unknown([rec], why)
     if blob is None:
         return
-    content = read_blobs([blob], trunk_sha).get(blob)
-    rows, err = parse_rows(content) if content is not None else (None, "not in this clone")
+    _, rows, err = read if read is not None else trunk_corrections(tree, trunk_sha)
     named = {r.get("story") for r in rows or () if isinstance(r, dict) and r.get("kind") != "retract"}
     for sid, rec in records.items():
         if rec["state"] != "unknown" and not rec["commit"] and (rows is None or sid in named):

@@ -113,7 +113,9 @@
   once, on the trunk. Another task of the same story stays in progress (ESC-943). One squash that names several
   tasks, each on a line that is exactly `Swarm-Task: <task>` (GitHub's squash body too), lands every one (ESC-956).
   Such a line may be indented (git's own squash message), a shallow clone reads it as the full history does, and a
-  reverted squash lists each of its tasks `reverted` (ESC-957, ESC-958, ESC-959).
+  reverted squash lists each of its tasks `reverted` (ESC-957, ESC-958, ESC-959). Each landed task is now listed once, `on-trunk`
+  then `reverted`, under the story its `swarm/<task>` branch names, in every squash format, also when a
+  ledger-corrections row is what makes the commit a story's (ESC-964, ESC-965, ESC-966).
 
 ## 0.17.0 — 2026-11-29
 

@@ -71,8 +71,9 @@ Built against the schema this story describes (swarm/<task> branches, `Part-of:`
 session could not read leosimini/enjambre-dev. What differs from the story as written:
 - Scenarios S4 (hostile Swarm data), S5 (a delivery never attributes on its own; `--rules-ref` unchanged) and S6 (the
   phase gate: show says each piece's story, author and convoy) were added; tests in tests/test_ledger_swarm.py.
-- A delivery's `Swarm-Task:` must be its branch's task (`swarm/<task>`), with exactly one task id per commit; merges are
-  no deliveries. Each entry also names the Harbor convoy that carries it (open, sealed on the branch's head) or sailed
+- A delivery's `Swarm-Task:` must be its branch's task (`swarm/<task>`), with exactly one task id per commit on that
+  branch; merges are no deliveries. A trunk commit that belongs to a story lands every task it names, and each is
+  listed once under its own story (round 7). Each entry also names the Harbor convoy that carries it (open, sealed on the branch's head) or sailed
   it, and a delivery a revert undid is `reverted`.
 - `Part-of:` alone on a `swarm/*` branch still makes the story in-progress (LEDGER-003's rule for any branch); it is
   only not listed as a swarm delivery.

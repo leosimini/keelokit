@@ -641,8 +641,8 @@ class SwarmBreakerRound5Test(LedgerCase):
     """Breaker round 5 (ESC-956, a gap in ESC-943's fix): one squash commit that names two tasks lands both, yet both
     swarm/<task> branches stayed in progress in the full history: `landed` took tasks only from single-task pieces.
     The rule: a trunk commit that belongs to a story lands every valid task its message names on a `Swarm-Task:` line
-    (S5 still holds: a `Swarm-Task:` alone attributes nothing). A multi-task commit is still no delivery of its own,
-    so these tests assert nothing on on-trunk entries."""
+    (S5 still holds: a `Swarm-Task:` alone attributes nothing). Since round 7 each task it lands is also listed once,
+    on-trunk, under its own story (SwarmBreakerRound7Test); these tests assert only on in-progress entries."""
 
     def two_branches(self) -> GitRepo:
         """AUTH-001's two deliveries, swarm/<TASK> and swarm/<TASK2>, pushed and staying on origin."""
