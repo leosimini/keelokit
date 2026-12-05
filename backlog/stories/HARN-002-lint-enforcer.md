@@ -31,6 +31,8 @@ Known limitations (recorded, not fixed: the coordinator's stopping rule after ro
   file's comment hole.
 - ESLint 8: only script extensions are asked about, overrides reached through a package `extends` are not read.
 - A broken nested config in an ignored directory makes ESLint's own isPathIgnored throw: every rule "couldn't resolve".
+- Type-aware linting of a large Vue or Svelte project can pass the 60 s bound: the processor sends every component
+  to the probe pass, which parses it fully (ESC-946).
 - Nested configs with none at the root read as "no ESLint config at the repository root"; files past 20000 are warned
   about, not asked; a child process that leaves the process group can't be stopped; a config written to lie to the
   doctor is the project's own code.
@@ -313,4 +315,14 @@ trailer on the completing commit, addendum if the result differs.
   - Held: no project code in the judge, `--root`, `--brief`; scripts/test-template.sh '["site"]' and '["api","web"]'
     healthy (the site with UI-1/UX-4 warnings, api+web with none); 40000 markdown code blocks in 10.8 s; ESLint 8.57
     flat mode; no traceback.
-
+- Round 11 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 3 findings: ESC-944, ESC-945, ESC-946 · past the cap, run by Leo's call (2026-12-05: fix 1 and 2, one more round)
+  - ESC-944 (MEDIUM, a false error): a file git still lists but that is gone from disk (a plain `mv` or `rm` before
+    staging, or a sparse checkout) and that a processor claims (.md with @eslint/markdown, .vue) makes the probe pass
+    throw NoFilesFound: every rule "couldn't resolve". To fix: paths missing from disk are skipped before the probe.
+  - ESC-945 (MEDIUM, a false error): a Yarn Plug'n'Play project has no node_modules/eslint, and the doctor says ESLint
+    is not installed, which installing changes nothing. To fix: a `.pnp.cjs` gets "Yarn Plug'n'Play isn't supported;
+    set nodeLinker: node-modules".
+  - ESC-946 (LOW, recorded as a known limitation): type-aware Vue or Svelte projects pay about 70% of a full lint in
+    the probe pass, so a project whose `eslint .` runs past about 85 s hits the 60 s cap.
+  - Held: both copies alike, 176 tests green on ESLint 10.16.0, nested git repos, a staged `git mv`, a deleted file
+    with no processor, plugin rule ids, symlinked roots, no superlinear pass.
