@@ -2792,6 +2792,191 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(out)
                 self.assertEqual([w for w in warnings_in(out) if "docs/prd.md" in w or "PRD-1" in w], [], out)
 
+    # ── Round 16 findings (breaker round 15 on 71ef48d), reproduced ──
+
+    SC3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+    SC4 = "- [SC-004] (must) Pick the hairdresser — for the client\n"
+
+    def test_PLAN_001_S3_r16_a_fence_opened_in_a_list_item_closes_when_the_item_ends(self):
+        """Breaker round 15 on 71ef48d (ESC-871): the SC-003 item gets an indented fence that never closes (`  ```` and
+        `  Reply C to cancel`), then a blank line and `- [SC-004] (must) Pick the hairdresser` that no story serves.
+        CommonMark and GitHub close the fence when the list item ends; read_prd read the rest of the file as code, so
+        the unserved must line passed silently. Fences follow CommonMark: a fence opened inside a list item closes at
+        the first non-blank line indented less than the item's content. That fence is closed, so it gets no "never
+        closes" warning."""
+        self.base()
+        for fence in ("```", "~~~", "```text"):
+            item = self.SC3.rstrip("\n") + f". The SMS reads:\n  {fence}\n  Reply C to cancel\n\n"
+            self.prd(old=self.SC3, new=item + self.SC4)
+            with self.subTest(f"{fence}: the In line after the item is read, unserved"):
+                self.backlog()
+                out = self.doctor()
+                self.error_naming(out, "SC-004", "(must)", "no story")
+                self.no_complaint_naming(out, "never closes")
+            with self.subTest(f"{fence}: a story serving the Out line after the item is told it is Out"):
+                self.backlog()
+                self.story("BOOK-004", '["SC-004", "SC-020"]')
+                out = self.doctor()
+                self.error_naming(out, "BOOK-004", "SC-020", "puts in Out")
+                self.assertNotIn("doesn't define", out)
+                self.no_complaint_naming(out, "never closes")
+            (self.root / "backlog/stories/BOOK-004-x.md").unlink()
+
+    def test_PLAN_001_S3_r16_triple_backticks_with_a_backtick_in_the_info_string_open_no_fence(self):
+        """Breaker round 15 on 71ef48d (ESC-871): a line starting with inline code, "```serves``` is written in each
+        story.", opened a fence in read_prd, so every id after it was hidden: the journey and the stories were told
+        the PRD doesn't define SC-001 to SC-003, and an unserved must line passed. In CommonMark a backtick fence
+        whose info string contains a backtick is no fence: the line is a paragraph with inline code."""
+        self.base()
+        for line in ("```serves``` is written in each story.", "```js` is inline code, not a fence."):
+            with self.subTest(line):
+                self.prd(PRD.replace("**In (MVP):**\n", f"{line}\n\n**In (MVP):**\n")
+                         .replace(self.SC3, self.SC3 + self.SC4))
+                out = self.doctor()
+                self.error_naming(out, "SC-004", "(must)", "no story")
+                self.assertNotIn("doesn't define", out)
+                self.no_complaint_naming(out, "never closes")
+
+    def test_PLAN_001_S1_r16_a_closed_fence_inside_an_item_still_hides_its_ids(self):
+        """Breaker round 15 on 71ef48d, guard for ESC-871: a fence opened and closed inside a list item is an example;
+        an id written in it is not read, and the PRD stays clean."""
+        self.base()
+        self.prd(old=self.SC3, new=self.SC3.rstrip("\n") + ". The SMS reads:\n"
+                                   "  ```\n  - [SC-005] (must) Reply C to cancel\n  ```\n")
+        out = self.doctor()
+        self.no_complaint_naming(out, "SC-005")
+        self.no_complaint_naming(out, "never closes")
+        self.healthy(out)
+
+    def test_PLAN_001_S1_r16_a_fence_that_never_closes_hides_the_rest_and_warns(self):
+        """Breaker round 15 on 71ef48d (ESC-871): a fence still open at the end of the file hides what follows it, as
+        CommonMark does, and gets the warning "the code fence opened on line N never closes". A fence at column 0 is no
+        list item's, so it runs to the end."""
+        self.base()
+        head = PRD + "\n## Notes\n"
+        number = len(head.splitlines()) + 1
+        for fence in ("```", "~~~"):
+            with self.subTest(fence):
+                self.prd(head + f"{fence}\n- [SC-005] (must) An example line\n")
+                out = self.doctor()
+                self.no_complaint_naming(out, "SC-005")
+                self.format_warning(out, "docs/prd.md", f"the code fence opened on line {number} never closes")
+
+    def test_PLAN_001_S2_r16_a_plain_bucket_label_is_read_in_any_section(self):
+        """Breaker round 15 on 71ef48d (ESC-872, a): with the scope section renamed (`## Features`, `## MVP`,
+        `## Funcionalidades`, `## Requirements`) and plain labels (`In (MVP):`, `Later:`, `Out (explicitly):`, or
+        `Dentro (MVP):`, `Después:`, `Fuera:`), every id was "under no bucket label" and the journey and stories got
+        five "doesn't define" errors. A plain line that is only a known bucket label with its colon is a label in any
+        section, and opens its bucket region as under Scope."""
+        self.base()
+        plain = (PRD.replace("**In (MVP):**", "In (MVP):").replace("**Later:**", "Later:")
+                 .replace("**Out (explicitly):**", "Out (explicitly):"))
+        spanish = (plain.replace("In (MVP):", "Dentro (MVP):").replace("Later:", "Después:")
+                   .replace("Out (explicitly):", "Fuera:"))
+        cases = [(f"{h} with plain labels", plain.replace("## Scope", h))
+                 for h in ("## Features", "## MVP", "## Funcionalidades", "## Requirements")]
+        cases.append(("## Funcionalidades with Dentro, Después and Fuera",
+                      spanish.replace("## Scope", "## Funcionalidades")))
+        for case, text in cases:
+            self.prd(text)
+            with self.subTest(f"{case}: clean"):
+                self.backlog()
+                out = self.doctor()
+                self.no_complaint_naming(out, "under no bucket label")
+                self.assertNotIn("doesn't define", out)
+                self.healthy(out)
+            with self.subTest(f"{case}: an unserved In line is named with its priority"):
+                self.backlog(BOOK_003='["SC-001"]')
+                self.error_naming(self.doctor(), "SC-003", "(could)", "no story")
+            for iid, bucket in (("SC-010", "Later"), ("SC-020", "Out")):
+                with self.subTest(f"{case}: a story serving {iid} is told it is {bucket}"):
+                    self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
+                    self.error_naming(self.doctor(), "BOOK-003", iid, f"puts in {bucket}")
+
+    def test_PLAN_001_S2_r16_bold_labels_under_a_renamed_section_still_work(self):
+        """Breaker round 15 on 71ef48d, guard for ESC-872: the bold labels under `## Features` keep working."""
+        self.base()
+        self.prd(PRD.replace("## Scope", "## Features"))
+        self.healthy(self.doctor())
+        self.backlog(BOOK_003='["SC-001"]')
+        self.error_naming(self.doctor(), "SC-003", "(could)", "no story")
+        self.backlog(BOOK_003='["SC-003", "SC-020"]')
+        self.error_naming(self.doctor(), "BOOK-003", "SC-020", "puts in Out")
+
+    def test_PLAN_001_S2_r16_an_id_under_no_bucket_label_is_defined(self):
+        """Breaker round 15 on 71ef48d (ESC-872, b): ids under no bucket label got their warning and also "doesn't
+        define" errors for the journey naming them and the stories serving them. An id defined under no bucket label is
+        still defined: never "doesn't define" or "defined nowhere". A journey naming it gets a warning; a story serving
+        it gets the error "serves SC-001, which sits under no bucket label: put it under In, Later or Out"."""
+        self.base()
+        text = PRD.replace("## Scope\n**In (MVP):**\n", "## Features\n")
+        self.prd(text[:text.index("**Later:**")])
+        with self.subTest("served by stories: each story serving one is an error"):
+            self.backlog()
+            out = self.doctor()
+            for iid in ("SC-001", "SC-002", "SC-003"):
+                self.warning_naming(out, iid, "under no bucket label")
+            for sid, iid in (("BOOK-001", "SC-001"), ("BOOK-002", "SC-002"), ("BOOK-003", "SC-003")):
+                self.error_naming(out, f"story {sid}", f"serves {iid}", "sits under no bucket label",
+                                  "put it under In, Later or Out")
+            for iid in ("SC-001", "SC-002"):
+                self.warning_naming(out, "journey JRN-001", iid)
+            self.no_error_naming(out, "JRN-001")
+            self.assertNotIn("doesn't define", out)
+            self.assertNotIn("defined nowhere", out)
+        with self.subTest("served by no story: warnings only"):
+            self.backlog(BOOK_001='["JRN-001", "MET-001"]', BOOK_002='["JRN-001"]', BOOK_003='["JRN-001"]')
+            out = self.doctor()
+            self.warning_naming(out, "journey JRN-001", "SC-001")
+            self.assertNotIn("doesn't define", out)
+            self.assertNotIn("defined nowhere", out)
+            self.healthy(out)
+
+    def test_PLAN_001_S1_r16_an_id_with_more_than_three_digits_is_malformed_without_a_traceback(self):
+        """Breaker round 15 on 71ef48d (ESC-873): `[SC-` with 5000 digits and `]` crashed read_prd with a ValueError
+        from int(). An id with more than three digits is malformed (a warning) and is never converted with int."""
+        self.base()
+        big = "1" * 5000
+        for case, text in (
+            ("a bracketed reference", PRD + f"\nSee [SC-{big}] for more.\n"),
+            ("a journey reference", PRD + f"\nSee [JRN-{big}].\n"),
+            ("a scope line", PRD.replace(self.SC3, self.SC3 + f"- [SC-{big}] (could) Export bookings\n")),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                run = self.ci()
+                self.assertNotIn("Traceback", run.stdout + run.stderr)
+                self.format_warning(run.stdout, "docs/prd.md", "malformed")
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        with self.subTest("guard: [SC-0004] is malformed"):
+            for text in (PRD + "\nSee [SC-0004] for more.\n",
+                         PRD.replace(self.SC3, self.SC3 + "- [SC-0004] (could) Export bookings\n")):
+                self.prd(text)
+                self.format_warning(self.doctor(), "[SC-0004]", "malformed")
+
+    def test_PLAN_001_S1_r16_the_template_prd_stays_clean_in_english_and_spanish(self):
+        """Breaker round 15 on 71ef48d, guard: the filled template PRD and the Spanish PRD give no error and no PRD
+        warning under ESC-871 to ESC-873."""
+        full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+        self.assertNotIn("<capability>", full, "fixture: the template is filled")
+        self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+        self.story("BOOK-002", '["SC-002"]')
+        for case, text in (("the filled template", full), ("the Spanish PRD", PRD_ES)):
+            with self.subTest(case):
+                self.prd(text)
+                self.commit("docs: plan\n\nNo-story: docs")
+                out = self.doctor()
+                self.healthy(out)
+                self.assertEqual([w for w in warnings_in(out) if "docs/prd.md" in w or "PRD-1" in w], [], out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
