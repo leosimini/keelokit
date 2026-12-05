@@ -3062,6 +3062,92 @@ class PrdDoctorTest(unittest.TestCase):
             self.no_complaint_naming(out, "defined twice")
             self.healthy(out)
 
+    # ── Round 18 findings (breaker round 17 on 253cfae), reproduced ──
+    # ESC-895 and ESC-896, both regressions from ESC-894 that pass on 82456eb. The coordinator's decisions: "a plain
+    # label never ends a note area" holds only outside Scope; inside the Scope section a plain bucket label after a
+    # note line opens its bucket again (ESC-895). The PRD has a Scope section only when a heading of level 2 or deeper
+    # matches the scope section pattern and prd_bucket does not read it as a bucket heading: `## Out of scope`,
+    # `## Later`, `## Fuera de alcance` and a level 1 title such as `# Shop — MVP scope` don't count (ESC-896).
+
+    R18_NOTE_SHAPES = (
+        ("Notes: then Later:", "## Scope\nIn:\n", "Notes:\n- Prices include VAT.\n", "Later:\n"),
+        ("### Notes then Later:", "## Scope\nIn:\n", "### Notes\n- Prices include VAT.\n", "Later:\n"),
+        ("Notas: then Después:", "## Alcance\nDentro:\n", "Notas:\n- Los precios incluyen IVA.\n", "Después:\n"),
+    )
+
+    @staticmethod
+    def r18_note_prd(head: str, note: str, label: str) -> str:
+        return (f"# Shop\n{head}- [SC-001] (must) Book\n- [SC-002] (must) Reminder\n{note}{label}"
+                "- [SC-010] Payments\n")
+
+    def test_PLAN_001_S2_r18_a_plain_label_after_a_note_in_scope_opens_its_bucket(self):
+        """Breaker round 17 on 253cfae (ESC-895): `## Scope` holds `In:`, two In lines, `Notes:` with
+        `- Prices include VAT.`, then `Later:` and `- [SC-010] Payments`. ESC-894 made a plain label never end a note
+        area, so `Later:` stayed in the note and SC-010 was never defined: the PRD got a false "defined nowhere" error,
+        and a story serving SC-010 got "doesn't define" instead of "puts in Later". Inside Scope a plain bucket label
+        after a note line opens that bucket again."""
+        for case, head, note, label in self.R18_NOTE_SHAPES:
+            text = self.r18_note_prd(head, note, label)
+            with self.subTest(f"{case}: every In line served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{case}: a story serving SC-010 is told it is Later"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]', C_001='["SC-010"]')
+                self.no_complaint_naming(out, "doesn't define")
+                self.error_naming(out, "C-001", "SC-010", "puts in Later")
+
+    def test_PLAN_001_S3_r18_a_plain_in_label_after_a_note_in_scope_is_checked(self):
+        """Breaker round 17 on 253cfae (ESC-895): `## Scope` holds `In:`, two In lines, `Open questions:` with a
+        question, then `In:` and `- [SC-003] (must) Export`. The second `In:` stayed in the note area, so SC-003 was
+        never defined: the PRD got a false "defined nowhere" error in place of the coverage check. The unserved In line
+        must give the ERROR "SC-003 (must) is served by no story", and served, the PRD is healthy."""
+        text = ("# Shop\n## Scope\nIn:\n- [SC-001] (must) Book\n- [SC-002] (must) Reminder\n"
+                "Open questions:\n- Do we send SMS or email?\nIn:\n- [SC-003] (must) Export\n")
+        with self.subTest("SC-003 unserved: an error"):
+            self.error_naming(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'),
+                              "SC-003 (must) is served by no story")
+        with self.subTest("SC-003 served: healthy"):
+            self.healthy(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]', C_001='["SC-003"]'))
+
+    R18_JOURNEY = "## Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+    R18_NOT_SCOPE = (  # case, the lines before `## Features`, the lines after its Later line
+        ("## Out of scope", "# Shop\n", "## Out of scope\n- [SC-020] Branches\n"),
+        ("## Later", "# Shop\n", "## Later\n- [SC-020] Branches\n"),
+        ("## Fuera de alcance", "# Shop\n", "## Fuera de alcance\n- [SC-020] Branches\n"),
+        ("the title # Shop — MVP scope", "# Shop — MVP scope\n" + R18_JOURNEY, ""),
+    )
+
+    def test_PLAN_001_S3_r18_a_bucket_heading_or_a_title_is_not_the_scope_section(self):
+        """Breaker round 17 on 253cfae (ESC-896): `## Features` holds `In:` with `- [SC-001] Book` and
+        `- [SC-002] Reminder`, then `Later:` with `- [SC-010] Payments`, and `## Out of scope` follows. ESC-894's
+        pre-pass took `## Out of scope` (or a title like `# Shop — MVP scope` over `## Key journeys`) for the Scope
+        section, so the plain labels under Features opened nothing: the unserved In line SC-002 passed and a story serving SC-010 was not
+        told it is Later. A bucket heading or a level 1 title is not the Scope section."""
+        for case, head, tail in self.R18_NOT_SCOPE:
+            text = (f"{head}## Features\nIn:\n- [SC-001] Book\n- [SC-002] Reminder\nLater:\n- [SC-010] Payments\n"
+                    + tail)
+            a_001 = '["SC-001", "JRN-001"]' if "JRN-001" in head else '["SC-001"]'
+            with self.subTest(f"{case}: SC-002 unserved is an error, A-001 has none"):
+                out = self.r17_project(text, A_001=a_001)
+                self.no_error_naming(out, "A-001")
+                self.error_naming(out, "SC-002 (no priority) is served by no story")
+            with self.subTest(f"{case}: a story serving SC-010 is told it is Later"):
+                out = self.r17_project(text, A_001=a_001, C_001='["SC-010"]')
+                self.error_naming(out, "C-001", "SC-010", "puts in Later")
+
+    def test_PLAN_001_S2_r18_a_scope_heading_still_closes_plain_labels_elsewhere(self):
+        """Guard for ESC-896's fix: `## Scope`, `## Alcance` and a setext `Scope` heading are still the Scope section,
+        so a plain `Next:` in `## Overview` before it opens no bucket region (ESC-894)."""
+        for case, heading in (("## Scope", "## Scope"), ("## Alcance", "## Alcance"),
+                              ("setext Scope", "Scope\n-----")):
+            text = (f"# Shop\n## Overview\nNext:\n- [SC-002] reminders, in week two\n\n{heading}\n"
+                    "**In (MVP):**\n- [SC-001] (must) Book a slot\n- [SC-002] (should) Reminder the day before\n")
+            with self.subTest(f"{case}: both served, healthy"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.healthy(out)
+            with self.subTest(f"{case}: SC-002 unserved, an error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-002 (should) is served by no story")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):

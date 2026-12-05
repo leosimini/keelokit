@@ -59,6 +59,8 @@ Does NOT do:
 - Quality targets (`NFR-nnn`) and the proof of a finished journey (`JRN-1`): PLAN-002.
 - Compare the PRD with the trunk's copy in a pull request (HARN-029 style): a pull request that strips the PRD's ids
   turns PRD-1 off for that run, and a reviewer sees the diff. Recorded as a known limit.
+- Tell a plain `Next:` in Overview from a bucket label when the PRD has no Scope section: before `## Features`
+  it still opens a Later region, the trade-off ESC-894 accepted in round 16. Recorded as a known limit.
 - Check that the PRD's lines trace back to `docs/context` facts, or that a story really delivers the line it cites:
   that is judgement, PLAN-004's auditors.
 - Change the dashboard: PLAN-006.
