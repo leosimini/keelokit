@@ -134,4 +134,13 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     stories times tasks. Also: show's per-commit `swarm:` names one task for a commit landing two.
   - Held: linear to 8000 attributing merges, ESC-964 and ESC-965 while branches exist, ESC-966 on the landing commit,
     the shallow path dropping a superset, no crash or exit 2, check unchanged by swarm data.
+- Round 9 · head 19a499b4dd7e946eeceedfaa87e507f7d6428f12 · 3 findings: ESC-976, ESC-977, ESC-978 · a person's Decision is needed
+  - ESC-976 (LOW, a gap in 777ef89): git also reads `Swarm-Task : t1` (a space before the colon) and a value folded
+    onto the next line as trailers; the landing-line reader does not, so such a delivery stays in progress after a
+    GitHub squash, or is listed nowhere once its branch is deleted (`Part-of :` likewise moves a task's story).
+  - ESC-977 (LOW): when SWARM_ENTRIES cuts the list, `show` and the shallow path's `--json` say nothing of the cut.
+  - ESC-978 (LOW, older than this story): a snapshot holding 20000 nested `[` makes a shallow clone exit 2
+    (RecursionError, which parse_snapshot does not catch).
+  - Held: ESC-969's placement by paragraph after the branches go (GitHub squash, CRLF bodies), a reverted two-story
+    squash, `check` unchanged by swarm data, the cap's error in the full `--json` and its speed, identical copies.
 
