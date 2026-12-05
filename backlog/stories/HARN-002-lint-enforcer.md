@@ -315,13 +315,14 @@ trailer on the completing commit, addendum if the result differs.
   - Held: no project code in the judge, `--root`, `--brief`; scripts/test-template.sh '["site"]' and '["api","web"]'
     healthy (the site with UI-1/UX-4 warnings, api+web with none); 40000 markdown code blocks in 10.8 s; ESLint 8.57
     flat mode; no traceback.
-- Round 11 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 3 findings: ESC-944, ESC-945, ESC-946 · past the cap, run by Leo's call (2026-12-05: fix 1 and 2, one more round)
+- Round 11 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 3 findings: ESC-944, ESC-945, ESC-946 · ESC-944 and ESC-945 fixed in 5b6d6c1 (tests), 86322fc; ESC-946 recorded as a known limitation · past the cap, run by Leo's call (2026-12-05: fix 1 and 2, one more round)
   - ESC-944 (MEDIUM, a false error): a file git still lists but that is gone from disk (a plain `mv` or `rm` before
     staging, or a sparse checkout) and that a processor claims (.md with @eslint/markdown, .vue) makes the probe pass
-    throw NoFilesFound: every rule "couldn't resolve". To fix: paths missing from disk are skipped before the probe.
+    throw NoFilesFound: every rule "couldn't resolve". Fixed: a listed path that is no file on disk is skipped where
+    the paths are gathered.
   - ESC-945 (MEDIUM, a false error): a Yarn Plug'n'Play project has no node_modules/eslint, and the doctor says ESLint
-    is not installed, which installing changes nothing. To fix: a `.pnp.cjs` gets "Yarn Plug'n'Play isn't supported;
-    set nodeLinker: node-modules".
+    is not installed, which installing changes nothing. Fixed: a `.pnp.cjs` or `.pnp.js` gets "Yarn Plug'n'Play isn't
+    supported; set nodeLinker: node-modules in .yarnrc.yml and reinstall".
   - ESC-946 (LOW, recorded as a known limitation): type-aware Vue or Svelte projects pay about 70% of a full lint in
     the probe pass, so a project whose `eslint .` runs past about 85 s hits the 60 s cap.
   - Held: both copies alike, 176 tests green on ESLint 10.16.0, nested git repos, a staged `git mv`, a deleted file
