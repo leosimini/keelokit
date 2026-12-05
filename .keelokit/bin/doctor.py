@@ -2491,6 +2491,8 @@ PRD_METRIC_COLUMNS = (("metric", "Metric",
                       ("how", "How it is measured",
                        re.compile(r"(?i)\b(?:how|measured|cómo|como|medición|medicion|fuente|source)\b")))
 PRD_GOAL_RE = re.compile(r"(?i)\b(?:goals?|objetivos?)\b")
+# A header naming a current value is never the Target column, nor a Goal one (ESC-850); plain `Valor` is a Target.
+PRD_CURRENT_RE = re.compile(r"(?i)\b(?:current|baseline|today|actual|hoy|l[íi]nea base|valor actual)\b")
 PRD_BOLD_RE = re.compile(r"\s*(?:\*\*([^*]+)\*\*|__([^_]+)__)")  # from the start only: linear (ESC-626)
 PRD_BULLET_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")  # a list item, its checkbox left out
 PRD_OTHER_BULLET_RE = re.compile(r"\s*([•·‣◦–—])\s*(.*)")  # a list mark Markdown doesn't read (ESC-821)
@@ -2504,11 +2506,16 @@ PRD_ANY_SC_RE = re.compile(r"(?i)\s*(?:(?:[-*+•·‣◦–—]|\d+[.)])\s+)?(?
 PRD_BRACKET_SC_RE = re.compile(r"(?i)\[sc-\d+\]")
 PRD_SKIPPED_ID_RE = re.compile(r"(?i)(?:\*\*|__)?\[?(?:\*\*|__)?((?:sc|jrn)[-_ ]?\d+)(?![\w-])")  # ESC-821
 PRD_MET_CELL_RE = re.compile(r"(?i)met[-_ ]?\d+")  # a body row's first cell: the table is a metrics table (ESC-822)
-# A note area (ESC-617, ESC-627): a heading or bold line alone whose text is one of these words. Its list items are
-# notes and an id starting a line there is a reference, until the next heading of its level or higher, or the next
-# bold line (a heading's area) or the next heading or bold line (a bold line's area).
-PRD_NOTE_RE = re.compile(r"(?i)(?:\d+(?:\.\d+)*[.)]? ?)?(?:notes?|notas?|changes?|cambios?|comments?|comentarios?|"
-                         r"open questions?|preguntas abiertas|context|contexto|assumptions?|supuestos?) ?:?")
+# A note area (ESC-617, ESC-627): a heading or label (a bold line alone, a colon line in Scope) whose text starts with
+# one of these words (ESC-851: `### Changes since v1`, `### Historial de cambios`). Its list items are notes and an id
+# starting a line there is a reference, until the next heading of its level or higher, or the next bold line (a
+# heading's area) or the next heading or bold line (a bold line's area). Fullmatched: `.*` after a word end, linear.
+PRD_NOTE_RE = re.compile(r"(?i)(?:\d+(?:\.\d+)*[.)]? ?)?(?:notes?|notas?|changes?|cambios?|change ?logs?|"
+                         r"revision history|version history|historial(?: de cambios)?|comments?|comentarios?|"
+                         r"open questions?|preguntas abiertas|context|contexto|assumptions?|supuestos?)(?![\w-]).*")
+NOTE_HINT = "if this is a note or change record, put it under a Notes or Changes heading"
+# Every id the PRD names, bracketed or not (ESC-849): one defined nowhere is an error.
+PRD_REF_RE = re.compile(r"(?<![\w-])((SC|JRN|MET)-\d{3})(?![\w-])")
 # A bracketless id token (ESC-842): on a line in Scope, Key journeys or the metrics section that the reader did not
 # read, it is an error naming it. `[SC-002]` in a note line or an italic line is a reference.
 PRD_BARE_TOKEN_RE = re.compile(r"(?<![\[\w-])((SC|JRN|MET)-\d{3})(?![\w-])")
@@ -2559,9 +2566,12 @@ def prd_metric_columns(names: list[str]) -> dict[str, int | None]:
     """A table header's cells → the index of each PRD_METRIC_COLUMNS column, or None (ESC-822)."""
     columns: dict[str, int | None] = dict.fromkeys(("metric", "target", "by", "how"))
     rxs = {key: rx for key, _, rx in PRD_METRIC_COLUMNS}
+    current = {i for i, n in enumerate(names) if PRD_CURRENT_RE.search(n)}  # `Valor actual`, `Baseline` (ESC-850)
     for key in ("how", "metric", "target", "by"):
-        columns[key] = next((i for i, n in enumerate(names) if rxs[key].search(n) and i not in columns.values()), None)
-    goal = next((i for i, n in enumerate(names) if PRD_GOAL_RE.search(n) and i not in columns.values()), None)
+        columns[key] = next((i for i, n in enumerate(names) if rxs[key].search(n) and i not in columns.values()
+                             and not (key == "target" and i in current)), None)
+    goal = next((i for i, n in enumerate(names) if PRD_GOAL_RE.search(n) and i not in columns.values()
+                 and i not in current), None)
     if goal is not None and columns["metric"] is None:  # `| Goal | Target |`: the goal is the metric
         columns["metric"] = goal
     elif goal is not None and columns["target"] is None:  # `| KPI | Goal |`: the goal is the target
@@ -2607,8 +2617,11 @@ def read_prd() -> dict | None:
     list item (ESC-821). A heading starting with an id is an error: write it as a list item (ESC-689). An item or
     line indented deeper than the list item before it is part of that item: it defines only when it starts with a
     valid id, and is never a problem of its own (ESC-683); so is a lazy line after it, until a blank line, a heading,
-    a table or a new item, and a journey's wrapped text is read for its (SC-…) list (ESC-826). PRD-1 is on when an
-    SC id stands in a defining position (`sc`, PRD_ANY_SC_RE, ESC-823).
+    a table or a new item, and a journey's wrapped text is read for its (SC-…) list (ESC-826); a journey's nested
+    steps, and the lines under a `### [JRN-nnn]` heading up to the next heading of its level or higher, are its steps:
+    every SC id there is named (ESC-852). Every id the PRD names must be defined in it: one named anywhere (a note, a
+    change row, a Risks item) but defined nowhere is an error, unless its line has an error of its own (ESC-849).
+    PRD-1 is on when an SC id stands in a defining position (`sc`, PRD_ANY_SC_RE, ESC-823).
     `scope`: SC id → (bucket, priority or None); `journeys`: JRN id → (the SC ids its last parentheses name, the
     malformed names there); `metrics`: MET id → (target, by, how); `twice`: ids defined again; `malformed`: token →
     (its section, message); `unnamed`: lines without an id and other problems; `sc`: an SC token was read; `skipped`:
@@ -2631,6 +2644,10 @@ def read_prd() -> dict | None:
     unknown, unknown_level, unknown_said = None, 0, False  # an unknown bucket label and the level bounding it (ESC-824)
     group = None  # the "without an id" error of the list item before, until a nested line shows it groups (ESC-844)
     note = None  # a note area: the level of the heading that ends it, 99 for a bold line's (ESC-617, ESC-627)
+    note_name, place = "", ""  # the note area's heading or label, and the last heading's title
+    steps = None  # a `### [JRN-nnn]` heading's journey, open over its steps: [id, names, level] (ESC-852)
+    refs: dict[str, str] = {}  # every id the PRD names → where it is first named (ESC-849)
+    headed: set[str] = set()  # ids starting a heading: their error says what to write
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, ("scope" if bucket else section, f"{token} is a malformed id: {what} (PRD-1)"))
@@ -2640,13 +2657,22 @@ def read_prd() -> dict | None:
         (`(see SC-010, SC-001)`, `(SC-001 and SC-002)`, ESC-625, ESC-826, ESC-845)."""
         journey[1].extend(PRD_JOURNEY_NAME_RE.findall(text))
 
+    def record(walked: list) -> None:
+        names = list(dict.fromkeys(walked[1]))
+        good = [n for n in names if re.fullmatch(r"SC-\d{3}", n)]
+        prd["journeys"][walked[0]] = (good, [n for n in names if n not in good])
+
     def close_journey() -> None:
         nonlocal journey
         if journey is not None:
-            names = list(dict.fromkeys(journey[1]))
-            good = [n for n in names if re.fullmatch(r"SC-\d{3}", n)]
-            prd["journeys"][journey[0]] = (good, [n for n in names if n not in good])
+            record(journey)
         journey = None
+
+    def close_steps() -> None:  # the end of a journey heading's steps (ESC-852)
+        nonlocal steps
+        if steps is not None:
+            record(steps)
+        steps = None
 
     def define_journey(iid: str, text: str) -> None:
         """A journey's definition; a repeat outside the area that defined it is a reference (ESC-827)."""
@@ -2678,13 +2704,13 @@ def read_prd() -> dict | None:
         unknown, unknown_level, unknown_said, bucket = label, (bucket_level if bucket else level), True, None
 
     def unplaced(iid: str | None) -> None:  # an id line under an unknown bucket label: defined nowhere (ESC-824)
-        if iid:
+        if iid and PRD_ID_RE.match(iid):
             prd["skipped"].setdefault(iid, f'it is under the unknown bucket label "{unknown}": use In, Later or Out')
 
     def skipped(token: str, shape: str, number: int) -> None:  # ESC-821
         iid, form = prd_list_form(token)
         prd["unnamed"].append(f"{token} on line {number} is {shape}, which is not read — write it as a list item: "
-                              f"{form}")
+                              f"{form}" + (f"; {NOTE_HINT}" if shape == "a table row" else ""))
         if PRD_ID_RE.match(iid):
             prd["skipped"].setdefault(iid, f"on line {number} it is {shape}: write it as a list item, {form}")
 
@@ -2696,6 +2722,9 @@ def read_prd() -> dict | None:
 
     def journey_in_scope(token: str, number: int) -> None:  # ESC-840
         misplaced(token, number, f"inside the {bucket} region", "journeys go under Key journeys, outside Scope")
+
+    def journey_shaped(text: str) -> bool:  # `Owner: see the day — open → list` (ESC-618, ESC-849)
+        return "→" in text or "->" in text or bool(re.match(r"[^:]{1,60}:(?!\S)", text))
 
     def missing_columns(hrow: str) -> None:
         for key, shown, _ in PRD_METRIC_COLUMNS[1:]:
@@ -2716,6 +2745,9 @@ def read_prd() -> dict | None:
             continue
         read_lines.append(line)
         prd["sc"] = prd["sc"] or bool(PRD_ANY_SC_RE.match(line) or PRD_BRACKET_SC_RE.search(line))
+        for ref in PRD_REF_RE.finditer(line):  # ESC-849
+            refs.setdefault(ref.group(1), (f"the note area '{note_name}'" if note is not None else
+                                           f"'{place}'" if place else "the PRD") + f" (line {number})")
         for token in PRD_TOKEN_RE.findall(line):
             if not PRD_ID_RE.match(token):
                 malformed(token, "three digits, e.g. " + token.split("-")[0] + "-001")
@@ -2742,8 +2774,11 @@ def read_prd() -> dict | None:
             depth = len(line) - len(line.lstrip("#"))
             if note is not None and depth <= note:
                 note = None
-            if PRD_NOTE_RE.fullmatch(title):  # `### Notes`, `## Open questions` (ESC-617, ESC-627)
-                note = depth
+            if steps is not None and depth <= steps[2]:
+                close_steps()
+            place = title
+            if PRD_NOTE_RE.fullmatch(title):  # `### Notes`, `## Open questions`, `### Change log` (ESC-627, ESC-851)
+                note, note_name = depth, title
             named, item = prd_bucket(title), None
             found = next((name for name, words in PRD_SECTION_RES if words.search(title)), None)
             if depth <= 2:
@@ -2761,17 +2796,18 @@ def read_prd() -> dict | None:
                 took = True
                 if section == "journeys" and not bucket and re.fullmatch(r"JRN-\d{3}", hs.group(1)):
                     define_journey(hs.group(1), hs.group(2))  # `### [JRN-002] …` under Key journeys (ESC-842)
-                    close_journey()
+                    if journey is not None:  # the lines under it are its steps (ESC-852)
+                        steps, journey = [*journey, depth], None
                 else:
                     hid = hs.group(1).strip()
+                    headed.add(re.sub(r"[-_ ]", "-", hid.upper(), count=1))
                     prd["unnamed"].append(f"heading '{one_line(line.strip(), 60)}' — write [{hid}] as a list item, "
                                           f"`- [{hid}] …`, not a heading")
             if (not took and note is None and (bucket or section in ("scope", "journeys", "metrics"))
                     and (tk := token_of(title, bool(bucket or section == "scope")))):
                 unread(tk.group(1), tk.group(2), number)
             continue
-        if not line.strip():
-            close_journey()
+        if not line.strip():  # a journey list item stays open: an indented step after it is still its own (ESC-852)
             lazy = False
             continue
         flat = line.replace(" ", "").replace("\t", "")
@@ -2811,10 +2847,16 @@ def read_prd() -> dict | None:
             close_journey()
             item, lazy = None, False
             if PRD_NOTE_RE.fullmatch(body):
-                note = 99
+                note, note_name = 99, " ".join(body[:-1].split())
             else:
                 unknown_label(" ".join(body[:-1].split()))
             continue
+        if steps is not None and not is_row:  # a journey heading's steps (ESC-852)
+            if not (valid and valid.startswith("JRN-")):
+                steps[1].extend(PRD_JOURNEY_NAME_RE.findall(line))
+                item, lazy = None, False
+                continue
+            close_steps()
         if (item is not None and indent > item) or (
                 lazy and not (bullet or other or is_row or idlike or PRD_BOLD_RE.match(body))):
             # part of the list item before it: a nested item (ESC-683) or its wrapped text (ESC-826)
@@ -2835,6 +2877,8 @@ def read_prd() -> dict | None:
             elif valid and valid.startswith("JRN-") and section == "journeys":
                 close_journey()
                 line_id, rest = valid, start.group(2)
+            elif journey is not None and not is_row:  # a nested step of the journey (ESC-852)
+                walks(line)
             elif bullet or is_row:
                 close_journey()
                 taken = not (bullet and PRD_BARE_TOKEN_RE.match(bare))  # `  - SC-004 …` nested: not read (ESC-842)
@@ -2882,7 +2926,8 @@ def read_prd() -> dict | None:
                 else:
                     loose.setdefault(valid)
             elif unknown and not bucket and (idlike or PRD_BARE_SC_RE.match(body)):
-                unplaced(None)
+                token = start.group(1) if idlike else PRD_BARE_SC_RE.match(body).group(1)
+                unplaced(re.sub(r"[-_ ]", "-", token.strip().upper(), count=1))  # one error, no reference (ESC-849)
             elif (bucket or section == "scope") and (bare := PRD_BARE_SC_RE.match(body)):  # ESC-656
                 token = bare.group(1)
                 form = f"[{token.upper()}]" if re.fullmatch(r"(?i)sc-\d{3}", token) else "[SC-nnn], three digits"
@@ -2906,11 +2951,11 @@ def read_prd() -> dict | None:
                 if named := prd_bucket(label):
                     bucket, bucket_level, unknown, item = named, depth, None, None
                 elif PRD_NOTE_RE.fullmatch(label):
-                    note = 99  # a note area, never an unknown bucket label (ESC-627)
+                    note, note_name = 99, label  # a note area, never an unknown bucket label (ESC-627)
                 else:
                     unknown_label(label)  # no group lines (ESC-824, ESC-837)
-            elif alone and PRD_NOTE_RE.fullmatch(" ".join((bold_run.group(1) or bold_run.group(2)).split())):
-                note = 99  # `**Changes:**` outside Scope (ESC-627)
+            elif alone and PRD_NOTE_RE.fullmatch(label := " ".join((bold_run.group(1) or bold_run.group(2)).split())):
+                note, note_name = 99, label.rstrip(":").rstrip()  # `**Changes:**` outside Scope (ESC-627)
             elif bold[0] and not bullet and not idlike:  # a bold lead-in with prose: a paragraph (ESC-623, ESC-680)
                 taken = False
             elif bullet and bucket:  # every list item in a region is a scope line (ESC-617)
@@ -2919,10 +2964,12 @@ def read_prd() -> dict | None:
                 else:
                     group = len(prd["unnamed"])
                     prd["unnamed"].append(f"scope line without an id under {bucket}: "
-                                          f"'{one_line(line.strip(), 60)}' — start it with [SC-nnn]")
+                                          f"'{one_line(line.strip(), 60)}' — start it with [SC-nnn]; {NOTE_HINT}")
             elif valid and valid.startswith("JRN-"):
-                if section == "journeys" or bullet:  # a plain line under journeys too (ESC-689); a list item anywhere
-                    line_id, rest = valid, start.group(2)  # (ESC-618)
+                # a plain line under journeys too (ESC-689); a list item anywhere that reads as a journey, `Who: what`
+                # or steps with → (ESC-618); else a reference (ESC-849: `- [JRN-005] breaks if …` under Risks)
+                if section == "journeys" or (bullet and journey_shaped(start.group(2))):
+                    line_id, rest = valid, start.group(2)
             elif bullet and section == "journeys":
                 if idlike:
                     malformed(f"[{start.group(1)}]", "a journey starts with [JRN-nnn], three digits")
@@ -2953,8 +3000,19 @@ def read_prd() -> dict | None:
                                for i in (columns["target"], columns["by"], columns["how"]))
             prd["metrics"][line_id] = (target, by, how)
     close_journey()
+    close_steps()
     prd["unnamed"].extend(f"{iid} is under no bucket label (write it under **In (MVP):**, **Later:** or "
                           "**Out (explicitly):**)" for iid in loose if iid not in prd["scope"])
+    # ESC-849: an id named but defined nowhere; one with an error of its own already is left out
+    said = {*loose, *prd["skipped"], *headed, *(n for names, _ in prd["journeys"].values() for n in names),
+            *(re.sub(r"[-_ ]", "-", key.split("@")[0].strip("[]").upper(), count=1) for key in prd["malformed"])}
+    define = {"SC": "under its bucket (a list item `- [{}] (must) …` above any note area)",
+              "JRN": "under Key journeys (a list item `- [{}] Who: what — step → step (SC-001)`)",
+              "MET": "as a row of the metrics table (`| {} | metric | target | by | how |`)"}
+    for iid, where in refs.items():
+        if iid not in said and iid not in prd["scope"] and iid not in prd["journeys"] and iid not in prd["metrics"]:
+            prd["unnamed"].append(f"{iid} is named in {where} but defined nowhere: define it "
+                                  f"{define[iid.split('-')[0]].format(iid)} or remove it")
     prd["text"] = "\n".join(read_lines)
     return prd
 
