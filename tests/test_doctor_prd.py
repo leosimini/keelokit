@@ -3534,6 +3534,105 @@ class PrdDoctorTest(unittest.TestCase):
             text = "# Shop\n## Overview\n- does [SC-099] need SMS credits?\n" + self.R21_SCOPE
             self.error_naming(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'), "SC-099", "defined nowhere")
 
+    # ── Round 22 findings (breaker round 21 on 29b0044), reproduced ──
+    # ESC-934 to ESC-936, within Leo's fail-safe decision of round 19. Any occurrence of an id inside the Scope section,
+    # under a bucket or loose under a line naming no bucket, beats every occurrence outside it: an id loose in Scope
+    # stays loose, and outside mentions are references. An outside occurrence under a bucket HEADING (`## Out of scope`,
+    # `## Later`, `### Not in scope`) still gives the "defined twice" warning, as at 9332d38, though the Scope definition
+    # wins for the verdict; one under a bold or plain label outside Scope, or under no bucket, gives none (ESC-933). A
+    # lazy continuation line (unindented, right after a list item's text, no blank line between) that names no bucket
+    # never closes a bucket region.
+
+    R22_LOOSE = ("## Scope\n**In (MVP):**\n- [SC-001] (must) Book\n\n**For the owner:**\n- [SC-003] (must) See the day\n"
+                 "\n**Later:**\n- [SC-010] Pay\n")
+
+    def test_PLAN_001_S3_r22_an_id_loose_in_scope_stays_loose_whatever_a_later_label_outside_says(self):
+        """Breaker round 21 on 29b0044 (ESC-934, MEDIUM): `## Key journeys`, then `## Scope` with `**In (MVP):**`
+        (SC-001, must), `**For the owner:**` (SC-003, must: loose, the line names no bucket) and `**Later:**` (SC-010),
+        and a `## Release plan` holding `**Next:**` (or `**Phase 2:**`, `**v2:**`) with `- [SC-003] owner view in release
+        2`, before or after Scope. The loose occurrence in Scope did not count as a definition, so the release plan
+        defined SC-003 as Later: the unserved must line passed, and a story serving it was told the PRD puts it in
+        Later. Any occurrence inside Scope beats every one outside it: SC-003 stays loose, so unserved it is the ERROR
+        "SC-003 sits under no bucket label and no story serves it", and B-001 serving it gets the loose story error,
+        never "puts in Later"."""
+        journeys = "# Shop\n## Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+        for label in ("**Next:**", "**Phase 2:**", "**v2:**"):
+            plan = f"## Release plan\n{label}\n- [SC-003] owner view in release 2\n"
+            for where, text in (("release plan after Scope", journeys + self.R22_LOOSE + plan),
+                                ("release plan before Scope", journeys + plan + self.R22_LOOSE)):
+                with self.subTest(f"{label}, {where}: SC-003 unserved, the loose-id error"):
+                    out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                    self.no_complaint_naming(out, "puts in Later")
+                    self.assert_loose(out, unserved=["SC-003"])
+                with self.subTest(f"{label}, {where}: B-001 serving SC-003 gets the loose story error"):
+                    out = self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-003"]')
+                    self.no_complaint_naming(out, "puts in Later")
+                    self.assert_loose(out, served=[("B-001", "SC-003")])
+
+    R22_SCOPE = "## Scope\n**In (MVP):**\n- [SC-001] (must) Book\n- [SC-005] (must) Several branches\n"
+
+    def test_PLAN_001_S1_r22_an_id_also_under_a_bucket_heading_outside_scope_is_defined_twice(self):
+        """Breaker round 21 on 29b0044 (ESC-935, LOW): `## Scope` defines `- [SC-005] (must) Several branches` under
+        `**In (MVP):**`, and a sibling bucket heading outside Scope (`## Out of scope`, `## Later`, or `### Not in
+        scope` under `## Appendix`) holds `- [SC-005] Several branches`. ESC-933's fix made every outside occurrence a
+        reference, so the id written in two buckets got no warning. An outside occurrence under a bucket heading keeps
+        the "defined twice" warning, as at 9332d38; the Scope definition still wins for the verdict: with B-001 serving
+        SC-005 no story is told it is Out or Later, and with SC-005 unserved it is the In-line error."""
+        cases = (("## Out of scope after Scope", self.R22_SCOPE + "## Out of scope\n- [SC-005] Several branches\n"),
+                 ("## Later after Scope", self.R22_SCOPE + "## Later\n- [SC-005] Several branches\n"),
+                 ("### Not in scope under ## Appendix",
+                  self.R22_SCOPE + "## Appendix\n### Not in scope\n- [SC-005] Several branches\n"),
+                 ("## Out of scope before Scope", "## Out of scope\n- [SC-005] Several branches\n" + self.R22_SCOPE))
+        for case, body in cases:
+            text = "# Shop\n" + body
+            with self.subTest(f"{case}: B-001 serves SC-005, the defined-twice warning and no error"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-005"]')
+                self.warning_naming(out, "SC-005 is defined twice")
+                self.assertEqual(errors_in(out), [], out)
+            with self.subTest(f"{case}: SC-005 unserved, the In-line error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-005 (must) is served by no story")
+
+    def test_PLAN_001_S1_r22_an_outside_mention_under_no_bucket_or_a_label_is_not_defined_twice(self):
+        """Guard for ESC-935 (and ESC-933): an outside occurrence of SC-005 under no bucket (a prose list item in
+        `## Overview`) or under a bold `**Out:**` label outside Scope is a reference: no "defined twice", and the Scope
+        definition decides the verdict."""
+        cases = (("prose in ## Overview", "## Overview\n- [SC-005] several branches come once the first shop works.\n"),
+                 ("a bold **Out:** label in ## Overview", "## Overview\n**Out:**\n- [SC-005] Several branches\n"))
+        for case, head in cases:
+            text = "# Shop\n" + head + self.R22_SCOPE
+            with self.subTest(f"{case}: no defined twice, healthy"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-005"]')
+                self.no_complaint_naming(out, "twice")
+                self.healthy(out)
+
+    R22_LAZY = ("**In (MVP):**\n- [SC-001] (must) The form fills in\nthe fields below:\n  - name\n"
+                "- [SC-002] (must) Remind\n")
+
+    def test_PLAN_001_S3_r22_a_lazy_continuation_line_never_closes_a_bucket(self):
+        """Breaker round 21 on 29b0044 (ESC-936, LOW): under `**In (MVP):**`, `- [SC-001] (must) The form fills in` is
+        followed with no blank line by the unindented `the fields below:`, then `  - name` and `- [SC-002] (must)
+        Remind`. The continuation line was read as a line naming no bucket: it closed the In region and SC-002 became
+        loose. A lazy continuation line that names no bucket never closes a bucket region: with stories serving SC-001
+        and SC-002 the PRD is healthy, and with only SC-001 served it is "SC-002 (must) is served by no story"."""
+        for heading in ("## Scope", "## Features"):
+            text = f"# Shop\n{heading}\n{self.R22_LAZY}"
+            with self.subTest(f"{heading}: both served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{heading}: SC-002 unserved, the In-line error"):
+                out = self.r17_project(text, A_001='["SC-001"]')
+                self.error_naming(out, "SC-002 (must) is served by no story")
+                self.assertEqual(len(errors_in(out)), 1, out)
+
+    def test_PLAN_001_S2_r22_a_bucket_label_right_after_an_item_still_opens_its_bucket(self):
+        """Guard for ESC-936 (the r16 and r20 plain-label tests cover it too): under `## Scope`, plain `In:` items
+        followed with no blank line by `Later:` (or `**Later:**`) open the Later bucket: a story serving SC-010 is told
+        the PRD puts it in Later."""
+        for label in ("Later:", "**Later:**"):
+            text = f"# Shop\n## Scope\nIn:\n- [SC-001] (must) Book\n{label}\n- [SC-010] Pay\n"
+            with self.subTest(f"{label}: B-001 serving SC-010 is told it is Later"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-010"]')
+                self.error_naming(out, "B-001", "SC-010", "puts in Later")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):

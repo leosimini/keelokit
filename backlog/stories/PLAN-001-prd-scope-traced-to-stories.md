@@ -60,6 +60,8 @@ Does NOT do:
 - Compare the PRD with the trunk's copy in a pull request (HARN-029 style): a pull request that strips the PRD's ids
   turns PRD-1 off for that run, and a reviewer sees the diff. Recorded as a known limit.
 - Plain labels outside the Scope section are not read: use bold labels or bucket headings.
+- A level-1 `# Scope` whose first subsection is `## Scope overview` acts as a title, so plain labels in its sibling
+  subsections are not read: use bold labels or bucket headings there.
 - Check that the PRD's lines trace back to `docs/context` facts, or that a story really delivers the line it cites:
   that is judgement, PLAN-004's auditors.
 - Change the dashboard: PLAN-006.
