@@ -1477,6 +1477,162 @@ def env_problem(cmd: str) -> str | None:
     return None
 
 
+# HARN-041: git told to use another git directory, work tree or index. The project's hooks run by a path relative to the
+# work tree's root, and the guard reads the repository's own index: a hook-running or history-writing git pointed
+# elsewhere runs other hooks, or commits what the guard never read.
+LOCATION_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES")
+LOCATION_KEYS = {"core.worktree", "core.bare", "core.hookspath"}
+# Subcommands that run no hook of the project's and write no commit: these may take another location. Any other one,
+# an alias, git-<name>, or a subcommand built by the shell may not.
+LOCATION_SAFE = {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree", "ls-remote", "cat-file", "grep",
+                 "blame", "annotate", "describe", "shortlog", "rev-list", "for-each-ref", "show-ref", "show-branch",
+                 "name-rev", "diff-tree", "diff-files", "diff-index", "merge-base", "count-objects", "version", "help",
+                 "var", "check-ignore", "check-attr", "check-ref-format", "whatchanged", "cherry", "range-diff",
+                 "verify-commit", "verify-tag", "fsck", "archive", "reflog", "add", "rm", "mv", "restore", "checkout",
+                 "switch", "reset", "branch", "fetch", "init", "clone", "config", "remote", "clean", "gc"}
+LOCATION_TEXT = re.compile(r"(?i)--git-dir|--work-tree|--bare\b|core\.(?:worktree|bare|hookspath)|"
+                           r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)"
+                           r"(?!\w)|GIT_\w*\{")
+LOCATION_SETTERS = {"export", "declare", "typeset", "readonly", "local", "read", "mapfile", "readarray", "printf",
+                    "for", "select", "getopts", "env", "let", "eval"}
+_NAMES = "|".join(LOCATION_VARS)
+LOCATION_ASSIGN = re.compile(rf"(?i)(?<![\w$])(?:{_NAMES})(?:\[[^\]]*\])?(?::?=|\+=)")
+LOCATION_NAME = re.compile(rf"(?i)(?<![\w$])(?:{_NAMES})(?!\w)")
+LOCATION_BRACE = re.compile(r"(?i)(?<![\w$])GIT_\w*\{")
+SETTLED = {"echo", "printf", "cd", "pwd", "export", "declare", "typeset", "local", "readonly", "unset", "set", "true",
+           "false", "test", "[", "[[", ":", "read", "exit", "return", "ls", "cat", "mkdir", "shift", "wait", "sleep"}
+LOCATION_OPTION_WHY = ("QA-2: a git command that runs the project's hooks or writes history may not be pointed at another "
+                       "git directory, work tree or index (--git-dir, --work-tree, --bare, -c core.worktree, core.bare "
+                       "or core.hooksPath): its hooks would resolve elsewhere, or it would commit what the guard didn't "
+                       "read. Run it in the repository itself (cd there, or git -C <dir>), or ask the person")
+LOCATION_ENV_WHY = ("QA-2: this command sets git's location environment (GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, "
+                    "GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY, GIT_ALTERNATE_OBJECT_DIRECTORIES) and runs a git command that "
+                    "runs the project's hooks or writes history, or a program that could: git would run other hooks, or "
+                    "commit what the guard didn't read. Run it without those variables (cd into the repository, or git "
+                    "-C <dir>), or ask the person. A commit message that names one goes in a file (-F file)")
+LOCATION_BUILT_WHY = ("QA-2: on a line that names another git directory, work tree or index, a git subcommand, option or "
+                      "program the shell builds ($…, `…`, a glob) can't be checked (HARN-041); spell it out")
+
+
+def is_git_name(word: str) -> bool:
+    return Path(re.split(r"[&|;(!{]", OPENERS.sub("", word))[-1]).name == "git"
+
+
+def git_call(words: list[str], k: int, loose: bool = True) -> tuple[bool, str | None, bool]:
+    """(moved, subcommand, built) for the git at words[k]: moved when one of its own options, before the subcommand,
+    points it at another git directory, work tree or index (`--git-dir` naming `.git`, and `--work-tree` naming `.`
+    next to it, are the repository found from here, as git finds it without them); built when an option or the
+    subcommand slot holds an expansion, a backtick or a glob (an option's only where the segment has one outside
+    quotes, `loose`: a quoted expansion is one word, and can't add a subcommand)."""
+    moved = built = False
+    git_dir_here = work_tree_here = None
+    i = k + 1
+    while i < len(words) and words[i].startswith("-") and words[i] != "--":
+        opt = words[i]
+        if loose and re.search(r"[$`*?\[{]", opt):
+            built = True
+        name, eq, value = opt.partition("=")
+        takes = name in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source") and not eq
+        if takes:
+            value = words[i + 1] if i + 1 < len(words) else ""
+            if loose and re.search(r"[$`*?\[{]", value):
+                built = True
+        if name == "--git-dir":
+            git_dir_here = (git_dir_here is not False) and value.rstrip("/") in (".git", "./.git")
+        elif name == "--work-tree":
+            work_tree_here = (work_tree_here is not False) and value.rstrip("/") in (".", "") and value != ""
+        elif name == "--bare":
+            moved = True
+        elif name in ("-c", "--config-env"):
+            if value.partition("=")[0].lower() in LOCATION_KEYS:
+                moved = True
+        elif opt.startswith("-c") and opt[2:].partition("=")[0].lower() in LOCATION_KEYS:
+            moved = True
+        i += 2 if takes else 1
+    if git_dir_here is False or work_tree_here is False or (work_tree_here and not git_dir_here):
+        moved = True
+    sub = words[i] if i < len(words) else None
+    if sub is not None and re.search(r"[$`*?\[{]", sub):
+        built = True
+    return moved, sub, built
+
+
+def sets_location(text: str) -> bool:
+    """The command may set one of git's location variables: an assignment to one (`NAME=`, `NAME+=`, `${NAME:=…}`),
+    a name given to a word that sets or exports (export, declare, read, printf -v, for, env …) or as another
+    variable's value (a nameref), a name spelled with a brace, or a name a setter builds ($…, `…`)."""
+    flat = re.sub(r"['\"\\]", "", text)
+    if LOCATION_ASSIGN.search(flat) or LOCATION_BRACE.search(flat) or re.search(rf"(?i)=(?:{_NAMES})(?!\w)", flat):
+        return True
+    for segment in segments(flat):
+        words = [OPENERS.sub("", w) for w in segment.split()]
+        if not any(w in LOCATION_SETTERS for w in words):
+            continue
+        if LOCATION_NAME.search(segment):
+            return True
+        if any(w in ("export", "declare", "typeset", "readonly", "local", "env") for w in words) and \
+                any(re.search(r"[$`]", w.partition("=")[0]) for w in words if not w.startswith("-")):
+            return True  # a name the shell builds, set or exported
+    return False
+
+
+def location_problem(cmd: str) -> str | None:
+    """HARN-041: a git command that runs the project's hooks or writes history (any subcommand off LOCATION_SAFE, an
+    alias, one the shell builds), pointed at another git directory, work tree or index by its own options; or such a
+    git, or any program but a few builtins, on a line that sets one of git's location variables (LOCATION_VARS),
+    anywhere on it. A line that names another location (an option or a variable, as text) refuses a git whose
+    subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
+    read further."""
+    if not LOCATION_TEXT.search(re.sub(r"['\"\\]", "", cmd)) and not \
+            re.search(r"(?:export|declare|typeset|readonly|local|env)\b[^\n;&|]*?(?<!\S)[^\s=]*[$`]", cmd):
+        return None
+    text = without_heredoc_bodies(cmd)
+    return location_scan(text, bool(LOCATION_TEXT.search(re.sub(r"['\"\\]", "", text))), sets_location(text), 0)
+
+
+def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
+    """location_problem's reading of each segment; a word holding a blank (a script a shell, eval, ssh or env -S may
+    run, a here-string) is read the same way, with the line's findings, to a bounded depth."""
+    for segment in segments(text):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = re.sub(r"['\"\\]", "", segment).split()
+        kept = [w for w in words if w and not any(c.isspace() for c in w)]
+        for k, w in enumerate(kept):
+            if is_git_name(w):
+                moved, sub, built = git_call(kept, k, bool(re.search(r"[$`*?\[{]", unquoted(segment))))
+                unsafe = sub is not None and sub not in LOCATION_SAFE
+                if moved and (unsafe or built):
+                    return LOCATION_OPTION_WHY
+                if built and (named or env):
+                    return LOCATION_BUILT_WHY
+                if env and unsafe:
+                    return LOCATION_ENV_WHY
+            elif env and Path(OPENERS.sub("", w)).name.startswith("git-"):
+                return LOCATION_ENV_WHY
+        if (named or env) and depth < 3:
+            for w in words:
+                if any(c.isspace() for c in w) and (why := location_scan(w, named, env, depth + 1)):
+                    return why
+        if not (named or env):
+            continue
+        if env and any(re.search(r"\$\(|`|[<>]\(", w) for w in words):
+            return LOCATION_ENV_WHY  # a substitution runs a command of its own
+        lead = 0
+        while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
+                                    REDIRECTION.match(kept[lead])):
+            lead += 1
+        if lead < len(kept):
+            head = OPENERS.sub("", kept[lead])
+            if re.search(r"[$`*?\[{]", head) and head not in ("[", "[["):
+                return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY  # a program the shell builds may be git
+            if env and not is_git_name(head) and head not in SETTLED:
+                return LOCATION_ENV_WHY  # a program that may run git with these set
+    return None
+
+
 HOOKED_FILES = {".keelokit/bin/guard.py", ".keelokit/bin/ledger.py"}  # what the template's .githooks run
 HOOKS_ON_WHY = ("QA-2: the person turned the git hooks on (core.hooksPath .githooks): changing or removing the hooks, "
                 "or the guard and ledger they run, is theirs to do")
@@ -3587,6 +3743,8 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
     if why := config_problem(cmd):
         return why
     if why := env_problem(cmd):
+        return why
+    if why := location_problem(cmd):
         return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):

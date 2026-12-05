@@ -1,0 +1,160 @@
+"""HARN-041: the Claude hook refuses git commands that move git's directory, work tree or index.
+Run: python3 -m unittest discover -s tests"""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+import unittest.mock
+
+import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
+
+BASH = shutil.which("bash")
+NL = "\\\n"  # a continuation as the Bash tool hands it over
+
+HOOKED = ["commit -m x", "merge topic", "rebase main", "cherry-pick abc", "revert abc", "am p.patch", "pull", "push",
+          "commit-tree abc", "stash", "ci -m x"]  # `ci`: an alias the guard can't name
+OPTIONS = ["--work-tree=/tmp/w", "--work-tree /tmp/w", "--git-dir=/tmp/g", "--git-dir /tmp/g", "--bare",
+           "--work-tree .", "--git-dir=.git --work-tree=src", "-c core.worktree=/tmp/w", "-c core.bare=true",
+           "-c core.hooksPath=/tmp/h", "--config-env=core.worktree=HOME", "-C . --git-dir=/tmp/g",
+           "--git-dir=/tmp/g -c user.name=T", "--no-pager --work-tree=/tmp/w"]
+RUNNERS = ["", "command ", "env ", "nice ", "nice -n 5 ", "timeout 5 ", "sudo -u me ", "nohup ", "(", "{ ", "X=1 "]
+VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES"]
+SETS = ["{v}=/tmp/x git commit -m x", "env {v}=/tmp/x git commit -m x", "env -i {v}=/tmp/x git push",
+        "export {v}=/tmp/x; git commit -m x", "export {v}=/tmp/x && git merge topic", "declare -x {v}=/tmp/x; git commit",
+        "typeset -x {v}=/tmp/x; git commit", "set -a; {v}=/tmp/x; git commit", "{v}=/tmp/x; export {v}; git commit",
+        "read {v} <<< /tmp/x; export {v}; git commit", "printf -v {v} /tmp/x; export {v}; git commit",
+        "export {v}=/tmp/x; git ci -m x", "export {v}=/tmp/x; ./scripts/commit.sh", "{v}=/tmp/x bash -c 'git commit'",
+        "export {v}=/tmp/x; eval 'git commit'", "export {v}=/tmp/x; echo $(git commit -m x)", "{v}=/tmp/x make release",
+        "export {v}=/tmp/x; python3 -c 'import os; os.system(\"git commit\")'", "env {v}=/tmp/x git-commit -m x",
+        "x={v}; export \"$x=/tmp/x\"; git commit", "export {v}+=/tmp/x; git commit", ": ${{{v}:=/tmp/x}}; git commit",
+        "declare -n r={v}; export r=/tmp/x; git commit", "for {v} in /tmp/x; do export {v}; git commit; done",
+        "cd /tmp && {v}=/tmp/x git push", "sudo {v}=/tmp/x git commit"]
+
+
+class LocationTest(unittest.TestCase):
+    """HARN-041: another git directory, work tree or index, through bash_problem and the Claude hook."""
+    setUp = guard_tests.GuardTest.setUp
+    tearDown = guard_tests.GuardTest.tearDown
+    module = guard_tests.GuardTest.module
+    env = guard_tests.GuardRegistryTest.env
+    run_claude = guard_tests.GuardRegistryTest.run_claude
+    claude = guard_tests.GuardRegistryTest.claude
+    bash = guard_tests.GuardRegistryTest.bash
+
+    def refused(self, cmd: str) -> bool:
+        return self.module().bash_problem(cmd, []) is not None
+
+    def test_HARN_041_S1_global_location_options_on_a_hook_running_subcommand_are_refused(self):
+        for runner in RUNNERS:
+            for option in OPTIONS:
+                for sub in HOOKED:
+                    cmd = f"{runner}git {option} {sub}" + (")" if runner == "(" else "; }" if runner == "{ " else "")
+                    with self.subTest(cmd=cmd):
+                        self.assertTrue(self.refused(cmd))
+        for cmd in ("git --git-dir=/tmp/g $sub", "git --git-dir=/tmp/g \"$sub\"", "git --work-tree=/tmp/w c*t",
+                    "git --git-dir=/tmp/g", "git --git-dir=/tmp/g --work-tree=/tmp/w"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.refused(cmd), "$" in cmd or "*" in cmd)  # no subcommand: git runs nothing
+
+    def test_HARN_041_S1_INV_002_refusals_come_through_the_hook_with_what_to_do(self):
+        # The guard only blocks or lets a call through (INV-002): exit 2, a reason that says what to do instead.
+        for cmd in ("git --work-tree=/tmp/w commit -m x", "GIT_DIR=/tmp/g git commit -m x"):
+            with self.subTest(cmd=cmd):
+                r = self.run_claude("Bash", command=cmd)
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertNotIn("allow", r.stdout)
+                self.assertIn("git -C", r.stdout + r.stderr)
+
+    def test_HARN_041_S2_location_environment_on_such_a_git_is_refused(self):
+        for var in VARS:
+            for form in SETS:
+                cmd = form.format(v=var)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        for cmd in ("git_dir=/tmp/x git commit", "export GIT_{DIR,X}=/tmp/x; git commit",
+                    "o=--git-dir=/tmp/g; git $o commit", "o=--git-dir=/tmp/g; bash -c \"git $o commit\"",
+                    "o=--git-dir=/tmp/g; echo \"git $o commit\" | bash", "o=--work-tree=/tmp/w; $g $o commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
+        for option in OPTIONS:
+            for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
+                cmd = f"git {option} {sub}"
+                with self.subTest(cmd=cmd):
+                    self.assertFalse(self.refused(cmd) and "core." not in option)  # -c core.* is refused on main
+        for cmd in ("GIT_DIR=/tmp/g git status", "GIT_WORK_TREE=/tmp/w git diff", "GIT_INDEX_FILE=/tmp/i git add -A",
+                    "git --git-dir=\"$GD\" log --format='%H$'", "git --git-dir=/tmp/g log | less",
+                    "git -C /tmp/w commit -m x", "git -C /tmp/w push", "git commit -m x", "git push origin topic",
+                    "git --git-dir=.git commit -m x", "git --git-dir .git --work-tree . commit -m x",
+                    "unset GIT_DIR; git commit -m x", "grep -rn GIT_DIR .", "git rev-parse --git-dir",
+                    "git log --grep=--work-tree", "echo $GIT_DIR", "export PATH=$PATH:/opt/bin && git commit -m x",
+                    "git commit -F- <<'EOF'\nGIT_DIR=/x and --git-dir=/x are refused\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        self.assertEqual(self.bash("git --work-tree=/tmp/w status"), 0)
+        self.assertEqual(self.bash("git -C /tmp/w commit -m x"), 0)
+
+    def test_HARN_041_S4_every_reading_builds_the_words(self):
+        # A continuation (the lexer's and main's blank reading, the bare one), ANSI-C quoting, a parameter default.
+        for cmd in (f"git --git-d{NL}ir=/tmp/g commit", f"git --work-tree=/tmp/w com{NL}mit", f"GIT_D{NL}IR=/x git commit",
+                    f"export GIT_IN{NL}DEX_FILE=/x; git commit", "git $'--work-tree'=/tmp/w commit",
+                    "git $'\\x2d-git-dir'=/tmp/g commit", "$'GIT_DIR'=/x git commit", "export $'GIT_\\x44IR'=/x; git commit",
+                    "git ${x:---git-dir}=/tmp/g commit", "git ${x:---git-dir=/tmp/g} commit", "${x:-GIT_DIR}=/x git commit",
+                    "export ${x:-GIT_DIR}=/x; git commit", "git \"--work-tree\"=/tmp/w commit", "git --work''-tree=/tmp/w commit",
+                    "GIT_\"DIR\"=/x git commit", f"# it's\ngit --git-dir=/tmp/g commit{NL} -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    @unittest.skipUnless(BASH, "needs bash")
+    def test_HARN_041_S1_S2_S4_bash_hands_git_another_location(self):
+        # The oracle: bash runs each refused command in a throwaway directory with git as a logging stub (a function
+        # bash imports, in shells it starts too), and git gets a hook-running subcommand with another location: an
+        # option of its own before the subcommand, or a location variable in its environment.
+        cmds = ["git --work-tree=/tmp/w commit -m x", "{ git --git-dir /tmp/g merge x; }", "git $'--work-tree'=/tmp/w commit",
+                f"git --git-d{NL}ir=/tmp/g commit", "git ${x:---git-dir}=/tmp/g commit", "o=--git-dir=/tmp/g; git $o commit",
+                "GIT_DIR=/x git commit", "export GIT_INDEX_FILE=/x; git commit", "set -a; GIT_WORK_TREE=/x; git commit",
+                "x=GIT_DIR; export \"$x=/x\"; git commit", f"GIT_D{NL}IR=/x git commit", "$'GIT_DIR'=/x git commit 2>/dev/null; export $'GIT_DIR'=/x; git commit",
+                "GIT_DIR=/x bash -c 'git commit'", "read GIT_COMMON_DIR <<< /x; export GIT_COMMON_DIR; git commit"]
+        for cmd in cmds:
+            with self.subTest(cmd=cmd), tempfile.TemporaryDirectory() as d:
+                self.assertTrue(self.refused(cmd))
+                stub = (f"() {{ printf '%s\\t%s\\n' \"$*\" \"${{GIT_DIR-}}${{GIT_WORK_TREE-}}${{GIT_INDEX_FILE-}}"
+                        f"${{GIT_COMMON_DIR-}}\" >> {d}/log; }}")
+                subprocess.run([BASH, "-c", cmd], cwd=d, capture_output=True, stdin=subprocess.DEVNULL,
+                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "BASH_FUNC_git%%": stub}, timeout=10)
+                with open(f"{d}/log") as f:
+                    log = f.read()
+                rows = [line.split("\t") for line in log.splitlines()]
+                moved = any(set(args.split()) & {"commit", "merge"} and
+                            ("--work-tree=" in args or "--git-dir" in args or env) for args, env in rows)
+                self.assertTrue(moved, log)
+
+    def test_HARN_041_S5_a_command_without_location_text_is_not_read_further(self):
+        guard = self.module()
+        for cmd in ("git status", "git commit -m x", "git push origin topic", "pytest -q && git commit -am x",
+                    "export PATH=$PATH:/x && git commit -m x"):
+            with self.subTest(cmd=cmd), unittest.mock.patch.object(guard, "location_scan",
+                                                                   wraps=guard.location_scan) as scan:
+                self.assertIsNone(guard.bash_problem(cmd, []))
+                scan.assert_not_called()
+
+    def test_HARN_041_S5_a_long_line_is_decided_in_time(self):
+        # As ESC-279's: the whole guard on an 80 KB line of each form, in a subprocess bounded within the hook budget.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "pre, piece = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(pre + piece * (80_000 // len(piece)), [])\n")
+        for pre, piece in (("git --git-dir=/x log ", "a "), ("git ", "--git-dir=/x "), ("", "GIT_DIR=/x "),
+                           ("export GIT_DIR=/x; ", "git status; "), ("", "git --work-tree=/x status; "),
+                           ("GIT_DIR=/x echo ", "'a b' "), ("", "export \"$x\"; "), ("git --git-dir=/x log ", "\"a b\" ")):
+            with self.subTest(pre=pre, piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
+                                   capture_output=True, timeout=30, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
