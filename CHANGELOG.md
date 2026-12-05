@@ -8,8 +8,9 @@
   fails on an In line or journey no story serves (a warning while a done story has no `serves`: it may be that
   story's work), an open story serving a Later, Out or unknown-label line, and an id the PRD names but doesn't
   define. How the PRD is written (a malformed id, a line without an id, a missing priority or metric column) is a
-  warning that says what to write. A line in a release plan (`## Milestones`, `## Roadmap`, `## Hoja de ruta`…) never
-  decides an id's bucket when the id is written anywhere else too.
+  warning that says what to write. A line in a release plan (a top-level `## Milestones`, `## Roadmap`, `## Hoja de
+  ruta`… outside Scope) never decides an id's bucket when the id is written anywhere else too; a plan heading inside
+  Scope is Scope's.
   `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit

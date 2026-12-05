@@ -2493,8 +2493,9 @@ PRD_PATH = "docs/prd.md"
 PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "journeys?|recorridos?|flows?|flujos?"),
                 ("metrics", "metrics?|métricas?|metricas?"))
 PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, words in PRD_SECTIONS)
-# A release-plan section (ESC-949, Leo's decision of 2026-12-05): a heading naming a release plan, in English or
-# Spanish (prd_plan_headings). An SC id defined in one loses to any other definition of it (read_prd).
+# A release-plan section (ESC-949, Leo's decision of 2026-12-05, narrowed for ESC-962): a top-level section outside
+# every Scope section whose heading names a release plan, in English or Spanish (prd_plan_headings). An SC id
+# defined in one loses to any other definition of it (read_prd).
 PRD_PLAN_RE = re.compile(r"(?i)\b(?:milestones?|roadmaps?|timelines?|phases|releases|release plans?|hitos?|"
                          r"hojas? de ruta|cronogramas?|fases|lanzamientos?)\b")
 PRD_BUCKETS = (("In", "in|dentro"),
@@ -2760,18 +2761,27 @@ def prd_scope_headings(lines: list[str], hidden: set[int]) -> set[int]:
 
 
 def prd_plan_headings(lines: list[str], hidden: set[int], scope: set[int]) -> set[int]:
-    """The indexes of the release-plan headings among `lines` (ESC-949): a heading naming a release plan
-    (PRD_PLAN_RE: `## Milestones`, `## Roadmap`, `## Hoja de ruta`) that is no Scope heading (`scope`,
-    prd_scope_headings), no bucket heading by prd_bucket (`### Later releases`) and no note area. One of level 1 is a
-    title, not a release plan, when a deeper heading sits in its region (`# Timeline — PRD` over `## Scope`). Fenced
-    lines (`hidden`) are left out. The section runs to the next heading of the same or a higher level (read_prd)."""
+    """The indexes of the release-plan headings among `lines` (ESC-949, narrowed by Leo's decision of 2026-12-05,
+    ESC-962): a top-level section outside every Scope section whose heading names a release plan (PRD_PLAN_RE:
+    `## Milestones`, `## Roadmap`, `## Hoja de ruta`) and is no bucket heading by prd_bucket (`## Later releases`) and
+    no note area. A top-level section is a heading at the PRD's section level: level 2, or level 1 when no deeper
+    heading sits in its region (one that has one is a title: `# Timeline — PRD` over `## Scope`; so is `# Roadmap`
+    over `## Phase 2`, ESC-963). A heading inside a Scope section (`scope`, prd_scope_headings: the region of the
+    outermost Scope heading), at any depth, is never a release plan (`### Timeline` grouping In lines). Fenced lines
+    (`hidden`) are left out. The section runs to the next heading of the same or a higher level, and its lines inside
+    a nested Scope section are Scope's (read_prd)."""
     found: set[int] = set()
     title = None  # the open level 1 release-plan heading, while no deeper heading follows it
+    scope_at = 0  # the level of the open Scope section's heading, 0 outside one
     for i, line in enumerate(lines):
         if i in hidden or not line.startswith("#"):
             continue
         text, depth = line.lstrip("#").strip(), len(line) - len(line.lstrip("#"))
-        plan = (i not in scope and PRD_PLAN_RE.search(text) is not None and not prd_bucket(text)
+        if scope_at and depth <= scope_at:
+            scope_at = 0
+        if i in scope and not scope_at:
+            scope_at = depth
+        plan = (not scope_at and depth <= 2 and PRD_PLAN_RE.search(text) is not None and not prd_bucket(text)
                 and not PRD_NOTE_RE.fullmatch(text))
         if depth == 1:
             if title is not None:
@@ -2822,8 +2832,9 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     outside it is then a reference and defines no bucket, so an id loose in Scope stays loose (ESC-933, ESC-934). An
     outside occurrence under a bucket heading (`## Out of scope`, `## Later`) is still defined twice when Scope
     defines the id under a bucket; one under a bold or plain label, or under no bucket, is not (ESC-935). By Leo's
-    decision of 2026-12-05 (ESC-949), an SC id defined in a release-plan section (prd_plan_headings: Milestones,
-    Roadmap, Hoja de ruta…) loses to any other definition of it, a loose line included (ESC-950), with no defined
+    decision of 2026-12-05 (ESC-949), an SC id defined in a release-plan section (prd_plan_headings: a top-level
+    section outside every Scope section named Milestones, Roadmap, Hoja de ruta…; its lines inside a nested Scope
+    section are Scope's, ESC-962) loses to any other definition of it, a loose line included (ESC-950), with no defined
     twice for that pair; two definitions outside release plans keep the rules above. Ids are
     read with bold stripped, italics not (ESC-836). A line starting
     with a MET id in the metrics
@@ -2908,7 +2919,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
         plan_twice.discard(iid)
 
     def loosen(iid: str) -> None:  # an [SC-nnn] under no bucket label, or one naming no bucket (ESC-872, ESC-932)
-        if plan_at:  # in a release plan it loses to any other definition (ESC-949)
+        if plan_at and not scope_at:  # in a release plan it loses to any other definition (ESC-949); in a Scope
+            # section nested in one it is Scope's (ESC-962)
             loose_plan.setdefault(iid)
             return
         loose.setdefault(iid)
@@ -3342,7 +3354,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
             continue
         sc = line_id.startswith("SC-")
         priority = re.match(r"\((must|should|could)\)", rest) if sc else None
-        if sc and plan_at:  # a release plan's definition loses to any other, with no defined twice (ESC-949)
+        if sc and plan_at and not scope_at:  # a release plan's definition loses to any other, with no defined twice
+            # (ESC-949); a Scope section nested in the plan is Scope's (ESC-962)
             if line_id in planned:
                 plan_twice.add(line_id)
             elif line_id not in seen and line_id not in loose:
