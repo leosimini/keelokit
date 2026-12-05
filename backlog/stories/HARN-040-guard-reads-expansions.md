@@ -97,7 +97,10 @@ reads the body, a message heredoc's included), and the text a heredoc or a here-
 or another program that runs its input (`STDIN_RUNNERS`: shells, `source`, `.`, ssh, xargs, …), as a script; for xargs,
 the line with the text appended. The message-heredoc strip is judged both ways: as on main, and dropping only a body the
 lexer reads as a heredoc, with the same delimiter, on a simple command with no such program (a `<<` in quotes or a
-comment, or `echo git commit; bash <<E`, drops nothing there).
+comment, or `echo git commit; bash <<E`, drops nothing there). For xargs the command it runs is also judged without
+xargs and its options in front, with what it is fed as arguments. Scripts holding no quote, backslash, `#`, heredoc or
+unbalanced parenthesis or brace are judged together, one per line, so a body of thousands of substitutions costs one
+judgment (round 1).
 
 Known limitations (fail-closed, or no worse than main, since main's readings are always judged):
 - Variables set earlier in the same command (`x=-n; git commit $x`, `read`, `printf -v`, arrays) are not followed: no
@@ -118,7 +121,22 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
 - Over-block: decoding is applied where bash doesn't decode (every `$'…'` in the stateless pass): a harmless text that
   decodes to a refused word is refused.
 - Cap: quotes, substitutions and expansions nested more than 64 deep are refused (EXPANSIONS_WHY).
+- The harness-removal rule doesn't look past command runners other than a few (`xargs`, `timeout` and the like in
+  front of a removal, or a removal's target piped into xargs): on main too, with no expansion involved (round 1). What
+  a heredoc or a here-string feeds xargs is also judged as the command xargs runs, without xargs in front.
+- A command substitution in double quotes or backticks outside a heredoc body is judged as on main (round 1).
 - In a C locale bash writes a non-ASCII `\u` escape as text; the guard decodes it as a UTF-8 locale does. The words the
   guard protects are ASCII, written the same way in both.
 
 ## Breaker rounds
+- Round 1 · head c1814b2f260b556ccdb1d171acba15e11fa82bb6 · 2 findings (1 LOW fail-open, open on main; 1 MEDIUM speed): ESC-906, ESC-907 · fixed in the commit that records this round
+  - 0 regressions against main in 4,000 targeted probes; about 7,660 guard runs, 5,500 of them against the execution
+    oracle (bash 5.2, git, rm and mv as logging stubs); lexer-desync attempts all caught.
+  - LOW, open on main: what a here-string or a heredoc feeds xargs was judged with xargs in front, where the
+    harness-removal rule doesn't look; it is now also judged as the command xargs runs. The rule's own blindness to
+    runners (no expansion involved) is a known limitation above, for a follow-up story. ESC-906.
+  - MEDIUM, speed (fail-closed): a message heredoc body of thousands of command substitutions was judged one
+    substitution at a time, about 85 times main at 80 KB (1.6 s); quote-free ones are now judged together (0.05 s).
+    ESC-907.
+  - Out of scope, open on main: a command substitution in double quotes or backticks outside a heredoc body (a known
+    limitation above).

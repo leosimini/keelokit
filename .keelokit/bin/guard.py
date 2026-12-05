@@ -3352,6 +3352,10 @@ STDIN_RUNNERS = (STRING_RUNNERS | {"source", "."}) - {"env", "sudo", "doas", "pk
                                                      "unshare", "chroot", "systemd-run", "setpriv", "firejail", "capsh"}
 
 
+XARGS_TAKES = {"-a", "-d", "-E", "-I", "-L", "-n", "-P", "-s", "--arg-file", "--delimiter", "--max-args",
+               "--max-lines", "--max-procs", "--max-chars", "--replace", "--eof", "--process-slot-var"}
+
+
 def command_names(text: str) -> set[str]:
     """The names a text's words could run as: each word between blanks and operators, quotes and openers dropped,
     its last path component."""
@@ -3428,14 +3432,34 @@ def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None,
     except (TooDeep, RecursionError):
         return EXPANSIONS_WHY, eligible
     for (start, end), args in fed_args.items():
-        scripts[" ".join([cmd[start:end], *args])] = None
-    for script in scripts if depth < 3 else []:
-        if why := bash_problem(script, allow, depth + 1):
-            return why, eligible
-    return None, eligible
+        line = cmd[start:end]
+        scripts[" ".join([line, *args])] = None
+        words = line.split()
+        at = next((k for k, w in enumerate(words) if Path(w).name == "xargs"), len(words))
+        k = at + 1
+        while k < len(words) and words[k].startswith("-"):
+            k += 2 if words[k] in XARGS_TAKES else 1
+        run = [w for w in words[k:] if not w.startswith("<<<") and not re.fullmatch(r"[0-9]*<<-?\S*", w)]
+        scripts[" ".join(run + list(args))] = None  # breaker round 1: the rules may not see past xargs itself
+    return scripts_problem(list(scripts), allow, depth), eligible
 
 
 EXPANDS = re.compile(r"\$['\"{]")
+
+
+def scripts_problem(scripts: list[str], allow: list[dict], depth: int) -> str | None:
+    """Judges each script as a command of its own (HARN-040). Those holding no quote, backslash or `#` are judged
+    together, one per line, which nothing in one of them can hide from the next: a body of thousands of command
+    substitutions costs one judgment, not thousands (breaker round 1)."""
+    if depth >= 3:
+        return None
+    plain = [s for s in scripts if not re.search(r"['\"\\#`]|<<", s) and
+             s.count("(") == s.count(")") and s.count("{") == s.count("}")]
+    rest = [s for s in scripts if s not in plain]
+    for script in (["\n".join(plain)] if plain else []) + rest:
+        if why := bash_problem(script, allow, depth + 1):
+            return why
+    return None
 
 
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
@@ -3492,9 +3516,8 @@ def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> st
             subs = [s for quoted, body in bodies if not quoted for s in substitutions(body, heredoc=True)]
         except (TooDeep, RecursionError):
             return EXPANSIONS_WHY
-        for script in subs if depth < 3 else []:
-            if why := bash_problem(script, allow, depth + 1):
-                return why
+        if why := scripts_problem(list(dict.fromkeys(subs)), allow, depth):
+            return why
         if (strict := strip_message_heredocs(cmd, eligible)) not in texts:
             texts.append(strict)  # dropping only real message heredocs; the first as main read it
     for text in texts:

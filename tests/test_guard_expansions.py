@@ -119,7 +119,8 @@ class ExpansionTest(unittest.TestCase):
                     "bash <<<$'git commit \\x2dn -m x'", "source /dev/stdin <<<'git push -f'",
                     "echo git commit; bash <<E\ngit push -f\nE", "bash <<'E'\nit's\ngit push -f\nE",
                     "cat <<'E' | bash\ngit push -f\nE", "xargs git commit -m x <<<-n", "xargs git commit -m x <<E\n-n\nE",
-                    "bash <<E\ngit commit \\$(echo) ${x:--n} -m x\nE"):
+                    "bash <<E\ngit commit \\$(echo) ${x:--n} -m x\nE",
+                    f"xargs rm -rf <<<{K}", f"xargs -n1 rm -rf <<E\n{K}\nE", "xargs -I{} git commit {} -m x <<<-n"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
 
@@ -145,6 +146,7 @@ class ExpansionTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
         self.assertEqual(self.bash("printf $'a\\tb' ${HOME:-/tmp}"), 0)
+        self.assertFalse(self.refused("xargs echo <<<hi"))
 
     def test_HARN_040_S5_a_command_without_expansions_is_read_as_on_main(self):
         # No `$'`, `$"`, `${` or `<<`: one reading, unchanged, and no lexer pass of HARN-040's.
@@ -172,7 +174,8 @@ class ExpansionTest(unittest.TestCase):
                 "guard.bash_problem(pre + piece * (80_000 // len(piece)), [])\n")
         for pre, piece in (("echo ", "${x:-a} "), ("echo ", "$'a' "), ("git commit ", "$'\\x41' "), ("echo ", "<<<x "),
                            ("bash ", "<<<'a' "), ("git commit -F- ", "<<E\n$(a)\nE\n"), ("echo ", "\"${x:-$'a'}\" "),
-                           ("git commit ", "${x:+-m} "), ("", "cat <<E\n"), ("xargs ", "<<<a ")):
+                           ("git commit ", "${x:+-m} "), ("", "cat <<E\n"), ("xargs ", "<<<a "),
+                           ("git commit -F- <<E\n", "$(echo x) ")):  # breaker round 1: one judgment for them all
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())
