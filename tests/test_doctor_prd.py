@@ -3709,6 +3709,128 @@ class PrdDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "B-001")
                 self.healthy(out)
 
+    # ESC-949 and ESC-950, Leo's decision of 2026-12-05 (ESC-949, covering ESC-950): an id defined in a release-plan
+    # section loses to any other definition of it, and that pair gives no "defined twice" warning. A release-plan
+    # section is a heading naming a release plan: Milestones, Roadmap, Timeline, Phases, Releases, Release plan, and in
+    # Spanish Hitos, Hoja de ruta, Cronograma, Fases, Lanzamientos. An id defined only in a release-plan section keeps
+    # today's verdict. ESC-951 is recorded under "Does NOT do". ESC-952: the empty-Scope check scans forward.
+
+    R24_PLANS = ("## Milestones", "## Roadmap", "## Timeline", "## Phases", "## Releases", "## Release plan",
+                 "## Hitos", "## Hoja de ruta", "## Cronograma", "## Fases", "## Lanzamientos")
+    R24_FEATURES = ("## Features\n**In (MVP):**\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n**Later:**\n"
+                    "- [SC-010] Pay\n")
+    R24_HEADED = "## In scope\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n## Later\n- [SC-010] Pay\n"
+    R24_PROSE = "## Scope\nWhat the first version holds, by bucket below.\n"
+
+    @staticmethod
+    def r24_plan(heading: str = "## Milestones") -> str:
+        return f"{heading}\n**Next:**\n- [SC-002] reminders, in week two\n"
+
+    def r24_shapes(self) -> tuple:
+        """ESC-949's PRDs, (what, text): SC-002 (must) under a bucket outside a Scope section, and in a release plan."""
+        plan = self.r24_plan()
+        return (("bold labels in ## Features, the plan before", self.R23_JOURNEYS + plan + self.R24_FEATURES),
+                ("bold labels in ## Features, the plan after", self.R23_JOURNEYS + self.R24_FEATURES + plan),
+                ("bucket headings after a prose ## Scope, the plan before Scope",
+                 self.R23_JOURNEYS + plan + self.R24_PROSE + self.R24_HEADED),
+                ("bucket headings after a prose ## Scope, the plan between them",
+                 self.R23_JOURNEYS + self.R24_PROSE + plan + self.R24_HEADED))
+
+    def test_PLAN_001_S2_r24_a_release_plan_loses_to_the_scope_lines_outside_a_scope_section(self):
+        """Breaker round 23 on 186ba68 (ESC-949, MEDIUM): `## Key journeys`, then `## Milestones` with `**Next:**` and
+        `- [SC-002] reminders, in week two`, then `## Features` with `**In (MVP):**` (SC-001 and SC-002, both must) and
+        `**Later:**` (SC-010); or the same lines under bucket headings `## In scope` / `## Later` after a prose-only
+        `## Scope`. The first definition won, so SC-002 read as Later: B-001, which serves the must line SC-002, got
+        "puts in Later", and the PRD got "SC-002 is defined twice". ESC-933 covered only lines inside a Scope section.
+        Leo's rule: a definition in a release-plan section loses to any other, with no "defined twice" for the pair, so
+        the PRD is healthy and SC-002 is In in read_prd()["scope"], whatever the plan's heading is called."""
+        for what, text in self.r24_shapes():
+            with self.subTest(f"{what}: healthy, SC-002 In"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+                self.no_complaint_naming(out, "defined twice")
+                self.no_complaint_naming(out, "puts in Later")
+                self.healthy(out)
+                self.assertEqual(self.prd_buckets().get("SC-002"), "In")
+        for heading in self.R24_PLANS[1:]:
+            with self.subTest(f"{heading} before ## Features: healthy, SC-002 In"):
+                out = self.r17_project(self.R23_JOURNEYS + self.r24_plan(heading) + self.R24_FEATURES,
+                                       A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+                self.no_complaint_naming(out, "defined twice")
+                self.healthy(out)
+                self.assertEqual(self.prd_buckets().get("SC-002"), "In")
+
+    def test_PLAN_001_S3_r24_an_unserved_must_line_is_an_error_whatever_a_release_plan_says(self):
+        """Breaker round 23 on 186ba68 (ESC-949, MEDIUM): the PRDs of
+        test_PLAN_001_S2_r24_a_release_plan_loses_to_the_scope_lines_outside_a_scope_section with no B-001. SC-002 read
+        as Later, so the unserved must line passed with only a "defined twice" warning. The release plan loses: the one
+        ERROR is "SC-002 (must) is served by no story", and SC-010 under Later gives none."""
+        for what, text in self.r24_shapes():
+            with self.subTest(f"{what}: SC-002 (must) unserved is an error"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.error_naming(out, "docs/prd.md", "SC-002 (must) is served by no story")
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.no_complaint_naming(out, "SC-010")
+                self.no_complaint_naming(out, "defined twice")
+
+    def test_PLAN_001_S3_r24_a_release_plan_loses_to_a_scope_section_that_opens_no_bucket(self):
+        """Breaker round 23 on 186ba68 (ESC-950, LOW, a regression from e39dcf8): `## Key journeys`, then `## Scope`
+        with `- [SC-001] (must) Book` and `- [SC-002] (must) Remind` under no bucket label, and `## Roadmap` with
+        `**Next:**` and `- [SC-002] reminders in phase 2`, after Scope or before it. Since ESC-942 a Scope section that
+        opens no bucket holds references, so the roadmap made SC-002 Later and ESC-934's fail-safe error was lost. The
+        release plan loses: SC-002 is loose again, so unserved it is the ERROR "SC-002 sits under no bucket label and no
+        story serves it", next to A-001's loose story error for SC-001, and nothing says "puts in Later"."""
+        scope = "## Scope\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n"
+        roadmap = "## Roadmap\n**Next:**\n- [SC-002] reminders in phase 2\n"
+        for where, text in (("the roadmap after Scope", self.R23_JOURNEYS + scope + roadmap),
+                            ("the roadmap before Scope", self.R23_JOURNEYS + roadmap + scope)):
+            with self.subTest(f"{where}: SC-002 unserved, the loose-id error"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.assert_loose(out, served=[("A-001", "SC-001")], unserved=["SC-002"])
+                self.assertNotEqual(self.prd_buckets().get("SC-002"), "Later")
+
+    def test_PLAN_001_S2_r24_an_id_only_in_a_release_plan_keeps_its_verdict(self):
+        """Guard for ESC-949: an id defined only in `## Milestones` under `**Next:**` (`- [SC-002] reminders, in week
+        two`), with `## Features` holding `**In (MVP):**` and SC-001 only, is Later as at 186ba68: unserved it gives no
+        complaint, and B-001 serving it gets "serves SC-002, which docs/prd.md puts in Later"."""
+        text = self.R23_JOURNEYS + self.r24_plan() + "## Features\n**In (MVP):**\n- [SC-001] (must) Book\n"
+        with self.subTest("unserved: healthy, no complaint about SC-002"):
+            out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+            self.no_complaint_naming(out, "SC-002")
+            self.healthy(out)
+            self.assertEqual(self.prd_buckets().get("SC-002"), "Later")
+        with self.subTest("B-001 serving it: puts in Later"):
+            out = self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+            self.error_naming(out, "story B-001", "serves SC-002, which docs/prd.md puts in Later")
+            self.assertEqual(len(errors_in(out)), 1, out)
+
+    def test_PLAN_001_S1_r24_many_scope_headings_are_read_in_linear_time(self):
+        """Breaker round 23 on 186ba68 (ESC-952, LOW): the empty-Scope check copied the headings after each Scope
+        heading, so `## Scope` over 80000 `### Scope note i` headings, or 80000 `## Scope i` headings, took about 17 s
+        (e39dcf8: about 1 s, a plain run about 0.5 s, measured alone). The padded PRD may take at most 5 s more than the
+        plain one, a generous bound as test_PLAN_001_S1_r6_a_long_line_after_a_table_row_is_read_in_linear_time sets
+        it; the run is cut at 60 s."""
+        self.base()
+
+        def timed() -> float:
+            start = time.monotonic()
+            try:
+                run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True,
+                                     text=True, env=clean_env(), timeout=60)
+            except subprocess.TimeoutExpired:
+                self.fail("the doctor ran past 60 s")
+            self.assertNotIn("Traceback", run.stdout + run.stderr)
+            return time.monotonic() - start
+
+        plain = timed()
+        for what, tail in (("## Scope over 80000 ### Scope note headings",
+                            "## Scope\n" + "".join(f"### Scope note {i}\n" for i in range(80000))),
+                           ("80000 ## Scope headings", "".join(f"## Scope {i}\n" for i in range(80000)))):
+            with self.subTest(what):
+                self.prd(PRD + "\n" + tail)
+                took = timed()
+                self.assertLess(took - plain, 5, f"{what} took {took:.1f}s, the plain PRD {plain:.1f}s")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
