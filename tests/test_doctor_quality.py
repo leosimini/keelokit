@@ -2105,8 +2105,9 @@ class QualityDoctorTest(unittest.TestCase):
         `indent`, or on the same line when `indent` is None."""
         return self.R19_HEALTH + (" " if indent is None else "\n" + indent) + f"— check: {check}\n"
 
-    def doctor_targets(self, text: str, doctor: Path) -> tuple[dict[str, str], list[str]]:
-        """The doctor's own reader of constraints.md (check_quality_targets) on `text`: its targets and errors."""
+    def doctor_targets(self, text: str, doctor: Path, stories: tuple[str, ...] = ()) -> tuple[dict[str, str], list[str]]:
+        """The doctor's own reader of constraints.md (check_quality_targets) on `text`: its targets and errors. The
+        probe project's backlog/stories holds only the open `stories` named (breaker round 26: story ids are known)."""
         import importlib.util
         spec = importlib.util.spec_from_file_location("keelokit_doctor_r19", doctor)
         module = importlib.util.module_from_spec(spec)
@@ -2114,6 +2115,12 @@ class QualityDoctorTest(unittest.TestCase):
         probe = self.root / "r19-probe"
         (probe / "docs/context").mkdir(parents=True, exist_ok=True)
         (probe / CONSTRAINTS_PATH).write_text(text)
+        shutil.rmtree(probe / "backlog", ignore_errors=True)
+        for sid in stories:
+            epic, slug = sid.split("-")[0], sid.lower()
+            path = probe / f"backlog/stories/{sid}-x.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(STORY.format(id=sid, epic=epic, slug=slug, dims='["logic"]', serves='["SC-001"]', extra=""))
         module.ROOT = probe
         return module.check_quality_targets(), list(module.errors)
 
@@ -3012,8 +3019,13 @@ class QualityDoctorTest(unittest.TestCase):
         """Breaker round 25 (ESC-927, ESC-928): a target with no number of its own passed when its only digits sat in
         `~~…~~` struck text wrapped across its lines (`~~within 800 ms at` / `p95~~`), in an id-shaped token (`ESC-012`,
         `BOOK-004`, `PLAN-002`) or in a bare URL. Each is blanked before the number is read: the "needs a number" error
-        with the check read as test, in both doctor copies. Guard: `p95 under 800 ms` passes, as `p95` has no dash."""
+        with the check read as test, in both doctor copies. Guard: `p95 under 800 ms` passes, as `p95` has no dash.
+        Updated in breaker round 26 (ESC-937): only known ids are blanked, a story id among them when its epic has a
+        story in backlog/stories. The fixture now holds a PLAN story next to the BOOK ones, and the probe project of
+        the doctor-copy checks holds a BOOK and a PLAN story, so `BOOK-004` and `PLAN-002` stay known ids and the
+        expectation is unchanged."""
         self.base()
+        self.story("PLAN-001", '["SC-001"]')  # PLAN-002 is a story id: its epic has a story (ESC-937)
         for case, new in self.R25_NO_NUMBER:
             with self.subTest(case):
                 self.constraints(old=NFR_1, new=new)
@@ -3023,7 +3035,7 @@ class QualityDoctorTest(unittest.TestCase):
             copy = doctor.relative_to(REPO).as_posix()
             for case, target in self.R25_NO_NUMBER:
                 with self.subTest(case, doctor=copy):
-                    found, errors = self.doctor_targets(head + target, doctor)
+                    found, errors = self.doctor_targets(head + target, doctor, stories=("BOOK-001", "PLAN-001"))
                     self.assertEqual(found, {"NFR-001": "test"}, target)
                     self.assertEqual(len(errors), 1, f"{target}\n{errors}")
                     self.assertIn("a number", errors[0], target)
@@ -3042,6 +3054,172 @@ class QualityDoctorTest(unittest.TestCase):
         for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
             with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
                 self.assertEqual(self.doctor_targets(head + self.R25_UNCLOSED, doctor), ({"NFR-001": "test"}, []))
+
+
+    # ── Breaker round 26 ──
+    # Leo's decisions, narrowing ESC-928. Before the number is read, a letters-dash-digits token is blanked only if its
+    # prefix is a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or the epic of a story in backlog/stories
+    # (ESC-937). A URL ends at whitespace or `<` (ESC-938). `<sup>…</sup>` as a matched pair and URLs starting with
+    # `www.` or `ftp://` are blanked too (ESC-939). When the only digits were in blanked known ids or URLs, the "needs a
+    # number" error says that ids and links do not count (ESC-940).
+
+    R26_HEAD = "# Constraints\n\n## Quality targets\n"
+    # Targets whose number sits in a letters-dash-digits token that is no known id: (case, target). Each passes.
+    R26_NUMBERED = (("AES-256", "- [NFR-001] [MUST] Data at rest is encrypted with AES-256 — check: review (S1)\n"),
+                    ("SHA-256", "- [NFR-001] [MUST] Data at rest is encrypted with SHA-256 — check: review (S1)\n"),
+                    ("RSA-2048", "- [NFR-001] [MUST] Data at rest is encrypted with RSA-2048 — check: review (S1)\n"),
+                    ("N-2", "- [NFR-001] [MUST] The app supports the last N-2 OS versions — check: test (S1)\n"),
+                    ("iOS-15", "- [NFR-001] [MUST] The app runs on iOS-15 and later — check: test (S1)\n"),
+                    ("RPO-15", "- [NFR-001] [MUST] Recovery point at most RPO-15 minutes — check: review (S1)\n"),
+                    ("max-3", "- [NFR-001] [MUST] Retries are capped at max-3 — check: test (S1)\n"),
+                    ("AES-256 on the wrapped line",
+                     "- [NFR-001] [MUST] Data at rest is encrypted with\n  AES-256 — check: review (S1)\n"))
+    # Known ids: a Keelokit id kind, or a story id whose epic has a story in the fixture (BOOK). (case, target).
+    R26_KNOWN_IDS = (("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
+                     ("ADR-12", "- [NFR-001] [MUST] Tokens are stored as ADR-12 says — check: test (S1)\n"),
+                     ("BOOK-004, a story id",
+                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 says — check: test (S1)\n"))
+    # Targets whose only digits sit in struck text holding a URL right before the closing tag: (case, target).
+    R26_URL_IN_TAG = (("<s>…, https://x.io/old</s>",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%, https://x.io/old</s> — check: monitor (S1)\n"),
+                      ("<del>…, https://x.io/old</del>",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <del>99.9%, https://x.io/old</del> — check: monitor "
+                       "(S1)\n"),
+                      ("<s> wrapped across lines",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%,\n  https://x.io/old</s> — check: monitor "
+                       "(S1)\n"))
+    # Guard: a URL ends at whitespace, so the 800 ms after it counts.
+    R26_URL_THEN_NUMBER = "- [NFR-001] [MUST] Pages load, per https://status.example.com/slo, within 800 ms — check: " \
+                          "test (S1)\n"
+    # Targets whose only digits sit in a `<sup>` pair or a `www.` or `ftp://` URL: (case, target).
+    R26_SUP_WWW = (("<sup>1</sup>", "- [NFR-001] [MUST] Uptime is high<sup>1</sup> — check: monitor (S1)\n"),
+                   ("www.example.com/sla2",
+                    "- [NFR-001] [MUST] Uptime is high, see www.example.com/sla2 — check: monitor (S1)\n"),
+                   ("ftp://files.example.com/sla2",
+                    "- [NFR-001] [MUST] Uptime is high, see ftp://files.example.com/sla2 — check: monitor (S1)\n"))
+    # Guard: an unclosed `<sup>` is plain text, so the 99.9% after it counts.
+    R26_UNCLOSED_SUP = "- [NFR-001] [MUST] Uptime is <sup>at least 99.9% — check: monitor (S1)\n"
+    R26_IDS_AND_LINKS = "ids and links"
+    # Targets whose only digits sit in a known id or a URL: (case, target). The error names ids and links.
+    R26_ONLY_IDS_OR_LINKS = (R26_KNOWN_IDS[0], R26_KNOWN_IDS[2],
+                             ("a bare URL", "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says "
+                                            "— check: test (S1)\n"),
+                             R26_SUP_WWW[1])
+
+    def r26_check(self, target: str) -> str:
+        return "test" if "check: test" in target else ("review" if "check: review" in target else "monitor")
+
+    def r26_needs_number_both_copies(self, cases, stories: tuple[str, ...] = ()) -> None:
+        """Each (case, target) is one "needs a number" error in both doctor copies, its check read."""
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(self.R26_HEAD + target, doctor, stories)
+                    self.assertEqual(found, {"NFR-001": self.r26_check(target)}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("a number", errors[0], target)
+
+    def test_PLAN_002_S2_r26_only_known_ids_are_blanked_so_aes_256_or_n_2_is_the_number(self):
+        """Breaker round 26 (ESC-937, a regression from ESC-928): blanking every letters-dash-digits token made
+        `encrypted with AES-256`, `SHA-256`, `RSA-2048`, `the last N-2 OS versions`, `iOS-15 and later`, `at most
+        RPO-15 minutes` and `capped at max-3`, on one line or wrapped, the "needs a number" error, though each number
+        is the target's own. Only known ids are blanked: a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or
+        a story id whose epic has a story in backlog/stories. Each case passes, in both doctor copies. Guards: `see
+        ESC-012`, `as ADR-12 says` and `as BOOK-004 says` (the fixture has BOOK stories) stay "needs a number"."""
+        self.base()
+        for case, new in self.R26_NUMBERED:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for case, new in self.R26_KNOWN_IDS:
+            with self.subTest(f"guard: {case}"):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in self.R26_NUMBERED:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    self.assertEqual(self.doctor_targets(self.R26_HEAD + target, doctor),
+                                     ({"NFR-001": self.r26_check(target)}, []), target)
+        self.r26_needs_number_both_copies([(f"guard: {c}", t) for c, t in self.R26_KNOWN_IDS], stories=("BOOK-001",))
+
+    def test_PLAN_002_S2_r26_a_url_ends_at_whitespace_or_a_tag(self):
+        """Breaker round 26 (ESC-938, a regression from ESC-928): a bare URL ran up to the next space, so in `Uptime
+        TBD, old value <s>99.9%, https://x.io/old</s> — check: monitor (S1)` it swallowed the closing `</s>`, the
+        opening `<s>` was left unclosed (plain text under ESC-929) and the struck 99.9% counted: the target passed.
+        Likewise with `<del>` and with the struck text wrapped across lines. A URL ends at whitespace or `<`
+        (`https?://[^\\s<]*`): each case is the "needs a number" error with its check read as monitor, in both doctor
+        copies. Guard: `per https://status.example.com/slo, within 800 ms` passes."""
+        self.base()
+        for case, new in self.R26_URL_IN_TAG:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
+        with self.subTest("guard: a URL, then 800 ms"):
+            self.constraints(old=NFR_1, new=self.R26_URL_THEN_NUMBER)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        self.r26_needs_number_both_copies(self.R26_URL_IN_TAG)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            with self.subTest("guard: a URL, then 800 ms", doctor=doctor.relative_to(REPO).as_posix()):
+                self.assertEqual(self.doctor_targets(self.R26_HEAD + self.R26_URL_THEN_NUMBER, doctor),
+                                 ({"NFR-001": "test"}, []))
+
+    def test_PLAN_002_S2_r26_a_sup_pair_and_www_or_ftp_urls_never_supply_the_number(self):
+        """Breaker round 26 (ESC-939): `Uptime is high<sup>1</sup>`, `see www.example.com/sla2` and `see
+        ftp://files.example.com/sla2` passed the number rule: the footnote mark in `<sup>…</sup>` and the digit in a URL
+        with no `http` scheme counted. A `<sup>` pair (matched, as `<s>` and `<del>` are) and a URL starting with `www.`
+        or `ftp://` are blanked before the number is read: each is the "needs a number" error, in both doctor copies.
+        Guard: an unclosed `<sup>` is plain text, so `Uptime is <sup>at least 99.9%` passes."""
+        self.base()
+        for case, new in self.R26_SUP_WWW:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
+        with self.subTest("guard: an unclosed <sup>"):
+            self.constraints(old=NFR_1, new=self.R26_UNCLOSED_SUP)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        self.r26_needs_number_both_copies(self.R26_SUP_WWW)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            with self.subTest("guard: an unclosed <sup>", doctor=doctor.relative_to(REPO).as_posix()):
+                self.assertEqual(self.doctor_targets(self.R26_HEAD + self.R26_UNCLOSED_SUP, doctor),
+                                 ({"NFR-001": "monitor"}, []))
+
+    def test_PLAN_002_S2_r26_the_error_says_ids_and_links_do_not_count(self):
+        """Breaker round 26 (ESC-940): `see ESC-012`, `as BOOK-004 says`, `as https://status.example.com/slo2 says` and
+        `see www.example.com/sla2` are the "needs a number" error, but the error did not say why, and a digit is in
+        plain sight. When the only digits in the target were in blanked known ids or URLs, the error adds that ids and
+        links do not count. Guards: a target with no digit at all, and one whose only number is inside brackets (the
+        ESC-925 message), do not say so. Both doctor copies alike."""
+        self.base()
+        for case, new in self.R26_ONLY_IDS_OR_LINKS:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
+                self.assertIn(self.R26_IDS_AND_LINKS, error)
+        no_digit = "- [NFR-001] [MUST] Every screen can be read with a screen reader — check: review (S1)\n"
+        guards = (("no digit at all", no_digit), ("a number inside brackets", self.R24_BRACKETED))
+        for case, new in guards:
+            with self.subTest(f"guard: {case}"):
+                self.constraints(old=NFR_1, new=new)
+                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
+                self.assertNotIn(self.R26_IDS_AND_LINKS, error)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            copy = doctor.relative_to(REPO).as_posix()
+            for case, target in self.R26_ONLY_IDS_OR_LINKS:
+                with self.subTest(case, doctor=copy):
+                    _, errors = self.doctor_targets(self.R26_HEAD + target, doctor, stories=("BOOK-001",))
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn(self.R26_IDS_AND_LINKS, errors[0], target)
+            for case, target in guards:
+                with self.subTest(f"guard: {case}", doctor=copy):
+                    _, errors = self.doctor_targets(self.R26_HEAD + target, doctor)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertNotIn(self.R26_IDS_AND_LINKS, errors[0], target)
 
 
 class QualityProcessTextTest(unittest.TestCase):

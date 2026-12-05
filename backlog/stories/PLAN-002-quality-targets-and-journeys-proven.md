@@ -192,3 +192,6 @@ the completing commit.
 - Under ESC-891, a counted plain `check: test` followed by a dash-led `— check:` on a continuation line is replaced
   by the dash-led check, not joined with it: `Pages load within 800 ms; check: test` with `— check: monitor (S1)` on
   the next line reads monitor, so QUAL-1 does not require a test.
+- Under ESC-939, only URLs starting with `http://`, `https://`, `ftp://` or `www.` are blanked before the number is
+  read. A bare domain with no scheme or `www.` (`example.com/v2`) is plain text and can still supply a digit:
+  `Uptime is high, see example.com/v2` passes the number rule.
