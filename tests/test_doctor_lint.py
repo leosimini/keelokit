@@ -1043,6 +1043,34 @@ class LintEnforcer:
                                      ["  warn  rule R-1: lint rule 'no-console' is turned off for 1 of 2 files ESLint "
                                       "lints: src/c.js (by a comment in the file)"])
 
+    # --- Breaker round 14 (by Leo's call: ESC-968, ESLint before 8.50 in eslintrc mode is named unsupported) ------
+
+    # ESLint 8.0 to 8.49 has no SourceCode#applyInlineConfig: a script holding "eslint " goes to the probe pass, which
+    # can't say which configuration comments apply. The line names the version limit instead of a bare probe error.
+    NO_INLINE_ESLINT = ("8.49.0", "8.0.0")
+    ESC_968 = {".eslintrc.json": '{"root":true,"env":{"node":true},"rules":{"no-console":"error"}}\n',
+               "lint-staged.config.js": "module.exports = { '*.js': 'eslint --fix' };\n", "src/b.js": "var b = 2;\n"}
+
+    def test_HARN_002_S3_eslint_before_8_50_in_eslintrc_mode_with_a_file_naming_eslint_is_unsupported(self):
+        """ESC-968: every rule read "couldn't resolve" with "this ESLint does not say which configuration comments it
+        applies", where `eslint .` passes."""
+        for which in self.each():
+            for version in self.NO_INLINE_ESLINT:
+                with self.subTest(version=version):
+                    lines = self.rule_lines(self.doctor(self.project(which, None, self.ESC_968, eslint=version)))
+                    self.assertEqual(len(lines), 1, lines)
+                    self.assertIn("ERROR rule R-1: couldn't resolve the ESLint config (", lines[0])
+                    self.assertIn("8.50", lines[0])
+                    self.assertIn("8.57", lines[0])
+                    self.assertNotIn("does not say which configuration comments", lines[0])
+
+    def test_HARN_002_S1_eslint_8_50_in_eslintrc_mode_with_a_file_naming_eslint_is_read(self):
+        """ESC-968 guard: 8.50 has applyInlineConfig, the same project is healthy."""
+        for which in self.each():
+            out = self.doctor(self.project(which, None, self.ESC_968, eslint="8.50.0"))
+            self.assertNotIn("couldn't resolve", out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     # --- HARN-033: a rule counts only on files of a language it runs on ---------------------------------------
 
     JSON = (ESLINT, "@eslint/json@2.1.1")
