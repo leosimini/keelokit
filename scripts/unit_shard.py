@@ -33,7 +33,8 @@ PATTERN = "test_*.py"
 # HARN-033, each alone with an empty npm cache as CI has it, plus a tenth: together, about 305 s in CI ran its shard
 # into the timeout before they were split; test_guard_commit_tree 2026-12-01 for HARN-036,
 # alone, after its breaker rounds; test_doctor_switches 2026-12-01 for HARN-029: 73 s alone after its breaker rounds;
-# test_guard_continuations 2026-12-05 for HARN-039, 24 s alone after its round 4; rounded up for CI).
+# test_guard_continuations 2026-12-05 for HARN-039, 24 s alone after its round 4; test_guard_expansions 2026-12-05 for
+# HARN-040, 30 s alone after its round 4; rounded up for CI).
 SECONDS = {
     "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 50, "test_breaker": 66, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 194, "test_run_local": 105, "test_guard": 307, "test_guard_settings": 124,
     "test_verify": 80, "test_dashboard": 72, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
@@ -41,7 +42,7 @@ SECONDS = {
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
     "test_paths": 0.5, "test_mutation": 124, "test_mutation_refusals": 209, "test_mutation_isolation": 222,
     "test_doctor_lint": 150, "test_doctor_lint_presets": 165, "test_guard_commit_tree": 30, "test_doctor_switches": 85,
-    "test_guard_continuations": 25,
+    "test_guard_continuations": 25, "test_guard_expansions": 35,
 }
 
 
