@@ -1419,6 +1419,52 @@ class QualityDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "QUAL-1")
                 self.healthy(out)
 
+    # ── Breaker round 11 ──
+
+    def test_PLAN_002_S2_r11_a_check_list_wrapped_before_its_joiner_is_read_whole(self):
+        """Breaker round 11 (ESC-846): a check list wrapped before its joiner (`— check: monitor`, then `and test (S1)`)
+        lost its rest. A continuation line whose first word is a joiner (`and`, `y`, `&`, `/`, `+`, `,`) continues
+        the check list while the target's text ends inside it (no source note or other text after the last check
+        word); each word is checked as usual. After a finished list such a line is a note (ESC-667)."""
+        self.base()
+        for indent in ("  ", ""):
+            for joiner in ("and", "&", "/", "y"):
+                with self.subTest(joiner, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", f"{joiner} test (S1)", indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+            with self.subTest("an unknown word after the joiner is the usual error", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", "and hope (S1)", indent))
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+            with self.subTest("guard: after a list ended by its source a joiner line is a note", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched on the dashboard",
+                                                                   indent))
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S4_r11_a_check_list_wrapped_before_its_joiner_keeps_its_test(self):
+        """Breaker round 11 (ESC-846): `— check: monitor` with `and test (S1)` (or `&`, `/`, `y`) on the next line read
+        as monitor only, so QUAL-1 passed with no test. The list is monitor and test. A joiner line after a list ended
+        by its source, and a note line after a finished list (ESC-667), add no check."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for indent in ("  ", ""):
+            for joiner in ("and", "&", "/", "y"):
+                with self.subTest(joiner, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", f"{joiner} test (S1)", indent))
+                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            for note in ("and also watched on the dashboard", "and test it by hand before a release"):
+                with self.subTest("guard: monitor (S1), then " + note, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", note, indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "QUAL-1")
+                    self.healthy(out)
+            with self.subTest("guard: the ESC-667 note line is a note", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
