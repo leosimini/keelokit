@@ -723,6 +723,10 @@ list, and nothing else: no difference, no attribution (a `Swarm-Task:` alone att
 | a non-merge commit off the trunk on `origin/swarm/<task>` with `Part-of: <ID>` and one `Swarm-Task: <task>`, that same task | `{"task", "state": "in-progress", "branch": "swarm/<task>", "head": <the branch's tip>, …}`; `convoy`: the open convoy whose vessel is that branch sealed on that head (as `delivered` reads it), else null |
 | a non-merge trunk commit with one `Swarm-Task: <task>`, the story's by its own `Story:`/`Part-of:`, else by the trunk merges that bring it with one | `{"task", "state": "on-trunk", "branch": null, "head": null, …}`, `"state": "reverted"` once a revert on the trunk undid it (as a `Story:` commit's revert is read); `convoy`: the convoy that brought it, read as an on-trunk story's convoy is |
 
+A story's trunk commit lands every task it names on a line that is `Swarm-Task: <task>` (indented or not, in its trailer
+block or not): that task's branch is no longer listed in progress, and once a revert undoes the commit each of those
+tasks is listed `reverted`.
+
 Each entry: `{task, state, branch, head, commits (oldest first), authors (sorted), convoy}`, one per story, task,
 state and convoy; `authors` are the commits' author names as recorded (no mailmap),
 cut to 200 characters (control characters, tabs and newlines shown as `?`). A task id is `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`; a commit with none, or with two different

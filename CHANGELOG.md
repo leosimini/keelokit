@@ -112,6 +112,8 @@
   `Swarm-Task:` now drops the in-progress entry, as a shallow clone with a snapshot already did, so both list it
   once, on the trunk. Another task of the same story stays in progress (ESC-943). One squash that names several
   tasks, each on a line that is exactly `Swarm-Task: <task>` (GitHub's squash body too), lands every one (ESC-956).
+  Such a line may be indented (git's own squash message), a shallow clone reads it as the full history does, and a
+  reverted squash lists each of its tasks `reverted` (ESC-957, ESC-958, ESC-959).
 
 ## 0.17.0 — 2026-11-29
 

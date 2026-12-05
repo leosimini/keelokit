@@ -2069,13 +2069,22 @@ SWARM_TASK_LINE = "Swarm-Task: "
 
 
 def swarm_task_lines(message: str) -> set[str]:
-    """The task ids a message names on lines that are exactly `Swarm-Task: <task>` (trailing spaces, tabs and CR
-    aside), anywhere in it: a squash of several deliveries keeps each one's line, in its trailer block or not (GitHub's
-    squash body, ESC-956). Split on newlines only, so U+2028 and other separators make no new line."""
+    """The task ids a message names on lines that are exactly `Swarm-Task: <task>` (leading spaces and tabs, trailing
+    spaces, tabs and CR aside), anywhere in it: a squash of several deliveries keeps each one's line, in its trailer
+    block or not (GitHub's squash body, ESC-956), indented or not (git's SQUASH_MSG indents each squashed message,
+    ESC-957). Split on newlines only, so U+2028 and other separators make no new line."""
     if SWARM_TASK_LINE not in message:
         return set()
-    return {task for line in message.split("\n") if line.startswith(SWARM_TASK_LINE)
+    return {task for raw in message.split("\n") if (line := raw.lstrip(" \t")).startswith(SWARM_TASK_LINE)
             and SWARM_TASK.fullmatch(task := line.rstrip(" \t\r")[len(SWARM_TASK_LINE):])}
+
+
+def landing_tasks(commit: dict) -> set[str]:
+    """Every task a trunk commit names: its `Swarm-Task:` lines and its trailer's one task. If the commit is a story's,
+    it landed each of them (the full history and the snapshot path read it alike, ESC-958)."""
+    tasks = swarm_task_lines(commit["message"])
+    task = swarm_task(commit["trailers"])
+    return tasks | {task} if task else tasks
 
 
 def authors_of(shas: list[str], anchor: str) -> dict[str, str]:
@@ -2201,9 +2210,9 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
     branch swarm/<task> holding commits off the trunk with `Part-of: <ID>` and `Swarm-Task: <task>` (that task, the
     branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless a trunk commit
     names that task on a `Swarm-Task: <task>` line and is some story's (a squash or cherry-pick landed it: ESC-359's
-    rule, as the shallow path; ESC-943; a squash of several tasks lands each, ESC-956); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
+    rule, as the shallow path; ESC-943; a squash of several tasks lands each, ESC-956, indented lines too, ESC-957); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
     Story:/Part-of:, else the merges that attribute them), by the convoy that brought them (`reverted` once a revert on
-    the trunk undid them). Merges are no deliveries. Never raises: whatever is wrong, the lists stay empty and the
+    the trunk undid them; a reverted landing lists each task it named, ESC-959). Merges are no deliveries. Never raises: whatever is wrong, the lists stay empty and the
     answer is the error."""
     try:
         for rec in records.values():
@@ -2230,10 +2239,9 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                         open_heads[(v["branch"], v["head"])] = n
         arrival_of = placed[0]
         pieces = [(c, task) for c in log if len(c["parents"]) < 2 and (task := swarm_task(c["trailers"]))]
-        # every task a non-merge trunk commit names on a `Swarm-Task:` line, trailer block or not (ESC-956)
-        named = {c["sha"]: tasks for c in log if len(c["parents"]) < 2 and (tasks := swarm_task_lines(c["message"]))}
-        for c, task in pieces:
-            named.setdefault(c["sha"], set()).add(task)
+        # every task a non-merge trunk commit names on a `Swarm-Task:` line, trailer block or not (ESC-956), indented
+        # or not (ESC-957)
+        named = {c["sha"]: tasks for c in log if len(c["parents"]) < 2 and (tasks := landing_tasks(c))}
         by_sha = {c["sha"]: c for c in log if c["sha"] in named}
         via = attributing_merges(graph, log, arrival_of, [sha for sha, c in by_sha.items()
                                                            if not (c["story"] or c["part_of"])])
@@ -2255,6 +2263,8 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                 add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
         places = convoy_places(book, log, placed)
         reverted = revert_status(log, graph)
+        # a reverted landing lists each task it named `reverted`, as a one-task delivery shows (ESC-959)
+        pieces += [(by_sha[sha], task) for sha, tasks in named.items() if reverted.get(sha) for task in sorted(tasks)]
         for c, task in pieces:
             for sid in stories_of[c["sha"]]:
                 add(sid, task, "reverted" if reverted.get(c["sha"]) else "on-trunk",
@@ -6267,11 +6277,11 @@ def trunk_swarm_stale(records: dict) -> None:
 def in_progress_stale(records: dict, landed: set | None, log: list[dict] = ()) -> None:
     """Leave out a snapshot's in-progress deliveries that may have landed since (HARN-022): one whose head or any commit
     is among the trunk commits after the snapshot's (`landed`), or that a trunk commit since (`log`) names by its task
-    (`Swarm-Task:`) or its story (`Story:`/`Part-of:`) — a squash, rebase or cherry-pick lands new commits (ESC-359) —
+    (a `Swarm-Task:` line or trailer, landing_tasks) or its story (`Story:`/`Part-of:`) — a squash, rebase or cherry-pick lands new commits (ESC-359) —
     or every one when this clone cannot list those (None: the trunk was rewritten, or what landed since is past the
     clone). A delivery that landed is on the trunk or was reverted, never in progress; information only, so it is
     dropped, never guessed (as ESC-349)."""
-    tasks = {task for c in log if (task := swarm_task(c["trailers"]))}
+    tasks = {task for c in log for task in landing_tasks(c)}   # the full history's reading of a landing (ESC-958)
     named = {sid for c in log for sid in c["story"] + c["part_of"]}
     for sid, rec in records.items():
         rec["swarm"] = [e for e in rec["swarm"] if e["state"] != "in-progress" or landed is not None
