@@ -1927,6 +1927,143 @@ class PrdDoctorTest(unittest.TestCase):
             self.no_error_naming(out, "malformed")
             self.healthy(out)
 
+    # ── Round 11 findings (breaker round 11), reproduced ──
+
+    def test_PLAN_001_S3_r11_an_id_named_but_defined_nowhere_is_an_error(self):
+        """Breaker round 11 (ESC-849): a note area inside In (`Notes:`, `**Notes:**`, `### Notes`) swallowed a later
+        `- [SC-004] (must) Export bookings` line after a blank line, so an unserved In line passed. Every id the PRD
+        names must be defined in it: a reference to an SC, JRN or MET id defined nowhere (in a note area, a Changes
+        table, a list outside Scope or anywhere else) is an error: SC-004 is named in … but defined nowhere."""
+        self.base()
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        sc4 = "- [SC-004] (must) Export bookings — for the owner\n"
+        for note in ("Notes:", "**Notes:**", "### Notes"):
+            with self.subTest(f"an In line after {note}"):
+                self.prd(old=sc3, new=f"{sc3}\n{note}\n- the reminder needs SMS credits\n\n{sc4}")
+                self.error_naming(self.doctor(), "SC-004", "defined nowhere")
+        for case, tail, iid in (
+            ("a Changes table row", "\n## Changes\n| Date | Change |\n|---|---|\n| 2030-01-10 | [SC-012] moved to Later |\n",
+             "SC-012"),
+            ("a Risks list item", "\n## Risks\n- [JRN-005] breaks if the SMS provider is down\n", "JRN-005"),
+            ("an open question", "\n## Open questions\n- does MET-004 need a weekly report?\n", "MET-004"),
+        ):
+            with self.subTest(case):
+                self.prd(PRD + tail)
+                self.error_naming(self.doctor(), iid, "defined nowhere")
+        with self.subTest("guard: a note naming a defined id stays fine"):
+            self.prd(old="**Later:**", new="Notes:\n- [SC-010] waits for payments\n\n**Later:**")
+            self.healthy(self.doctor())
+
+    def test_PLAN_001_S1_r11_a_current_value_column_is_never_the_target(self):
+        """Breaker round 11 (ESC-850): in `| Id | Métrica | Valor actual | Meta | Fecha | Cómo se mide |` the reader took
+        Valor actual as the Target, so `Meta = por definir` passed. A header naming a current value (current, baseline,
+        today, actual, hoy, línea base, valor actual) is never the Target column; the Target is the column named target,
+        goal, meta, objetivo or objective, case and accents ignored. An English Current value column stays caught."""
+        old = ("| Id | Métrica | Meta | Para | Cómo se mide |\n|---|---|---|---|---|\n"
+               "| MET-001 | Turnos tomados en la app | 30 por semana | 2030-03-31 | un evento por turno, consulta semanal |")
+        head = "| Id | Métrica | {} | Meta | Fecha | Cómo se mide |\n|---|---|---|---|---|---|\n"
+        row = "| MET-001 | Turnos tomados en la app | {} | {} | 2030-03-31 | un evento por turno |"
+        self.story("BOOK-002", '["SC-002"]')
+        for current in ("Valor actual", "Línea base", "Hoy", "Actual"):
+            with self.subTest(f"{current}, Meta por definir"):
+                self.prd(PRD_ES, old, head.format(current) + row.format("5 por semana", "por definir"))
+                self.story("BOOK-001", '["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
+                self.commit("docs: plan\n\nNo-story: docs")
+                self.error_naming(self.doctor(), "metric MET-001", "Target")
+            with self.subTest(f"{current} —, Meta filled"):
+                self.prd(PRD_ES, old, head.format(current) + row.format("— (producto nuevo)", "30 por semana"))
+                self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+                self.healthy(self.doctor())
+        with self.subTest("guard: an English Current value column, Target TBD"):
+            self.prd(PRD.replace(
+                "| Id | Metric | Target | By | How it is measured |\n|---|---|---|---|---|\n"
+                "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |",
+                "| Id | Metric | Current value | Target | By | How it is measured |\n|---|---|---|---|---|---|\n"
+                "| MET-001 | Bookings made through the app | 5 a week | TBD | 2030-03-31 | one event per booking |"))
+            self.error_naming(self.doctor(), "metric MET-001", "Target")
+
+    def test_PLAN_001_S1_r11_a_change_log_heading_in_scope_is_a_note_area(self):
+        """Breaker round 11 (ESC-851): change records under `### Change log`, `### Changelog`, `### Revision history`,
+        `### Historial de cambios` or `### Changes since v1` inside Scope got "scope line without an id" or "write it as
+        a list item". A heading or label whose text starts with a note word is a note area; the note words now include
+        Change log, Changelog, Revision history, Version history, Historial and Historial de cambios. `### Cambios`
+        stays clean."""
+        self.base()
+        records = "- 2026-11-02: SC-010 moved from In to Later.\n- 2026-11-10: renamed SC-002.\n"
+        for heading in ("### Change log", "### Changelog", "### Revision history", "### Version history",
+                        "### Historial de cambios", "### Changes since v1", "**Historial:**"):
+            with self.subTest(heading):
+                self.prd(PRD + f"\n{heading}\n{records}")
+                self.healthy(self.doctor())
+        table = "| Id | Cambio | Fecha |\n|---|---|---|\n| SC-011 | pasó de Dentro a Después | 2026-11-02 |\n"
+        for heading in ("### Historial de cambios", "### Cambios"):
+            with self.subTest(f"{heading}, a table in the Spanish PRD"):
+                self.prd(PRD_ES + f"\n{heading}\n{table}")
+                self.backlog(BOOK_003=None)
+                (self.root / "backlog/stories/BOOK-003-x.md").unlink()
+                self.story("BOOK-002", '["SC-002"]')
+                self.healthy(self.doctor())
+                self.backlog()
+
+    def test_PLAN_001_S1_r11_a_scope_line_or_row_without_an_id_points_to_a_notes_heading(self):
+        """Breaker round 11 (ESC-851): a change record under a heading that is no note area (`### Decisions`) got only
+        "scope line without an id" or "write it as a list item". Both errors add: if this is a note or change record,
+        put it under a Notes or Changes heading."""
+        self.base()
+        hint = "if this is a note or change record, put it under a Notes or Changes heading"
+        with self.subTest("a list item"):
+            self.prd(PRD + "\n### Decisions\n- 2026-11-02: SC-010 moved from In to Later.\n")
+            self.error_naming(self.doctor(), "without an id", hint)
+        with self.subTest("a table row"):
+            self.prd(PRD + "\n### Decisions\n| Id | Change | Date |\n|---|---|---|\n"
+                           "| SC-010 | moved from In to Later | 2026-11-02 |\n")
+            self.error_naming(self.doctor(), "SC-010", "write it as a list item", hint)
+
+    def test_PLAN_001_S1_r11_a_journey_headings_steps_belong_to_it(self):
+        """Breaker round 11 (ESC-852): `### [JRN-001] Client: book a slot (SC-001, SC-002)` followed by numbered steps
+        got "journey without an id" on each step, and with the (SC-…) list on the last step the journey named nothing.
+        Lines under a journey heading are its steps until the next heading of its level or higher; every SC id in its
+        heading or steps counts as named (ESC-845); so does a nested step under a journey list item."""
+        self.base()
+        jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder "
+               "(SC-001, SC-002)")
+        for case, new in (
+            ("the list on the heading", "### [JRN-001] Client: book a slot from the phone (SC-001, SC-002)\n"
+                                        "1. open the link\n2. pick a slot\n3. confirm"),
+            ("the list on the last step", "### [JRN-001] Client: book a slot from the phone\n"
+                                          "1. open the link\n2. pick a slot\n3. confirm (SC-001, SC-002)"),
+            ("nested steps under a list item", "- [JRN-001] Client: book a slot from the phone\n"
+                                               "  1. open the link\n  2. pick a slot\n  3. confirm (SC-001, SC-002)"),
+        ):
+            with self.subTest(case):
+                self.prd(old=jrn, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "without an id")
+                self.healthy(out)
+        with self.subTest("a step naming an Out line"):
+            self.prd(old=jrn, new="### [JRN-001] Client: book a slot from the phone\n1. open the link\n"
+                                  "2. confirm (SC-001, SC-020)")
+            self.error_naming(self.doctor(), "JRN-001", "SC-020", "Out")
+
+    def test_PLAN_001_S1_r11_the_filled_template_and_the_spanish_prd_stay_clean(self):
+        """Breaker round 11, guards: the filled template PRD (English) and the Spanish fixture PRD stay clean."""
+        full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+        self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+        self.story("BOOK-002", '["SC-002"]')
+        for case, text in (("the filled template", full), ("the Spanish PRD", PRD_ES)):
+            with self.subTest(case):
+                self.prd(text)
+                self.commit("docs: plan\n\nNo-story: docs")
+                self.healthy(self.doctor())
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
