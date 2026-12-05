@@ -252,7 +252,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
     BREAKER_MISSING. ESC-954's note covers only commits naming closed stories alone that are risky by the rules in force.
   - Held: ESC-948, ESC-953, ESC-960 as fixed; identical copies; 320 fuzzed histories with no crash or exit 2, the
     summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`; the other differences settled or older.
-- Round 17 · head 2b6603d192b833cf1f0df39ad0c2764dd34c1572 · 1 finding: ESC-975 · a person's Decision is needed
+- Round 17 · head 2b6603d192b833cf1f0df39ad0c2764dd34c1572 · 1 finding: ESC-975 · to fix, by Leo's call (2026-12-05: the gate takes check's codes, another round)
   - ESC-975 (LOW, a label; the verdict agrees): the gate refuses some commits under another code than `check` gives
     for them: a parallel delivery no close reaches reads RISKY_AFTER_CLOSE at the gate where `check` says
     BREAKER_STALE (ESC-379) and RISKY_OPEN; a risky change inside a re-close reads BREAKER_STALE where `check` says
