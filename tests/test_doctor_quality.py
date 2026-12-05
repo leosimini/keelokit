@@ -1552,6 +1552,52 @@ class QualityDoctorTest(unittest.TestCase):
              f"import pytest\n\npytestmark = pytest.mark.usefixtures('gpu')\n\n\ndef {name}():\n    pass\n"),
         ))
 
+    # ── Breaker round 13 ──
+
+    R13_LISTS = ("monitor (P1) and test (S1)", "monitor (P95) and test (S1)", "review (Q4) + test (S2)",
+                 "monitor (S1), test (S2)")
+
+    def test_PLAN_002_S2_r13_a_bracket_with_checks_after_it_is_an_annotation(self):
+        """Breaker round 13 (ESC-853): a short uppercase bracket inside a check list (`(P1)`, `(P95)`, `(Q4)`, a
+        per-check `(S1)`) was taken for the source note and ended the list, so the words after it were never checked.
+        The source note is the bracketed group or groups at the very end of the target's text; a bracket with more
+        check words after it is an annotation, whatever it holds."""
+        self.base()
+        for checks in self.R13_LISTS + ("test (k6 in CI) (S1)",):
+            with self.subTest(checks):
+                self.constraints(old="check: test (S1)", new=f"check: {checks}")
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for checks in ("monitor (P1) and hope (S1)", "review (Q4) + hope (S2)", "monitor (S1), hope (S2)"):
+            with self.subTest(checks):
+                self.constraints(old="check: test (S1)", new=f"check: {checks}")
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+        for indent in ("  ", ""):
+            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S4_r13_a_bracket_with_checks_after_it_keeps_the_test(self):
+        """Breaker round 13 (ESC-853): `monitor (P1) and test (S1)`, `monitor (P95) and test (S1)`,
+        `review (Q4) + test (S2)` and `monitor (S1), test (S2)` read as their first check only, so QUAL-1 was silent
+        with no test. Each list is read in full. `test (k6 in CI) (S1)` stays test, and a line after a list ended by
+        its bracket is a note (ESC-846)."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for checks in self.R13_LISTS + ("test (k6 in CI) (S1)",):
+            with self.subTest(checks):
+                self.constraints(old="check: test (S1)", new=f"check: {checks}")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        for indent in ("  ", ""):
+            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "QUAL-1")
+                self.healthy(out)
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
