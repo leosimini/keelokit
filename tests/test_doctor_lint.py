@@ -865,6 +865,61 @@ class LintEnforcer:
             self.assertLess(max(len(line) for line in out.splitlines()), 5000)
             self.assertLess(len(out), 300_000)
 
+    # --- Breaker round 11 (past the cap, by Leo's call: ESC-944, ESC-945) ---------------------------------------
+
+    def test_HARN_002_S1_a_listed_file_gone_from_disk_that_a_processor_claims_is_no_unresolved_config(self):
+        """ESC-944: git still lists docs/old.md (deleted or moved without `git rm`); the probe pass threw NoFilesFound
+        and every rule read as "couldn't resolve"."""
+        config = ("import markdown from '@eslint/markdown';\n"
+                  "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor];\n")
+        old = "# Old\n\n```js\nexport const b = 1;\n```\n"
+        for which in self.each():
+            for name in ("deleted", "moved"):
+                with self.subTest(which=which, case=name):
+                    root = self.project(which, config, {"src/a.js": "export const a = 1;\n", "docs/old.md": old},
+                                        eslint=self.MARKDOWN)
+                    self.assertEqual(self.rule_lines(self.doctor(root)), [], "fixture: healthy before the file goes")
+                    if name == "deleted":
+                        (root / "docs/old.md").unlink()
+                    else:
+                        (root / "docs/old.md").rename(root / "docs/new.md")
+                    listed = subprocess.run(["git", "ls-files"], cwd=root, env=self.env(), capture_output=True,
+                                            text=True, check=True).stdout.splitlines()
+                    self.assertIn("docs/old.md", listed, "fixture: git still lists the missing file")
+                    out = self.doctor(root)
+                    self.assertNotIn("couldn't resolve", out)
+                    self.assertEqual(self.rule_lines(out), [], out)
+
+    VUE = ("9.39.5", "@eslint/js@9.39.1", "typescript-eslint@8.74.0", "typescript@5.9.3", "eslint-plugin-vue@10.5.1",
+           "eslint-plugin-react@7.37.5", "eslint-plugin-unicorn@62.0.0", "@eslint/json@0.13.2", "@eslint/markdown@7.5.1",
+           "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")  # tests/test_doctor_lint_presets.py's ORDINARY
+
+    def test_HARN_002_S1_a_listed_vue_file_gone_from_disk_is_no_unresolved_config(self):
+        """ESC-944 with eslint-plugin-vue's processor on .vue files."""
+        config = ("import vue from 'eslint-plugin-vue';\n"
+                  "export default [...vue.configs['flat/recommended'], { rules: { 'no-console': 'error' } }];\n")
+        comp = "<template>\n  <p>hi</p>\n</template>\n<script>\nexport default { name: 'Old' };\n</script>\n"
+        for which in self.each():
+            root = self.project(which, config, {"src/a.js": "export const a = 1;\n", "src/Old.vue": comp}, eslint=self.VUE)
+            self.assertEqual(self.rule_lines(self.doctor(root)), [], "fixture: healthy before the file goes")
+            (root / "src/Old.vue").unlink()
+            out = self.doctor(root)
+            self.assertNotIn("couldn't resolve", out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_S3_yarn_plug_n_play_is_named_as_unsupported(self):
+        """ESC-945: a Yarn PnP project has no node_modules/eslint, and installing the dependencies changes nothing."""
+        files = {"src/a.js": "export const a = 1;\n", ".pnp.cjs": "#!/usr/bin/env node\n/* stub of Yarn's PnP runtime */\n",
+                 "package.json": '{"name": "p", "private": true, "packageManager": "yarn@4.5.0"}\n'}
+        for which in self.each():
+            out = self.doctor(self.project(which, "export default [{ rules: { 'no-console': 'error' } }];\n", files,
+                                           eslint=False))
+            [line] = self.rule_lines(out)
+            self.assertIn("ERROR rule R-1: couldn't resolve the ESLint config (", line)
+            self.assertIn("Plug'n'Play", line)
+            self.assertIn("nodeLinker: node-modules", line)
+            self.assertNotIn("install the project's dependencies", line)
+
     # --- HARN-033: a rule counts only on files of a language it runs on ---------------------------------------
 
     JSON = (ESLINT, "@eslint/json@2.1.1")
