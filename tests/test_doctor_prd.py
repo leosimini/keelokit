@@ -2192,6 +2192,157 @@ class PrdDoctorTest(unittest.TestCase):
             self.backlog()  # SC-003 stays In: BOOK-003 serving it is fine
             self.healthy(self.doctor())
 
+    # ── Round 13 findings (breaker round 13), reproduced ──
+
+    def test_PLAN_001_S1_r13_a_changes_table_keyed_by_id_is_no_metrics_table(self):
+        """Breaker round 13 (ESC-860): a Changes table keyed by id (`| Id | Change | Date |` with `| MET-001 | target
+        raised … |`) under `## Changes` or `### Changes` was read as a metrics table: missing Target and How columns,
+        MET-001 defined twice, an SC row a malformed metric id. A table in a note area is never a metrics table; its ids
+        are references, each defined somewhere (ESC-849)."""
+        self.base()
+        rows = "| MET-001 | target raised from 20 to 30 a week | 2027-01-10 |\n| SC-002 | moved from must to should | 2027-01-10 |\n"
+        for case, text in (
+            ("## Changes, Id Change Date", PRD + "\n## Changes\n| Id | Change | Date |\n|---|---|---|\n" + rows),
+            ("## Changes, Id Date Change", PRD + "\n## Changes\n| Id | Date | Change |\n|---|---|---|\n" + rows),
+            ("## Changes, Id Change Source", PRD + "\n## Changes\n| Id | Change | Source |\n|---|---|---|\n" + rows),
+            ("## Changes, Id Cambio Fecha", PRD + "\n## Changes\n| Id | Cambio | Fecha |\n|---|---|---|\n" + rows),
+            ("### Changes inside Scope", PRD.replace("**Later:**", "### Changes\n| Id | Change | Date |\n|---|---|---|\n"
+                                                                   + rows + "\n**Later:**")),
+            ("guard: ## Changes, Id Change Why", PRD + "\n## Changes\n| Id | Change | Why |\n|---|---|---|\n" + rows),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                out = self.doctor()
+                self.assertNotIn("twice", out)
+                self.no_error_naming(out, "metrics table")
+                self.healthy(out)
+        with self.subTest("an id defined nowhere in a Changes table is the ESC-849 error"):
+            self.prd(PRD + "\n## Changes\n| Id | Change | Date |\n|---|---|---|\n| MET-004 | added | 2027-01-10 |\n")
+            self.error_naming(self.doctor(), "MET-004", "defined nowhere")
+        full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+        self.backlog(BOOK_003='["SC-001"]')  # neither PRD below has SC-003
+        for case, text in (("guard: the filled template", full), ("guard: the Spanish PRD", PRD_ES)):
+            with self.subTest(case):
+                self.prd(text)
+                self.healthy(self.doctor())
+
+    def test_PLAN_001_S1_r13_a_list_item_starting_with_a_defined_metric_id_is_a_reference(self):
+        """Breaker round 13 (ESC-861): `- MET-001 depends on …` under Risks or Requirements, `- [MET-001] may
+        undercount …`, or `- MET-001: …` under the table got "a metric is a row of the metrics table", though MET-001
+        is defined. Such an item is a reference, as SC and JRN items are; the ESC-839 error stays for a MET id defined
+        nowhere."""
+        self.base()
+        metric_row = "| one event per booking, weekly query |\n"
+        for case, text in (
+            ("Risks", PRD + "\n## Risks\n- MET-001 depends on clients booking through the link rather than calling.\n"
+                            "- JRN-001 breaks if the SMS provider is down.\n- SC-002 costs SMS credits.\n"),
+            ("Risks, bracketed", PRD + "\n## Risks\n- [MET-001] may undercount phone bookings.\n"),
+            ("Requirements", PRD + "\n## Requirements beyond features\n- MET-001 needs an analytics event on every booking.\n"),
+            ("under the table", PRD.replace(metric_row, metric_row + "\n- MET-001: cancelled bookings are not counted.\n")),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                out = self.doctor()
+                self.no_error_naming(out, "a metric is a row")
+                self.healthy(out)
+        with self.subTest("guard: a metric list item defined nowhere is still an error"):
+            self.prd(PRD + "\n## Risks\n- MET-004 depends on clients booking through the link.\n")
+            self.error_naming(self.doctor(), "MET-004")
+
+    def test_PLAN_001_S1_r13_an_emphasized_sentence_in_scope_is_prose(self):
+        """Breaker round 13 (ESC-862, narrowing ESC-857): an italic sentence in Scope (`*Prices include VAT.*`,
+        `*Everything below is for the client's phone.*`, `*Note: everything below …*`) was an unknown bucket label that
+        closed the region, or a note area that swallowed the lines after it. An emphasis-only line is a label only when
+        its text ends with a colon or is a bucket or note word alone; any other emphasized sentence is prose: no error,
+        the bucket stays. `*Later:*` stays a label and `- [SC-004] (must) …` still defines."""
+        self.base()
+        for case, text in (
+            ("after the In lines", PRD.replace("**Later:**", "*Prices include VAT.*\n\n**Later:**")),
+            ("mid-In", PRD.replace("- [SC-002]", "\n*Everything below is for the client's phone.*\n\n- [SC-002]")),
+            ("an italic Note: sentence mid-In", PRD.replace("- [SC-002]", "\n*Note: everything below is for the client's "
+                                                                           "phone.*\n\n- [SC-002]")),
+            ("after the Out lines", PRD + "\n*All prices are in euros.*\n"),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                out = self.doctor()
+                self.no_error_naming(out, "unknown bucket label")
+                self.healthy(out)  # SC-002 and SC-003 stay In lines, served by their stories
+        with self.subTest("guard: *Later:* stays a label"):
+            self.prd(old="**Later:**", new="*Later:*")
+            self.backlog(BOOK_003='["SC-003", "SC-010"]')
+            self.error_naming(self.doctor(), "SC-010", "puts in Later")
+            self.backlog()
+        with self.subTest("guard: - [SC-004] (must) still defines after an italic sentence"):
+            self.prd(old="**Later:**", new="*Prices include VAT.*\n- [SC-004] (must) Export bookings\n\n**Later:**")
+            self.error_naming(self.doctor(), "SC-004", "(must)", "no story")
+
+    def test_PLAN_001_S4_r13_link_text_is_never_an_id(self):
+        """Breaker round 13 (ESC-863): an old PRD turned red when a scope bullet started with a link,
+        `- [Met Office](https://…) forecasts …` or `- [SC Johnson] co-branding page`: read as a malformed id, which
+        turned PRD-1 on. A malformed-id candidate holds a digit, and link text (`[text](url)`, `[text][ref]`) is never an
+        id, for turning PRD-1 on and for the malformed-id error. An old PRD citing NIST SC-8 mid-line stays off."""
+        self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
+        book = "- Book a slot — for the client"
+        for case, text in (
+            ("an inline link", PRD_OLD.replace(book, book + "\n- [Met Office](https://www.metoffice.gov.uk) forecasts on "
+                                                            "the booking page")),
+            ("bracketed words", PRD_OLD.replace(book, book + "\n- [SC Johnson] co-branding page")),
+            ("a reference link", PRD_OLD.replace(book, book + "\n- [SC Johnson][sj] co-branding page")
+             + "\n[sj]: https://www.scjohnson.com\n"),
+            ("guard: NIST SC-8 mid-line", PRD_OLD + "\n## Requirements beyond features\n- Must pass SC-8 and SC-28 "
+                                                    "(NIST 800-53)\n"),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                out = self.doctor()
+                self.assertEqual([e for e in errors_in(out) if "PRD-1" in e or "serves" in e], [], out)
+                self.assertEqual(len([w for w in warnings_in(out) if "PRD-1 is off" in w]), 1, out)
+        with self.subTest("a link in an In line of a PRD with ids is a line without an id"):
+            self.backlog()
+            self.prd(old="**Later:**", new="- [Met Office](https://www.metoffice.gov.uk) forecasts\n\n**Later:**")
+            out = self.doctor()
+            self.no_error_naming(out, "malformed")
+            self.error_naming(out, "without an id", "Met Office")
+
+    def test_PLAN_001_S1_r13_setext_headings_are_headings(self):
+        """Breaker round 13 (ESC-864): setext headings (`Risks` over `-----`, the title over `=====`) were not read as
+        headings, so the sections after Scope stayed in Out and their bullets were scope lines without an id. A setext
+        underline under a text line is a heading of level 2 (`-`) or 1 (`=`); a `---` not under a paragraph line stays a
+        thematic break."""
+        self.base()
+        full = (PRD + "\n## Requirements beyond features\n- Works on a 3G phone in under 3 s.\n\n"
+                      "## Risks\n- Clients may keep calling instead of booking.\n")
+        setext = re.sub(r"^## (.+)$", lambda m: m.group(1) + "\n" + "-" * len(m.group(1)), full, flags=re.M)
+        setext = re.sub(r"^# (.+)$", lambda m: m.group(1) + "\n" + "=" * len(m.group(1)), setext, flags=re.M)
+        self.assertNotIn("\n#", setext, "fixture: every heading is setext")
+        self.prd(setext)
+        out = self.doctor()
+        self.no_error_naming(out, "without an id")
+        self.healthy(out)
+        with self.subTest("an unserved In line is still caught"):
+            self.backlog(BOOK_003='["SC-002"]')
+            self.error_naming(self.doctor(), "SC-003", "(could)", "no story")
+
+    def test_PLAN_001_S2_r13_a_label_with_an_in_and_a_later_word_is_ambiguous(self):
+        """Breaker round 13 (ESC-865): `**In scope for v2:**` read as In, so a Later line with a priority and an open
+        story serving it passed. A label holding an In word and a Later word (v2 and up, phase 2 and up, next release …)
+        is ambiguous: the unknown-label error, with "choose In or Later"."""
+        self.base()
+        for label in ("**In scope for v2:**", "**In (phase 2):**", "**In — next release:**"):
+            with self.subTest(label):
+                self.prd(PRD.replace("**Later:**", label).replace("- [SC-010] Online", "- [SC-010] (should) Online"))
+                self.backlog(BOOK_003='["SC-003", "SC-010"]')
+                self.error_naming(self.doctor(), "unknown bucket label", "choose In or Later")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
