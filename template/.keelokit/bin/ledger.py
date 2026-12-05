@@ -6948,7 +6948,9 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
       does not come after, where it is risky by the rules in force or by that story's closing rules (a commit risky
       only by closing rules is no open story's work, ESC-953, ESC-960). It is refused under the first of them that
       does not cover it, with the code and story `check` gives for that commit (ESC-975). A commit after the close of
-      every story it names is RISKY_AFTER_CLOSE's: any named story's later round clears it, as `check` reads it.
+      every story it names is RISKY_AFTER_CLOSE's: any named story's later round clears it, as `check` reads it; so
+      is one a story judges whose every live close is before the rule's start, which no breaker code judges (ESC-983).
+      An open story with several files is RISKY_OPEN's, as `check` names it (ESC-984).
     Each line names why, as `check` names the commit: RISKY_NO_STORY (no story), RISKY_OPEN, BREAKER_BAD_ENTRY (several
     files of the id), BREAKER_MISSING, BREAKER_UNRESOLVED (no valid round, or findings with no Decision), BREAKER_STALE
     (a resolved round that does not reach a commit not after the close: a parallel delivery too, or a decided round
@@ -7065,12 +7067,13 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
         if sid not in cover:
             copies = files[sid]
             record = (copies[0].get("breaker") or {"entries": []}) if not copies[0].get("unreadable") else None
-            if len(copies) > 1:
-                cover[sid] = ("BREAKER_BAD_ENTRY", set())
-            elif sid not in live:
-                ok = record is not None and breaker_resolved(record, rules)
+            if sid not in live:
+                # an open story with several files: no round clears it, and check names it RISKY_OPEN (ESC-984)
+                ok = len(copies) == 1 and record is not None and breaker_resolved(record, rules)
                 head = resolve_head(last_entry(record)[2], graph) if ok else None
                 cover[sid] = ("RISKY_OPEN", reach_until(graph, [head], set()) if head in graph else set())
+            elif len(copies) > 1:
+                cover[sid] = ("BREAKER_BAD_ENTRY", set())
             elif record is None or not record["entries"]:
                 cover[sid] = ("BREAKER_MISSING", set())
             elif breaker_resolved(record, rules):
@@ -7105,14 +7108,17 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
         # that comes after every story it names is RISKY_AFTER_CLOSE's: any named story's later round clears it, as
         # check reads it. It is refused under the code and story check gives for it (ESC-975): the first judging story
         # that does not cover it, by that story's code (a closed story's commit beside its close, a parallel delivery,
-        # is its BREAKER_STALE, ESC-379); RISKY_AFTER_CLOSE only for one after every close, a re-close's own change too
+        # is its BREAKER_STALE, ESC-379); RISKY_AFTER_CLOSE only for one after every close, a re-close's own change too.
+        # A story whose every live close is before the rule's start is one no breaker code judges: check names its
+        # uncovered commit RISKY_AFTER_CLOSE, a parallel delivery too (ESC-983)
         closing = [i for i in ids if i in by_close.get(c["sha"], ())]
         judging = [i for i in ids if i not in live or i in closing] if c["sha"] in in_force else closing
         if judging:
             uncovered = [sid for sid in judging if c["sha"] not in judged_by(sid)[1]]
             if not uncovered:
                 continue
-            key = (judged_by(uncovered[0])[0], uncovered[0])
+            judged = [sid for sid in uncovered if sid not in live or not all(x in exempt for x in live[sid])]
+            key = (judged_by(judged[0])[0], judged[0]) if judged else ("RISKY_AFTER_CLOSE", c["sha"])
         elif any(c["sha"] in judged_by(sid)[1] for sid in ids):
             continue
         else:

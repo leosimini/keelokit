@@ -107,7 +107,8 @@
   commit, or that closed with no round, no longer passes on another named story's round, and the gate refuses it as
   `BREAKER_STALE` or `BREAKER_MISSING`, as `check` does. Each refused commit is now named with the code `check`
   gives for it: a parallel delivery no close reaches is `BREAKER_STALE`, a risky change inside a re-close is
-  `RISKY_AFTER_CLOSE`, and an invalid round head followed by a Decision is `BREAKER_STALE`.
+  `RISKY_AFTER_CLOSE`, and an invalid round head followed by a Decision is `BREAKER_STALE`. Parallel work under a
+  story closed before the rule is `RISKY_AFTER_CLOSE`, and an open story with two files is `RISKY_OPEN`.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file
