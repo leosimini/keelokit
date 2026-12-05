@@ -1792,6 +1792,137 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertEqual([e for e in errors_in(out) if "PRD-1" in e or "serves" in e], [], out)
                 self.assertEqual(len([w for w in warnings_in(out) if "PRD-1 is off" in w]), 1, out)
 
+    # ── Round 10 findings (breaker round 10), reproduced ──
+
+    def test_PLAN_001_S1_r10_an_id_without_brackets_is_never_dropped_silently(self):
+        """Breaker round 10 (ESC-842): an id written without brackets (`### JRN-002 — Owner sees the day`, a plain
+        `JRN-002: …` line, a bold `**JRN-002** …` line under Key journeys, `### SC-004 (must) …` in Scope) was dropped
+        without a word, so a journey or must line nobody serves passed. A closing check: every SC, JRN or MET token on a
+        line in Scope, Key journeys or the metrics section is read as a definition or a reference, else it is an error
+        naming the id and what to write (`[JRN-002] …`, a list item or a ### heading with the id in brackets; for a
+        metric, the table row). Note areas, comments and fences are left out."""
+        self.base()
+        jrn = "get the reminder (SC-001, SC-002)\n"
+        for case, text, iid in (
+            ("a ### heading", PRD.replace("## Key journeys\n", "## Key journeys\n### JRN-002 — Owner sees the day\n"
+                                                               "open → list (SC-001)\n\n"), "JRN-002"),
+            ("a plain line", PRD.replace(jrn, jrn + "\nJRN-002: Owner sees the day — open → list (SC-001)\n"), "JRN-002"),
+            ("a bold id", PRD.replace(jrn, jrn + "\n**JRN-002** Owner: see the day's bookings — open → list (SC-001)\n"),
+             "JRN-002"),
+            ("a ### heading in Scope", PRD.replace("\n**Later:**", "\n### SC-004 (must) Owner sees bookings\n\n**Later:**"),
+             "SC-004"),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                self.error_naming(self.doctor(), "docs/prd.md", iid, "write it as", f"[{iid}]")
+        with self.subTest("a plain line in the metrics section"):
+            self.prd(old="| one event per booking, weekly query |\n",
+                     new="| one event per booking, weekly query |\n\nMET-002: repeat clients, 40% by 2030-06-30\n")
+            self.error_naming(self.doctor(), "docs/prd.md", "MET-002", "a metric is a row of the metrics table")
+
+    def test_PLAN_001_S1_r10_ids_in_brackets_notes_and_comments_stay_fine(self):
+        """Breaker round 10 (ESC-842), guards for the closing check: a ### heading with the journey id in brackets
+        defines it; an id in a note area or a comment is no error; the filled template PRD and `**In (MVP):**` stay
+        clean."""
+        self.base()
+        jrn = "get the reminder (SC-001, SC-002)\n"
+        with self.subTest("a bracketed ### [JRN-002] heading defines JRN-002"):
+            self.prd(old=jrn, new=jrn + "\n### [JRN-002] Owner sees the day — open → list (SC-001)\n")
+            out = self.doctor()
+            self.no_error_naming(out, "heading")
+            self.error_naming(out, "journey JRN-002", "no story")
+            self.backlog(BOOK_001='["SC-001", "JRN-001", "JRN-002", "MET-001"]')
+            self.healthy(self.doctor())
+            self.backlog()
+        for case, text in (
+            ("a note area in Scope", PRD.replace("\n**Later:**", "\n### Notes\n- JRN-002 and SC-004 may come next year.\n"
+                                                                 "\n**Later:**")),
+            ("a comment in Key journeys", PRD.replace(jrn, jrn + "<!-- JRN-002 Owner sees the day, draft -->\n")),
+            ("a comment in Scope", PRD.replace("\n**Later:**", "\n<!-- SC-004 (must) Owner sees bookings -->\n\n**Later:**")),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                self.healthy(self.doctor())
+        with self.subTest("the filled template PRD"):
+            full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                    .replace("<Product>", "Shop")
+                    .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                             "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                    .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                             "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                    .replace("<capability> — for <user>", "Book — for the client")
+                    .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                    .replace("<capability> — why not now", "Branches — one shop"))
+            self.assertNotIn("<capability>", full, "fixture: every scope placeholder filled")
+            self.prd(full)
+            self.backlog(BOOK_003='["SC-001"]')  # the template has no SC-003
+            self.healthy(self.doctor())
+
+    def test_PLAN_001_S2_r10_a_bold_label_with_text_after_the_bold_is_read_or_refused(self):
+        """Breaker round 10 (ESC-843): a bold label with text after the bold (`**Later** releases:`, `**Phase 2**
+        features:`, `**Out** of scope:`, `**Not now** (v2):`, `**Won't have** (this time):`) was neither read as a
+        label nor reported: the lines kept the bucket above, so an open story serving a Later line passed, or an Out
+        line read as Later. In Scope a line (no list item) starting with a bold run holding no id is a label line: if
+        the bold text, a trailing colon stripped, is a bucket word, the line is that label and the text after is
+        ignored; a note word is a note area; anything else is the unknown bucket label error with its ### hint."""
+        self.base()
+        for old, label, iid, bucket in (("**Later:**", "**Later** releases:", "SC-010", "Later"),
+                                        ("**Later:**", "**Phase 2** features:", "SC-010", "Later"),
+                                        ("**Out (explicitly):**", "**Out** of scope:", "SC-020", "Out")):
+            with self.subTest(label):
+                self.prd(old=old, new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
+                self.error_naming(self.doctor(), iid, f"puts in {bucket}")
+        for old, label, name in (("**Later:**", "**Not now** (v2):", "Not now"),
+                                 ("**Later:**", "**Nice to have** (v2):", "Nice to have"),
+                                 ("**Out (explicitly):**", "**Won't have** (this time):", "Won't have")):
+            with self.subTest(label):
+                self.prd(old=old, new=label)
+                self.backlog()
+                out = self.doctor()
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.error_naming(out, f'unknown bucket label "{name}', "### subheading")
+        with self.subTest("guard: a bold note word with text after is a note area"):
+            self.prd(PRD + "\n**Changes** since v1:\n- [SC-010] moved from In to Later on 2030-01-10\n")
+            self.backlog()
+            out = self.doctor()
+            self.assertNotIn("twice", out)
+            self.healthy(out)
+
+    def test_PLAN_001_S1_r10_a_list_item_grouping_scope_lines_says_use_a_subheading(self):
+        """Breaker round 10 (ESC-844): `- Client` with the scope lines nested under it got only "scope line without an
+        id"; a thematic break (`* * *`) in a bucket region read as a scope line. The group item's error adds: if it
+        groups the lines below, use a ### subheading; `* * *`, `- - -`, `---` and `___` are no scope lines."""
+        self.base()
+        grouped = (PRD.replace("**In (MVP):**\n", "**In (MVP):**\n- Client\n  ")
+                   .replace("\n- [SC-002]", "\n  - [SC-002]").replace("\n- [SC-003]", "\n  - [SC-003]"))
+        with self.subTest("- Client grouping the In lines"):
+            self.prd(grouped)
+            self.error_naming(self.doctor(), "without an id", "Client", "if it groups the lines below, use a ### subheading")
+        for rule in ("* * *", "- - -", "---", "___"):
+            with self.subTest(rule):
+                self.prd(PRD + f"\n{rule}\n")
+                self.healthy(self.doctor())
+
+    def test_PLAN_001_S1_r10_a_journey_names_every_sc_id_in_its_line(self):
+        """Breaker round 10 (ESC-845): a journey ending `(see SC-010, SC-001, SC-002)` named nothing from that list
+        when a word led it, so walking a Later line passed; `(SC-001 and SC-002)` read as one malformed id. Every SC
+        id anywhere in a journey line counts as named."""
+        self.base()
+        old = "(SC-001, SC-002)"
+        for case, new, words in (("see, a Later line", "(see SC-010, SC-001, SC-002)", ("JRN-001", "SC-010", "Later")),
+                                 ("walks, an Out line", "(walks SC-020, SC-001)", ("JRN-001", "SC-020", "Out"))):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                self.error_naming(self.doctor(), *words)
+        with self.subTest("SC-001 and SC-002"):
+            self.prd(old=old, new="(SC-001 and SC-002)")
+            out = self.doctor()
+            self.no_error_naming(out, "malformed")
+            self.healthy(out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
