@@ -2669,9 +2669,13 @@ NFR_LEADS_RE = re.compile(r"(?i)^[ \t]*(?:\*\*)?\[?NFR[-_ \u2013\u2014]?\d")  # 
 # heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
 NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
-# An id in the target's text is no number (ESC-915, ESC-928): any id-shaped token, letters, a dash and digits
-# (`[GAP-003]`, `NFR-001`, `ESC-012`, `BOOK-004`), and a bare URL (`http…` up to the next space); `p95` has no dash
-NFR_ID_TOKEN_RE = re.compile(r"(?i)\bhttps?://\S*|\b[a-z]+-\d+\b")
+# A link in the target's text is no number (ESC-928): `http://`, `https://`, `ftp://` or `www.` up to whitespace or
+# `<`, so a closing tag after it stays whole (ESC-938, ESC-939). Nor is a known id (ESC-915, ESC-937): letters, a dash
+# and digits whose letters are a Keelokit id kind or the epic of a story in backlog/stories (`[GAP-003]`, `ESC-012`,
+# `BOOK-004`). Any other letters-dash-digits token holds the target's number (`AES-256`, `N-2`, `iOS-15`, `max-3`), and
+# `p95` has no dash. nfr_ids_re() joins them.
+NFR_LINK_RE = r"\b(?:https?://|ftp://|www\.)[^\s<]*"
+NFR_ID_KINDS = ("GAP", "NFR", "SC", "INV", "JRN", "MET", "ESC", "ADR")
 # `Check: Test` too (ESC-647); the last one that is the target's check starts the check list (ESC-644, ESC-889), which
 # runs to the end of the target's text; its bracketed groups (an annotation, or the source note at the very end) are no
 # checks, at any depth (ESC-847, ESC-853, ESC-888)
@@ -2703,9 +2707,10 @@ NFR_DASH_LINE_RE = re.compile(r"(?i)^[ \t]*(?:[—–]|&[mn]dash;|&#8212;|&#x201
 # A `~~…~~` strikethrough on one line: dropped, as bracketed groups are, before checks are looked for (ESC-898)
 NFR_STRIKE_RE = re.compile(r"~~.*?~~")
 # Never the target's number (ESC-925): a numeric HTML entity (`&#8212;`, `&#x2014;`) and a footnote marker (`[^1]`); a
-# `[` ends a marker's attempt, so the search stays linear. The `<del>`/`<s>` tags are paired in one pass (nfr_no_number).
+# `[` ends a marker's attempt, so the search stays linear. The `<del>`/`<s>`/`<sup>` tags are paired in one pass
+# (nfr_no_number; `<sup>`, ESC-939).
 NFR_NO_NUMBER_RE = re.compile(r"(?i)&#(?:x[0-9a-f]+|\d+);|\[\^[^\[\]\s]*\]")
-NFR_STRUCK_TAG_RE = re.compile(r"(?i)<(/?)(del|s)>")
+NFR_STRUCK_TAG_RE = re.compile(r"(?i)<(/?)(del|sup|s)>")
 # Markdown emphasis, ignored around `check:` and its words (ESC-893): `**`, `*`, backticks, and `_`/`__` at a word's
 # edge; an underscore inside a word (`test_suite`, `run_check:`) is no emphasis
 NFR_EMPHASIS_RE = re.compile(r"[*`]+|(?<!\w)_+|(?<!_)_+(?!\w)")  # a run is tried from its start only
@@ -2751,13 +2756,28 @@ def nfr_blank(line: str, depth: int) -> tuple[str, int]:
     return "".join(out), depth
 
 
+def nfr_ids_re() -> re.Pattern:
+    """Links and known ids in a target's text, which hold no number (ESC-928, ESC-937): see NFR_LINK_RE. The known
+    ids' letters are the Keelokit id kinds and, for each story in backlog/stories, its id's letters and its epic. The
+    stories are read quietly: check_backlog reports a bad one. Linear: one alternation of literal prefixes."""
+    kinds = set(NFR_ID_KINDS)
+    for path in sorted((ROOT / "backlog/stories").glob("*.md")):
+        text, _ = read_file(path)
+        meta = read_story(path, text) if text is not None else None
+        for name in (str(meta.get("id", "")).split("-")[0], meta.get("epic")) if meta else ():
+            if isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name):
+                kinds.add(name.upper())
+    known = "|".join(re.escape(k) for k in sorted(kinds, key=lambda k: (-len(k), k)))
+    return re.compile(rf"(?i){NFR_LINK_RE}|\b(?:{known})-\d+\b")
+
+
 def nfr_no_number(text: str) -> str:
     """`text` with what never holds a target's number made spaces (ESC-925): numeric HTML entities, footnote markers,
-    and each `<del>…</del>` or `<s>…</s>`, its tags included, as matched pairs: a closing tag pairs with the nearest
-    opening one not yet paired, and an opening tag never closed is plain text (ESC-929). Linear: the tags are paired in
-    one pass, and the pairs' spans are blanked in one sweep."""
+    and each `<del>…</del>`, `<s>…</s>` or `<sup>…</sup>` (ESC-939), its tags included, as matched pairs: a closing tag
+    pairs with the nearest opening one of its kind not yet paired, and an opening tag never closed is plain text
+    (ESC-929). Linear: the tags are paired in one pass, and the pairs' spans are blanked in one sweep."""
     out = list(NFR_NO_NUMBER_RE.sub(lambda e: " " * len(e.group(0)), text))
-    opens: dict[str, list[int]] = {"del": [], "s": []}
+    opens: dict[str, list[int]] = {"del": [], "s": [], "sup": []}
     cover = [0] * (len(text) + 1)  # +1 where a pair's span starts, -1 where it ends
     for tag in NFR_STRUCK_TAG_RE.finditer(text):
         stack = opens[tag.group(2).lower()]
@@ -2819,10 +2839,12 @@ def check_quality_targets() -> dict[str, str]:
     skipped, is not a known check, and it does not end the raw line) and the text holds no dash-led one, only such a
     line goes on (ESC-922), and when a following line, however many down, holds a dash-led check, the needs-check
     error names that plain check and the fix (ESC-924, ESC-926); a counted plain check wraps as a dash-led one does
-    (ESC-923). The number is looked for in the target's whole text (ESC-904), with ids (ESC-915; any id-shaped token
-    and bare URLs, ESC-928), bracketed groups (the source note too), struck text (wrapped too, ESC-927) and known
-    check lists left out (ESC-921), and numeric entities, `<del>`/`<s>` text as matched pairs (ESC-929) and footnote
-    markers (ESC-925); the error says when the only number is inside brackets. Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    (ESC-923). The number is looked for in the target's whole text (ESC-904), with known ids (ESC-915; a Keelokit id
+    kind or a story's epic, ESC-937, so `AES-256` counts) and links (`http`, `ftp://`, `www.` up to whitespace or `<`;
+    ESC-928, ESC-938, ESC-939), bracketed groups (the source note too), struck text (wrapped too, ESC-927) and known
+    check lists left out (ESC-921), and numeric entities, `<del>`/`<s>`/`<sup>` text as matched pairs (ESC-929,
+    ESC-939) and footnote markers (ESC-925); the error says when the only number is inside brackets, or in ids and
+    links (ESC-940). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), or a dash-led one empty once its bracketed groups are dropped (ESC-892), as does one the next line goes on with a joiner, `and test (S1)`,
     until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
@@ -2844,6 +2866,7 @@ def check_quality_targets() -> dict[str, str]:
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
+    ids = nfr_ids_re()  # links and known ids: no number (ESC-928, ESC-937)
     lines = strip_comments(text).splitlines()
     marks = [line.strip()[:3] for line in lines]
     closer = {m: [-1] * (len(lines) + 1) for m in ("```", "~~~")}  # closer[m][i]: the first line from i on marked m
@@ -2998,15 +3021,21 @@ def check_quality_targets() -> dict[str, str]:
         # its known check lists blanked, which hold no digit once their groups are; an unknown list keeps its number,
         # as it is the needs-check error already (ESC-904). Ids are no number (ESC-915), nor are numeric entities,
         # `<del>`/`<s>` text and footnote markers (ESC-925). A number found only inside brackets is named (ESC-925).
-        # A `~~…~~` wrapped across the target's lines is blanked too (ESC-927), and so are other ids and bare URLs
-        # (ESC-928).
+        # A `~~…~~` wrapped across the target's lines is blanked too (ESC-927), and so are known ids and links
+        # (ESC-928, ESC-937 to ESC-939). A number found only in those is named too (ESC-940).
         def unstruck(joined: str) -> str:
             return NFR_STRIKE_RE.sub(lambda t: " " * len(t.group(0)), joined)
-        target = nfr_no_number(NFR_ID_TOKEN_RE.sub("", unstruck(clean)[start:]))
+
+        def unlinked(joined: str) -> str:
+            return ids.sub(lambda t: " " * len(t.group(0)), joined)
+        own = unstruck(clean)[start:]
+        target = nfr_no_number(unlinked(own))
         number = "a number (800 ms, 50 at once, 24 h, 99.9%)"
-        if not re.search(r"\d", target) and re.search(r"\d", nfr_no_number(NFR_ID_TOKEN_RE.sub(
-                "", NFR_SOURCE_RE.sub("", unstruck(" ".join(segs))[start:])))):
+        bare = not re.search(r"\d", target)
+        if bare and re.search(r"\d", nfr_no_number(unlinked(NFR_SOURCE_RE.sub("", unstruck(" ".join(segs))[start:])))):
             number += " outside brackets: numbers inside brackets do not count"
+        elif bare and re.search(r"\d", nfr_no_number(own)):
+            number += " of its own: ids and links do not count"
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          (number, re.search(r"\d", target)),
                                          (needs, known)) if not ok]
