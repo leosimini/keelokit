@@ -2009,6 +2009,79 @@ class QualityDoctorTest(unittest.TestCase):
             (case, "apps/api/perf.test.ts", nfr_active[case]) for case in (
                 "test.for(...)", "test.sequential", "guard: test.concurrent", "guard: test.each(...)")))
 
+    # ── Breaker round 18 ──
+
+    @staticmethod
+    def r18_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 18 (ESC-886, ESC-887): JS tests citing `title` that never run (inactive), and ones that do
+        (active), by case. A test call with its title and no function is pending (Mocha) or todo (Vitest); an options
+        object after the title that holds `skip`, `todo` or `fails` with any value but the literal `false` turns the
+        test, or every title in the describe, off."""
+        fn = "async () => {}"
+        inactive = {
+            "Mocha pending it('...');": f"describe('bookings', function () {{\n  it('{title}');\n}});\n",
+            "Vitest todo test('...')": f"import {{ test }} from 'vitest'\ntest('{title}')\n",
+            "an options object and no function": f"test('{title}', {{ timeout: 5000 }})\n",
+            "{ skip: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ skip: true }}, {fn})\n",
+            "{ todo: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ todo: true }}, {fn})\n",
+            "{ fails: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ fails: true }}, {fn})\n",
+            "node:test { skip: 'reason' }": (f"import {{ test }} from 'node:test'\n"
+                                             f"test('{title}', {{ skip: 'needs seeded db' }}, {fn})\n"),
+            "it with { skip: cond }": f"it('{title}', {{ skip: !process.env.DB }}, {fn})\n",
+            "{ timeout: 5000, todo: true }": f"test('{title}', {{ timeout: 5000, todo: true }}, {fn})\n",
+            "describe with { skip: cond }": (f"describe('load', {{ skip: !process.env.LOAD }}, () => {{\n"
+                                             f"  it('{title}', {fn})\n}})\n"),
+        }
+        active = {
+            "guard: { skip: false }": f"test('{title}', {{ skip: false }}, {fn})\n",
+            "guard: { timeout: 5000 }": f"test('{title}', {{ timeout: 5000 }}, {fn})\n",
+            "guard: { retry: 2 }": f"test('{title}', {{ retry: 2 }}, () => {{}})\n",
+            "guard: node:test { only: true }": (f"import {{ test }} from 'node:test'\n"
+                                                f"test('{title}', {{ only: true }}, {fn})\n"),
+            "guard: Playwright { tag: '@perf' }": f"test('{title}', {{ tag: '@perf' }}, async ({{ page }}) => {{}})\n",
+            "guard: describe with { timeout: 5000 }": (f"describe('load', {{ timeout: 5000 }}, () => {{\n"
+                                                       f"  it('{title}', {fn})\n}})\n"),
+            "guard: test('...', () => {})": f"test('{title}', () => {{}})\n",
+            "guard: test('...', async function () {})": f"test('{title}', async function () {{}})\n",
+            "guard: Mocha it('...', function () {})": (f"describe('bookings', function () {{\n"
+                                                       f"  it('{title}', function () {{}});\n}});\n"),
+        }
+        return inactive, active
+
+    def test_PLAN_002_S4_r18_the_reader_drops_a_pending_test_and_an_options_skip_todo_or_fails(self):
+        """Breaker round 18 (ESC-886, ESC-887): a test with no function (`it('NFR-001 …');`, Mocha pending;
+        `test('NFR-001 …')`, Vitest todo) and one whose options object says `{ skip: true }`, `{ todo: true }`,
+        `{ fails: true }` or node:test's `{ skip: 'reason' }`, or under `describe(title, { skip: cond }, fn)`, still
+        counted as a title, though it never runs. An options object with `skip: false`, `timeout`, `retry`, `tag` or
+        node:test's `only` stays active, and so does a test with an arrow or `function` callback."""
+        title = "NFR-001 the day list answers within 800 ms"
+        inactive, active = self.r18_cases(title)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):  # both copies have the reader
+            for case, text in inactive.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    titles = self.doctor_titles(text, "apps/api/perf.test.ts", doctor)
+                    self.assertFalse([t for t in titles if title in t], text)
+            for case, text in active.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    titles = self.doctor_titles(text, "apps/api/perf.test.ts", doctor)
+                    self.assertTrue([t for t in titles if title in t], f"{text}\nread: {titles}")
+
+    def test_PLAN_002_S4_r18_a_pending_or_options_skipped_test_proves_no_target(self):
+        """Breaker round 18 (ESC-886, ESC-887), end to end: QUAL-1 passed on a target cited only by a pending test or
+        one switched off in its options object. Each keeps the QUAL-1 error; the active guards prove the target."""
+        nfr = "NFR-001 the day list answers within 800 ms"
+        inactive, active = self.r18_cases(nfr)
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            (case, "apps/api/perf.test.ts", inactive[case]) for case in (
+                "Mocha pending it('...');", "Vitest todo test('...')", "{ skip: true }", "{ todo: true }",
+                "{ fails: true }", "node:test { skip: 'reason' }", "describe with { skip: cond }")])
+        self.active_citations_count(tuple(
+            (case, "apps/api/perf.test.ts", active[case]) for case in (
+                "guard: { skip: false }", "guard: { timeout: 5000 }", "guard: { retry: 2 }",
+                "guard: test('...', () => {})", "guard: test('...', async function () {})")))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
