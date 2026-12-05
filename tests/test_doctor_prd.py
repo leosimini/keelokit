@@ -4011,6 +4011,117 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(out, "story B-001", "serves SC-010, which docs/prd.md puts in Later")
                 self.assertEqual(len(errors_in(out)), 1, out)
 
+    # ── Round 27 findings (breaker round 26 on 75c8c85), reproduced ──
+    # ESC-979, ESC-980 and ESC-981, Leo's decision of 2026-12-05: fix all three, then a Decision. ESC-979: prd_title
+    # skips YAML front matter (a leading `---` … `---` block, whose closing `---` is no setext underline) and tag-only
+    # lines (`#prd #draft`) before it finds the title, so `# Project scope: …` after them is still the title, never the
+    # Scope section for the release-plan rule. ESC-980: a Scope-named heading that opens no bucket and that ESC-942
+    # reads as references (Scope changes, decisions, history, log) holds no "loose lines inside a Scope section": its
+    # list items do not beat a plan line. ESC-950 holds for a real `## Scope` with loose lines. ESC-981: a line starting
+    # with `#` is an ATX heading only with a space or a tab after the run of `#`, as CommonMark says.
+
+    R27_PREAMBLES = (("YAML front matter", "---\ntitle: Shop\n---\n"), ("a tag line", "#prd #draft\n"),
+                     ("front matter and a tag line", "---\ntitle: Shop\n---\n#prd #draft\n"))
+
+    def test_PLAN_001_S3_r27_front_matter_or_a_tag_line_does_not_hide_an_unserved_should_line(self):
+        """Breaker round 26 on 75c8c85 (ESC-979, MEDIUM, ESC-973 again): YAML front matter (`---` / `title: Shop` /
+        `---`), a tag line `#prd #draft`, or both, above `# Project scope: Shop booking`, then `## Key journeys`,
+        `## Roadmap` with `**Next:**` and `- [SC-002] Reminder`, and `## Features` with `**In (MVP):**` (SC-001 must,
+        SC-002 should); and in Spanish above `# Documento de alcance — Reservas` with `## Hoja de ruta`. The closing
+        `---` read as a setext underline and `#prd` as a level-1 heading, so the title was no longer the first heading:
+        it became the Scope section again, the roadmap was "inside Scope", and its Later line hid the unserved should.
+        prd_title skips the front matter and tag lines, so the verdict is the one without them: exactly the ERROR
+        "SC-002 (should) is served by no story"."""
+        for what, scoped, _plain, body in self.R26_TITLED[1:]:
+            control = self.r17_project(f"# {scoped}\n{self.R26_JOURNEYS}{body}", BOOK_001='["SC-001", "JRN-001"]')
+            with self.subTest(f"{what}, no preamble: the should-unserved error"):
+                self.error_naming(control, "docs/prd.md", "SC-002 (should) is served by no story")
+                self.assertEqual(len(errors_in(control)), 1, control)
+            for case, preamble in self.R27_PREAMBLES:
+                with self.subTest(f"{what}, {case}: the same errors as with none"):
+                    out = self.r17_project(f"{preamble}# {scoped}\n{self.R26_JOURNEYS}{body}",
+                                           BOOK_001='["SC-001", "JRN-001"]')
+                    self.error_naming(out, "docs/prd.md", "SC-002 (should) is served by no story")
+                    self.no_complaint_naming(out, "defined twice")
+                    self.assertEqual(errors_in(out), errors_in(control), f"{case}:\n{out}\nnone:\n{control}")
+
+    def test_PLAN_001_S2_r27_front_matter_or_a_tag_line_keeps_a_served_should_line_in(self):
+        """Breaker round 26 on 75c8c85 (ESC-979, MEDIUM): the PRDs of
+        test_PLAN_001_S3_r27_front_matter_or_a_tag_line_does_not_hide_an_unserved_should_line with B-001 serving
+        SC-002. The roadmap's Later line won, so B-001 got "serves SC-002, which docs/prd.md puts in Later". As without
+        the front matter or the tag line: healthy, SC-002 In in read_prd()["scope"]."""
+        for what, scoped, _plain, body in self.R26_TITLED[1:]:
+            for case, preamble in self.R27_PREAMBLES:
+                with self.subTest(f"{what}, {case}: healthy, SC-002 In"):
+                    out = self.r17_project(f"{preamble}# {scoped}\n{self.R26_JOURNEYS}{body}",
+                                           BOOK_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+                    self.no_complaint_naming(out, "puts in Later")
+                    self.healthy(out)
+                    self.assertEqual(self.prd_buckets().get("SC-002"), "In")
+
+    R27_LOGS = ("## Scope changes", "## Scope decisions", "## Scope history", "## Scope log")
+
+    def test_PLAN_001_S3_r27_a_scope_log_citing_a_plan_line_does_not_make_it_loose(self):
+        """Breaker round 26 on 75c8c85 (ESC-980, MEDIUM, ESC-974 again by the rule's letter): `## Scope` with
+        `**In (MVP):**` (SC-001, must) and `**Out (explicitly):**` (SC-020), or `## Features` with the same bold
+        labels, `## Roadmap` with `**Later:**` and `- [SC-010] Online payment`, and `## Scope changes` (or Scope
+        decisions, Scope history, Scope log) with `- [SC-010] moved from In to Later on 2026-11-01`, first or last. The
+        log opens no bucket, so ESC-942 reads it as references, yet its line counted as a loose line inside a Scope
+        section (ESC-950) and beat the plan line: SC-010 was loose and, unserved, an ERROR. Such a log holds no Scope
+        lines: with BOOK-001 serving SC-001 and JRN-001 the PRD is healthy, nothing names SC-010, and SC-010 is Later."""
+        for scope_name, scope in (("## Scope", self.R26_SCOPE), ("## Features", self.R26_FEATURES)):
+            for heading in self.R27_LOGS:
+                log = f"{heading}\n- [SC-010] moved from In to Later on 2026-11-01\n"
+                for where, text in (("log first", self.R23_JOURNEYS + log + scope + self.R26_ROADMAP),
+                                    ("log last", self.R23_JOURNEYS + scope + self.R26_ROADMAP + log)):
+                    with self.subTest(f"{scope_name}, {heading}, {where}: healthy, SC-010 Later"):
+                        out = self.r17_project(text, BOOK_001='["SC-001", "JRN-001"]')
+                        self.no_complaint_naming(out, "SC-010")
+                        self.healthy(out)
+                        self.assertEqual(self.prd_buckets().get("SC-010"), "Later")
+
+    def test_PLAN_001_S3_r27_a_real_scope_section_with_loose_lines_still_beats_a_plan_line(self):
+        """Guard for ESC-980 (ESC-950 holds): `## Scope` with `- [SC-001] (must) Book` and `- [SC-002] (must) Remind`
+        under no bucket label, `## Roadmap` with `**Next:**` and `- [SC-002] reminders in phase 2`, and a `## Scope
+        changes` log citing SC-002 before or after them. The real Scope section's loose line still beats the plan:
+        SC-002 is loose, so unserved it is the ERROR "SC-002 sits under no bucket label and no story serves it", next
+        to A-001's loose story error for SC-001; nothing says "puts in Later"."""
+        scope = "## Scope\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n"
+        roadmap = "## Roadmap\n**Next:**\n- [SC-002] reminders in phase 2\n"
+        log = "## Scope changes\n- [SC-002] moved from Later to In on 2026-11-01\n"
+        for where, text in (("no log", self.R23_JOURNEYS + scope + roadmap),
+                            ("the log first", self.R23_JOURNEYS + log + scope + roadmap),
+                            ("the log last", self.R23_JOURNEYS + roadmap + scope + log)):
+            with self.subTest(f"{where}: SC-002 unserved, the loose-id error"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.assert_loose(out, served=[("A-001", "SC-001")], unserved=["SC-002"])
+
+    R27_HASH_LINES = ("#14 tracks the copy.", "#2 priority, after booking:")
+
+    def test_PLAN_001_S2_r27_a_hash_line_without_a_space_is_no_heading(self):
+        """Breaker round 26 on 75c8c85 (ESC-981, LOW, older): inside `## Scope`, a line `#14 tracks the copy.` or `#2
+        priority, after booking:` between the In lines (under plain `In:`) and `Later:`, or after `**In (MVP):**`'s
+        first line. It was read as a level-1 heading, so it ended the Scope section and its bucket: `Later:` opened
+        nothing and SC-010 became loose (a false ERROR), or SC-002 lost its In bucket. CommonMark needs a space or a
+        tab after the run of `#`: the line is a paragraph, and with every In line served the PRD is healthy, SC-010
+        Later and SC-002 In."""
+        for hashed in self.R27_HASH_LINES:
+            plain = (f"## Scope\nIn:\n- [SC-001] (must) Book\n- [SC-002] (should) Reminder\n\n{hashed}\n\nLater:\n"
+                     "- [SC-010] Pay\n")
+            with self.subTest(f"{hashed} before Later:: healthy, SC-010 Later"):
+                out = self.r17_project(self.R23_JOURNEYS + plain, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+                self.healthy(out)
+                buckets = self.prd_buckets()
+                self.assertEqual((buckets.get("SC-002"), buckets.get("SC-010")), ("In", "Later"))
+        bold = ("## Scope\n**In (MVP):**\n- [SC-001] (must) Book\n\n#14 tracks the copy.\n\n- [SC-002] (should) Reminder\n"
+                "**Later:**\n- [SC-010] Pay\n")
+        with self.subTest("#14 tracks the copy. between bold In lines: healthy, SC-002 In"):
+            out = self.r17_project(self.R23_JOURNEYS + bold, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+            self.healthy(out)
+            buckets = self.prd_buckets()
+            self.assertEqual((buckets.get("SC-002"), buckets.get("SC-010")), ("In", "Later"))
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
