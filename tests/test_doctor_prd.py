@@ -2071,8 +2071,10 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 12 (ESC-854, a regression from ESC-842): a prose note naming a defined id mid-line
         (`Bookings (MET-001) are counted from the booking event.` under the metrics table, `Everything below waits
         until SC-001 has run for a month.` in Scope) got "not read, write it as …". The closing check flags a bare id
-        only when it starts the line (after heading marks, a list marker or emphasis); mid-line it is a reference, fine
-        when the id is defined and the ESC-849 error when it is defined nowhere."""
+        only in a definition shape: it starts a heading or a list item, it is bold, or it is followed directly by a
+        colon, a dash or `(`; then the error asks for brackets. Anywhere else, mid-line or starting prose
+        (`JRN-001 is what moves MET-001.`), it is a reference: fine when the id is defined, the ESC-849 error when it is
+        defined nowhere."""
         self.base()
         metric_row = "| one event per booking, weekly query |\n"
         for case, old, new in (
@@ -2080,6 +2082,7 @@ class PrdDoctorTest(unittest.TestCase):
              metric_row + "\nBookings (MET-001) are counted from the booking event, not page views.\n"),
             ("a bare scope id in Scope", "**Later:**\n", "Everything below waits until SC-001 has run for a month.\n\n"
                                                          "**Later:**\n"),
+            ("a bare id starting prose", "(SC-001, SC-002)\n", "(SC-001, SC-002)\n\nJRN-001 is what moves MET-001.\n"),
             ("guard: a bracketed mid-sentence [MET-001]", metric_row,
              metric_row + "\nBookings [MET-001] are counted from the booking event.\n"),
         ):
@@ -2091,6 +2094,9 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("guard: a mid-line id defined nowhere is the ESC-849 error"):
             self.prd(old="**Later:**\n", new="Everything below waits until SC-004 has run for a month.\n\n**Later:**\n")
             self.error_naming(self.doctor(), "SC-004", "defined nowhere")
+        with self.subTest("guard: prose starting with an id defined nowhere is the ESC-849 error"):
+            self.prd(old="(SC-001, SC-002)\n", new="(SC-001, SC-002)\n\nJRN-005 is what moves MET-001.\n")
+            self.error_naming(self.doctor(), "JRN-005", "defined nowhere")
         full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
                 .replace("<Product>", "Shop")
                 .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
