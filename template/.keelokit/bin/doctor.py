@@ -189,13 +189,42 @@ TITLE_DIRS = ("apps", "packages", "e2e", "tests", "test")  # tests/ and test/: P
 VENDORED = {"node_modules", ".venv", "venv", "site-packages", "__pycache__", ".tox", ".nox"}
 # A Python test's name cites ids with underscores: test_AUTH_001_S1_works → "test AUTH-001.S1 works".
 PY_CITE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*)_(\d+)(?:_([Ss]\d+))?(?=_|$)")
-# Title of an active test/describe call. `.skip`, `.todo`, `xit` and friends never match, so a
-# skipped test (or a comment) can't satisfy a rule or a scenario.
-TEST_TITLE_RE = re.compile(
-    r"(?<![\w.])(?:it|test|describe|test\.describe)"
-    r"(?:\.(?:only|concurrent|serial|parallel|each\((?:[^()]|\([^()]*\))*\)))*\s*\(\s*(['\"`])((?:\\.|(?!\1).)*)\1",
-    re.S,
-)
+# What the JS/TS test-title reader reads, in one pass (js_test_titles):
+# - `call`: a call that starts with a describe or test alias (JS_DESCRIBES, JS_TESTS) and opens a test, describe or
+#   hook block, active or not, up to its `(`: `test.describe.fixme(`, `xit(`, `test.skip(` (ESC-858), then its title
+#   if a string comes first (`title1`). A modifier that takes arguments (`describe.skipIf(cond)(…)`, `test.for([…])(…)`)
+#   ends the name: its arguments are matched by bracket depth, to any depth (ESC-883), and the rest of the chain is
+#   read after them;
+# - `chain`: a `)` followed by more of a chain up to its `(` (`)('perf'`, `).only(`), then a title (`title2`);
+# - `open`, `close`: any other bracket;
+# - `callee`: a name called right here, with `.skip` (`dot`) or not: `ctx.skip(`, `this.skip(`, `skip(` (ESC-882).
+# Only an active test or describe has a title that counts (js_kind): `.skip`, `.todo`, `xit` and friends never do,
+# so a skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds.
+# A test call's arguments are read at their top level, inner brackets left out: a test with no function (only its
+# title, or its title and an options object) is pending or todo (ESC-886), and an options object after the title
+# that holds `skip`, `todo` or `fails` with any value but the literal `false` turns the test or describe off (ESC-887).
+# The one alias table (ESC-884, ESC-885): what opens a describe, what opens a test, and the modifiers either chains,
+# in any order. An x-prefixed form (`xcontext`, `xsuite`, `xspecify`) never runs.
+JS_DESCRIBES = ("describe", "context", "suite")
+JS_TESTS = ("test", "it", "specify")
+# Modifier → (whether it takes arguments, whether its block never runs). A title under `.for(…)` or `.each(…)` is read
+# as written, so `test.for([1, 2])('NFR-001 … %i', …)` cites NFR-001. `fails` (Vitest), `failing` (Jest) and `fail`
+# (Playwright) mark an expected failure, like xfail. Any other name in a chain (`test.beforeEach`, `test.step`,
+# `test.describe.configure`, `context.route`) opens no test and no describe.
+JS_MODIFIERS = {
+    "only": (False, False), "concurrent": (False, False), "sequential": (False, False), "serial": (False, False),
+    "parallel": (False, False), "each": (True, False), "for": (True, False), "runIf": (True, False),
+    "skip": (False, True), "todo": (False, True), "fixme": (False, True), "skipIf": (True, True),
+    "fails": (False, True), "failing": (False, True), "fail": (False, True),
+}
+TEST_TITLE = r"(?:\s*(?P<{q}>['\"`])(?P<{t}>(?:\\.|(?!(?P={q})).)*)(?P={q}))?"
+JS_TOKEN_RE = re.compile(
+    r"(?<![\w.])(?P<call>x?(?:" + "|".join(JS_DESCRIBES + JS_TESTS) + r")(?:\.\w+)*)\s*(?P<cparen>\()" + TEST_TITLE.format(q="q1", t="title1")
+    + r"|\)(?P<chain>(?:\.\w+)*)\s*(?P<paren>\()" + TEST_TITLE.format(q="q2", t="title2")
+    + r"|(?P<open>[(\[{])|(?P<close>[)\]}])"
+    + r"|(?<![\w$.])(?P<callee>[A-Za-z_$][\w$]*)\s*(?P<dot>\.\s*skip\b)?(?=\s*\()",
+    re.S)
+JS_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*")
 # What a project can be (.keelokit/profile.toml `traits`). A rule with `needs` applies only when the
 # profile lists every trait it needs, so a plugin without UI or hosting isn't held to UI or deploy
 # rules. No profile file → every rule applies (projects from before profiles).
@@ -725,56 +754,470 @@ SETUP_STEPS = re.compile(r"(checkout|setup-node|action-setup|setup-uv|setup-pyth
 ALWAYS = {v: rf"(?i:(?P<q>['\"]?)(?:{v}|\$\{{\{{\s*{v}\s*\}}\}})(?P=q))[ \t]*(?:#.*)?$" for v in ("true", "false")}
 
 
+def strip_js_comments(text: str) -> str:
+    """JS/TS source without the comments that start a line (ESC-640, ESC-648): a line whose first characters, past
+    indentation and a BOM, are `//`, and a `/* … */` block whose `/*` starts a line and whose first `*/` ends its line,
+    only blanks after it (a JSDoc block too). A `/*` whose first `*/` has more after it on its line (a glob in a later
+    string, `'src/**/*.ts'`, ESC-919; `/* old */ it(…)`) and an unclosed `/*` hide nothing. No string, template or regex
+    literal is tracked, so none can change which titles count (`/\\/*$/`, JSX text `src/*.ts`, a title holding `//`).
+    Known limit: a comment after code on its line (`run(); // it('…')`) is read as code, so a title there counts.
+    One pass over the lines, and one back to know where each `*/` is: linear."""
+    lines = text.split("\n")
+    closing = [-1] * (len(lines) + 1)  # closing[i]: the first line from i on holding `*/`, or -1
+    for i in range(len(lines) - 1, -1, -1):
+        closing[i] = i if "*/" in lines[i] else closing[i + 1]
+    kept, i = [], 0
+    while i < len(lines):
+        head = lines[i].lstrip(" \t\ufeff")
+        if head.startswith("//"):
+            kept.append("")
+        elif head.startswith("/*") and (end := head.find("*/", 2)) != -1:
+            kept.append("" if not head[end + 2:].strip() else lines[i])
+        elif head.startswith("/*") and (last := closing[i + 1]) != -1 \
+                and not lines[last][lines[last].find("*/") + 2:].strip():
+            kept.extend([""] * (last - i + 1))
+            i = last
+        else:
+            kept.append(lines[i])
+        i += 1
+    return "\n".join(kept)
+
+
 def test_titles(text: str, path: str = "") -> list[str]:
     if path.endswith(".py"):
         return py_test_titles(text)
-    return [m.group(2) for m in TEST_TITLE_RE.finditer(text)]
+    return js_test_titles(strip_js_comments(text))
+
+
+def js_word_before(text: str, at: int) -> int:
+    """Where the identifier that ends at `at` starts (`at` itself when none does)."""
+    while at and (text[at - 1].isalnum() or text[at - 1] in "_$"):
+        at -= 1
+    return at
+
+
+def js_space_before(text: str, at: int) -> int:
+    """Where the blanks that end at `at` start."""
+    while at and text[at - 1].isspace():
+        at -= 1
+    return at
+
+
+def js_after_function(text: str, paren: int) -> bool:
+    """Whether the `(` at `paren` opens the parameters of a `function`: `function (`, `async function named(`,
+    `function* (`. Reads back only over blanks, a name and `*`, so no two brackets read the same text."""
+    i = js_space_before(text, paren)
+    j = js_word_before(text, i)
+    if text[j:i] != "function":
+        i = js_space_before(text, j)
+        if i and text[i - 1] == "*":
+            i = js_space_before(text, i - 1)
+        j = js_word_before(text, i)
+    return text[j:i] == "function"
+
+
+def js_skip_names(text: str, brace: int, params: tuple[int, int, bool] | None) -> tuple[set[str], set[str]]:
+    """For the `{` at `brace` inside a test call: the names whose `.skip(…)` skips the test, and the names whose own
+    call does (ESC-882). The body of an arrow whose first parameter is `ctx` (`(ctx) => {`, `ctx => {`) gives
+    `{"ctx"}`; one that destructures `skip` from it (`({ expect, skip }) => {`) gives `skip` (or what it is renamed to)
+    in the second set; a `function` body adds `this` (Mocha's `this.skip()`). Any other `{` gives two empty sets.
+    `params` is the test call's last parameter list: (its `(`, its `)`, whether `function` precedes it)."""
+    i = js_space_before(text, brace)
+    arrow = i >= 2 and text[i - 2:i] == "=>"
+    if arrow:
+        i = js_space_before(text, i - 2)
+    if not (params and params[1] == i - 1 and (arrow or params[2])):  # `(…) => {` or `function (…) {`
+        j = js_word_before(text, i)
+        return ({text[j:i]}, set()) if arrow and JS_NAME_RE.fullmatch(text[j:i]) else (set(), set())
+    receivers, bare = {"this"} if not arrow else set(), set()
+    first = text[params[0] + 1:params[1]].strip()
+    if first.startswith("{"):  # destructured: `{ expect, skip }`, `{ skip: s = noop }`
+        for entry in first[1:first.find("}")].split(","):
+            key, _, alias = entry.partition(":")
+            key = key.partition("=")[0].strip()
+            alias = alias.partition("=")[0].strip() or key
+            if key == "skip" and JS_NAME_RE.fullmatch(alias):
+                bare.add(alias)
+    else:  # `ctx`, `ctx: TestContext`, `ctx, other`
+        name = re.split(r"[,:=]", first, maxsplit=1)[0].strip()
+        if JS_NAME_RE.fullmatch(name):
+            receivers.add(name)
+    return receivers, bare
+
+
+def js_kind(names: list[str]) -> str | None:
+    """"test" or "describe" for a call named `names` (`["context", "skip"]`, `["test", "describe", "only"]`, `["xit"]`)
+    that opens one by the alias table (JS_DESCRIBES, JS_TESTS, JS_MODIFIERS), active or not; None for any other
+    (`test.beforeEach`, `test.step`, `context.route`)."""
+    head, rest = names[0].removeprefix("x"), names[1:]
+    kind = "test" if head in JS_TESTS else "describe"
+    if head == "test" and rest[:1] == ["describe"]:  # Playwright: test.describe(…)
+        kind, rest = "describe", rest[1:]
+    return kind if all(n in JS_MODIFIERS for n in rest) else None
+
+
+def js_off(names: list[str]) -> bool:
+    """Whether the block a call named `names` opens never runs: an x-prefixed form, or a modifier such as `skip`."""
+    return names[0].startswith("x") or any(JS_MODIFIERS.get(n, (False, False))[1] for n in names[1:])
+
+
+def js_options_off(entries: list[str]) -> bool:
+    """Whether an options object, given as its top-level entries with inner brackets left out (`skip: cond()`,
+    ` timeout: 5000`), turns its test or describe off: `skip`, `todo` or `fails` with any value but the literal `false`
+    (`{ skip: 'reason' }`, `{ skip: !process.env.DB }`, shorthand `{ skip }`), ESC-887. `{ skip: false }`,
+    `{ timeout: 5000 }`, `{ retry: 2 }`, `{ tag: '@perf' }` and `{ only: true }` leave it on."""
+    for entry in entries:
+        key, colon, value = entry.partition(":")
+        if key.strip().strip("'\"") in ("skip", "todo", "fails") and (not colon or value.strip() != "false"):
+            return True
+    return False
+
+
+def js_test_titles(text: str) -> list[str]:
+    """Active JS/TS test and describe titles (`text`: comments already left out). As in the Python reader, a title is
+    inactive when its test or a describe that encloses it is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)` (or
+    `.failing`, `.fails`, `.fail`) or x-prefixed (`xit`, `xcontext`), chains too (`test.describe.fixme(…)`), by the
+    alias table (JS_DESCRIBES, JS_TESTS, JS_MODIFIERS: `context.skip(…)`, `suite.todo(…)`, ESC-885), or when a
+    top-level statement of its body calls `test.skip(…)`, `test.fixme(…)` or `test.fail(…)`, with or without a
+    condition (ESC-858), or the test context's skip (ESC-882): `<first parameter>.skip(…)` (`(ctx) => { ctx.skip() }`),
+    a `skip(…)` destructured from the first parameter (`({ skip }) => { skip() }`), or `this.skip(…)` in a `function`
+    body (Mocha). `.runIf(…)`, `.only`, `.for(…)`, `.each(…)`, `concurrent`, `sequential`, `serial` and `parallel`
+    stay active (ESC-884), and so does such a call inside an `if` or another function. A test call with no function,
+    only its title or its title and an options object (`it('NFR-001 …');`, Mocha pending; `test('NFR-001 …')`,
+    Vitest todo), is inactive (ESC-886), and so is a test or describe whose options object, the argument after the
+    title, holds `skip`, `todo` or `fails` with any value but the literal `false` (js_options_off, ESC-887).
+    Blocks are found by matching brackets from the call that opens each: a closer that does not match the innermost
+    open bracket is ignored. A modifier's arguments (`describe.skipIf(!existsSync(join(dir, 'db')))(…)`) are matched
+    the same way, to any depth (ESC-883). A string right after a call's `(` (the title) is skipped, but no other
+    string, template or regex literal is tracked, so a bracket in one can shift the blocks (a known limit, as with
+    comments). One regex pass and one over the calls, and each look back reads only the blanks and names before one
+    bracket: linear."""
+    blocks: list[tuple[bool, int]] = []  # each call that opens a block: (found off, the call that encloses it or -1)
+    tests: list[bool] = []  # whether that call is a test (`it`, `test`, not a describe or a hook)
+    titles: list[tuple[str, int]] = []  # each title, and the call it belongs to
+    # Open brackets: (bracket, its call or -1, the innermost call at it or -1, where it is, more). `more` is, for the
+    # `(` of a modifier's arguments, the call's names so far; for a `(` right inside a test call, whether `function`
+    # precedes it; for a `{` right inside a test call, js_skip_names; else None.
+    stack: list[tuple[str, int, int, int, object]] = []
+    params: dict[int, tuple[int, int, bool]] = {}  # each test call's last parameter list, as js_skip_names takes it
+    # The arguments of each test or describe call, and of an object right inside them, read at their top level only
+    # (ESC-886, ESC-887), by where their bracket opens: [the text so far, each inner bracket as `()`, `[]`, `{}` or
+    # `{off}` (an object js_options_off finds off), where the current stretch of text starts]. Each character is at
+    # the top level of one bracket only, so this reads the text once.
+    args: dict[int, list] = {}
+    marks = {"(": "()", "[": "[]", "{": "{}"}
+    pairs = {")": "(", "]": "[", "}": "{"}
+
+    def innermost() -> int:
+        return stack[-1][2] if stack else -1
+
+    def test_at_top() -> int:
+        """The test call whose `(` is the innermost open bracket, or -1."""
+        return stack[-1][1] if stack and stack[-1][1] != -1 and tests[stack[-1][1]] else -1
+
+    def found_off(call: int) -> None:
+        blocks[call] = (True, blocks[call][1])
+
+    def push(entry: tuple[str, int, int, int, object]) -> None:
+        """Opens a bracket; when the one it opens in has its arguments read, the text before it joins them."""
+        if stack and (outer := args.get(stack[-1][3])) is not None:
+            outer[0].append(text[outer[1]:entry[3]])
+        stack.append(entry)
+
+    def settle(call: int, items: list[str]) -> None:
+        """A test or describe call's arguments are all read (`items`: split at top-level commas, the title as `''`).
+        A test with no function is pending (ESC-886); an options object after the title can turn it off (ESC-887)."""
+        if items and not items[-1].strip():  # a trailing comma
+            items.pop()
+        options = items[1].strip() if len(items) > 1 and items[1].strip() in ("{}", "{off}") else ""
+        if options == "{off}" or (tests[call] and len(items) <= 1 + bool(options)):
+            found_off(call)
+
+    def pop(at: int) -> tuple[str, int, int, int, object]:
+        """Closes the innermost bracket at `at`, settling its arguments when they were read."""
+        entry = stack.pop()
+        mark, own = marks[entry[0]], args.pop(entry[3], None)
+        if own is not None:
+            own[0].append(text[own[1]:at])
+            items = "".join(own[0]).split(",")
+            if entry[1] != -1:
+                settle(entry[1], items)
+            elif js_options_off(items):
+                mark = "{off}"
+        if stack and (outer := args.get(stack[-1][3])) is not None:
+            outer[0].append(mark)
+            outer[1] = at + 1
+        return entry
+
+    def call(names: list[str], paren: int, title: str | None, after: int, block: bool = False) -> None:
+        """A call named `names` whose block opens at the `(` at `paren`, or (unless `block`) whose modifier's arguments
+        do; `title`: the string right after that `(`, if any; `after`: where the text after it starts."""
+        if not block and len(names) > 1 and JS_MODIFIERS.get(names[-1], (False, False))[0]:
+            push(("(", -1, innermost(), paren, names))
+            return
+        if names[0] == "test" and len(names) == 2 and names[1] in ("skip", "fixme", "fail") \
+                and len(stack) >= 2 and stack[-1][0] == "{" and stack[-2][1] != -1 and tests[stack[-2][1]]:
+            found_off(stack[-2][1])  # a top-level statement of a test's body
+        elif stack and stack[-1][0] == "{" and isinstance(stack[-1][4], tuple) and names[1:] == ["skip"] \
+                and names[0] in stack[-1][4][0]:
+            found_off(stack[-2][1])  # the test context's skip, named like an alias: `(context) => { context.skip() }`
+        kind = js_kind(names)
+        blocks.append((js_off(names), innermost()))
+        tests.append(kind == "test")
+        push(("(", len(blocks) - 1, len(blocks) - 1, paren, None))
+        if kind is not None:  # its arguments are read (ESC-886, ESC-887)
+            args[paren] = [[] if title is None else ["''"], after]
+        if title is not None and kind is not None:  # an inactive one is dropped at the end
+            titles.append((title, len(blocks) - 1))
+
+    def open_bracket(bracket: str, at: int) -> None:
+        more, test = None, test_at_top()
+        if test != -1:
+            more = js_after_function(text, at) if bracket == "(" \
+                else js_skip_names(text, at, params.get(test)) if bracket == "{" else None
+        inside = bool(stack) and stack[-1][1] != -1 and stack[-1][3] in args  # right inside a call's arguments
+        push((bracket, -1, innermost(), at, more))
+        if bracket == "{" and inside:  # maybe its options object: read too (ESC-887)
+            args[at] = [[], at + 1]
+
+    def close_bracket(bracket: str, at: int) -> list[str] | None:
+        """Closes the innermost bracket if `bracket` matches it; the call's names when it held a modifier's arguments."""
+        if not stack or stack[-1][0] != pairs[bracket]:
+            return None
+        opener, _, _, start, more = pop(at)
+        if isinstance(more, list):
+            return more
+        if opener == "(" and (test := test_at_top()) != -1:
+            params[test] = (start, at, bool(more))
+        return None
+
+    for m in JS_TOKEN_RE.finditer(text):
+        if m.group("call"):
+            call(m.group("call").split("."), m.start("cparen"), m.group("title1"), m.end())
+        elif m.group("paren") is not None:  # `)` then more of a chain: `)('perf', …)`, `).only(`, or any `)(`
+            names = close_bracket(")", m.start())
+            if names is None:
+                open_bracket("(", m.start("paren"))
+            else:  # a modifier's arguments end: the chain goes on
+                more_names = m.group("chain").split(".")[1:]
+                call(names + more_names, m.start("paren"), m.group("title2"), m.end(), block=not more_names)
+        elif m.group("open"):
+            open_bracket(m.group("open"), m.start())
+        elif m.group("close"):
+            close_bracket(m.group("close"), m.start())
+        elif stack and stack[-1][0] == "{" and isinstance(stack[-1][4], tuple):  # a call at a test body's top level
+            receivers, bare = stack[-1][4]
+            if m.group("callee") in (receivers if m.group("dot") else bare):
+                found_off(stack[-2][1])
+    inactive: list[bool] = []  # in order: a call encloses only later ones
+    for off, parent in blocks:
+        inactive.append(off or (parent != -1 and inactive[parent]))
+    return [title for title, at in titles if not inactive[at]]
 
 
 def py_test_titles(text: str) -> list[str]:
     """Active Python tests (`def test_*`, in a class or not), as titles that cite like the JS ones. Like
     `it.skip` and `it.failing`, these don't count: a test or class under a skip or expected-failure decorator
-    (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail), a module with a
-    skipping `pytestmark`, a test whose first statement is `self.skipTest(…)`. A file that doesn't parse
-    (or nests too deep to) has none."""
+    (unittest.skip/skipIf/skipUnless/expectedFailure, pytest.mark.skip/skipif/xfail; only a decorator that is one of
+    them, never one that names skip or xfail in its arguments, as a parametrize case does, ESC-916), a module with a
+    skipping `pytestmark` (annotated too), a test with a skip among its top-level statements (ESC-828; one inside an
+    `if` or a `try` keeps it active); every test of a class with a skipping class-level `pytestmark` or whose `setUp`,
+    `asyncSetUp`, `setUpClass`, `setup_method` or `setup_class` skips among its top-level statements (ESC-917,
+    ESC-829), and of a module with a top-level `raise SkipTest(…)` or `skip(…, allow_module_level=True)` (ESC-910) or
+    whose `setUpModule` or `setup_module` skips so (ESC-916). A pytest fixture declared `autouse=True` that skips so
+    takes its class, or its module when it is defined at the top (ESC-829). A skip is `raise SkipTest(…)`
+    (`unittest.SkipTest` too, ESC-641), `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or `skip(…)` and
+    `xfail(…)` imported from pytest: a `skip` or `xfail` method of another object (`self.player.skip()`,
+    `cursor.skip(5)`) is none (ESC-830). A skip marker saved under a name at module or class level
+    (`not_ready = pytest.mark.skip(…)`) skips what it decorates, and a test that takes a fixture from the same file
+    whose top level skips is inactive, autouse or not (ESC-834). A skip reached indirectly in the same file counts too
+    (ESC-699): a skipping fixture named by `@pytest.mark.usefixtures(…)` or taken by another fixture the test takes,
+    `pytestmark.append(<skip>)`, a base class found skipped (decorated, or by its setUp or setUpClass) for its
+    subclasses, and a skipping fixture applied by a `pytestmark` usefixtures mark (ESC-848). A file that doesn't parse
+    (or nests too deep to) has none; a BOM is no code (ESC-833)."""
     try:
-        tree = ast.parse(text)
+        tree = ast.parse(text.removeprefix("\ufeff"))  # read as utf-8-sig: a BOM is no code (ESC-833)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    off = ("skip", "xfail", "expectedfailure")
+    # What the file calls pytest and unittest, and the names it imports from them: `import pytest as pt`,
+    # `from pytest import skip, mark`, `from unittest import skipIf` (ESC-830). Read from its top-level imports.
+    # pytest_asyncio too, for its fixtures (ESC-880): `import pytest_asyncio as pa`, `from pytest_asyncio import fixture`.
+    pytest_as, unittest_as, imported = {"pytest"}, {"unittest"}, {}  # imported: local name → (module, name)
+    asyncio_as = {"pytest_asyncio"}
+    for stmt in tree.body:
+        if isinstance(stmt, ast.Import):
+            for a in stmt.names:
+                if a.name in ("pytest", "unittest", "pytest_asyncio"):
+                    {"pytest": pytest_as, "unittest": unittest_as, "pytest_asyncio": asyncio_as}[a.name].add(
+                        a.asname or a.name)
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module in ("pytest", "unittest", "pytest_asyncio") \
+                and not stmt.level:
+            for a in stmt.names:
+                imported[a.asname or a.name] = (stmt.module, a.name)
+
+    def is_module(node: ast.AST, names: set[str]) -> bool:
+        return isinstance(node, ast.Name) and node.id in names
+
+    def from_pytest(node: ast.AST, *names: str) -> bool:
+        """`pytest.<name>` (or its alias's), or `<name>` imported from pytest."""
+        if isinstance(node, ast.Attribute):
+            return node.attr in names and is_module(node.value, pytest_as)
+        return isinstance(node, ast.Name) and imported.get(node.id, ("", ""))[0] == "pytest" \
+            and imported[node.id][1] in names
 
     def says_off(node: ast.AST) -> bool:
-        try:
-            return any(w in ast.unparse(node).lower() for w in off)
-        except RecursionError:
-            return True
+        """A skip or expected-failure marker itself: `pytest.mark.skip(…)`, `unittest.skipIf(…)`, `expectedFailure`
+        imported from unittest; what it is called with is never read (`pytest.mark.parametrize(…,
+        [pytest.param(…, marks=…)])` is active)."""
+        if isinstance(node, ast.Call):
+            node = node.func
+        if isinstance(node, ast.Attribute):
+            if node.attr in ("skip", "skipif", "xfail") and from_pytest(node.value, "mark"):
+                return True
+            return node.attr in ("skip", "skipIf", "skipUnless", "expectedFailure") \
+                and is_module(node.value, unittest_as)
+        return isinstance(node, ast.Name) and imported.get(node.id) in {
+            ("unittest", n) for n in ("skip", "skipIf", "skipUnless", "expectedFailure")}
 
-    def skipped(node: ast.AST) -> bool:
-        if any(says_off(d) for d in getattr(node, "decorator_list", [])):
-            return True
-        body = getattr(node, "body", None)
-        first = body[0] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and body else None
-        if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and len(body) > 1:
-            first = body[1]  # past the docstring
-        return (isinstance(first, ast.Expr) and isinstance(first.value, ast.Call)
-                and isinstance(first.value.func, ast.Attribute) and first.value.func.attr in ("skipTest", "skip"))
+    def uses_off(node: ast.AST, fixtures: set[str]) -> bool:
+        """`pytest.mark.usefixtures(…)` naming a fixture that skips (ESC-699)."""
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "usefixtures" \
+            and from_pytest(node.func.value, "mark") \
+            and any(isinstance(a, ast.Constant) and a.value in fixtures for a in node.args)
 
-    if any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in n.targets)
-           and says_off(n.value) for n in tree.body):
+    def marks_off(value: ast.AST | None, fixtures: set[str]) -> bool:
+        """A `pytestmark` value: one marker, or a list or tuple of them, any of which skips, or applies a fixture that
+        does (ESC-848)."""
+        items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
+        return any(says_off(v) or uses_off(v, fixtures) for v in items if v is not None)
+
+    def skips(stmt: ast.AST | None) -> bool:
+        """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or
+        `skip(…)`/`xfail(…)` imported from pytest; never another object's `skip` or `xfail` method (ESC-830)."""
+        if isinstance(stmt, ast.Raise) and stmt.exc is not None:
+            exc = stmt.exc.func if isinstance(stmt.exc, ast.Call) else stmt.exc
+            return getattr(exc, "attr", getattr(exc, "id", None)) == "SkipTest"
+        if not (isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)):
+            return False
+        func = stmt.value.func
+        return (from_pytest(func, "skip", "xfail")
+                or (isinstance(func, ast.Attribute) and func.attr == "skipTest" and is_module(func.value, {"self"})))
+
+    def hook_skips(stmt: ast.stmt, names: tuple[str, ...]) -> bool:
+        """A setup hook named in `names` that skips among its top-level statements (ESC-917)."""
+        return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in names \
+            and any(skips(s) for s in stmt.body)
+
+    def pytestmark_off(stmt: ast.stmt, fixtures: set[str]) -> bool:
+        """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917), or a
+        skip added by `pytestmark.append(…)` or `.extend(…)` (ESC-699)."""
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            func = stmt.value.func
+            return isinstance(func, ast.Attribute) and func.attr in ("append", "extend") \
+                and is_module(func.value, {"pytestmark"}) and bool(stmt.value.args) \
+                and marks_off(stmt.value.args[-1], fixtures)
+        if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+            return False
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value, fixtures)
+
+    def named_marks(body: list[ast.stmt]) -> set[str]:
+        """The names a skip marker is saved under in `body`: `not_ready = pytest.mark.skip(…)` (ESC-834)."""
+        return {t.id for s in body if isinstance(s, (ast.Assign, ast.AnnAssign)) and s.value is not None
+                and says_off(s.value) for t in (s.targets if isinstance(s, ast.Assign) else [s.target])
+                if isinstance(t, ast.Name)}
+
+    def arg_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+        args = node.args
+        return [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
+
+    def is_fixture(node: ast.AST) -> bool:
+        """`pytest.fixture`, `pytest_asyncio.fixture` (or an alias's), or `fixture` imported from either (ESC-880)."""
+        if isinstance(node, ast.Attribute) and node.attr == "fixture" and is_module(node.value, asyncio_as):
+            return True
+        return from_pytest(node, "fixture") or (isinstance(node, ast.Name)
+                                                and imported.get(node.id) == ("pytest_asyncio", "fixture"))
+
+    def fixture_of(s: ast.stmt) -> tuple[str, bool] | None:
+        """For a pytest fixture (`@pytest.fixture` or `@pytest_asyncio.fixture`, called or not, ESC-880), the name a
+        test takes it under (`@pytest.fixture(name=…)` too) and whether it is autouse; None for anything else."""
+        if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return None
+        for d in s.decorator_list:
+            if is_fixture(d.func if isinstance(d, ast.Call) else d):
+                keywords = d.keywords if isinstance(d, ast.Call) else []
+                named = [k.value.value for k in keywords
+                         if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
+                auto = any(k.arg == "autouse" and isinstance(k.value, ast.Constant) and k.value.value is True
+                           for k in keywords)
+                return (named[0] if named else s.name), auto
+        return None
+
+    def skipping_fixtures(body: list[ast.stmt], outer: set[str]) -> tuple[set[str], bool]:
+        """The fixtures a test in `body` can take that skip: the outer ones `body` doesn't define again, and those
+        defined in `body` that skip among their top-level statements (ESC-834) or take one that does (ESC-699); and
+        whether one of those is autouse, which skips every test of `body` (ESC-829). Each fixture is visited once from
+        each fixture that takes it: linear."""
+        defs: dict[str, tuple[ast.AST, bool]] = {}
+        for s in body:
+            if (fixture := fixture_of(s)) is not None:
+                defs[fixture[0]] = (s, fixture[1])
+        found = outer - defs.keys()
+        takers: dict[str, list[str]] = {}  # a fixture → the fixtures in body that take it
+        for name, (s, _) in defs.items():
+            if any(skips(b) for b in s.body):
+                found.add(name)
+            for a in arg_names(s):
+                takers.setdefault(a, []).append(name)
+        queue = list(found)
+        while queue:
+            for name in takers.pop(queue.pop(), []):
+                if name not in found:
+                    found.add(name)
+                    queue.append(name)
+        return found, any(auto and name in found for name, (_, auto) in defs.items())
+
+    def decorated_off(node: ast.AST, marks: set[str], fixtures: set[str]) -> bool:
+        """A skip decorator, a name a skip marker is saved under (ESC-834), or `@pytest.mark.usefixtures(…)` naming a
+        fixture that skips (ESC-699)."""
+        return any(says_off(d) or (isinstance(d, ast.Name) and d.id in marks) or uses_off(d, fixtures)
+                   for d in getattr(node, "decorator_list", []))
+
+    def module_skip(stmt: ast.stmt) -> bool:
+        if isinstance(stmt, ast.Raise):
+            return skips(stmt)
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
+            return hook_skips(stmt, ("setUpModule", "setup_module"))
+        if pytestmark_off(stmt, module_fixtures):
+            return True
+        return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
+
+    module_fixtures, autouse_off = skipping_fixtures(tree.body, set())
+    if autouse_off or any(module_skip(n) for n in tree.body):
         return []
 
     titles: list[str] = []
+    off_classes: set[str] = set()  # the classes found skipped, which their subclasses in the file are too (ESC-699)
+    hooks = ("setUp", "asyncSetUp", "setUpClass", "setup_method", "setup_class")
 
-    def walk(nodes: list[ast.stmt]) -> None:
+    def walk(nodes: list[ast.stmt], marks: set[str], fixtures: set[str]) -> None:
         for node in nodes:
-            if isinstance(node, ast.ClassDef) and not skipped(node):
-                walk(node.body)
+            if isinstance(node, ast.ClassDef):
+                inner, autouse = skipping_fixtures(node.body, fixtures)
+                if decorated_off(node, marks, fixtures) or autouse \
+                        or any(isinstance(b, ast.Name) and b.id in off_classes for b in node.bases) \
+                        or any(pytestmark_off(n, inner) or hook_skips(n, hooks) for n in node.body):
+                    off_classes.add(node.name)
+                else:
+                    walk(node.body, marks | named_marks(node.body), inner)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test") \
-                    and not skipped(node):
+                    and not decorated_off(node, marks, fixtures) \
+                    and not any(a in fixtures for a in arg_names(node)) \
+                    and not any(skips(s) for s in node.body):  # any top-level statement (ESC-828)
                 cited = PY_CITE_RE.sub(lambda m: f"{m[1]}-{m[2]}" + (f".{m[3]}" if m[3] else ""), node.name)
                 titles.append(re.sub(r"_+", " ", cited).strip())
 
-    walk(tree.body)
+    walk(tree.body, named_marks(tree.body), module_fixtures)
     return titles
 
 
@@ -2277,40 +2720,391 @@ def check_invariants() -> dict[str, str]:
 
 # ── Quality targets (PLAN-002): `- [NFR-001] [MUST] … within 800 ms … — check: test (S1)` in docs/context/constraints.md ──
 CONSTRAINTS_PATH = "docs/context/constraints.md"
-NFR_DEF_RE = re.compile(r"^\s*[-*]\s*\[(NFR-\d{3})\](.*)$")
+# A list item (`-`, `*`, `+`, `1.`) whose first word, bold or not, bracketed or not, reads as an NFR id: a target when
+# it is `[NFR-nnn]`; under `## Quality targets`, anything else that reads as one is a malformed id (ESC-643). The level
+# may come first, as constraints.md's other sections write it: `- [MUST] [NFR-001] …` (ESC-913).
+NFR_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+(\[(?:MUST|SHOULD)\][ \t]*)?"
+                         r"(?:\*\*)?(\[?)([A-Za-z]{3}[-_ \u2013\u2014]?\d+)(\]?)(?:\*\*)?(.*)$")
 NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
-NFR_CHECK_RE = re.compile(r"\bcheck:[ \t]*([A-Za-z]*)")
-NFR_SOURCE_RE = re.compile(r"\(S\d+\)")  # the source note, `(S1)`: no number of the target's
+NFR_BULLET_RE = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)")  # any list item
+NFR_LEADS_RE = re.compile(r"(?i)^[ \t]*(?:\*\*)?\[?NFR[-_ \u2013\u2014]?\d")  # a line that starts with an NFR id
+# Under Quality targets, an NFR token on a line not read as a target: a table row (ESC-914), no bullet, a task box, a
+# heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
+NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+# A link in the target's text is no number (ESC-928): `http://`, `https://`, `ftp://` or `www.` up to whitespace or
+# `<`, so a closing tag after it stays whole (ESC-938, ESC-939). Nor is a known id (ESC-915, ESC-937): letters, a dash
+# and digits whose letters are a Keelokit id kind or the epic of a story in backlog/stories (`[GAP-003]`, `ESC-012`,
+# `BOOK-004`). Any other letters-dash-digits token holds the target's number (`AES-256`, `N-2`, `iOS-15`, `max-3`), and
+# `p95` has no dash. nfr_ids_re() joins them.
+NFR_LINK_RE = r"\b(?:https?://|ftp://|www\.)[^\s<]*"
+NFR_ID_KINDS = ("GAP", "NFR", "SC", "INV", "JRN", "MET", "ESC", "ADR")
+# `Check: Test` too (ESC-647); the last one that is the target's check starts the check list (ESC-644, ESC-889), which
+# runs to the end of the target's text; its bracketed groups (an annotation, or the source note at the very end) are no
+# checks, at any depth (ESC-847, ESC-853, ESC-888)
+NFR_CHECK_RE = re.compile(r"(?i)\bcheck:")
+# The word after a `check:`, up to a space, a joiner or a bracket (ESC-889)
+NFR_CHECK_WORD_RE = re.compile(r"[^\s,+/&()]*")
+NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|&|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
+# A check list left open at the end of a line, at `check:` or a joiner: it goes on on the next line (ESC-669)
+NFR_CHECK_OPEN_RE = re.compile(r"(?i)(?:\bcheck:|,|\+|/|&|\band|\by)\s*$")
+# A line that starts with a joiner: it goes on with a check list the line above ends inside (ESC-846)
+NFR_CHECK_LEAD_RE = re.compile(r"(?i)^[ \t]*(?:,|\+|/|&|and\b|y\b)")
+# A line that starts with a joiner and a check, alone up to the next joiner, bracket or the line's end: it goes on with
+# the list whatever ended the line above (ESC-859); `and test it by hand` is no check, so a note
+NFR_CHECK_LEAD_KNOWN_RE = re.compile(r"(?i)^[ \t]*(?:,|\+|/|&|and\b|y\b)[ \t]*(?:test|monitor|review)[ \t]*"
+                                     r"(?:$|[(,+/&]|and\b|y\b)")
+# The source note, `(S1)`, `(S1, S2)` (ESC-912), `(S1; S2)`, `(Q03)` (ESC-847)
+NFR_SOURCE_RE = re.compile(r"\([A-Z]\d+(?:[ \t]*[,;][ \t]*[A-Z]\d+)*\)")
+# A line that ends in a source note: its check list is finished, and a joiner line after it is a note (ESC-846); a line
+# that ends in another bracketed group (an annotation) lets a joiner line go on with the list (ESC-847)
+NFR_ENDS_SOURCE_RE = re.compile(NFR_SOURCE_RE.pattern + r"[ \t.;:—–-]*$")
 NFR_CHECKS = ("test", "monitor", "review")
+# A `check:` led by a dash: an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;`,
+# `&#8212;`, `&#x2014;` (ESC-925), or a hyphen with spaces around it (ESC-890, ESC-897). It beats any plain `check:`
+# (ESC-891). Every dash-led check in the target's text must name only known checks, else the target needs one (ESC-903);
+# all known, they are their union (ESC-905).
+NFR_DASH_CHECK_RE = re.compile(r"(?i)(?:[—–]|&[mn]dash;|&#8212;|&#x2014;|--|(?:^|(?<=\s))-(?=\s))[ \t]*\bcheck:")
+# A line that starts with a dash-led `check:`: it goes on with the target above while that has none (ESC-891)
+NFR_DASH_LINE_RE = re.compile(r"(?i)^[ \t]*(?:[—–]|&[mn]dash;|&#8212;|&#x2014;|--)[ \t]*check:")
+# A `~~…~~` strikethrough on one line: dropped, as bracketed groups are, before checks are looked for (ESC-898)
+NFR_STRIKE_RE = re.compile(r"~~.*?~~")
+# Never the target's number (ESC-925): a numeric HTML entity (`&#8212;`, `&#x2014;`) and a footnote marker (`[^1]`); a
+# `[` ends a marker's attempt, so the search stays linear. The `<del>`/`<s>`/`<sup>` tags are paired in one pass
+# (nfr_no_number; `<sup>`, ESC-939).
+NFR_NO_NUMBER_RE = re.compile(r"(?i)&#(?:x[0-9a-f]+|\d+);|\[\^[^\[\]\s]*\]")
+NFR_STRUCK_TAG_RE = re.compile(r"(?i)<(/?)(del|sup|s)>")
+# Markdown emphasis, ignored around `check:` and its words (ESC-893): `**`, `*`, backticks, and `_`/`__` at a word's
+# edge; an underscore inside a word (`test_suite`, `run_check:`) is no emphasis
+NFR_EMPHASIS_RE = re.compile(r"[*`]+|(?<!\w)_+|(?<!_)_+(?!\w)")  # a run is tried from its start only
+NFR_SPACES_RE = re.compile(r"\s+")
+
+
+def nfr_group_ends(text: str) -> dict[int, int]:
+    """Where each bracketed group of `text` closes: the index of its `(` → the index of its `)`, matched by depth in
+    one pass (ESC-888). A `(` never closed, or a `)` never opened, is in no group."""
+    opens: list[int] = []
+    ends: dict[int, int] = {}
+    for k, c in enumerate(text):
+        if c == "(":
+            opens.append(k)
+        elif c == ")" and opens:
+            ends[opens.pop()] = k
+    return ends
+
+
+def nfr_drop_groups(text: str) -> str:
+    """`text` with each bracketed group replaced by a space, at any depth (ESC-888): linear."""
+    ends, out, at = nfr_group_ends(text), [], 0
+    for k in range(len(text)):  # a group inside one already dropped is skipped
+        if k >= at and k in ends:
+            out += [text[at:k], " "]
+            at = ends[k] + 1
+    return "".join(out) + text[at:]
+
+
+def nfr_blank(line: str, depth: int) -> tuple[str, int]:
+    """`line` with its `~~…~~` strikethrough and its bracketed groups, at any depth, made spaces, so positions keep;
+    `depth`: the brackets left open by the lines above, and the result's second item those left open after this line.
+    An unclosed group runs to the end of the target's text (ESC-898). Linear."""
+    out = list(NFR_STRIKE_RE.sub(lambda s: " " * len(s.group(0)), line))
+    for k, c in enumerate(out):
+        if c == "(":
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+            out[k] = " "
+        if depth:
+            out[k] = " "
+    return "".join(out), depth
+
+
+def nfr_ids_re() -> re.Pattern:
+    """Links and known ids in a target's text, which hold no number (ESC-928, ESC-937): see NFR_LINK_RE. The known
+    ids' letters are the Keelokit id kinds and, for each story in backlog/stories, its id's letters and its epic. The
+    stories are read quietly: check_backlog reports a bad one. Linear: one alternation of literal prefixes."""
+    kinds = set(NFR_ID_KINDS)
+    for path in sorted((ROOT / "backlog/stories").glob("*.md")):
+        text, _ = read_file(path)
+        meta = read_story(path, text) if text is not None else None
+        for name in (str(meta.get("id", "")).split("-")[0], meta.get("epic")) if meta else ():
+            if isinstance(name, str) and re.fullmatch(r"[A-Za-z][A-Za-z0-9]*", name):
+                kinds.add(name.upper())
+    known = "|".join(re.escape(k) for k in sorted(kinds, key=lambda k: (-len(k), k)))
+    return re.compile(rf"(?i){NFR_LINK_RE}|\b(?:{known})-\d+\b")
+
+
+def nfr_no_number(text: str) -> str:
+    """`text` with what never holds a target's number made spaces (ESC-925): numeric HTML entities, footnote markers,
+    and each `<del>…</del>`, `<s>…</s>` or `<sup>…</sup>` (ESC-939), its tags included, as matched pairs: a closing tag
+    pairs with the nearest opening one of its kind not yet paired, and an opening tag never closed is plain text
+    (ESC-929). Linear: the tags are paired in one pass, and the pairs' spans are blanked in one sweep."""
+    out = list(NFR_NO_NUMBER_RE.sub(lambda e: " " * len(e.group(0)), text))
+    opens: dict[str, list[int]] = {"del": [], "s": [], "sup": []}
+    cover = [0] * (len(text) + 1)  # +1 where a pair's span starts, -1 where it ends
+    for tag in NFR_STRUCK_TAG_RE.finditer(text):
+        stack = opens[tag.group(2).lower()]
+        if not tag.group(1):
+            stack.append(tag.start())
+        elif stack:
+            cover[stack.pop()] += 1
+            cover[tag.end()] -= 1
+    depth = 0
+    for k in range(len(text)):
+        depth += cover[k]
+        if depth:
+            out[k] = " "
+    return "".join(out)
+
+
+def nfr_checks(line: str) -> list[re.Match]:
+    """The `check:`s of one line that are a target's check (ESC-889): its next word, bracketed groups skipped, is a
+    known check, or nothing but groups follows it to the line's end, so the list goes on on the next line. Any other
+    `check:` (`Health check: GET /health …`) is plain text. Linear: where the next word starts is found for every
+    position in one pass from the end."""
+    found = list(NFR_CHECK_RE.finditer(line))
+    if not found:
+        return []
+    ends = nfr_group_ends(line)
+    nxt = [len(line)] * (len(line) + 1)  # nxt[k]: the first position from k on not in a space or a group
+    for k in range(len(line) - 1, -1, -1):
+        nxt[k] = nxt[k + 1] if line[k].isspace() else nxt[ends[k] + 1] if k in ends else k
+    return [m for m in found if (at := nxt[m.end()]) == len(line)
+            or NFR_CHECK_WORD_RE.match(line, at).group(0).strip(".;:—–-").lower() in NFR_CHECKS]
+
+
+def nfr_check_words(text: str) -> list[str]:
+    """The checks a list names (`text`: what follows its `check:`), split by the joiners (ESC-639, ESC-669),
+    lowercase. Its bracketed groups are left out wherever they are, at any depth (ESC-888): one with check words
+    after it is an annotation, whatever it holds, and those at the very end are the source note (ESC-847, ESC-853).
+    Runs of spaces are made one first, so the split stays linear when many groups were dropped."""
+    text = NFR_SPACES_RE.sub(" ", nfr_drop_groups(text).lower())
+    words = (w.strip(" \t.;:—–-") for w in NFR_CHECK_JOIN_RE.split(text))
+    return [w for w in words if w]
 
 
 def check_quality_targets() -> dict[str, str]:
     """Quality targets defined in docs/context/constraints.md, comments left out: id → its check (test, monitor or
-    review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] right after the id, a
+    review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] next to the id, a
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
-    the id."""
+    the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
+    the token (ESC-643). Bracketed groups, at any depth (an unclosed one to the end of the target's text), and `~~…~~`
+    are dropped before checks are looked for (ESC-898). A `check:` led by a dash (an em dash, an en dash, `--`,
+    `&mdash;`, `&ndash;`, `&#8212;`, `&#x2014;`, a hyphen with spaces; ESC-897, ESC-925) ends the target's text whatever word follows (ESC-890). Every
+    dash-led check in the target's text must name test, monitor or review; one that does not (empty, a placeholder, a
+    misspelling, a struck-out word) is the needs-check error, which names it and says to write the check once, and no
+    other check rescues it (Leo's fail-safe rule, ESC-903, ESC-904). Several dash-led checks that all name known checks
+    are their union (ESC-905). With no dash-led check, it is the last plain `check:` whose next word, brackets dropped, is a known check, or that nothing
+    but groups follows; any other (`Health check: GET /health …`) is plain text, and the target's text goes on
+    (ESC-889), unless its line ends in a source note. A plain `check:` goes on on the next line only when its line ends
+    at it or at a joiner, never to pull in a note (ESC-900). A line that starts with `— check:` goes on with a target that has no
+    dash-led check yet (ESC-891); once the target's last plain `check:` is not counted (its next word, brackets
+    skipped, is not a known check, and it does not end the raw line) and the text holds no dash-led one, only such a
+    line goes on (ESC-922), and when a following line, however many down, holds a dash-led check, the needs-check
+    error names that plain check and the fix (ESC-924, ESC-926); a counted plain check wraps as a dash-led one does
+    (ESC-923). The number is looked for in the target's whole text (ESC-904), with known ids (ESC-915; a Keelokit id
+    kind or a story's epic, ESC-937, so `AES-256` counts) and links (`http`, `ftp://`, `www.` up to whitespace or `<`;
+    ESC-928, ESC-938, ESC-939), bracketed groups (the source note too), struck text (wrapped too, ESC-927) and known
+    check lists left out (ESC-921), and numeric entities, `<del>`/`<s>`/`<sup>` text as matched pairs (ESC-929,
+    ESC-939) and footnote markers (ESC-925); the error says when the only number is inside brackets, or in ids and
+    links (ESC-940). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
+    `check:` goes on on the next line (ESC-669), or a dash-led one empty once its bracketed groups are dropped (ESC-892), as does one the next line goes on with a joiner, `and test (S1)`,
+    until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
+    after a bracket left open, goes on with it whatever ended the line above (ESC-859). The list's bracketed groups are no checks: those at the very end
+    are its source note, and one with check words after it is an annotation, whatever it holds: `monitor (Grafana) and
+    test (S1)` and `monitor (S1), test (S2)` are monitor and test (ESC-847, ESC-853), and groups inside groups are
+    dropped whole, `monitor (backup alert (daily)) (S1)` (ESC-888). A sub-bullet that starts with an NFR id is a target, even
+    under another (ESC-698). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
+    `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
+    error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
+    lines right under it up to a blank line, a list item, a heading, a fence or a table row, indented or not (lazy
+    continuation, ESC-835), but never a line that starts with an NFR id, which keeps the error above, and only until
+    its text holds its finished check list: the lines after that are a note, never read for checks (ESC-667). What is indented
+    under a target (a sub-bullet, a later paragraph) is a note, whose ids are references: neither definitions nor
+    errors. Under any other list item (a category bullet, `- Performance`) a nested target is a target (ESC-832).
+    A fenced code block (``` or ~~~) holds examples: neither definitions nor errors (ESC-646, as the PRD's ESC-624);
+    an unclosed fence hides nothing (ESC-911). A deeper heading (### …) keeps the Quality targets section (ESC-649)."""
     path = ROOT / CONSTRAINTS_PATH
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
-    for line in strip_comments(text).splitlines():
-        if not (m := NFR_DEF_RE.match(line)):
+    ids = nfr_ids_re()  # links and known ids: no number (ESC-928, ESC-937)
+    lines = strip_comments(text).splitlines()
+    marks = [line.strip()[:3] for line in lines]
+    closer = {m: [-1] * (len(lines) + 1) for m in ("```", "~~~")}  # closer[m][i]: the first line from i on marked m
+    for i in range(len(lines) - 1, -1, -1):
+        for m, at in closer.items():
+            at[i] = i if marks[i] == m else at[i + 1]
+    def indent(line: str) -> int:
+        return len(line) - len(line.lstrip(" \t"))
+
+    section, i = 0, -1  # section: the level of the Quality targets heading, 0 outside it
+    # The open list items above the line: (indent, a target or a note under one). Each line pushes and pops at most
+    # once (amortized): linear.
+    nest: list[tuple[int, bool]] = []
+    while (i := i + 1) < len(lines):
+        line = lines[i]
+        if marks[i] in closer and (end := closer[marks[i]][i + 1]) != -1:
+            i = end  # a fenced code block: examples
             continue
-        nid, rest = m.groups()
+        if not line.strip():
+            continue
+        bullet, at = NFR_BULLET_RE.match(line), indent(line)
+        while nest and (nest[-1][0] >= at or line.startswith("#")):
+            nest.pop()
+        nested = bool(bullet and (m := NFR_ITEM_RE.match(line)) and m.group(3)[:3].lower() == "nfr")
+        if nest and nest[-1][1] and not nested:  # under a target, or a note under one: a note (ESC-831), unless it
+            if bullet:                           # starts with an NFR id: a target (ESC-698)
+                nest.append((at, True))
+            continue
+        heading = line.startswith("#")
+        if heading:
+            depth = len(line) - len(line.lstrip("#"))
+            if line.lstrip("#").strip().lower().startswith("quality targets"):
+                section = depth
+            elif depth <= section:
+                section = 0
+        m = None if heading else NFR_ITEM_RE.match(line)
+        if bullet:
+            nest.append((at, bool(m and m.group(3)[:3].lower() == "nfr")))
+        if not m or m.group(3)[:3].lower() != "nfr":
+            if section and (token := NFR_TOKEN_RE.search(INLINE_CODE_RE.sub("", line))):
+                errors.append(f"{CONSTRAINTS_PATH}: '{token.group(0)}' under Quality targets is not read as a target: "
+                              "write each target as a list item, '- [NFR-nnn] [MUST|SHOULD] … — check: "
+                              "test|monitor|review (S1)'")
+            continue
+        lead, opened, nid, closed, rest = m.groups()
+        rest = NFR_EMPHASIS_RE.sub("", rest.replace("\u00a0", " "))  # a no-break space is a space (ESC-881);
+        # emphasis around `check:` and its words is ignored (ESC-893)
+        # The target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835), until it holds its
+        # check and the check list is finished, not left open at `check:` or a joiner (ESC-669), nor, for a dash-led
+        # check, empty once its bracketed groups are dropped (ESC-892; a plain `check:` never pulls in a note, ESC-900,
+        # and whether a line ends at `check:` is read before its groups are dropped): the lines after that are a note,
+        # never read for checks (ESC-667). A line that starts with a joiner goes on with the list too, unless the line
+        # above ended in a source note, which finishes it (ESC-846, ESC-847). Whatever ended the line above, a line that
+        # starts with `(`, or with a joiner and a check, goes on with it, and so does a line after a bracket left open
+        # (ESC-859); a line that starts with `— check:` goes on with a target that has no dash-led check yet (ESC-891).
+        # Once the text's last plain `check:` is not counted (its next word, brackets skipped, is not test, monitor or
+        # review, and it does not end the raw line: `check: (TBD)` is not counted), and the text holds no dash-led one,
+        # only such a line goes on (ESC-922, ESC-923): a note never supplies the check. A counted plain check wraps with
+        # every rule above, as a dash-led one does (ESC-923).
+        # The first line that does not is a note, and so is every line after it. Checks are looked for in `clean`, the
+        # text with its groups and strikethrough made spaces (ESC-898). Each line is searched once: linear.
+        # `dashes`: spans in `rest` of the dash-led checks; `plain`: of the last plain one that is a check (ESC-889).
+        dashes: list[tuple[int, int]] = []
+        plain = None
+        j, seg, off, listed, noted, brackets, cleans = i + 1, rest, 0, False, False, 0, []
+        ambiguous, segs = "", []
+        plained = False  # the text's last plain `check:` is not counted (ESC-922, ESC-923)
+        cut = ""  # that plain check's text, when the line it stopped holds a dash-led check later on (ESC-924)
+        while seg is not None:
+            before = (dashes[0] if dashes else None) or plain
+            cseg, brackets = nfr_blank(seg, brackets)  # brackets left open
+            cleans.append(cseg)
+            segs.append(NFR_STRIKE_RE.sub(lambda t: " " * len(t.group(0)), seg))
+            found_dashes = list(NFR_DASH_CHECK_RE.finditer(cseg))
+            dashes += [(off + d.start(), off + d.end()) for d in found_dashes]
+            ends = {d.end() for d in found_dashes}
+            plains = [p for p in nfr_checks(cseg) if p.end() not in ends]
+            if lone := [p for p in NFR_CHECK_RE.finditer(cseg) if p.end() not in ends]:
+                last = lone[-1]  # counted: a known next word, or the raw line ends at it (ESC-923)
+                plained = not (not seg[last.end():].strip()
+                               or (plains and plains[-1].end() == last.end() and cseg[last.end():].strip()))
+                pre = seg[:last.start()].rstrip()
+                at = len(seg) - len(seg[last.end():].lstrip())
+                cut = (pre[max(pre.rfind(" "), pre.rfind("\t")) + 1:] + " " + seg[last.start():last.end()] + " "
+                       + NFR_CHECK_WORD_RE.match(seg, at).group(0)).strip()
+            if plains:
+                plain = (off + plains[-1].start(), off + plains[-1].end())
+            chosen = (dashes[0] if dashes else None) or plain
+            if chosen != before:  # the check starts on this line: its list so far is what follows it here
+                listed = bool(nfr_check_words(cseg[chosen[1] - off:]))
+            elif chosen:
+                listed = listed or bool(nfr_check_words(cseg))
+            checked = chosen is not None
+            sourced = (checked or bool(NFR_CHECK_RE.search(cseg))) and bool(NFR_ENDS_SOURCE_RE.search(seg))
+            reading = not sourced and (not checked or (bool(dashes) and not listed)
+                                       or bool(NFR_CHECK_OPEN_RE.search(seg)))
+            seg = None
+            while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) \
+                    and marks[j] not in closer and not lines[j].startswith("#") \
+                    and not lines[j].lstrip().startswith("|") and not NFR_LEADS_RE.match(lines[j]):
+                line_j = NFR_EMPHASIS_RE.sub("", lines[j].replace("\u00a0", " ")).strip()  # ESC-881, ESC-893
+                j += 1
+                if plained and not dashes:  # after an uncounted plain `check:`, only a `— check:` line goes on
+                    goes = bool(NFR_DASH_LINE_RE.match(line_j))  # (ESC-922, ESC-923)
+                    if (noted or not goes) and NFR_DASH_CHECK_RE.search(line_j):
+                        ambiguous = cut  # the ambiguous wrap, however many lines down (ESC-924, ESC-926)
+                else:
+                    goes = bool(reading or brackets or line_j.startswith("(") or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
+                                or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))
+                                or (not dashes and NFR_DASH_LINE_RE.match(line_j)))
+                if not noted and goes:
+                    off, seg = len(rest) + 1, line_j
+                    rest += " " + line_j
+                    break
+                noted = True  # a note: the lines after it are notes too
+        i = j - 1
+        if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
+            if section:
+                errors.append(f"{CONSTRAINTS_PATH}: quality target '{opened}{nid}{closed}' has a malformed id: write "
+                              "[NFR-nnn], three digits, e.g. [NFR-001]")
+            continue
         if nid in found:
             errors.append(f"{CONSTRAINTS_PATH}: {nid} is defined twice — an id is unique and never reused")
             continue
         level = NFR_LEVEL_RE.match(rest)
-        body = rest[level.end():] if level else rest
-        check = NFR_CHECK_RE.search(body)
-        kind = check.group(1).lower() if check else ""
-        target = NFR_SOURCE_RE.sub("", body[:check.start()] if check else body)
-        missing = [what for what, ok in (("[MUST] or [SHOULD] right after the id", level),
-                                         ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
-                                         ("'— check: test', 'monitor' or 'review'", kind in NFR_CHECKS)) if not ok]
+        start = level.end() if level else 0
+        level = level or lead
+        # The checks (Leo's fail-safe rule, ESC-903 to ESC-905): each dash-led `check:` lists the words up to the next
+        # one or the text's end, and every list must be known checks, one or several joined (ESC-639), each test,
+        # monitor or review; their union is the target's checks. With no dash-led check, the last plain one that is a
+        # check (ESC-644, ESC-889). With test among them, QUAL-1 holds. The number is looked for in the whole text.
+        clean = " ".join(cleans)
+        spans = dashes or ([plain] if plain else [])
+        lists = [clean[span[1]:spans[k + 1][0] if k + 1 < len(spans) else None] for k, span in enumerate(spans)]
+        kinds, unknown = [], []
+        for text_k in lists:
+            words = nfr_check_words(text_k)
+            if words and all(w in NFR_CHECKS for w in words):
+                kinds += [w for w in dict.fromkeys(words) if w not in kinds]
+            else:
+                unknown.append(NFR_SPACES_RE.sub(" ", text_k).strip(" \t.;:—–-"))
+        known = bool(kinds) and not unknown
+        needs = "'— check: test', 'monitor' or 'review' (several joined by ',', 'and' or '+')"
+        if dashes and unknown:  # name each dash-led check that has no known word (ESC-904)
+            named = ", ".join(f"'{u[:60]}{'…' * (len(u) > 60)}'" for u in unknown if u) or "an empty one"
+            needs += f", not {named}: write the check once, as '— check: test|monitor|review'"
+        elif ambiguous and not known:  # the plain check that cut the target, and the fix (ESC-924)
+            named = f"{ambiguous[:60]}{'…' * (len(ambiguous) > 60)}"
+            needs += (f" (the plain '{named}' ends the target at its line's end, so the check on the next line is a "
+                      "note: start the next line with '— check:' or keep the check on the target's first line)")
+        # The number (ESC-921): the whole text with its bracketed groups (the source note too), its struck text and
+        # its known check lists blanked, which hold no digit once their groups are; an unknown list keeps its number,
+        # as it is the needs-check error already (ESC-904). Ids are no number (ESC-915), nor are numeric entities,
+        # `<del>`/`<s>` text and footnote markers (ESC-925). A number found only inside brackets is named (ESC-925).
+        # A `~~…~~` wrapped across the target's lines is blanked too (ESC-927), and so are known ids and links
+        # (ESC-928, ESC-937 to ESC-939). A number found only in those is named too (ESC-940).
+        def unstruck(joined: str) -> str:
+            return NFR_STRIKE_RE.sub(lambda t: " " * len(t.group(0)), joined)
+
+        def unlinked(joined: str) -> str:
+            return ids.sub(lambda t: " " * len(t.group(0)), joined)
+        own = unstruck(clean)[start:]
+        target = nfr_no_number(unlinked(own))
+        number = "a number (800 ms, 50 at once, 24 h, 99.9%)"
+        bare = not re.search(r"\d", target)
+        if bare and re.search(r"\d", nfr_no_number(unlinked(NFR_SOURCE_RE.sub("", unstruck(" ".join(segs))[start:])))):
+            number += " outside brackets: numbers inside brackets do not count"
+        elif bare and re.search(r"\d", nfr_no_number(own)):
+            number += " of its own: ids and links do not count"
+        missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
+                                         (number, re.search(r"\d", target)),
+                                         (needs, known)) if not ok]
         if missing:
             errors.append(f"{CONSTRAINTS_PATH}: quality target {nid} needs {', '.join(missing)}")
-        found[nid] = kind if kind in NFR_CHECKS else "?"
+        found[nid] = ("test" if "test" in kinds else kinds[0]) if known else "?"
     return found
 
 
@@ -3004,7 +3798,7 @@ def read_prd() -> dict | None:
 
 
 def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: str | None,
-              trunk_done: dict[str, dict], checked: set[str], corpus: str) -> None:
+              trunk_done: dict[str, dict], checked: set[str], cited_ids: set[str]) -> None:
     """PRD-1: docs/prd.md's ids are well formed, every open story serves ids the PRD defines in scope, and every In
     line and journey is served by a story (a metric: a warning). Off, with one warning, while the PRD has no SC id;
     silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4), and while
@@ -3013,7 +3807,8 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
     takes nothing away (ESC-651). Vague phrases are checked only once PRD-1 is on, on purpose: a PRD written before the
     ids never turns red.
     JRN-1 (PLAN-002): a journey whose serving stories are all done (one at least, and one of them `checked`: not
-    reconstructed) is cited by an active test title in `corpus`. An unknown done state leaves `done` empty: no JRN-1."""
+    reconstructed) is cited by an active test title (`cited_ids`), also when no story file is left in the tree: a pull
+    request deleting them all keeps the trunk's (ESC-642). An unknown done state leaves `done` empty: no JRN-1."""
     prd = read_prd()
     if prd is None:
         return
@@ -3085,6 +3880,15 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
                 warnings.append(f"story {sid}: {problem} (PRD-1; done state unknown, an error if it is not done)")
             else:
                 errors.append(f"story {sid}: {problem} (PRD-1)")
+    walkers: dict[str, list[str]] = {}  # journey → the stories that serve it
+    for sid, ids in serving.items():
+        for i in set(ids) & journeys.keys():
+            walkers.setdefault(i, []).append(sid)
+    for iid, sids in walkers.items():
+        if (all(s in done or s in trunk_done for s in sids) and any(s in checked for s in sids)
+                and iid not in cited_ids):
+            errors.append(f"journey {iid}: every story that serves it is done ({', '.join(sorted(sids))}) but no active "
+                          f"test title cites {iid}: the story that finished it adds the end-to-end test (JRN-1)")
     if not planned:  # nothing planned yet: nothing to cover the PRD with
         return
     served = {i for ids in serving.values() for i in ids}
@@ -3102,15 +3906,6 @@ def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: 
     for iid in journeys:
         if iid not in served:
             unserved.append(f"{PRD_PATH}: journey {iid} is served by no story{may} (PRD-1)")
-    walkers: dict[str, list[str]] = {}  # journey → the stories that serve it
-    for sid, ids in serving.items():
-        for i in set(ids) & journeys.keys():
-            walkers.setdefault(i, []).append(sid)
-    for iid, sids in walkers.items():
-        if (all(s in done or s in trunk_done for s in sids) and any(s in checked for s in sids)
-                and not re.search(rf"\b{re.escape(iid)}\b", corpus)):
-            errors.append(f"journey {iid}: every story that serves it is done ({', '.join(sorted(sids))}) but no active "
-                          f"test title cites {iid}: the story that finished it adds the end-to-end test (JRN-1)")
     for iid in metrics:
         if iid not in served:
             warnings.append(f"{PRD_PATH}: metric {iid} is served by no story — plan one that instruments it (an event, "
@@ -3257,6 +4052,8 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
     cited = {(corpus[max(0, m.start() - n):m.start()], m.group(1))
              for m in re.finditer(r"\.([Ss]\d+)\b", corpus) for n in lengths}
     proven: dict[str, bool] = {}  # one search per invariant, not per story
+    # The NFR and JRN ids active titles cite, read once (QUAL-1, JRN-1): `\bNFR-001\b`, as the invariants are searched
+    cited_ids = set(re.findall(r"\b((?:NFR|JRN)-\d+)\b", corpus))
     for sid in sorted(checked):
         untested = [f"{sid}.{s}" for s in judged[sid][0] if (sid, s) not in cited]
         if untested:
@@ -3268,10 +4065,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites invariant {', '.join(unproven)} (INV-1)")
         # QUAL-1 (PLAN-002): as INV-1, for the quality targets it lists whose check is a test (monitor, review: none)
-        for i in judged[sid][2]:
-            if i not in proven and targets.get(i) == "test":
-                proven[i] = bool(re.search(rf"\b{re.escape(i)}\b", corpus))
-        unproven = [i for i in judged[sid][2] if targets.get(i) == "test" and not proven[i]]
+        unproven = [i for i in judged[sid][2] if targets.get(i) == "test" and i not in cited_ids]
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites quality target {', '.join(unproven)} "
                           "(QUAL-1)")
@@ -3289,7 +4083,7 @@ def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[s
     # HARN-029: in a pull request, the trunk's copy of a done story says what it serves too (ESC-651)
     trunk_done = {sid: m for sid, m in trunk.items()
                   if (r := by_path.get(m["_path"]) or records.get(sid)) and r.get("state") in ON_TRUNK}
-    check_prd(stories, done, valid, gap, trunk_done, checked, corpus)
+    check_prd(stories, done, valid, gap, trunk_done, checked, cited_ids)
     return {"total": total, "done": done, "done_count": done_count, "ready": ready, "stories": stories,
             "unknown": gap, "reconstructed": reconstructed}
 
