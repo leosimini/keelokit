@@ -101,7 +101,8 @@
   closed story's round or Decision covered it, while `check` warned `RISKY_OPEN`. Such a commit is the open
   story's work, so the gate now refuses it as `RISKY_OPEN` until the open story's own round reaches it. A commit
   risky only by rules the closed story widened later is no open story's work, as `check` reads it, so the gate does
-  not refuse it as `RISKY_OPEN`.
+  not refuse it as `RISKY_OPEN`: only the closed stories whose closing rules make it risky judge it, so an open
+  story's round no longer clears it, and the gate refuses it as `BREAKER_STALE` of that closed story, as `check` does.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file

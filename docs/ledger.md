@@ -421,8 +421,9 @@ and into a release, with no round. So:
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
     changes nothing. A commit that names an open story is judged by its open stories' rounds only, so it stays
     `RISKY_OPEN` when only a closed story's round covers it. That holds only for a commit risky by the rules in
-    force when it landed, as `check` reads it; one risky only by rules its closed story widened later is judged by
-    any named story's round;
+    force when it landed, as `check` reads it; one risky only by a closed story's closing rules is judged only by the
+    named closed stories whose closing rules make it risky, and refused as `BREAKER_STALE` of the first of them, as
+    `check` reads it;
   - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
     `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
     that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).

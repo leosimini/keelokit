@@ -6944,8 +6944,10 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
       ESC-438); a closed upkeep story's decider's Decision alone by decision_cover. So a close or re-close with its
       rounds since the tag clears it (ESC-439), and a note under the rounds changes nothing (ESC-440). A commit that
       names an open story and is risky by the rules in force is judged by its open stories only: a closed story's
-      round or Decision does not cover it (ESC-948), as `check` reads it; one risky only by a closed story's closing
-      rules is judged by any named story's cover, as `check` calls it no open story's work (ESC-953).
+      round or Decision does not cover it (ESC-948), as `check` reads it. A commit risky only by closed stories'
+      closing rules is no open story's work (ESC-953): only the named closed stories whose closing rules make it risky
+      judge it, their cover alone clears it, and it is refused under the first of them as BREAKER_STALE (or
+      RISKY_AFTER_CLOSE), as `check` reads it (ESC-960).
     Each line names why: RISKY_NO_STORY (no story), RISKY_OPEN, BREAKER_BAD_ENTRY (several files of the id),
     BREAKER_MISSING, BREAKER_UNRESOLVED (no valid resolved round), BREAKER_STALE or RISKY_AFTER_CLOSE (a round that does
     not reach it, before or after the close); BREAKER_CONFIG when risky.toml cannot be used."""
@@ -7019,6 +7021,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     judges = {sid: story_rules(tl, [x for x in closes if x in ships]) for sid, closes in live.items() if sid in naming}
     risky_under_prefetch([(j, naming[sid]) for sid, j in judges.items() if j is not None], at, graph)
     idx = topo_index(graph)
+    by_close: dict[str, list[str]] = {}  # a commit risky by closed stories' closing rules: those stories (ESC-960)
     for sid, closes in live.items():
         judge = judges.get(sid)
         if judge is not None:
@@ -7034,7 +7037,10 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
             firsts = set(minimal)
             before_firsts = set().union(*(ancestors[c] for c in minimal))
             stop = before_firsts - firsts
-            inwork |= {x for x in cand if x in before_firsts or not reach_until(graph, [x], stop, floor, idx) & firsts}
+            mine = {x for x in cand if x in before_firsts or not reach_until(graph, [x], stop, floor, idx) & firsts}
+            inwork |= mine
+            for x in mine:
+                by_close.setdefault(x, []).append(sid)
     work = [c for c in shipped if c["sha"] in inwork]
     if not work:
         return lines
@@ -7081,9 +7087,12 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
             found.setdefault(("RISKY_NO_STORY", c["sha"]), []).append(c["sha"])
             continue
         # a commit risky by the rules in force that names an open story is that story's work: a closed story's round
-        # or Decision never covers it (fail-safe, ESC-948); one risky only by a closed story's closing rules is judged
-        # by any named story's cover, since check's risky_open calls it no open story's work (ESC-953)
-        judging = ([i for i in ids if i not in live] if c["sha"] in in_force else []) or ids
+        # or Decision never covers it (fail-safe, ESC-948); one risky only by closed stories' closing rules is no open
+        # story's work (ESC-953), so only those closed stories judge it, as check's BREAKER_STALE reads it (ESC-960)
+        if c["sha"] in in_force:
+            judging = [i for i in ids if i not in live] or ids
+        else:
+            judging = [i for i in ids if i in by_close.get(c["sha"], ())] or ids
         if any(c["sha"] in judged_by(sid)[1] for sid in judging):
             continue
         sid = judging[0]
