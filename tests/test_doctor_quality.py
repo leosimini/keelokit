@@ -1600,6 +1600,92 @@ class QualityDoctorTest(unittest.TestCase):
 
     # ── Breaker round 14 ──
 
+    @staticmethod
+    def doctor_titles(text: str, path: str = "e2e/book.spec.ts") -> list[str]:
+        """The doctor's own test-title reader (test_titles), called on `text`."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("keelokit_doctor_r14", DOCTOR)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.test_titles(text, path)
+
+    def test_PLAN_002_S4_r14_the_reader_drops_a_fixme_failing_or_skipif_js_test(self):
+        """Breaker round 14 (ESC-858): a JS/TS test marked fixme still cited its id: inside `test.describe.fixme(…)`, a
+        `describe.skip(…)` or a Vitest `describe.skipIf(cond)(…)`, or with `test.fixme()`, `test.fail()` or
+        `test.skip(…)` among its body's top-level statements. As in the Python reader, a title is inactive when its
+        test or an enclosing describe is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)`, `xit`, `xtest` or `xdescribe`,
+        or when its body calls `test.skip`, `test.fixme` or `test.fail` at its top level, with or without a
+        condition. `.runIf(…)` and `.only` stay active, and so does a call inside an `if` or another function."""
+        title = "JRN-001 a client books a slot"
+        inactive = {
+            "test.describe.fixme": f"test.describe.fixme('booking', () => {{\n  test('{title}', async ({{ page }}) => {{}})\n}})\n",
+            "test.describe.skip": f"test.describe.skip('booking', () => {{\n  test('{title}', async () => {{}})\n}})\n",
+            "describe.skip": f"describe.skip('booking', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "xdescribe": f"xdescribe('booking', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "describe.skipIf(cond)(...)": f"describe.skipIf(process.env.CI)('booking', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "test.skipIf(cond)(...)": f"test.skipIf(process.env.CI)('{title}', () => {{}})\n",
+            "xtest": f"xtest('{title}', () => {{}})\n",
+            "a describe.fixme two levels up": (f"test.describe.fixme('booking', () => {{\n  test.describe('phone', () => {{\n"
+                                               f"    test('{title}', async () => {{}})\n  }})\n}})\n"),
+            "in-body test.fixme()": f"test('{title}', async ({{ page }}) => {{\n  test.fixme();\n  await page.goto('/')\n}})\n",
+            "in-body test.fail()": f"test('{title}', async () => {{\n  test.fail();\n}})\n",
+            "in-body test.skip() after a statement": (f"test('{title}', async ({{ page }}) => {{\n  await page.goto('/')\n"
+                                                      "  test.skip()\n})\n"),
+            "in-body test.skip(cond, why)": (f"test('{title}', async ({{ browserName }}) => {{\n"
+                                             "  test.skip(browserName === 'webkit', 'flaky on webkit')\n})\n"),
+            "in-body test.fixme(cond, why)": f"test('{title}', async () => {{\n  test.fixme(!process.env.DB, 'needs a db')\n}})\n",
+        }
+        active = {
+            "an active Playwright test": f"test('{title}', async ({{ page }}) => {{\n  await page.goto('/')\n}})\n",
+            "test.skip inside an if": (f"test('{title}', async ({{ browserName }}) => {{\n  if (browserName === 'webkit') {{\n"
+                                       "    test.skip()\n  }\n})\n"),
+            "test.skip inside another function": (f"test('{title}', async ({{ page }}) => {{\n"
+                                                  "  page.on('dialog', () => { test.skip() })\n  await page.goto('/')\n})\n"),
+            "describe.runIf(cond)(...)": f"describe.runIf(process.env.CI)('booking', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "test.describe.only": f"test.describe.only('booking', () => {{\n  test('{title}', async () => {{}})\n}})\n",
+            "test.only": f"test.only('{title}', async () => {{}})\n",
+            "after a closed describe.fixme": (f"test.describe.fixme('old', () => {{\n  test('the old flow', async () => {{}})\n}})\n\n"
+                                              f"test.describe('booking', () => {{\n  test('{title}', async () => {{}})\n}})\n"),
+            "after a sibling test that calls test.fixme()": (f"test('the old flow', async () => {{\n  test.fixme()\n}})\n\n"
+                                                             f"test('{title}', async () => {{}})\n"),
+        }
+        for case, text in inactive.items():
+            with self.subTest(case):
+                self.assertNotIn(title, self.doctor_titles(text), text)
+        for case, text in active.items():
+            with self.subTest(case):
+                self.assertIn(title, self.doctor_titles(text), text)
+
+    def test_PLAN_002_S4_r14_a_fixme_failing_or_skipif_js_test_walks_no_journey_and_proves_no_target(self):
+        """Breaker round 14 (ESC-858), end to end: JRN-1 and QUAL-1 passed on a JS test inside `test.describe.fixme`,
+        with an in-body `test.fixme()` or `test.fail()`, or under Vitest's `skipIf`. They keep their errors; an active
+        test, a `test.skip` inside an `if` and a `describe.runIf` still prove the target."""
+        jrn = "JRN-001 a client books a slot"
+        nfr = "NFR-001 the day list answers within 800 ms"
+        self.base()
+        self.done("BOOK-001", QUAL_TEST)  # the target is proven: only JRN-1 is at stake
+        self.inactive_citations_keep_the_error("JRN-001", "JRN-1", [
+            ("test.describe.fixme", "e2e/book.spec.ts",
+             f"test.describe.fixme('booking', () => {{\n  test('{jrn}', async ({{ page }}) => {{}})\n}})\n"),
+            ("in-body test.fixme()", "e2e/book.spec.ts",
+             f"test('{jrn}', async ({{ page }}) => {{\n  test.fixme();\n  await page.goto('/')\n}})\n"),
+            ("describe.skipIf(cond)(...)", "e2e/book.spec.ts",
+             f"describe.skipIf(process.env.CI)('booking', () => {{\n  it('{jrn}', () => {{}})\n}})\n"),
+        ])
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("in-body test.fail()", "e2e/perf.spec.ts", f"test('{nfr}', async () => {{\n  test.fail();\n}})\n"),
+            ("test.skipIf(cond)(...)", "e2e/perf.spec.ts", f"test.skipIf(process.env.CI)('{nfr}', () => {{}})\n"),
+        ])
+        self.active_citations_count((
+            ("an active Playwright test", "e2e/perf.spec.ts",
+             f"test('{nfr}', async ({{ page }}) => {{\n  await page.goto('/')\n}})\n"),
+            ("test.skip inside an if", "e2e/perf.spec.ts",
+             f"test('{nfr}', async ({{ browserName }}) => {{\n  if (browserName === 'webkit') {{\n    test.skip()\n  }}\n}})\n"),
+            ("describe.runIf(cond)(...)", "e2e/perf.spec.ts",
+             f"describe.runIf(process.env.CI)('perf', () => {{\n  it('{nfr}', () => {{}})\n}})\n"),
+        ))
+
     R14_WRAPS = (("a bracket on the next line", " monitor", "(Grafana p95 alert) and test (S1)"),
                  ("per-check sources", " monitor (S1)", "and test (S2)"),
                  ("a wrap inside a bracket", " monitor (Grafana", "p95 alert) and test (S1)"),
