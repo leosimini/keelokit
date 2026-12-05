@@ -168,18 +168,26 @@ TITLE_DIRS = ("apps", "packages", "e2e", "tests", "test")  # tests/ and test/: P
 VENDORED = {"node_modules", ".venv", "venv", "site-packages", "__pycache__", ".tox", ".nox"}
 # A Python test's name cites ids with underscores: test_AUTH_001_S1_works → "test AUTH-001.S1 works".
 PY_CITE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*)_(\d+)(?:_([Ss]\d+))?(?=_|$)")
-# Title of an active test/describe call. `.skip`, `.todo`, `xit` and friends never match, so a
-# skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds: active.
-TEST_TITLE_RE = re.compile(
-    r"(?<![\w.])(?:it|test|describe|test\.describe)"
-    r"(?:\.(?:only|concurrent|serial|parallel|(?:each|runIf)\((?:[^()]|\([^()]*\))*\)))*\s*\(\s*(['\"`])((?:\\.|(?!\1).)*)\1",
-    re.S,
-)
-# A call that opens a test, describe or hook block, active or not, up to its `(`: `test.describe.fixme(`,
-# `describe.skipIf(cond)(`, `xit(`, `test.skip(` (ESC-858). Group 1 is the dotted name, arguments left out.
-TEST_CALL_RE = re.compile(
-    r"(?<![\w.])(x?(?:it|test|describe)(?:\.(?:(?:each|for|skipIf|runIf)\((?:[^()]|\([^()]*\))*\)|\w+))*)\s*\(")
-TEST_CALL_ARGS_RE = re.compile(r"\((?:[^()]|\([^()]*\))*\)")
+# What the JS/TS test-title reader reads, in one pass (js_test_titles):
+# - `call`: a call that opens a test, describe or hook block, active or not, up to its `(`: `test.describe.fixme(`,
+#   `xit(`, `test.skip(` (ESC-858), then its title if a string comes first (`title1`). A modifier that takes arguments
+#   (TEST_ARG_MODIFIERS: `describe.skipIf(cond)(…)`) ends the name: its arguments are matched by bracket depth, to any
+#   depth (ESC-883), and the rest of the chain is read after them;
+# - `chain`: a `)` followed by more of a chain up to its `(` (`)('perf'`, `).only(`), then a title (`title2`);
+# - `open`, `close`: any other bracket;
+# - `callee`: a name called right here, with `.skip` (`dot`) or not: `ctx.skip(`, `this.skip(`, `skip(` (ESC-882).
+# Only an active test or describe has a title that counts (js_titled): `.skip`, `.todo`, `xit` and friends never do,
+# so a skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds.
+TEST_TITLE = r"(?:\s*(?P<{q}>['\"`])(?P<{t}>(?:\\.|(?!(?P={q})).)*)(?P={q}))?"
+JS_TOKEN_RE = re.compile(
+    r"(?<![\w.])(?P<call>x?(?:it|test|describe)(?:\.\w+)*)\s*(?P<cparen>\()" + TEST_TITLE.format(q="q1", t="title1")
+    + r"|\)(?P<chain>(?:\.\w+)*)\s*(?P<paren>\()" + TEST_TITLE.format(q="q2", t="title2")
+    + r"|(?P<open>[(\[{])|(?P<close>[)\]}])"
+    + r"|(?<![\w$.])(?P<callee>[A-Za-z_$][\w$]*)\s*(?P<dot>\.\s*skip\b)?(?=\s*\()",
+    re.S)
+TEST_ARG_MODIFIERS = {"each", "for", "skipIf", "runIf"}
+TEST_TITLED_MODIFIERS = {"only", "concurrent", "serial", "parallel", "each", "runIf"}
+JS_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*")
 # Modifiers that keep a test a test (`test.only(…)`); any other (`test.beforeEach`, `test.describe`) opens no test.
 TEST_MODIFIERS = {"only", "concurrent", "serial", "parallel", "each", "for", "runIf", "skip", "fixme", "todo",
                   "skipIf", "failing", "fails", "fail"}
@@ -747,44 +755,156 @@ def test_titles(text: str, path: str = "") -> list[str]:
     return js_test_titles(strip_js_comments(text))
 
 
+def js_word_before(text: str, at: int) -> int:
+    """Where the identifier that ends at `at` starts (`at` itself when none does)."""
+    while at and (text[at - 1].isalnum() or text[at - 1] in "_$"):
+        at -= 1
+    return at
+
+
+def js_space_before(text: str, at: int) -> int:
+    """Where the blanks that end at `at` start."""
+    while at and text[at - 1].isspace():
+        at -= 1
+    return at
+
+
+def js_after_function(text: str, paren: int) -> bool:
+    """Whether the `(` at `paren` opens the parameters of a `function`: `function (`, `async function named(`,
+    `function* (`. Reads back only over blanks, a name and `*`, so no two brackets read the same text."""
+    i = js_space_before(text, paren)
+    j = js_word_before(text, i)
+    if text[j:i] != "function":
+        i = js_space_before(text, j)
+        if i and text[i - 1] == "*":
+            i = js_space_before(text, i - 1)
+        j = js_word_before(text, i)
+    return text[j:i] == "function"
+
+
+def js_skip_names(text: str, brace: int, params: tuple[int, int, bool] | None) -> tuple[set[str], set[str]]:
+    """For the `{` at `brace` inside a test call: the names whose `.skip(…)` skips the test, and the names whose own
+    call does (ESC-882). The body of an arrow whose first parameter is `ctx` (`(ctx) => {`, `ctx => {`) gives
+    `{"ctx"}`; one that destructures `skip` from it (`({ expect, skip }) => {`) gives `skip` (or what it is renamed to)
+    in the second set; a `function` body adds `this` (Mocha's `this.skip()`). Any other `{` gives two empty sets.
+    `params` is the test call's last parameter list: (its `(`, its `)`, whether `function` precedes it)."""
+    i = js_space_before(text, brace)
+    arrow = i >= 2 and text[i - 2:i] == "=>"
+    if arrow:
+        i = js_space_before(text, i - 2)
+    if not (params and params[1] == i - 1 and (arrow or params[2])):  # `(…) => {` or `function (…) {`
+        j = js_word_before(text, i)
+        return ({text[j:i]}, set()) if arrow and JS_NAME_RE.fullmatch(text[j:i]) else (set(), set())
+    receivers, bare = {"this"} if not arrow else set(), set()
+    first = text[params[0] + 1:params[1]].strip()
+    if first.startswith("{"):  # destructured: `{ expect, skip }`, `{ skip: s = noop }`
+        for entry in first[1:first.find("}")].split(","):
+            key, _, alias = entry.partition(":")
+            key = key.partition("=")[0].strip()
+            alias = alias.partition("=")[0].strip() or key
+            if key == "skip" and JS_NAME_RE.fullmatch(alias):
+                bare.add(alias)
+    else:  # `ctx`, `ctx: TestContext`, `ctx, other`
+        name = re.split(r"[,:=]", first, maxsplit=1)[0].strip()
+        if JS_NAME_RE.fullmatch(name):
+            receivers.add(name)
+    return receivers, bare
+
+
+def js_titled(names: list[str]) -> bool:
+    """Whether a call named `names` (`["test", "describe", "only"]`) has a title that counts (TEST_TITLED_MODIFIERS)."""
+    rest = names[1:]
+    if names[0] == "test" and rest[:1] == ["describe"]:
+        rest = rest[1:]
+    return names[0] in ("it", "test", "describe") and all(n in TEST_TITLED_MODIFIERS for n in rest)
+
+
 def js_test_titles(text: str) -> list[str]:
     """Active JS/TS test and describe titles (`text`: comments already left out). As in the Python reader, a title is
     inactive when its test or a describe that encloses it is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)` (or
     `.failing`, `.fails`, `.fail`), `xit`, `xtest` or `xdescribe`, chains too (`test.describe.fixme(…)`), or when a
     top-level statement of its body calls `test.skip(…)`, `test.fixme(…)` or `test.fail(…)`, with or without a
-    condition (ESC-858). `.runIf(…)` and `.only` stay active, and so does such a call inside an `if` or another
-    function. Blocks are found by matching brackets from the call that opens each: a closer that does not match the
-    innermost open bracket is ignored. The title itself is skipped, but no other string, template or regex literal is
-    tracked, so a bracket in one can shift the blocks (a known limit, as with comments). Two passes: linear."""
+    condition (ESC-858), or the test context's skip (ESC-882): `<first parameter>.skip(…)` (`(ctx) => { ctx.skip() }`),
+    a `skip(…)` destructured from the first parameter (`({ skip }) => { skip() }`), or `this.skip(…)` in a `function`
+    body (Mocha). `.runIf(…)` and `.only` stay active, and so does such a call inside an `if` or another function.
+    Blocks are found by matching brackets from the call that opens each: a closer that does not match the innermost
+    open bracket is ignored. A modifier's arguments (`describe.skipIf(!existsSync(join(dir, 'db')))(…)`) are matched
+    the same way, to any depth (ESC-883). A string right after a call's `(` (the title) is skipped, but no other
+    string, template or regex literal is tracked, so a bracket in one can shift the blocks (a known limit, as with
+    comments). One regex pass and one over the calls, and each look back reads only the blanks and names before one
+    bracket: linear."""
     blocks: list[tuple[bool, int]] = []  # each call that opens a block: (found off, the call that encloses it or -1)
     tests: list[bool] = []  # whether that call is a test (`it`, `test`, not a describe or a hook)
     titles: list[tuple[str, int]] = []  # each title, and the call it belongs to
-    stack: list[tuple[str, int, int]] = []  # open brackets: (bracket, its call or -1, the innermost call at it or -1)
-    token = re.compile(TEST_CALL_RE.pattern + r"|([(\[{])|([)\]}])")
+    # Open brackets: (bracket, its call or -1, the innermost call at it or -1, where it is, more). `more` is, for the
+    # `(` of a modifier's arguments, the call's names so far; for a `(` right inside a test call, whether `function`
+    # precedes it; for a `{` right inside a test call, js_skip_names; else None.
+    stack: list[tuple[str, int, int, int, object]] = []
+    params: dict[int, tuple[int, int, bool]] = {}  # each test call's last parameter list, as js_skip_names takes it
     pairs = {")": "(", "]": "[", "}": "{"}
-    found = {m.start(): m for m in TEST_TITLE_RE.finditer(text)}  # each title, by where its call starts
-    skip = 0  # the end of the last title: a bracket in it is no block
-    for m in token.finditer(text):
-        if m.start() < skip:
-            continue
-        if m.group(2):
-            stack.append((m.group(2), -1, stack[-1][2] if stack else -1))
-            continue
-        if m.group(3):
-            if stack and stack[-1][0] == pairs[m.group(3)]:
-                stack.pop()
-            continue
-        names = TEST_CALL_ARGS_RE.sub("", m.group(1)).split(".")
+
+    def innermost() -> int:
+        return stack[-1][2] if stack else -1
+
+    def test_at_top() -> int:
+        """The test call whose `(` is the innermost open bracket, or -1."""
+        return stack[-1][1] if stack and stack[-1][1] != -1 and tests[stack[-1][1]] else -1
+
+    def found_off(call: int) -> None:
+        blocks[call] = (True, blocks[call][1])
+
+    def call(names: list[str], paren: int, title: str | None, block: bool = False) -> None:
+        """A call named `names` whose block opens at the `(` at `paren`, or (unless `block`) whose modifier's arguments
+        do; `title`: the string right after that `(`, if any."""
+        if not block and len(names) > 1 and names[-1] in TEST_ARG_MODIFIERS:
+            stack.append(("(", -1, innermost(), paren, names))
+            return
         if names[0] == "test" and len(names) == 2 and names[1] in ("skip", "fixme", "fail") \
                 and len(stack) >= 2 and stack[-1][0] == "{" and stack[-2][1] != -1 and tests[stack[-2][1]]:
-            blocks[stack[-2][1]] = (True, blocks[stack[-2][1]][1])  # a top-level statement of a test's body
+            found_off(stack[-2][1])  # a top-level statement of a test's body
         off = names[0].startswith("x") or any(n in TEST_OFF_MODIFIERS for n in names[1:])
-        blocks.append((off, stack[-1][2] if stack else -1))
+        blocks.append((off, innermost()))
         tests.append(names[0] in ("it", "test", "xit", "xtest") and all(n in TEST_MODIFIERS for n in names[1:]))
-        stack.append(("(", len(blocks) - 1, len(blocks) - 1))
-        if (title := found.get(m.start())) is not None:
-            titles.append((title.group(2), len(blocks) - 1))
-            skip = title.end()
+        stack.append(("(", len(blocks) - 1, len(blocks) - 1, paren, None))
+        if title is not None and js_titled(names):
+            titles.append((title, len(blocks) - 1))
+
+    def open_bracket(bracket: str, at: int) -> None:
+        more, test = None, test_at_top()
+        if test != -1:
+            more = js_after_function(text, at) if bracket == "(" \
+                else js_skip_names(text, at, params.get(test)) if bracket == "{" else None
+        stack.append((bracket, -1, innermost(), at, more))
+
+    def close_bracket(bracket: str, at: int) -> list[str] | None:
+        """Closes the innermost bracket if `bracket` matches it; the call's names when it held a modifier's arguments."""
+        if not stack or stack[-1][0] != pairs[bracket]:
+            return None
+        opener, _, _, start, more = stack.pop()
+        if isinstance(more, list):
+            return more
+        if opener == "(" and (test := test_at_top()) != -1:
+            params[test] = (start, at, bool(more))
+        return None
+
+    for m in JS_TOKEN_RE.finditer(text):
+        if m.group("call"):
+            call(m.group("call").split("."), m.start("cparen"), m.group("title1"))
+        elif m.group("paren") is not None:  # `)` then more of a chain: `)('perf', …)`, `).only(`, or any `)(`
+            names = close_bracket(")", m.start())
+            if names is None:
+                open_bracket("(", m.start("paren"))
+            else:  # a modifier's arguments end: the chain goes on
+                more_names = m.group("chain").split(".")[1:]
+                call(names + more_names, m.start("paren"), m.group("title2"), block=not more_names)
+        elif m.group("open"):
+            open_bracket(m.group("open"), m.start())
+        elif m.group("close"):
+            close_bracket(m.group("close"), m.start())
+        elif stack and stack[-1][0] == "{" and isinstance(stack[-1][4], tuple):  # a call at a test body's top level
+            receivers, bare = stack[-1][4]
+            if m.group("callee") in (receivers if m.group("dot") else bare):
+                found_off(stack[-2][1])
     inactive: list[bool] = []  # in order: a call encloses only later ones
     for off, parent in blocks:
         inactive.append(off or (parent != -1 and inactive[parent]))
