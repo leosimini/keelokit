@@ -59,6 +59,8 @@ partial or blobless clones are recorded here, not fixed, since the CI's checks j
 - `check`'s closed-story codes keep their reading of `[ledger] since`, risky.toml's since on a side branch, reverts
   made where their target never was, and reverts taken on their word in a partial clone; RISKY_OPEN and the gate do
   not inherit them (ESC-441, ESC-442, ESC-451, ESC-453). The coordinator holds those for HARN-025.
+- The gate's time grows with the square of the closed risky stories it ships: every close gets a full-history walk
+  through round_cover (1000, 2000, 4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (ESC-947).
 - The gate stops a release only where it is asked: Keelokit's `scripts/release.sh`. A generated project's
   ship-release does not call it yet (a follow-up story on the coordinator's list).
 
@@ -213,7 +215,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
     `git log`, the bounded revert walk, revert chains and reverts of merges, commits naming two stories, ids with no
     or several files, trailer case, odd tags, `--tip` spellings, the strict and committed since, the pull request's
     merged view, no crash; the summary 0.28 s before and 0.33 s now on this repo, `check` unchanged.
-- Round 13 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 2 findings: ESC-947, ESC-948 · not fixed, a person's Decision is needed
+- Round 13 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 2 findings: ESC-947, ESC-948 · ESC-948 to fix, ESC-947 recorded as a known limitation (Context), by Leo's call (2026-12-05: fix ESC-948 fail-safe, one more round)
   - Past the cap: round 13 run by Leo's call (2026-12-05: one more round on each release blocker).
   - ESC-947 (LOW, time): the release gate grows with the square of the closed risky stories it ships (1000, 2000,
     4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (that part predates this story).
