@@ -95,8 +95,13 @@ Once a command holds `<<`, `reading_problem` judges what bash runs from its here
 substitution in a heredoc body whose delimiter is unquoted, nested ones too, as a command of its own (whichever program
 reads the body, a message heredoc's included), and the text a heredoc or a here-string feeds a line that holds a shell
 or another program that runs its input (`STDIN_RUNNERS`: shells, `source`, `.`, ssh, xargs, …), as a script; for xargs,
-the line with the text appended. The message-heredoc strip is judged both ways: as on main, and dropping only a body the
-lexer reads as a heredoc, with the same delimiter, starting on the line right after its opener's (round 2: a quote or
+the line with the text appended. The message-heredoc strip is judged both ways: as on main, and in a strict reading that drops a body
+only where all of these hold (round 3, the coordinator's simpler rule, replacing one that trusted the lexer): every line
+before the opener's is plain (no quote, `$`, backtick, bracket, brace, parenthesis, separator, `#`, backslash, `<`, `>`
+or carriage return), the opener's line is a plain git command and its opener and nothing else (a plain `cd` or
+`git add` joined by `&&` may come first), or the one exact `git commit -m "$(cat <<'EOF'` form whose body is followed by
+a line starting with `)"`, the body ends at a line that is exactly its delimiter (with `<<-`, after its leading tabs), at most one body per
+command, and the lexer reads a heredoc with the same delimiter there, (round 2: a quote or
 a substitution left open at the end of the opener's line carries that line on, and bash starts the body later; a
 newline inside a substitution reads none of the outer command's heredocs), on a simple command with no such program (a `<<` in quotes or a
 comment, or `echo git commit; bash <<E`, drops nothing there). For xargs, what it is fed is judged as the command it
@@ -123,6 +128,14 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
 - Over-block: decoding is applied where bash doesn't decode (every `$'…'` in the stateless pass): a harmless text that
   decodes to a refused word is refused.
 - Cap: quotes, substitutions and expansions nested more than 64 deep are refused (EXPANSIONS_WHY).
+- Lexer (round 3): the lexer reads a shift inside an array subscript followed by a word and a blank as a heredoc
+  opener, and closes a substitution at a case pattern's parenthesis; quotes nested in a parameter expansion inside
+  double quotes can desync it too. The message strip no longer trusts it on any line that could hold these (the strict
+  reading's plain-line rule); elsewhere such a misread can only move what the spelled-out readings decode, and the
+  stateless pass, which keeps no quote state, still decodes it.
+- Over-block (round 3): a message heredoc whose opener line, or any line before it, is not plain (a quoted `-m`, a
+  pipe, a second message heredoc) is read as commands in the strict reading: a message that mentions a refused
+  action is refused there. Write the message to a file and use `-F file`, or open the heredoc on a plain line.
 - Speed (round 2, fail-closed, accepted by the coordinator): text fed to a shell or to xargs is judged again as a
   script, and a body of parameter expansions fed to a shell spelled out three ways: at 80 KB a heredoc of many lines fed
   to bash takes about 5 s against main's 2.3 s, a body of `${x:-a}` fed to bash 2.6 s against 0.7 s (3.7x), a heredoc
@@ -158,3 +171,15 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
     expansions, 3.7x, are known limitations (the coordinator's call).
   - 0 regressions against main, 0 new over-blocks on everyday commands, 0 holes in 4,000 inputs wrapped in the story's
     constructs; about 13,000 runs.
+- Round 3 · head 1ae40d3626a7d0f1fbbc87fb500200ea470faaad · 2 findings (2 HIGH fail-open, open on main): ESC-910, ESC-911 · fixed in the commit that records this round
+  - HIGH, open on main: a shift inside an array subscript, followed by a word and a blank, on a line that also commits,
+    was read by the lexer as a heredoc opener; both strips dropped the next line, which bash runs. ESC-910.
+  - HIGH, open on main: a case pattern's parenthesis inside a substitution, or quotes nested in a parameter expansion
+    inside double quotes, desynced the lexer on a line that opens a message heredoc; both strips dropped a line bash
+    runs. ESC-911.
+  - The third round in a row where the strip failed open through a lexer misread: the coordinator's call replaces the
+    strict strip with a simpler conservative rule (plain opener line after plain lines, see Result) instead of patching
+    the misreads, which are known limitations above.
+  - 0 regressions against main in about 14,000 runs (10,300 against the oracle), 0 new over-blocks, no new speed
+    finding.
+  - Note: a round 4 past the cap of three is the coordinator's call, so the new rule meets a cold breaker of its own.

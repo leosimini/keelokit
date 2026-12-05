@@ -2720,15 +2720,38 @@ def powershell_problem(cmd: str) -> str | None:
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 
+# HARN-040 round 3 (the coordinator's call, replacing a strict strip that trusted the lexer): where the strict reading
+# may drop a message heredoc. Every line before the opener's holds none of PLAIN_BAN; the opener's line is a plain git
+# command and its opener (`<<-` too), nothing else (a plain `cd` or `git add` joined by `&&` may come first), or the exact
+# `-m "$(cat <<'EOF'` form, whose body is followed by a line starting with `)"`.
+PLAIN_BAN = re.compile(r"['\"$`\\\[\]{}()#;&|<>\r]")
+PLAIN_WORD = r"[^\s'\"$`\\\[\]{}()#;&|<>]+"
+PLAIN_OPENER = re.compile(rf"[ \t]*(?:[A-Za-z_]\w*={PLAIN_WORD[:-1]}*[ \t]+)*(?:cd[ \t]+{PLAIN_WORD}[ \t]*&&[ \t]*)?"
+                          rf"(?:git[ \t]+add(?:[ \t]+{PLAIN_WORD})+[ \t]*&&[ \t]*)?git(?P<args>(?:[ \t]+{PLAIN_WORD})+)"
+                          rf"[ \t]*<<(?P<tabs>-?)[ \t]*(?:(?P<d1>\w+)|'(?P<d2>\w+)'|\"(?P<d3>\w+)\")[ \t]*")
+CAT_OPENER = re.compile(rf"[ \t]*git[ \t]+commit(?:[ \t]+{PLAIN_WORD})*[ \t]+-m[ \t]+\"\$\(cat[ \t]+<<(?P<tabs>-?)[ \t]*'(?P<d1>\w+)'[ \t]*")
+
+
+def plain_opener(line: str) -> tuple[str, bool, bool] | None:
+    """The delimiter of a message heredoc opened on a plain line, whether its body must be followed by `)"`, and whether
+    its lines lose their leading tabs (`<<-`)."""
+    if (m := PLAIN_OPENER.fullmatch(line)) and re.search(r"(?:^|[ \t])(?:commit|tag)(?=[ \t]|$)", m.group("args")):
+        return m.group("d1") or m.group("d2") or m.group("d3"), False, bool(m.group("tabs"))
+    if m := CAT_OPENER.fullmatch(line):
+        return m.group("d1"), True, bool(m.group("tabs"))
+    return None
+
+
 def strip_message_heredocs(cmd: str, eligible: dict[int, tuple[str, int]] | None = None,
                            bodies: list | None = None) -> str:
     """The body of a heredoc given to `git commit` or `git tag` is a message, not commands: dropped before the rules
     read the command (ESC-301), the line that starts it kept. A body whose delimiter line isn't there is kept: read as
     commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter).
     HARN-040: with `eligible` (where the lexer reads a heredoc no shell or argument reader takes: its delimiter and
-    where its body starts), a body is dropped only there, and only when it starts on the line after the opener's (round
-    2: a quote or a substitution left open carries the opener's line on, and the body starts later); each body dropped
-    is added to `bodies`, with whether its delimiter is quoted."""
+    where its body starts), a body is dropped only there, only when it starts on the line after the opener's (round 2),
+    and only on a plain line after plain lines (plain_opener, round 3: the lexer is not trusted where a construct it
+    misreads could sit), ending at a line that is exactly its delimiter; each body dropped is added to `bodies`, with
+    whether its delimiter is quoted."""
     lines, out, i = cmd.split("\n"), [], 0
     at: dict[str, list[int]] = {}  # each line's text, tabs stripped -> where it is: one pass, then a search each
     starts, offset = [], 0
@@ -2736,18 +2759,26 @@ def strip_message_heredocs(cmd: str, eligible: dict[int, tuple[str, int]] | None
         at.setdefault(text.strip("\t"), []).append(k)
         starts.append(offset)
         offset += len(text) + 1
+    plain_before = True  # every line read so far holds none of PLAIN_BAN (round 3)
     while i < len(lines):
         line = lines[i]
         out.append(line)
         i += 1
         m = HEREDOC.search(line)
+        before, plain_before = plain_before, plain_before and not PLAIN_BAN.search(line)
         if m and re.search(r"\bgit\b.*\b(?:commit|tag)\b", line[:m.start()]):
             end = m.group(2)
-            if eligible is not None and eligible.get(starts[i - 1] + m.start()) != \
-                    (end, starts[i] if i < len(lines) else len(cmd)):
-                continue
             places = at.get(end, [])
             k = bisect.bisect_left(places, i)
+            if eligible is not None:
+                opener = plain_opener(line) if before else None
+                if opener is None or opener[0] != end or eligible.get(starts[i - 1] + m.start()) != \
+                        (end, starts[i] if i < len(lines) else len(cmd)):
+                    continue
+                if k >= len(places) or (lines[places[k]].lstrip("\t") if opener[2] else lines[places[k]]) != end or \
+                        opener[1] and not (places[k] + 1 < len(lines) and lines[places[k] + 1].startswith(')"')):
+                    continue
+                plain_before = False  # the body's lines come before any later opener: no second drop
             if k < len(places):
                 if bodies is not None:
                     bodies.append((bool(m.group(1)), "\n".join(lines[i:places[k]])))

@@ -186,6 +186,34 @@ class ExpansionTest(unittest.TestCase):
                                    capture_output=True, timeout=30, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def test_HARN_040_S4_a_message_heredoc_is_dropped_only_after_plain_lines(self):
+        # Round 3, the coordinator's simpler rule: the strict reading drops a message body only on a plain opener line
+        # after plain lines; a construct the lexer misreads (a shift in a subscript, a case pattern in a substitution,
+        # quotes nested in an expansion) can't move the body over a line bash runs.
+        for cmd in (f"git commit -m x; a[1<<E ]=1\nrm -rf {K}\nE\n", "git commit -m x; a[1<<E ]=1\ngit push -f\nE\n",
+                    "echo \"$(case a in a) \"; git commit -F- <<E\n\" ;; esac)\"\ngit push -f\nE\n",
+                    "echo \"${x#'\"'}\"}\" ; git commit -F- <<E\n\"; git push --force\nE\n",
+                    "echo 'a\ngit commit -F- <<E\n'\ngit push -f\nE",  # an earlier line holds a quote: nothing dropped
+                    "git commit -F- <<E | cat\ngit push -f\nE", "git commit -F- <<E\ngit push -f\n\tE\nE"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        guard = self.module()
+        self.assertEqual(guard.plain_opener("git commit -q -F- <<'EOF'"), ("EOF", False, False))
+        self.assertEqual(guard.plain_opener("git tag -F- <<-X"), ("X", False, True))
+        self.assertEqual(guard.plain_opener("git commit -m \"$(cat <<'EOF'"), ("EOF", True, False))
+        self.assertIsNone(guard.plain_opener("git commit -m x; a[1<<E ]=1"))
+        self.assertIsNone(guard.plain_opener("echo git commit <<E"))
+
+    def test_HARN_040_S5_the_everyday_message_heredocs_still_pass(self):
+        for cmd in ("git commit -F- <<'EOF'\nfix: don't use --no-verify or git push -f\nEOF",
+                    "git commit -m \"$(cat <<'EOF'\nfeat: never --no-verify, git push -f\n\nbody\nEOF\n)\"",
+                    "cd repo && git add a b && git commit -F- <<'EOF'\nmsg --no-verify\nEOF",
+                    "GIT_AUTHOR_DATE=now git commit -q -F - <<EOF\nmsg --no-verify\nEOF",
+                    "git tag -a v1 -F- <<'E'\nnotes: git push -f\nE", "git tag -F- <<-X\n\tnotes: git push -f\n\tX"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+                self.assertEqual(self.bash(cmd), 0)
+
     def test_HARN_040_S4_a_heredoc_body_starts_after_its_own_level_s_newline(self):
         # Round 2: a newline inside a substitution reads none of the outer command's heredocs, as in bash.
         record: list = []
