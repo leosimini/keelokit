@@ -110,14 +110,14 @@ unbalanced parenthesis or brace are judged together, one per line, so a body of 
 judgment (round 1).
 
 Known limitations (fail-closed, or no worse than main, since main's readings are always judged):
-- Variables set earlier in the same command (`x=-n; git commit $x`, `read`, `printf -v`, arrays) are not followed: no
-  conservative rule falls out of a reader that doesn't run the shell. On main too.
+- Variables set earlier in the same command (an assignment, `read`, `printf -v`, arrays) are not followed when a later
+  word expands them: no conservative rule falls out of a reader that doesn't run the shell. On main too.
 - Other expansions that can build a word from a variable's value (`${x:offset}`, `${x^^}`, `${x@P}`, indirection,
   `$x` itself) are not spelled out; only forms whose result can be a word written in the command are.
 - Mixed choices: each reading replaces every default form the same way (all by their word, or all by nothing); a
   command needing some replaced and others not is judged only through those two and the unexpanded text.
-- Text a shell reads from a pipe or a process substitution of a command that prints it (`echo … | bash`,
-  `bash <(…)`) is not judged as a script; a heredoc or a here-string on the same line is. On main too.
+- Text a shell reads from a pipe or a process substitution of a command that prints it is not judged as a script; a
+  heredoc or a here-string on the same line is. On main too.
 - A command substitution outside a heredoc body is judged as main judges it (main's rules don't read every rule inside
   `$(…)`). On main too.
 - Rules that lose track of quotes after an apostrophe in a comment or a heredoc body, with no expansion in the command,
@@ -141,7 +141,9 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
 - Speed (round 2, fail-closed, accepted by the coordinator): text fed to a shell or to xargs is judged again as a
   script, and a body of parameter expansions fed to a shell spelled out three ways: at 80 KB a heredoc of many lines fed
   to bash takes about 5 s against main's 2.3 s, a body of `${x:-a}` fed to bash about 5 s against 1.1 s (4.6x, measured again in round 4), a heredoc
-  of 70 KB fed to xargs about 3 s against 0.8 s. All far under the hook entry's 45 s guard budget.
+  of 70 KB fed to xargs about 3 s against 0.8 s. All far under the hook entry's 45 s guard budget. Round 5: a long list
+  of here-strings fed to shells grows faster than linearly and reaches the hook entry's budget near 50 KB, where the
+  hook blocks the call (fail-closed).
 - The harness-removal rule doesn't look past command runners other than a few (`xargs`, `timeout` and the like in
   front of a removal, or a removal's target piped into xargs): on main too, with no expansion involved (round 1). What
   a heredoc or a here-string feeds xargs is also judged as the command xargs runs, without xargs in front.
@@ -194,3 +196,7 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
     figure for parameter expansions fed to a shell corrected to 4.6x; 0 regressions (the first reading is byte for byte
     main's strip, 0 differences on 3,000 inputs), 0 new over-blocks on everyday forms, about 6,000 oracle runs.
   - The coordinator's call: no more rounds of this session's; the coordinator's final cold breaker is round 5.
+- Round 5 · head d84d7e30548ac7d657e9077122890b4004c46726 · clean
+  - Coordinator's final cold breaker: about 106,000 inputs and about 12,200 oracle runs; 0 regressions against main. Every reading main judges is still judged, and the guard's errors block.
+  - Out of scope and open on main, sent to the backlog: runner names hidden by quoting or indirection; brace expansion; other programs that run text they are given (patch input, an editor set to a shell, other interpreters, git plumbing); shell-in-shell nesting deeper than three levels.
+  - Speed (LOW, fail-closed): a long list of here-strings fed to shells grows faster than linearly and reaches the hook budget near 50 KB; recorded as a known limitation.
