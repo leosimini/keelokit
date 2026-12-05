@@ -163,29 +163,38 @@ VENDORED = {"node_modules", ".venv", "venv", "site-packages", "__pycache__", ".t
 # A Python test's name cites ids with underscores: test_AUTH_001_S1_works → "test AUTH-001.S1 works".
 PY_CITE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*)_(\d+)(?:_([Ss]\d+))?(?=_|$)")
 # What the JS/TS test-title reader reads, in one pass (js_test_titles):
-# - `call`: a call that opens a test, describe or hook block, active or not, up to its `(`: `test.describe.fixme(`,
-#   `xit(`, `test.skip(` (ESC-858), then its title if a string comes first (`title1`). A modifier that takes arguments
-#   (TEST_ARG_MODIFIERS: `describe.skipIf(cond)(…)`) ends the name: its arguments are matched by bracket depth, to any
-#   depth (ESC-883), and the rest of the chain is read after them;
+# - `call`: a call that starts with a describe or test alias (JS_DESCRIBES, JS_TESTS) and opens a test, describe or
+#   hook block, active or not, up to its `(`: `test.describe.fixme(`, `xit(`, `test.skip(` (ESC-858), then its title
+#   if a string comes first (`title1`). A modifier that takes arguments (`describe.skipIf(cond)(…)`, `test.for([…])(…)`)
+#   ends the name: its arguments are matched by bracket depth, to any depth (ESC-883), and the rest of the chain is
+#   read after them;
 # - `chain`: a `)` followed by more of a chain up to its `(` (`)('perf'`, `).only(`), then a title (`title2`);
 # - `open`, `close`: any other bracket;
 # - `callee`: a name called right here, with `.skip` (`dot`) or not: `ctx.skip(`, `this.skip(`, `skip(` (ESC-882).
-# Only an active test or describe has a title that counts (js_titled): `.skip`, `.todo`, `xit` and friends never do,
+# Only an active test or describe has a title that counts (js_kind): `.skip`, `.todo`, `xit` and friends never do,
 # so a skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds.
+# The one alias table (ESC-884, ESC-885): what opens a describe, what opens a test, and the modifiers either chains,
+# in any order. An x-prefixed form (`xcontext`, `xsuite`, `xspecify`) never runs.
+JS_DESCRIBES = ("describe", "context", "suite")
+JS_TESTS = ("test", "it", "specify")
+# Modifier → (whether it takes arguments, whether its block never runs). A title under `.for(…)` or `.each(…)` is read
+# as written, so `test.for([1, 2])('NFR-001 … %i', …)` cites NFR-001. `fails` (Vitest), `failing` (Jest) and `fail`
+# (Playwright) mark an expected failure, like xfail. Any other name in a chain (`test.beforeEach`, `test.step`,
+# `test.describe.configure`, `context.route`) opens no test and no describe.
+JS_MODIFIERS = {
+    "only": (False, False), "concurrent": (False, False), "sequential": (False, False), "serial": (False, False),
+    "parallel": (False, False), "each": (True, False), "for": (True, False), "runIf": (True, False),
+    "skip": (False, True), "todo": (False, True), "fixme": (False, True), "skipIf": (True, True),
+    "fails": (False, True), "failing": (False, True), "fail": (False, True),
+}
 TEST_TITLE = r"(?:\s*(?P<{q}>['\"`])(?P<{t}>(?:\\.|(?!(?P={q})).)*)(?P={q}))?"
 JS_TOKEN_RE = re.compile(
-    r"(?<![\w.])(?P<call>x?(?:it|test|describe)(?:\.\w+)*)\s*(?P<cparen>\()" + TEST_TITLE.format(q="q1", t="title1")
+    r"(?<![\w.])(?P<call>x?(?:" + "|".join(JS_DESCRIBES + JS_TESTS) + r")(?:\.\w+)*)\s*(?P<cparen>\()" + TEST_TITLE.format(q="q1", t="title1")
     + r"|\)(?P<chain>(?:\.\w+)*)\s*(?P<paren>\()" + TEST_TITLE.format(q="q2", t="title2")
     + r"|(?P<open>[(\[{])|(?P<close>[)\]}])"
     + r"|(?<![\w$.])(?P<callee>[A-Za-z_$][\w$]*)\s*(?P<dot>\.\s*skip\b)?(?=\s*\()",
     re.S)
-TEST_ARG_MODIFIERS = {"each", "for", "skipIf", "runIf"}
-TEST_TITLED_MODIFIERS = {"only", "concurrent", "serial", "parallel", "each", "runIf"}
 JS_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*")
-# Modifiers that keep a test a test (`test.only(…)`); any other (`test.beforeEach`, `test.describe`) opens no test.
-TEST_MODIFIERS = {"only", "concurrent", "serial", "parallel", "each", "for", "runIf", "skip", "fixme", "todo",
-                  "skipIf", "failing", "fails", "fail"}
-TEST_OFF_MODIFIERS = {"skip", "fixme", "todo", "skipIf", "failing", "fails", "fail"}  # a block that never runs
 # What a project can be (.keelokit/profile.toml `traits`). A rule with `needs` applies only when the
 # profile lists every trait it needs, so a plugin without UI or hosting isn't held to UI or deploy
 # rules. No profile file → every rule applies (projects from before profiles).
@@ -788,22 +797,32 @@ def js_skip_names(text: str, brace: int, params: tuple[int, int, bool] | None) -
     return receivers, bare
 
 
-def js_titled(names: list[str]) -> bool:
-    """Whether a call named `names` (`["test", "describe", "only"]`) has a title that counts (TEST_TITLED_MODIFIERS)."""
-    rest = names[1:]
-    if names[0] == "test" and rest[:1] == ["describe"]:
-        rest = rest[1:]
-    return names[0] in ("it", "test", "describe") and all(n in TEST_TITLED_MODIFIERS for n in rest)
+def js_kind(names: list[str]) -> str | None:
+    """"test" or "describe" for a call named `names` (`["context", "skip"]`, `["test", "describe", "only"]`, `["xit"]`)
+    that opens one by the alias table (JS_DESCRIBES, JS_TESTS, JS_MODIFIERS), active or not; None for any other
+    (`test.beforeEach`, `test.step`, `context.route`)."""
+    head, rest = names[0].removeprefix("x"), names[1:]
+    kind = "test" if head in JS_TESTS else "describe"
+    if head == "test" and rest[:1] == ["describe"]:  # Playwright: test.describe(…)
+        kind, rest = "describe", rest[1:]
+    return kind if all(n in JS_MODIFIERS for n in rest) else None
+
+
+def js_off(names: list[str]) -> bool:
+    """Whether the block a call named `names` opens never runs: an x-prefixed form, or a modifier such as `skip`."""
+    return names[0].startswith("x") or any(JS_MODIFIERS.get(n, (False, False))[1] for n in names[1:])
 
 
 def js_test_titles(text: str) -> list[str]:
     """Active JS/TS test and describe titles (`text`: comments already left out). As in the Python reader, a title is
     inactive when its test or a describe that encloses it is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)` (or
-    `.failing`, `.fails`, `.fail`), `xit`, `xtest` or `xdescribe`, chains too (`test.describe.fixme(…)`), or when a
+    `.failing`, `.fails`, `.fail`) or x-prefixed (`xit`, `xcontext`), chains too (`test.describe.fixme(…)`), by the
+    alias table (JS_DESCRIBES, JS_TESTS, JS_MODIFIERS: `context.skip(…)`, `suite.todo(…)`, ESC-885), or when a
     top-level statement of its body calls `test.skip(…)`, `test.fixme(…)` or `test.fail(…)`, with or without a
     condition (ESC-858), or the test context's skip (ESC-882): `<first parameter>.skip(…)` (`(ctx) => { ctx.skip() }`),
     a `skip(…)` destructured from the first parameter (`({ skip }) => { skip() }`), or `this.skip(…)` in a `function`
-    body (Mocha). `.runIf(…)` and `.only` stay active, and so does such a call inside an `if` or another function.
+    body (Mocha). `.runIf(…)`, `.only`, `.for(…)`, `.each(…)`, `concurrent`, `sequential`, `serial` and `parallel`
+    stay active (ESC-884), and so does such a call inside an `if` or another function.
     Blocks are found by matching brackets from the call that opens each: a closer that does not match the innermost
     open bracket is ignored. A modifier's arguments (`describe.skipIf(!existsSync(join(dir, 'db')))(…)`) are matched
     the same way, to any depth (ESC-883). A string right after a call's `(` (the title) is skipped, but no other
@@ -833,17 +852,20 @@ def js_test_titles(text: str) -> list[str]:
     def call(names: list[str], paren: int, title: str | None, block: bool = False) -> None:
         """A call named `names` whose block opens at the `(` at `paren`, or (unless `block`) whose modifier's arguments
         do; `title`: the string right after that `(`, if any."""
-        if not block and len(names) > 1 and names[-1] in TEST_ARG_MODIFIERS:
+        if not block and len(names) > 1 and JS_MODIFIERS.get(names[-1], (False, False))[0]:
             stack.append(("(", -1, innermost(), paren, names))
             return
         if names[0] == "test" and len(names) == 2 and names[1] in ("skip", "fixme", "fail") \
                 and len(stack) >= 2 and stack[-1][0] == "{" and stack[-2][1] != -1 and tests[stack[-2][1]]:
             found_off(stack[-2][1])  # a top-level statement of a test's body
-        off = names[0].startswith("x") or any(n in TEST_OFF_MODIFIERS for n in names[1:])
-        blocks.append((off, innermost()))
-        tests.append(names[0] in ("it", "test", "xit", "xtest") and all(n in TEST_MODIFIERS for n in names[1:]))
+        elif stack and stack[-1][0] == "{" and isinstance(stack[-1][4], tuple) and names[1:] == ["skip"] \
+                and names[0] in stack[-1][4][0]:
+            found_off(stack[-2][1])  # the test context's skip, named like an alias: `(context) => { context.skip() }`
+        kind = js_kind(names)
+        blocks.append((js_off(names), innermost()))
+        tests.append(kind == "test")
         stack.append(("(", len(blocks) - 1, len(blocks) - 1, paren, None))
-        if title is not None and js_titled(names):
+        if title is not None and kind is not None:  # an inactive one is dropped at the end
             titles.append((title, len(blocks) - 1))
 
     def open_bracket(bracket: str, at: int) -> None:
