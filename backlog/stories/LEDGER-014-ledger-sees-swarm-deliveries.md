@@ -92,3 +92,12 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     wider ESC-359 drop (by story, and loose task commits): it drops what it cannot vouch for.
   - Held: ESC-349's fix under re-attack (side-branch reverts, reverts of merges and of reverts, rewound trunks,
     shallow cuts), linear time to 8k deliveries, the documented SWARM_MERGES cap, stacked branches.
+- Round 5 · head 03749705efda2430bdce7c917af5a8b60f720ecd · 1 finding: ESC-956 · to fix, the same symptom as ESC-943 (Leo's call of 2026-12-05 for it)
+  - ESC-956 (MEDIUM, a gap in 7324c1e): one squash commit naming two tasks (two `Swarm-Task:` trailers, or GitHub's
+    squash body where each squashed message is a `* ...` paragraph and git reads only the last one's trailers) lands
+    both, yet both branches stay `in-progress` in the full path: `landed` took tasks only from single-task pieces. To
+    fix: a trunk commit that belongs to a story lands every valid task its message names on a `Swarm-Task:` line; it
+    is still no delivery of its own (no on-trunk entry from a multi-task commit).
+  - Held: ESC-943's single-task squash and pick, work added after the landing, hostile trailers (U+2028, CR,
+    control and bidi characters), linear time to 4000 squashed branches, the SWARM_MERGES cap.
+
