@@ -2778,6 +2778,10 @@ def strip_message_heredocs(cmd: str, eligible: dict[int, tuple[str, int]] | None
                 if k >= len(places) or (lines[places[k]].lstrip("\t") if opener[2] else lines[places[k]]) != end or \
                         opener[1] and not (places[k] + 1 < len(lines) and lines[places[k] + 1].startswith(')"')):
                     continue
+                # Round 4: bash may end a body at a line that only starts with the delimiter (in `$(…)`, the delimiter
+                # and the closing parenthesis): the first such line must be the one the body ends at.
+                if any((lines[j].lstrip("\t") if opener[2] else lines[j]).startswith(end) for j in range(i, places[k])):
+                    continue
                 plain_before = False  # the body's lines come before any later opener: no second drop
             if k < len(places):
                 if bodies is not None:

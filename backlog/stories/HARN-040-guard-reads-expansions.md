@@ -100,7 +100,7 @@ only where all of these hold (round 3, the coordinator's simpler rule, replacing
 before the opener's is plain (no quote, `$`, backtick, bracket, brace, parenthesis, separator, `#`, backslash, `<`, `>`
 or carriage return), the opener's line is a plain git command and its opener and nothing else (a plain `cd` or
 `git add` joined by `&&` may come first), or the one exact `git commit -m "$(cat <<'EOF'` form whose body is followed by
-a line starting with `)"`, the body ends at a line that is exactly its delimiter (with `<<-`, after its leading tabs), at most one body per
+a line starting with `)"`, the body ends at a line that is exactly its delimiter (with `<<-`, after its leading tabs) and no line before it starts with the delimiter word (round 4), at most one body per
 command, and the lexer reads a heredoc with the same delimiter there, (round 2: a quote or
 a substitution left open at the end of the opener's line carries that line on, and bash starts the body later; a
 newline inside a substitution reads none of the outer command's heredocs), on a simple command with no such program (a `<<` in quotes or a
@@ -133,12 +133,14 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
   double quotes can desync it too. The message strip no longer trusts it on any line that could hold these (the strict
   reading's plain-line rule); elsewhere such a misread can only move what the spelled-out readings decode, and the
   stateless pass, which keeps no quote state, still decodes it.
+- Over-block (round 4): a message whose body holds a line starting with its delimiter word, before the line that ends
+  it, is read as commands in the strict reading (bash may end the body there, inside a substitution).
 - Over-block (round 3): a message heredoc whose opener line, or any line before it, is not plain (a quoted `-m`, a
   pipe, a second message heredoc) is read as commands in the strict reading: a message that mentions a refused
   action is refused there. Write the message to a file and use `-F file`, or open the heredoc on a plain line.
 - Speed (round 2, fail-closed, accepted by the coordinator): text fed to a shell or to xargs is judged again as a
   script, and a body of parameter expansions fed to a shell spelled out three ways: at 80 KB a heredoc of many lines fed
-  to bash takes about 5 s against main's 2.3 s, a body of `${x:-a}` fed to bash 2.6 s against 0.7 s (3.7x), a heredoc
+  to bash takes about 5 s against main's 2.3 s, a body of `${x:-a}` fed to bash about 5 s against 1.1 s (4.6x, measured again in round 4), a heredoc
   of 70 KB fed to xargs about 3 s against 0.8 s. All far under the hook entry's 45 s guard budget.
 - The harness-removal rule doesn't look past command runners other than a few (`xargs`, `timeout` and the like in
   front of a removal, or a removal's target piped into xargs): on main too, with no expansion involved (round 1). What
@@ -183,3 +185,12 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
   - 0 regressions against main in about 14,000 runs (10,300 against the oracle), 0 new over-blocks, no new speed
     finding.
   - Note: a round 4 past the cap of three is the coordinator's call, so the new rule meets a cold breaker of its own.
+- Round 4 · head 73f8dbfd8ecb0f57cd1cbfeefee38682aff5abcf · 1 finding (1 LOW fail-open, open on main): ESC-912 · fixed in the commit that records this round
+  - LOW, open on main: inside a substitution bash ends a heredoc body at a line holding the delimiter followed by the
+    substitution's closing parenthesis; both strips look only for a line that is exactly the delimiter, so a later lone
+    delimiter line made them drop the commands bash runs between the two. The strict reading now drops nothing when a
+    line before the body's end starts with the delimiter word, in both forms (the coordinator's call). ESC-912.
+  - The round-3 over-block (a message on a line that isn't plain, read as commands) confirmed as documented; the speed
+    figure for parameter expansions fed to a shell corrected to 4.6x; 0 regressions (the first reading is byte for byte
+    main's strip, 0 differences on 3,000 inputs), 0 new over-blocks on everyday forms, about 6,000 oracle runs.
+  - The coordinator's call: no more rounds of this session's; the coordinator's final cold breaker is round 5.

@@ -50,17 +50,14 @@ class ExpansionTest(unittest.TestCase):
     @unittest.skipUnless(BASH, "needs bash")
     def test_HARN_040_S4_bash_acts_on_each_regression(self):
         # The oracle: bash runs each in a throwaway directory with git and rm as logging stubs, and does what the guard
-        # refuses (a hook-skipping commit, removing the harness, writing Claude Code's settings).
+        # refuses (a hook-skipping commit, removing the harness, writing Claude Code's settings). The stubs are shell
+        # functions bash imports from its environment, in a shell it starts too: no file is made executable.
         for cmd in REGRESSIONS:
             with self.subTest(cmd=cmd), tempfile.TemporaryDirectory() as d:
-                os.makedirs(f"{d}/bin")
                 os.makedirs(f"{d}/w/.claude")
-                for name in ("git", "rm"):
-                    with open(f"{d}/bin/{name}", "w") as f:
-                        f.write(f"#!/bin/sh\necho {name} \"$@\" >> {d}/log\n")
-                    os.chmod(f"{d}/bin/{name}", 0o700)
+                stubs = {f"BASH_FUNC_{name}%%": f"() {{ echo {name} \"$@\" >> {d}/log; }}" for name in ("git", "rm")}
                 subprocess.run([BASH, "-c", cmd], cwd=f"{d}/w", capture_output=True, stdin=subprocess.DEVNULL,
-                               env={"PATH": f"{d}/bin:/usr/bin:/bin", "LC_ALL": "C"}, timeout=10)
+                               env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", **stubs}, timeout=10)
                 log = ""
                 if os.path.exists(f"{d}/log"):
                     with open(f"{d}/log") as f:
@@ -194,7 +191,10 @@ class ExpansionTest(unittest.TestCase):
                     "echo \"$(case a in a) \"; git commit -F- <<E\n\" ;; esac)\"\ngit push -f\nE\n",
                     "echo \"${x#'\"'}\"}\" ; git commit -F- <<E\n\"; git push --force\nE\n",
                     "echo 'a\ngit commit -F- <<E\n'\ngit push -f\nE",  # an earlier line holds a quote: nothing dropped
-                    "git commit -F- <<E | cat\ngit push -f\nE", "git commit -F- <<E\ngit push -f\n\tE\nE"):
+                    "git commit -F- <<E | cat\ngit push -f\nE", "git commit -F- <<E\ngit push -f\n\tE\nE",
+                    # round 4: in `$(…)` bash ends the body at the delimiter followed by the closing parenthesis
+                    "git commit -m \"$(cat <<'EOF'\nmsg\nEOF)\"\ngit push -f\nEOF\n)\"",
+                    "git commit -F- <<'EOF'\nmsg\nEOF \ngit push -f\nEOF"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
         guard = self.module()
