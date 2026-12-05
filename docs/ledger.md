@@ -721,23 +721,34 @@ list, and nothing else: no difference, no attribution (a `Swarm-Task:` alone att
 | Fact | Gives, in the story's `swarm` list |
 |---|---|
 | a non-merge commit off the trunk on `origin/swarm/<task>` with `Part-of: <ID>` and one `Swarm-Task: <task>`, that same task | `{"task", "state": "in-progress", "branch": "swarm/<task>", "head": <the branch's tip>, …}`; `convoy`: the open convoy whose vessel is that branch sealed on that head (as `delivered` reads it), else null |
-| a non-merge trunk commit that belongs to a story (its own `Story:`/`Part-of:`, an active ledger-corrections row, else the trunk merges that bring it with one) and names `<task>` | `{"task", "state": "on-trunk", "branch": null, "head": null, …}` for each task it names, under that task's own story; `"state": "reverted"` once a revert on the trunk undid it (as a `Story:` commit's revert is read); `convoy`: the convoy that brought it, read as an on-trunk story's convoy is |
+| a non-merge trunk commit that belongs to a story (its own `Story:`/`Part-of:`, an active ledger-corrections row, else the trunk merges that bring it with one or with a row) and names `<task>` | `{"task", "state": "on-trunk", "branch": null, "head": null, …}` for each task it names, under that task's own story; `"state": "reverted"` once a revert on the trunk undid it (as a `Story:` commit's revert is read); `convoy`: the convoy that brought it, read as an on-trunk story's convoy is |
 
 A trunk commit that belongs to a story lands every task it names, by its `Swarm-Task:` trailer or a line that is
-`Swarm-Task: <task>` (indented or not, in its trailer block or not), one rule for every squash format. That task's
-branch is no longer listed in progress, and the task is listed once, `on-trunk` (`reverted` once a revert undoes the
-commit), under its own story: the one its `swarm/<task>` branch's deliveries name while that branch is on origin, else
-the commit's stories. A task is never listed under a story its branch does not name. A shallow clone reading a
+`Swarm-Task: <task>` (indented or not, in its trailer block or not), one rule for every squash format. The key on such
+a line is read as git reads a trailer's: any letter case, spaces or tabs after the colon or none, the value stripped.
+It is still a whole line: a mention in the middle of a line names nothing. A trailer-less merge with an active
+ledger-corrections row attributes the commits it brings, for the swarm list as for `check`. That task's branch is no
+longer listed in progress, and the task is listed once, `on-trunk` (`reverted` once a revert undoes the commit), under
+its own story. That story is the one its `swarm/<task>` branch's deliveries name, while that branch is on origin and
+that story has a file. Otherwise it is each story named on a `Story:` or `Part-of:` line in the same paragraph of the
+commit message as the task's `Swarm-Task:` line (paragraphs are split on blank lines: a `* ` paragraph of GitHub's
+squash body, or the trailer block). Otherwise it is the commit's own stories. So deleting the branches after a landing
+moves nothing, and a commit that belongs to a story never lists a task under no story. A shallow clone reading a
 snapshot drops the in-progress entries such a commit lands by the same rule, corrections rows included, and every
 in-progress entry of a story a commit since names.
+
+The lists hold at most 10000 entries in all stories together (`SWARM_ENTRIES`; the environment variable
+`KEELOKIT_SWARM_ENTRIES` can lower it, never raise it). Past that the list is cut, and `swarm.error` says it was cut
+at that number.
 
 Each entry: `{task, state, branch, head, commits (oldest first), authors (sorted), convoy}`, one per story, task,
 state and convoy; `authors` are the commits' author names as recorded (no mailmap),
 cut to 200 characters (control characters, tabs and newlines shown as `?`). A task id is `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`; a commit on a swarm branch with none, or with two
 different ones, is no delivery, nor is one on a branch outside `swarm/<task>`. `--json` adds `swarm: {error}` (null, or why
-the lists are empty: whatever goes wrong reading Swarm's trailers is never a crash). `show` lists the deliveries
-under *swarm deliveries* (task · state · branch@head · convoy · authors), and each listed commit's task and author
-under it; `show --json`'s commits add `author` and `swarm_task`. A snapshot carries the lists; an entry of the wrong
+the lists are empty or cut: whatever goes wrong reading Swarm's trailers is never a crash). `show` lists the deliveries
+under *swarm deliveries* (task · state · branch@head · convoy · authors), and under each listed commit every task it
+holds and its author; `show --json`'s commits add `author`, `swarm_tasks` (every task of the story's list the commit
+holds, in order) and `swarm_task` (the first of them, or null). A snapshot carries the lists; an entry of the wrong
 shape (a key missing or extra, a control character, tab or newline in a name) is left out, never the snapshot; a shallow clone
 whose snapshot is behind the trunk leaves out the snapshot's trunk deliveries (on-trunk, reverted) when a revert
 landed since, or may have (a history it cannot read back, a rewritten trunk): it cannot vouch for them now.

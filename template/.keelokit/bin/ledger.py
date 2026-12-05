@@ -2051,11 +2051,16 @@ SWARM_BRANCH = "refs/remotes/origin/swarm/"
 SWARM_TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")   # a task id that is one: no slash, no control character
 SWARM_AUTHOR = 200             # longest author name kept
 SWARM_MERGES = 2000            # at most this many attributing merges are walked to find a delivery's story
+SWARM_ENTRIES = 10000          # at most this many swarm entries in all stories' lists; past it the list is cut (ESC-972)
 SWARM_BITS = 1024              # wanted commits per pass of attributing_merges: a mask holds at most this many bits
 SWARM_PASSES = 4               # at most this many passes per arrival (SWARM_BITS × SWARM_PASSES pieces found per arrival)
 SWARM_STATES = ("in-progress", "on-trunk", "reverted")
 SWARM_UNSAFE = Screen()   # in a name: control and format characters, tab and newline too (ESC-348, HARN-022)
 SWARM_KEYS = {"task", "state", "branch", "head", "commits", "authors", "convoy"}
+
+
+class SwarmCut(Exception):
+    """apply_swarm's list reached SWARM_ENTRIES: it stops there (ESC-972)."""
 
 
 def swarm_task(trailers: list[tuple[str, str]]) -> str | None:
@@ -2065,36 +2070,80 @@ def swarm_task(trailers: list[tuple[str, str]]) -> str | None:
     return task if task and SWARM_TASK.fullmatch(task) else None
 
 
-SWARM_TASK_LINE = "Swarm-Task: "
+SWARM_LINE = re.compile(r"(swarm-task|part-of|story):[ \t]*", re.IGNORECASE | re.ASCII)
+SWARM_KEY = re.compile(r"swarm-task:", re.IGNORECASE | re.ASCII)
+
+
+def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
+    """task -> the story ids named on `Story:`/`Part-of:` lines of each paragraph (lines between blank lines) that holds
+    a `Swarm-Task:` line naming it, one set per paragraph, shared by that paragraph's tasks (memory stays linear in the
+    message, whatever its stories × tasks; paragraph_stories joins them). A line names a key as git reads a trailer's (ESC-970): the key in any ASCII letter case,
+    spaces or tabs after the colon optional, the value stripped; still a whole line, leading spaces and tabs aside, so
+    a mention mid-line names nothing. Anywhere in the message: a squash of several deliveries keeps each one's lines,
+    in its trailer block or not (GitHub's squash body, where each squashed message is a `* ` paragraph, ESC-956),
+    indented or not (git's SQUASH_MSG indents each squashed message, ESC-957). Split on newlines only, so U+2028 and
+    other separators make no new line."""
+    if not SWARM_KEY.search(message):
+        return {}
+    found: dict[str, list[frozenset]] = {}
+    tasks: dict[str, None] = {}
+    stories: set[str] = set()
+    for raw in [*message.split("\n"), ""]:
+        line = raw.lstrip(" \t")
+        if not line.rstrip(" \t\r"):  # a blank line ends a paragraph
+            if tasks:
+                shared = frozenset(stories)
+                for task in tasks:
+                    found.setdefault(task, []).append(shared)
+            tasks, stories = {}, set()
+            continue
+        m = SWARM_LINE.match(line)
+        if m is None:
+            continue
+        value = line[m.end():].strip()
+        if m.group(1).lower() != "swarm-task":
+            stories.update(story_ids(value))
+        elif SWARM_TASK.fullmatch(value):
+            tasks[value] = None
+    return found
+
+
+def paragraph_stories(groups: list[frozenset], keep, seen: dict) -> set[str]:
+    """The stories of a task's paragraphs (swarm_paragraphs) that are in `keep` (the stories with a file); `seen` keeps
+    each paragraph's answer, so a paragraph is read once whatever the number of its tasks."""
+    out: set[str] = set()
+    for group in groups:
+        if group not in seen:
+            seen[group] = {sid for sid in group if sid in keep}
+        out |= seen[group]
+    return out
 
 
 def swarm_task_lines(message: str) -> set[str]:
-    """The task ids a message names on lines that are exactly `Swarm-Task: <task>` (leading spaces and tabs, trailing
-    spaces, tabs and CR aside), anywhere in it: a squash of several deliveries keeps each one's line, in its trailer
-    block or not (GitHub's squash body, ESC-956), indented or not (git's SQUASH_MSG indents each squashed message,
-    ESC-957). Split on newlines only, so U+2028 and other separators make no new line."""
-    if SWARM_TASK_LINE not in message:
-        return set()
-    return {task for raw in message.split("\n") if (line := raw.lstrip(" \t")).startswith(SWARM_TASK_LINE)
-            and SWARM_TASK.fullmatch(task := line.rstrip(" \t\r")[len(SWARM_TASK_LINE):])}
+    """The task ids a message names on `Swarm-Task:` lines (swarm_paragraphs)."""
+    return set(swarm_paragraphs(message))
 
 
-def landing_tasks(commit: dict) -> set[str]:
-    """Every task a trunk commit names: its `Swarm-Task:` lines and its trailer's one task. If the commit is a story's,
-    it landed each of them (the full history and the snapshot path read it alike, ESC-958)."""
-    tasks = swarm_task_lines(commit["message"])
+def landing_tasks(commit: dict) -> dict[str, list[frozenset]]:
+    """Every task a trunk commit names, each with the stories its paragraph names: its `Swarm-Task:` lines
+    (swarm_paragraphs) and its trailer's one task (the trailer block's stories). If the commit is a story's, it landed
+    each of them (the full history and the snapshot path read it alike, ESC-958)."""
+    tasks = swarm_paragraphs(commit["message"])
     task = swarm_task(commit["trailers"])
-    return tasks | {task} if task else tasks
+    if task and task not in tasks:
+        tasks[task] = [frozenset(commit["story"]) | frozenset(commit["part_of"])]
+    return tasks
 
 
-def landings(log: list[dict], graph: dict, arrival_of: dict, fixed: dict) -> dict[str, tuple[set, set]]:
-    """Non-merge trunk commit that names a task (landing_tasks) -> (those tasks, the stories it belongs to): its own
-    Story:/Part-of:, an active ledger-corrections row on it (`fixed`: commit -> stories), and, with no trailer of its
-    own, the merges that attribute it. One rule for every squash format: a commit that belongs to a story lands every
-    task it names (ESC-956, ESC-957, ESC-966). The full history and the snapshot path read it alike."""
+def landings(log: list[dict], graph: dict, arrival_of: dict, fixed: dict) -> dict[str, tuple[dict, set]]:
+    """Non-merge trunk commit that names a task (landing_tasks) -> (those tasks, each with its paragraph's stories; the
+    stories the commit belongs to): its own Story:/Part-of:, an active ledger-corrections row on it (`fixed`: commit ->
+    stories), and, with no trailer of its own, the merges that attribute it (a merge's row counts as its trailer,
+    ESC-971). One rule for every squash format: a commit that belongs to a story lands every task it names (ESC-956,
+    ESC-957, ESC-966). The full history and the snapshot path read it alike."""
     named = {c["sha"]: (c, tasks) for c in log if len(c["parents"]) < 2 and (tasks := landing_tasks(c))}
     via = attributing_merges(graph, log, arrival_of, [sha for sha, (c, _) in named.items()
-                                                       if not (c["story"] or c["part_of"])])
+                                                       if not (c["story"] or c["part_of"])], fixed)
     return {sha: (tasks, set(c["story"]) | set(c["part_of"]) | fixed.get(sha, set())
                   | (set() if c["story"] or c["part_of"] else via.get(sha, set())))
             for sha, (c, tasks) in named.items()}
@@ -2121,8 +2170,10 @@ def placed_anchor(placed: tuple) -> str:
     return next(iter(placed[1]))
 
 
-def attributing_merges(graph: dict, log: list[dict], arrival_of: dict, wanted: list[str]) -> dict[str, set[str]]:
-    """commit -> the story ids of the trunk merges that bring it (their trailers cover it: docs/ledger.md, "Trailers").
+def attributing_merges(graph: dict, log: list[dict], arrival_of: dict, wanted: list[str],
+                       fixed: dict | None = None) -> dict[str, set[str]]:
+    """commit -> the story ids of the trunk merges that bring it (their trailers cover it: docs/ledger.md, "Trailers";
+    an active corrections row on a merge, `fixed`: commit -> stories, counts as its trailer, as `check` reads it, ESC-971).
     Only the commits of its own arrival can bring a commit, so everything stays inside one arrival's group; at most
     SWARM_MERGES merges are asked. One pass per group (HARN-022): each commit of the group gets the set of wanted
     commits it reaches (a bit mask, parents before children), and a merge brings what its other parents reach and its
@@ -2136,10 +2187,11 @@ def attributing_merges(graph: dict, log: list[dict], arrival_of: dict, wanted: l
         if a in groups:
             groups[a].add(sha)
     found: dict[str, set[str]] = {}
+    fixed = fixed or {}
     budget = SWARM_MERGES
     for a, group in sorted(groups.items()):
         merges = sorted(m for m in group if len(graph.get(m, ())) > 1 and m in by_sha
-                        and (by_sha[m]["story"] or by_sha[m]["part_of"]))
+                        and (by_sha[m]["story"] or by_sha[m]["part_of"] or fixed.get(m)))
         if not merges:
             continue
         parents_of = {x: [p for p in graph.get(x, ()) if p in group] for x in group}
@@ -2160,14 +2212,14 @@ def attributing_merges(graph: dict, log: list[dict], arrival_of: dict, wanted: l
         # child of its commit read it, so memory stays linear in the group whatever the frontier (ESC-358, ESC-362),
         # and at most SWARM_PASSES passes keep the time linear too.
         for first in range(0, len(want), SWARM_BITS):
-            swarm_pass(graph, by_sha, parents_of, order, children, asked, want, first, found)
+            swarm_pass(graph, by_sha, parents_of, order, children, asked, want, first, found, fixed)
         if budget <= 0:
             return found
     return found
 
 
 def swarm_pass(graph: dict, by_sha: dict, parents_of: dict, order: list[str], children: dict, asked: set,
-               want: list[str], first: int, found: dict) -> None:
+               want: list[str], first: int, found: dict, fixed: dict | None = None) -> None:
     """One pass of attributing_merges over a group, for want[first:first + SWARM_BITS]: each commit's mask of the
     wanted commits it reaches (parents before children, dropped once the last child read it); an asked merge brings
     what its other parents reach and its first parent does not."""
@@ -2185,7 +2237,7 @@ def swarm_pass(graph: dict, by_sha: dict, parents_of: dict, order: list[str], ch
             for p in parents[1:]:
                 if p in parents_of:
                     other |= reach[p]
-            ids = by_sha[x]["story"] + by_sha[x]["part_of"]
+            ids = by_sha[x]["story"] + by_sha[x]["part_of"] + sorted((fixed or {}).get(x, ()))
             for i in set_bits(other & ~mainline):
                 found.setdefault(want[first + i], set()).update(ids)
         for p in parents_of[x]:
@@ -2217,6 +2269,14 @@ def group_order(parents_of: dict[str, list[str]]) -> list[str]:
     return out
 
 
+def swarm_entries_cap() -> int:
+    """SWARM_ENTRIES, or lower: KEELOKIT_SWARM_ENTRIES can lower the cap, never raise it (as a test does)."""
+    try:
+        return max(0, min(SWARM_ENTRIES, int(os.environ.get("KEELOKIT_SWARM_ENTRIES", SWARM_ENTRIES))))
+    except ValueError:
+        return SWARM_ENTRIES
+
+
 def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph: dict, placed: tuple, refs: dict,
                 book: dict, asked: set = frozenset(), known: dict | None = None, fixed: dict | None = None) -> str | None:
     """Fill each story's `swarm` list (docs/ledger.md, "Harbor and Swarm"): a delivery not yet integrated is an origin
@@ -2224,19 +2284,26 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
     branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless that task
     landed: a non-merge trunk commit that belongs to a story (its own Story:/Part-of:, an active corrections row on it,
     `fixed`: commit -> stories, else the merges that attribute it) lands every task it names, by its trailer or a
-    `Swarm-Task: <task>` line, indented or not (landings: ESC-359's rule, as the shallow path; ESC-943, ESC-956,
-    ESC-957, ESC-966). Each landed task is listed once, on-trunk (`reverted` once a revert on the trunk undid that
-    commit), by the convoy that brought it, under its own story: the one its swarm/<task> branch's deliveries name
-    while that branch is on origin, else the landing's stories; never under a story its branch does not name
-    (ESC-964, ESC-965). A commit on a swarm branch naming two tasks is no delivery; merges are no deliveries. Never
-    raises: whatever is wrong, the lists stay empty and the answer is the error."""
+    `Swarm-Task: <task>` line, indented or not, its key spelled as git reads one (landings: ESC-359's rule, as the
+    shallow path; ESC-943, ESC-956, ESC-957, ESC-966, ESC-970, ESC-971). Each landed task is listed once, on-trunk
+    (`reverted` once a revert on the trunk undid that commit), by the convoy that brought it, under its own story: the
+    one its swarm/<task> branch's deliveries name while that branch is on origin and that story has a file, else the
+    stories named in the same paragraph of the landing message as its `Swarm-Task:` line, else the landing's stories
+    (ESC-964, ESC-965, ESC-969). A commit on a swarm branch naming two tasks is no delivery; merges are no deliveries.
+    At most SWARM_ENTRIES entries in all (KEELOKIT_SWARM_ENTRIES can lower it): past it the list is cut and the answer
+    says so (ESC-972). Never raises: whatever is wrong, the lists stay empty and the answer is the error."""
     try:
         for rec in records.values():
             rec["swarm"] = []
         entries: dict[tuple, dict] = {}
+        cap = swarm_entries_cap()
+        cut = False
 
         def add(sid: str, task: str, state: str, convoy, branch, head, commit: dict) -> None:
-            e = entries.setdefault((sid, task, state, -1 if convoy is None else convoy), {
+            key = (sid, task, state, -1 if convoy is None else convoy)
+            if key not in entries and len(entries) >= cap:
+                raise SwarmCut  # the list stops here, so the work stays bounded too (ESC-972)
+            e = entries.setdefault(key, {
                 "task": task, "state": state, "branch": branch, "head": head, "commits": {}, "convoy": convoy})
             e["commits"][commit["sha"]] = commit["ct"]
 
@@ -2255,37 +2322,47 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                         open_heads[(v["branch"], v["head"])] = n
         arrival_of = placed[0]
         # every non-merge trunk commit that names a task (its trailer, or a `Swarm-Task:` line in its trailer block or
-        # not, ESC-956, indented or not, ESC-957) and the stories it belongs to (corrections too, ESC-966)
+        # not, ESC-956, indented or not, ESC-957, in git's spelling, ESC-970), each with its paragraph's stories, and
+        # the stories it belongs to (corrections too, on it or on a merge that brings it, ESC-966, ESC-971)
         landing = {sha: (tasks, members & records.keys())
                    for sha, (tasks, members) in landings(log, graph, arrival_of, fixed or {}).items()}
         # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-943)
         landed = {task for tasks, members in landing.values() if members for task in tasks}
         # each task's own story: the stories its swarm/<task> branch's deliveries name, while that branch is on origin
+        # (those with a story file count, ESC-969)
         own: dict[str, set] = {}
-        for sid, entry in sorted(branches.items()):
-            for c in entry["commits"]:
-                task = swarm_task(c["trailers"])
-                ref = f"{SWARM_BRANCH}{task}"
-                if (task is None or ref not in names or not c["mask"] >> names[ref] & 1
-                        or len(graph.get(c["sha"], ())) > 1):
-                    continue
-                own.setdefault(task, set()).add(sid)
-                if sid in records and task not in landed:
-                    branch, head = f"swarm/{task}", refs[ref]
-                    add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
         places = convoy_places(book, log, placed)
         reverted = revert_status(log, graph)
         by_sha = {c["sha"]: c for c in log if c["sha"] in landing}
-        # each task a landing names is listed once, under its own story (else the landing's stories), on-trunk or
-        # `reverted` once a revert undid that commit, whatever the squash format (ESC-959, ESC-964, ESC-965)
-        for sha, (tasks, members) in landing.items():
-            if not members:
-                continue
-            c = by_sha[sha]
-            state = "reverted" if reverted.get(sha) else "on-trunk"
-            for task in sorted(tasks):
-                for sid in sorted(own[task] & records.keys() if task in own else members):
-                    add(sid, task, state, convoy_sailed(places, arrival_of[sha]), None, None, c)
+        seen: dict = {}  # a paragraph's stories with a file, read once (paragraph_stories)
+        try:
+            for sid, entry in sorted(branches.items()):
+                for c in entry["commits"]:
+                    task = swarm_task(c["trailers"])
+                    ref = f"{SWARM_BRANCH}{task}"
+                    if (task is None or ref not in names or not c["mask"] >> names[ref] & 1
+                            or len(graph.get(c["sha"], ())) > 1):
+                        continue
+                    own.setdefault(task, set()).add(sid)
+                    if sid in records and task not in landed:
+                        branch, head = f"swarm/{task}", refs[ref]
+                        add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
+            # each task a landing names is listed once, under its own story: its branch's (with a file), else the
+            # stories of its paragraph (with a file), else the landing's, so deleting the branches moves nothing;
+            # on-trunk or `reverted` once a revert undid that commit, whatever the squash format (ESC-959, ESC-964,
+            # ESC-965, ESC-969)
+            for sha, (tasks, members) in landing.items():
+                if not members:
+                    continue
+                c = by_sha[sha]
+                state = "reverted" if reverted.get(sha) else "on-trunk"
+                convoy = convoy_sailed(places, arrival_of[sha])
+                for task in sorted(tasks):
+                    for sid in sorted(own.get(task, set()) & records.keys()
+                                      or paragraph_stories(tasks[task], records, seen) or members):
+                        add(sid, task, state, convoy, None, None, c)
+        except SwarmCut:
+            cut = True
         wanted = {sha for e in entries.values() for sha in e["commits"]} | set(asked)
         authors = authors_of(sorted(wanted), placed_anchor(placed))
         if known is not None:  # what `show` reuses: the commits asked and their authors (`asked` and `names`)
@@ -2294,7 +2371,8 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
             shas = sorted(e["commits"], key=lambda sha: (e["commits"][sha], sha))
             records[sid]["swarm"].append({**e, "commits": shas,
                                           "authors": sorted({authors[sha] for sha in shas if sha in authors})})
-        return None
+        return (f"the swarm list was cut at {cap} entries (its cap); the other deliveries are not listed"
+                if cut else None)
     except Exception as e:  # noqa: BLE001 - Swarm's trailers are data anyone who can push writes: never a crash
         for rec in records.values():
             rec["swarm"] = []
@@ -6863,8 +6941,8 @@ def card(ctx: dict, sid: str, lang: str, full: bool) -> list[str]:
         lines.append(f"  {short(c['sha'])} {c['date'][:10]} {c['kind']}{where}: {c['subject']}")
         if c["session"]:
             lines.append(f"    {t['session']}: {c['session']}")
-        if c["swarm_task"]:
-            lines.append(f"    swarm: {c['swarm_task']} · {c['author']}")
+        if c["swarm_tasks"]:
+            lines.append(f"    swarm: {', '.join(c['swarm_tasks'])} · {c['author']}")
         body = c["body"]
         shown = body if full or len(body) <= BODY_LINES else body[:BODY_LINES - 1]
         lines += [f"    {line}" if line else "" for line in shown]
@@ -6905,7 +6983,10 @@ def why_of(ctx: dict, sid: str, rec: dict) -> dict:
                                                            if c["sha"] not in {x["sha"] for x in trunk_commits}]
     found_commits.sort(key=lambda x: (sid not in x[0].get("story", []), -x[0]["ct"], x[0]["sha"]))
     commits, findings = [], set()
-    tasks = {sha: e["task"] for e in rec.get("swarm") or [] for sha in e["commits"]}
+    tasks: dict[str, dict] = {}  # commit -> every task of the story's swarm list it holds, in order (ESC-972)
+    for e in rec.get("swarm") or []:
+        for sha in e["commits"]:
+            tasks.setdefault(sha, {})[e["task"]] = None
     known = ctx.get("authors") or {}
     if known and known["asked"].issuperset(c["sha"] for c, _ in found_commits):
         authors = known["names"]  # read_all asked for them with the swarm's (HARN-022): one git call per show
@@ -6919,7 +7000,8 @@ def why_of(ctx: dict, sid: str, rec: dict) -> dict:
         commits.append({"sha": c["sha"], "date": iso(c["ct"]), "kind": "Story" if sid in c.get("story", []) else "Part-of",
                         "branches": list(held or []), "subject": subject,
                         "session": next(iter(trailer_values(c["trailers"], "Claude-Session")), None), "body": body,
-                        "author": authors.get(c["sha"]), "swarm_task": tasks.get(c["sha"])})
+                        "author": authors.get(c["sha"]), "swarm_task": next(iter(tasks.get(c["sha"], ())), None),
+                        "swarm_tasks": list(tasks.get(c["sha"], ()))})
         findings.update(i for v in trailer_values(c["trailers"], "Finding") for i in ID_TOKEN.findall(v))
     names_it, by_finding = id_pattern([sid]), id_pattern(findings)
     escapes = [f"{ESCAPES}:{n} {line.strip()}" for n, line in enumerate(text_lines(by_path.get(ESCAPES)), 1)

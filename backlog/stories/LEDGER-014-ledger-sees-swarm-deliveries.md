@@ -73,11 +73,13 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
   phase gate: show says each piece's story, author and convoy) were added; tests in tests/test_ledger_swarm.py.
 - A delivery's `Swarm-Task:` must be its branch's task (`swarm/<task>`), with exactly one task id per commit on that
   branch; merges are no deliveries. A trunk commit that belongs to a story lands every task it names, and each is
-  listed once under its own story (round 7). Each entry also names the Harbor convoy that carries it (open, sealed on the branch's head) or sailed
+  listed once under its own story (round 7): its branch's while the branch is on origin and that story has a file,
+  else the stories named in the task's paragraph of the landing message, else the commit's (round 8). Each entry also names the Harbor convoy that carries it (open, sealed on the branch's head) or sailed
   it, and a delivery a revert undid is `reverted`.
 - `Part-of:` alone on a `swarm/*` branch still makes the story in-progress (LEDGER-003's rule for any branch); it is
   only not listed as a swarm delivery.
-- `--json` gained `swarm: {error}`; `show --json`'s commits gained `author` and `swarm_task` (additive, schema 1).
+- `--json` gained `swarm: {error}`; `show --json`'s commits gained `author`, `swarm_task` and `swarm_tasks` (additive,
+  schema 1). The swarm list holds at most 10000 entries in all (SWARM_ENTRIES); past it `swarm.error` says it was cut.
 
 ## Breaker rounds
 - Round 1 · head afd3ebbd4c6d95c0beb9043cbaa8cf7bfc31477d · 2 findings: ESC-346, ESC-347 · fixed in a325316 (tests), c0954f1
