@@ -1732,6 +1732,98 @@ class QualityDoctorTest(unittest.TestCase):
                 self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
                 self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
+    # ── Breaker round 15 ──
+
+    def test_PLAN_002_S4_r15_a_skipping_pytest_asyncio_fixture_proves_nothing(self):
+        """Breaker round 15 (ESC-880): a skipping fixture made with `@pytest_asyncio.fixture` did not stop its test from
+        proving the target: taken by the test, autouse (at module or class level), under a name imported from
+        pytest_asyncio (`from pytest_asyncio import fixture`, an alias, the module under an alias), applied by a
+        module-level `pytestmark` usefixtures, or reached through a fixture chain. A fixture is any function decorated
+        with `pytest.fixture`, `pytest_asyncio.fixture` or a name imported from either, called or not, and the fixture
+        rules treat it as one. An asyncio fixture that does not skip, or skips inside an `if`, keeps the test active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        head = "import pytest\nimport pytest_asyncio\n\n\n"
+        skip = "    pytest.skip('needs the seeded db')\n\n\n"
+        takes = f"async def {name}(seeded_db):\n    assert seeded_db\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("taken: @pytest_asyncio.fixture", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture\nasync def seeded_db():\n" + skip + takes),
+            ("taken: @pytest_asyncio.fixture(scope=...)", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture(scope='module')\nasync def seeded_db():\n" + skip + takes),
+            ("module autouse", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture(autouse=True)\nasync def _needs_db():\n" + skip
+             + f"async def {name}():\n    assert True\n"),
+            ("class autouse", "tests/test_day_list.py",
+             head + "class TestDayList:\n    @pytest_asyncio.fixture(autouse=True)\n    async def _needs_db(self):\n"
+                    f"        pytest.skip('needs the seeded db')\n\n    async def {name}(self):\n        assert True\n"),
+            ("from pytest_asyncio import fixture", "tests/test_day_list.py",
+             "import pytest\nfrom pytest_asyncio import fixture\n\n\n@fixture\nasync def seeded_db():\n" + skip + takes),
+            ("an imported alias", "tests/test_day_list.py",
+             "import pytest\nfrom pytest_asyncio import fixture as async_fixture\n\n\n"
+             "@async_fixture(autouse=True)\nasync def _needs_db():\n" + skip + f"async def {name}():\n    assert True\n"),
+            ("the module under an alias", "tests/test_day_list.py",
+             "import pytest\nimport pytest_asyncio as pa\n\n\n@pa.fixture\nasync def seeded_db():\n" + skip + takes),
+            ("module pytestmark = usefixtures", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture\nasync def seeded_db():\n" + skip
+             + f"pytestmark = pytest.mark.usefixtures('seeded_db')\n\n\nasync def {name}():\n    assert True\n"),
+            ("a pytest fixture that takes it", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture\nasync def seeded_db():\n" + skip
+             + f"@pytest.fixture\ndef client(seeded_db):\n    return seeded_db\n\n\ndef {name}(client):\n    assert client\n"),
+        ])
+        self.active_citations_count((
+            ("guard: a pytest_asyncio fixture that does not skip", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture\nasync def seeded_db():\n    return object()\n\n\n" + takes),
+            ("guard: a pytest_asyncio fixture that skips inside an if", "tests/test_day_list.py",
+             "import os\n\n" + head + "@pytest_asyncio.fixture\nasync def seeded_db():\n    if not os.environ.get('DB'):\n"
+             "        pytest.skip('set DB')\n    return object()\n\n\n" + takes),
+            ("guard: an autouse pytest_asyncio fixture that does not skip", "tests/test_day_list.py",
+             head + "@pytest_asyncio.fixture(autouse=True)\nasync def _db():\n    yield\n\n\n"
+             f"async def {name}():\n    assert True\n"),
+        ))
+
+    NBSP = " "
+    R15_NBSP = (("after check:", f"check:{NBSP}test (S1)"),
+                ("before the source note", f"check: test{NBSP}(S1)"),
+                ("at the end of the line", f"check: test (S1){NBSP}"),
+                ("around a joiner", f"check: monitor{NBSP}and{NBSP}test,{NBSP}review (S1)"),
+                ("everywhere", f"check:{NBSP}test{NBSP}(S1){NBSP}"))
+
+    def test_PLAN_002_S2_r15_a_no_break_space_in_a_check_list_is_a_space(self):
+        """Breaker round 15 (ESC-881): a no-break space (U+00A0) after `check:`, before the source note or at the very
+        end of the line gave a false "needs check" error, because the check words were trimmed of plain spaces and
+        tabs only. In a target line a no-break space counts as a space everywhere in the check list and around it. An
+        unknown check next to one is still the usual error."""
+        self.base()
+        for case, checks in self.R15_NBSP:
+            with self.subTest(case):
+                self.constraints(old="check: test (S1)", new=checks)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for case, checks in (("guard: an unknown check after check:", f"check:{self.NBSP}hope (S1)"),
+                             ("guard: an unknown check before the source note", f"check: hope{self.NBSP}(S1)")):
+            with self.subTest(case):
+                self.constraints(old="check: test (S1)", new=checks)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+
+    def test_PLAN_002_S4_r15_a_check_list_with_a_no_break_space_keeps_its_test(self):
+        """Breaker round 15 (ESC-881): a check list with a no-break space still reads its checks, so a done story's
+        tested target with no test is a QUAL-1 error, and a test citing it proves it."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for case, checks in self.R15_NBSP:
+            with self.subTest(case):
+                self.constraints(old="check: test (S1)", new=checks)
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("a test citing it proves it"):
+            self.constraints(old="check: test (S1)", new=f"check:{self.NBSP}test (S1){self.NBSP}")
+            self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST + QUAL_TEST)
+            out = self.doctor()
+            self.no_error_naming(out, "QUAL-1")
+            self.healthy(out)
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
