@@ -179,6 +179,9 @@ PY_CITE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*)_(\d+)(?:_([Ss]\d+))?(
 # - `callee`: a name called right here, with `.skip` (`dot`) or not: `ctx.skip(`, `this.skip(`, `skip(` (ESC-882).
 # Only an active test or describe has a title that counts (js_kind): `.skip`, `.todo`, `xit` and friends never do,
 # so a skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds.
+# A test call's arguments are read at their top level, inner brackets left out: a test with no function (only its
+# title, or its title and an options object) is pending or todo (ESC-886), and an options object after the title
+# that holds `skip`, `todo` or `fails` with any value but the literal `false` turns the test or describe off (ESC-887).
 # The one alias table (ESC-884, ESC-885): what opens a describe, what opens a test, and the modifiers either chains,
 # in any order. An x-prefixed form (`xcontext`, `xsuite`, `xspecify`) never runs.
 JS_DESCRIBES = ("describe", "context", "suite")
@@ -836,6 +839,18 @@ def js_off(names: list[str]) -> bool:
     return names[0].startswith("x") or any(JS_MODIFIERS.get(n, (False, False))[1] for n in names[1:])
 
 
+def js_options_off(entries: list[str]) -> bool:
+    """Whether an options object, given as its top-level entries with inner brackets left out (`skip: cond()`,
+    ` timeout: 5000`), turns its test or describe off: `skip`, `todo` or `fails` with any value but the literal `false`
+    (`{ skip: 'reason' }`, `{ skip: !process.env.DB }`, shorthand `{ skip }`), ESC-887. `{ skip: false }`,
+    `{ timeout: 5000 }`, `{ retry: 2 }`, `{ tag: '@perf' }` and `{ only: true }` leave it on."""
+    for entry in entries:
+        key, colon, value = entry.partition(":")
+        if key.strip().strip("'\"") in ("skip", "todo", "fails") and (not colon or value.strip() != "false"):
+            return True
+    return False
+
+
 def js_test_titles(text: str) -> list[str]:
     """Active JS/TS test and describe titles (`text`: comments already left out). As in the Python reader, a title is
     inactive when its test or a describe that encloses it is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)` (or
@@ -845,7 +860,10 @@ def js_test_titles(text: str) -> list[str]:
     condition (ESC-858), or the test context's skip (ESC-882): `<first parameter>.skip(…)` (`(ctx) => { ctx.skip() }`),
     a `skip(…)` destructured from the first parameter (`({ skip }) => { skip() }`), or `this.skip(…)` in a `function`
     body (Mocha). `.runIf(…)`, `.only`, `.for(…)`, `.each(…)`, `concurrent`, `sequential`, `serial` and `parallel`
-    stay active (ESC-884), and so does such a call inside an `if` or another function.
+    stay active (ESC-884), and so does such a call inside an `if` or another function. A test call with no function,
+    only its title or its title and an options object (`it('NFR-001 …');`, Mocha pending; `test('NFR-001 …')`,
+    Vitest todo), is inactive (ESC-886), and so is a test or describe whose options object, the argument after the
+    title, holds `skip`, `todo` or `fails` with any value but the literal `false` (js_options_off, ESC-887).
     Blocks are found by matching brackets from the call that opens each: a closer that does not match the innermost
     open bracket is ignored. A modifier's arguments (`describe.skipIf(!existsSync(join(dir, 'db')))(…)`) are matched
     the same way, to any depth (ESC-883). A string right after a call's `(` (the title) is skipped, but no other
@@ -860,6 +878,12 @@ def js_test_titles(text: str) -> list[str]:
     # precedes it; for a `{` right inside a test call, js_skip_names; else None.
     stack: list[tuple[str, int, int, int, object]] = []
     params: dict[int, tuple[int, int, bool]] = {}  # each test call's last parameter list, as js_skip_names takes it
+    # The arguments of each test or describe call, and of an object right inside them, read at their top level only
+    # (ESC-886, ESC-887), by where their bracket opens: [the text so far, each inner bracket as `()`, `[]`, `{}` or
+    # `{off}` (an object js_options_off finds off), where the current stretch of text starts]. Each character is at
+    # the top level of one bracket only, so this reads the text once.
+    args: dict[int, list] = {}
+    marks = {"(": "()", "[": "[]", "{": "{}"}
     pairs = {")": "(", "]": "[", "}": "{"}
 
     def innermost() -> int:
@@ -872,11 +896,42 @@ def js_test_titles(text: str) -> list[str]:
     def found_off(call: int) -> None:
         blocks[call] = (True, blocks[call][1])
 
-    def call(names: list[str], paren: int, title: str | None, block: bool = False) -> None:
+    def push(entry: tuple[str, int, int, int, object]) -> None:
+        """Opens a bracket; when the one it opens in has its arguments read, the text before it joins them."""
+        if stack and (outer := args.get(stack[-1][3])) is not None:
+            outer[0].append(text[outer[1]:entry[3]])
+        stack.append(entry)
+
+    def settle(call: int, items: list[str]) -> None:
+        """A test or describe call's arguments are all read (`items`: split at top-level commas, the title as `''`).
+        A test with no function is pending (ESC-886); an options object after the title can turn it off (ESC-887)."""
+        if items and not items[-1].strip():  # a trailing comma
+            items.pop()
+        options = items[1].strip() if len(items) > 1 and items[1].strip() in ("{}", "{off}") else ""
+        if options == "{off}" or (tests[call] and len(items) <= 1 + bool(options)):
+            found_off(call)
+
+    def pop(at: int) -> tuple[str, int, int, int, object]:
+        """Closes the innermost bracket at `at`, settling its arguments when they were read."""
+        entry = stack.pop()
+        mark, own = marks[entry[0]], args.pop(entry[3], None)
+        if own is not None:
+            own[0].append(text[own[1]:at])
+            items = "".join(own[0]).split(",")
+            if entry[1] != -1:
+                settle(entry[1], items)
+            elif js_options_off(items):
+                mark = "{off}"
+        if stack and (outer := args.get(stack[-1][3])) is not None:
+            outer[0].append(mark)
+            outer[1] = at + 1
+        return entry
+
+    def call(names: list[str], paren: int, title: str | None, after: int, block: bool = False) -> None:
         """A call named `names` whose block opens at the `(` at `paren`, or (unless `block`) whose modifier's arguments
-        do; `title`: the string right after that `(`, if any."""
+        do; `title`: the string right after that `(`, if any; `after`: where the text after it starts."""
         if not block and len(names) > 1 and JS_MODIFIERS.get(names[-1], (False, False))[0]:
-            stack.append(("(", -1, innermost(), paren, names))
+            push(("(", -1, innermost(), paren, names))
             return
         if names[0] == "test" and len(names) == 2 and names[1] in ("skip", "fixme", "fail") \
                 and len(stack) >= 2 and stack[-1][0] == "{" and stack[-2][1] != -1 and tests[stack[-2][1]]:
@@ -887,7 +942,9 @@ def js_test_titles(text: str) -> list[str]:
         kind = js_kind(names)
         blocks.append((js_off(names), innermost()))
         tests.append(kind == "test")
-        stack.append(("(", len(blocks) - 1, len(blocks) - 1, paren, None))
+        push(("(", len(blocks) - 1, len(blocks) - 1, paren, None))
+        if kind is not None:  # its arguments are read (ESC-886, ESC-887)
+            args[paren] = [[] if title is None else ["''"], after]
         if title is not None and kind is not None:  # an inactive one is dropped at the end
             titles.append((title, len(blocks) - 1))
 
@@ -896,13 +953,16 @@ def js_test_titles(text: str) -> list[str]:
         if test != -1:
             more = js_after_function(text, at) if bracket == "(" \
                 else js_skip_names(text, at, params.get(test)) if bracket == "{" else None
-        stack.append((bracket, -1, innermost(), at, more))
+        inside = bool(stack) and stack[-1][1] != -1 and stack[-1][3] in args  # right inside a call's arguments
+        push((bracket, -1, innermost(), at, more))
+        if bracket == "{" and inside:  # maybe its options object: read too (ESC-887)
+            args[at] = [[], at + 1]
 
     def close_bracket(bracket: str, at: int) -> list[str] | None:
         """Closes the innermost bracket if `bracket` matches it; the call's names when it held a modifier's arguments."""
         if not stack or stack[-1][0] != pairs[bracket]:
             return None
-        opener, _, _, start, more = stack.pop()
+        opener, _, _, start, more = pop(at)
         if isinstance(more, list):
             return more
         if opener == "(" and (test := test_at_top()) != -1:
@@ -911,14 +971,14 @@ def js_test_titles(text: str) -> list[str]:
 
     for m in JS_TOKEN_RE.finditer(text):
         if m.group("call"):
-            call(m.group("call").split("."), m.start("cparen"), m.group("title1"))
+            call(m.group("call").split("."), m.start("cparen"), m.group("title1"), m.end())
         elif m.group("paren") is not None:  # `)` then more of a chain: `)('perf', …)`, `).only(`, or any `)(`
             names = close_bracket(")", m.start())
             if names is None:
                 open_bracket("(", m.start("paren"))
             else:  # a modifier's arguments end: the chain goes on
                 more_names = m.group("chain").split(".")[1:]
-                call(names + more_names, m.start("paren"), m.group("title2"), block=not more_names)
+                call(names + more_names, m.start("paren"), m.group("title2"), m.end(), block=not more_names)
         elif m.group("open"):
             open_bracket(m.group("open"), m.start())
         elif m.group("close"):
