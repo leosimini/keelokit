@@ -2977,6 +2977,91 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(out)
                 self.assertEqual([w for w in warnings_in(out) if "docs/prd.md" in w or "PRD-1" in w], [], out)
 
+    # ── Round 17 finding (breaker round 16 on 82456eb), reproduced ──
+    # ESC-894. The coordinator's decision: a plain label (no bold, no heading) opens a bucket region only under the
+    # Scope section (a heading the scope section patterns match, Spanish forms too), or, when the PRD has no Scope
+    # section at all, in a section that is neither journeys nor a note area. Under a journeys heading it opens no
+    # region, and it never ends a note area. Bold labels keep their behaviour.
+
+    R17_LABELS = ("Next:", "Later:", "Deferred:", "In scope:", "Después:")
+    R17_SCOPE = ("## Scope\n**In (MVP):**\n- [SC-001] (must) Book a slot\n"
+                 "- [SC-002] (should) Reminder the day before\n")
+
+    def r17_project(self, text: str, **serves: str) -> str:
+        """docs/prd.md is `text`, the open stories are `serves` (A_001='["SC-001"]'), committed; the doctor's output."""
+        shutil.rmtree(self.root / "backlog", ignore_errors=True)
+        self.prd(text)
+        for sid, value in serves.items():
+            self.story(sid.replace("_", "-"), value)
+        self.commit("docs: plan\n\nNo-story: docs")
+        return self.doctor()
+
+    def test_PLAN_001_S2_r17_a_plain_label_before_scope_does_not_redefine_an_in_line(self):
+        """Breaker round 16 on 82456eb (ESC-894): `## Overview` before `## Scope` holds `Next:` and
+        `- [SC-002] reminders, in week two`. ESC-872 made the plain label open a bucket region there, so SC-002 became
+        a definition under Later and the first definition won: B-001, which serves the In line SC-002, got a false
+        ERROR. A plain label outside Scope opens no bucket region when the PRD has a Scope section; the line is a
+        reference to SC-002, and the PRD is healthy."""
+        for label in self.R17_LABELS:
+            with self.subTest(label):
+                text = f"# Shop\n## Overview\n{label}\n- [SC-002] reminders, in week two\n" + self.R17_SCOPE
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]')
+                self.no_error_naming(out, "SC-002")
+                self.no_complaint_naming(out, "defined twice")
+                self.healthy(out)
+
+    def test_PLAN_001_S3_r17_an_in_line_cited_under_a_plain_label_before_scope_is_still_checked(self):
+        """Breaker round 16 on 82456eb (ESC-894): with the same PRD and only A-001 serving SC-001, the In line SC-002
+        is served by no story. Read as a Later definition under `Next:` in `## Overview`, it passed silently (or gave
+        another error under `In scope:`). It must give the ERROR "SC-002 (should) is served by no story"."""
+        for label in self.R17_LABELS:
+            with self.subTest(label):
+                text = f"# Shop\n## Overview\n{label}\n- [SC-002] reminders, in week two\n" + self.R17_SCOPE
+                out = self.r17_project(text, A_001='["SC-001"]')
+                self.error_naming(out, "SC-002 (should) is served by no story")
+
+    def test_PLAN_001_S3_r17_a_plain_label_under_journeys_opens_no_bucket(self):
+        """Breaker round 16 on 82456eb (ESC-894): `## Key journeys` holds `In scope:` and then
+        `- [JRN-001] Client: book — open → pick (SC-001)`, before `## Scope`. The plain label opened an In region, so
+        the journey was read as a scope line: an unserved journey passed silently. Under a journeys heading a plain
+        label opens no bucket region: the journey is defined and checked."""
+        text = ("# Shop\n## Key journeys\nIn scope:\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+                "## Scope\n**In (MVP):**\n- [SC-001] (must) Book a slot\n")
+        with self.subTest("served: healthy"):
+            self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]'))
+        with self.subTest("unserved: an error"):
+            self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "journey JRN-001 is served by no story")
+
+    def test_PLAN_001_S3_r17_journeys_grouped_under_a_plain_later_label_stay_journeys(self):
+        """Breaker round 16 on 82456eb (ESC-894): journeys grouped under `Next:` or `Later:` in `## Key journeys` are
+        still journeys: defined, and an unserved one is an error; a story serving one is not told it is Later."""
+        for label in ("Next:", "Later:"):
+            text = (f"# Shop\n## Key journeys\n{label}\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+                    "## Scope\n**In (MVP):**\n- [SC-001] (must) Book a slot\n")
+            with self.subTest(f"{label} served: healthy"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.no_error_naming(out, "JRN-001")
+                self.healthy(out)
+            with self.subTest(f"{label} unserved: an error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001"]'),
+                                  "journey JRN-001 is served by no story")
+
+    def test_PLAN_001_S3_r17_a_plain_label_does_not_end_a_note_area(self):
+        """Breaker round 16 on 82456eb (ESC-894): `## Open questions` before `## Scope` holds `Deferred:` and then
+        `- [SC-002] could wait until SMS prices are known?`, while SC-002 is an In line in Scope. The plain label ended
+        the note area and opened a Later region, so the question became the first definition of SC-002: the unserved
+        In line passed silently, and a story serving it was told the PRD puts it in Later. A plain label never ends a
+        note area."""
+        text = ("# Shop\n## Open questions\nDeferred:\n- [SC-002] could wait until SMS prices are known?\n"
+                + self.R17_SCOPE)
+        with self.subTest("no story serves SC-002: the unserved error"):
+            self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-002 (should) is served by no story")
+        with self.subTest("B-001 serves SC-002: no puts in Later"):
+            out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]')
+            self.no_complaint_naming(out, "puts in Later")
+            self.no_complaint_naming(out, "defined twice")
+            self.healthy(out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
