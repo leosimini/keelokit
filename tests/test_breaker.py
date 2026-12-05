@@ -1546,6 +1546,61 @@ class Harn027Round17Test(BreakerCase):
                     self.assertIn(codes[0][0], theirs, f"{name} ({kind}): the gate's code is one check gives: " + out)
 
 
+class Harn027Round18Test(BreakerCase):
+    """HARN-027 breaker round 18 (ESC-983, ESC-984, labels; both refuse): the gate refused two shapes under another code
+    than `check` gives. A close made before the rule, with parallel work merged after the rule, read BREAKER_MISSING (or
+    BREAKER_STALE with a stale round) where `check` says RISKY_AFTER_CLOSE: no breaker code judges a story whose closes
+    all predate the rule. An open story with two files read BREAKER_BAD_ENTRY where `check` and the summary say
+    RISKY_OPEN (judged_by asked about the copies before whether the story is open). Harn027Round17Test stays the guard
+    for ESC-975."""
+
+    RULE = 'paths = ["scripts/**"]\n'
+    check_codes = Harn027Round17Test.check_codes
+    gate_codes = Harn027Round17Test.gate_codes
+    assert_gate_as_check = Harn027Round17Test.assert_gate_as_check
+
+    def pre_rule_close(self, stale_round: bool) -> tuple[GitRepo, str]:
+        """No rule yet; (`stale_round`: `h1`, Part-of: C-001, changes scripts/a.sh); branch f: `x` changes scripts/c.sh
+        under Part-of: C-001; on main C-001 closes (with a clean round on h1, or none), then risky.toml (scripts/**) is
+        committed; f merges --no-ff. Published; x is the commit asked about."""
+        repo = self.project({"C-001": story("C-001", touches=("scripts/a.sh", "scripts/c.sh"))}, risky=None)
+        h1 = repo.commit("feat: C-001 step\n\nPart-of: C-001", {"scripts/a.sh": "echo a\n"}) if stale_round else None
+        repo.git("checkout", "-q", "-b", "f")
+        x = repo.commit("feat: C-001 more\n\nPart-of: C-001", {"scripts/c.sh": "echo c\n"})
+        repo.git("checkout", "-q", "main")
+        self.close(repo, "C-001", rounds=round_line(1, h1) if stale_round else None, publish=False)
+        harness(repo, "chore: risky stories\n\nNo-story: harness", {RISKY: self.RULE})
+        repo.merge("f", "Merge branch 'f'")
+        repo.publish()
+        return repo, x
+
+    def two_files(self) -> tuple[GitRepo, str]:
+        """O-001 open; one commit adds a second file of O-001 and changes scripts/c.sh under Part-of: O-001.
+        Published; that commit is the one asked about."""
+        repo = self.project({"O-001": story("O-001", touches=("scripts/c.sh",))}, risky=self.RULE)
+        x = repo.commit("feat: O-001 step\n\nPart-of: O-001", {"backlog/stories/O-001-copy.md": story("O-001"),
+                                                                  "scripts/c.sh": "echo c\n"})
+        repo.publish()
+        return repo, x
+
+    def test_HARN_027_S7_breaker18_a_close_before_the_rule_with_parallel_work_is_risky_after_close(self):
+        for stale_round in (False, True):
+            with self.subTest(stale_round=stale_round):
+                repo, x = self.pre_rule_close(stale_round)
+                self.assertEqual(self.check_codes(repo, x), {("RISKY_AFTER_CLOSE", x[:12])})
+                self.assert_gate_as_check(repo, x, ("RISKY_AFTER_CLOSE", x[:12]), absent="BREAKER_")
+
+    def test_HARN_027_S7_breaker18_an_open_story_with_two_files_is_risky_open(self):
+        repo, x = self.two_files()
+        self.assertEqual(self.check_codes(repo, x), {("RISKY_OPEN", "O-001")})
+        for kind, rc, codes, out in self.gate_codes(repo, x):
+            with self.subTest(gate=kind):
+                self.assertEqual(rc, 1, f"the gate ({kind}) refuses x, as check does: " + out)
+                self.assertNotIn("BREAKER_BAD_ENTRY", out, f"no BREAKER_BAD_ENTRY for x ({kind})")
+                self.assertEqual(codes, [("RISKY_OPEN", "O-001")], out)
+                self.assertIn("2 story files have this id", out, "the note check's RISKY_OPEN gives")
+
+
 MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
