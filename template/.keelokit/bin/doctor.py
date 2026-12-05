@@ -2578,6 +2578,18 @@ PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
 PRD_CODE_ID_RE = re.compile(r"`\s*\[?((?:SC|JRN|MET)-\d{3})\]?\s*`")  # an id in a code span, `[SC-003]` (ESC-867)
 PRD_SHOWN = 20  # malformed ids named one by one; past it, a count
 PRD_SETEXT_RE = re.compile(r" {0,3}(?:=+|-+)[ \t]*")  # a setext heading's underline, fullmatched (ESC-864)
+# An ATX heading's run of `#`: a space, a tab or the end of the line after it, as CommonMark says (ESC-981); `#14 tracks
+# the copy.` and `#prd #draft` are paragraph text. Matched at the line's start: linear.
+PRD_ATX_RE = re.compile(r"#+(?=[ \t]|$)")
+# A line of YAML front matter (ESC-979): blank, a comment, indented, a list item, or `key:` with a value or none.
+PRD_YAML_RE = re.compile(r"""|#.*|[ \t].*|-(?:[ \t].*)?|[\w"'][^:]*:(?:[ \t].*)?""")
+# A Scope-named heading that opens no bucket and names a note or log word (`## Scope changes`, `## Scope decisions`,
+# `## Scope history`, `## Scope log`, `## Risks and scope creep`) is a record of the scope, not the Scope section, for
+# the release-plan rule too (ESC-980): its lines beat no plan line. A plain `## Scope` that opens no bucket still does
+# (ESC-950).
+PRD_LOG_RE = re.compile(r"(?i)(?<![\w-])(?:notes?|notas?|changes?|cambios?|change ?logs?|logs?|registros?|history|"
+                        r"historia|historial|decisions?|decisiones|comments?|comentarios?|open questions?|"
+                        r"preguntas abiertas|risks?|riesgos?|creep)(?![\w-])")
 # What PRD-1 fails the doctor on (ESC-866, Leo's decision of 2026-12-05): an In line no story serves (one without a
 # priority counts as a must) and a journey no story serves ("unserved"); an [SC-nnn] under no bucket label no story
 # serves ("loose", ESC-906, Leo's cut-back decision); an open story with no serves, a serves that
@@ -2661,6 +2673,28 @@ def prd_list_form(token: str) -> tuple[str, str]:
     return iid, (f"- [{iid}] (must) …" if kind == "SC" else f"- [{iid}] Who: what — step → step (SC-001)")
 
 
+def prd_depth(line: str) -> int:
+    """The level of the ATX heading `line` is, or 0 when it is none: a run of `#` needs a space, a tab or the end of
+    the line after it (ESC-981, CommonMark), so `#14 tracks the copy.` and a tag line `#prd #draft` are paragraphs."""
+    m = PRD_ATX_RE.match(line)
+    return len(m.group()) if m else 0
+
+
+def prd_front_matter(lines: list[str]) -> int:
+    """The number of lines the PRD's YAML front matter takes at its start, its two `---` lines included, or 0 when it
+    has none (ESC-979): a first line `---`, then YAML lines (PRD_YAML_RE), closed by `---` or `...`. Its closing `---`
+    is no setext underline (prd_setext), and the document title is looked for after it (prd_title)."""
+    if not lines or lines[0].lstrip("\ufeff").rstrip() != "---":
+        return 0
+    for i in range(1, len(lines)):
+        line = lines[i].rstrip()
+        if line in ("---", "..."):
+            return i + 1
+        if not PRD_YAML_RE.fullmatch(line):
+            return 0
+    return 0
+
+
 def prd_fences(lines: list[str]) -> tuple[set[int], int | None]:
     """The indexes of the lines that are fenced code, fence lines included, and the index of a fence still open at the
     end, or None (ESC-871). Fences follow CommonMark: three or more backticks or tildes open one, but a backtick fence
@@ -2690,7 +2724,7 @@ def prd_fences(lines: list[str]) -> tuple[set[int], int | None]:
         flat = text.replace(" ", "").replace("\t", "")
         rule = len(flat) >= 3 and flat[0] in "-*_" and not flat.strip(flat[0])
         bullet = None if rule else re.match(r"(?:[-*+]|\d{1,9}[.)])( +|$)", text)
-        if not (para and not (opener or bullet or rule or text.startswith(("#", ">")))):  # not a lazy line
+        if not (para and not (opener or bullet or rule or prd_depth(text) or text.startswith(">"))):  # not lazy
             while items and indent < items[-1]:
                 items.pop()
         if bullet:  # its content column: after the mark and its spaces, or one space when more than four or none
@@ -2700,7 +2734,7 @@ def prd_fences(lines: list[str]) -> tuple[set[int], int | None]:
             fence, para = (opener.group(1)[0], len(opener.group(1)), items[-1] if items else 0, i), False
             hidden.add(i)
             continue
-        para = not (rule or text.startswith("#"))
+        para = not (rule or prd_depth(text))
     return hidden, (fence[3] if fence is not None else None)
 
 
@@ -2708,19 +2742,21 @@ def prd_setext(lines: list[str], hidden: set[int] | None = None) -> list[str]:
     """The lines with each setext heading written as an ATX one (`Risks` over `-----` → `## Risks`, `=====` → `#`)
     and its underline blank, so line numbers stay (ESC-864). The text line is a paragraph line: not blank, indented
     less than four, no heading, list item, table row, quote, fence, underline or thematic break, nor the wrapped text
-    of a list item; a `---` under anything else stays a thematic break. Fenced code blocks (`hidden`, prd_fences) are
-    left as they are."""
+    of a list item; a `---` under anything else stays a thematic break, and so does the closing `---` of YAML front
+    matter (prd_front_matter, ESC-979). Fenced code blocks (`hidden`, prd_fences) are left as they are."""
     out = list(lines)
     hidden = prd_fences(lines)[0] if hidden is None else hidden
+    front = prd_front_matter(lines)
     for i, line in enumerate(lines):
-        if i in hidden:
+        if i in hidden or i < front:
             continue
         if i == 0 or i - 1 in hidden or not PRD_SETEXT_RE.fullmatch(line.rstrip()):
             continue
         prev = out[i - 1].rstrip()
         flat = prev.replace(" ", "").replace("\t", "")
         if (not prev.strip() or len(prev) - len(prev.lstrip(" ")) >= 4
-                or prev.lstrip().startswith(("#", "|", ">", "```", "~~~")) or PRD_BULLET_RE.match(prev)
+                or prd_depth(prev.lstrip()) or prev.lstrip().startswith(("|", ">", "```", "~~~"))
+                or PRD_BULLET_RE.match(prev)
                 or PRD_SETEXT_RE.fullmatch(prev) or (len(flat) >= 3 and flat[0] in "-*_" and not flat.strip(flat[0]))
                 or DELIMITER.match(prev) or (i >= 2 and PRD_BULLET_RE.match(out[i - 2]))):
             continue
@@ -2742,12 +2778,11 @@ def prd_scope_headings(lines: list[str], hidden: set[int]) -> set[int]:
     level 1 stays one even when `## Scope creep` sits under `# Risks` (ESC-902, ESC-931). The Scope section is the
     region of the outermost Scope heading: a Scope heading nested in it neither ends nor restarts it, and it runs to
     the next heading of the same or a higher level than that outer heading (ESC-930, read_prd)."""
-    heads = [(i, len(line) - len(line.lstrip("#"))) for i, line in enumerate(lines)
-             if i not in hidden and line.startswith("#")]
+    heads = [(i, depth) for i, line in enumerate(lines) if i not in hidden and (depth := prd_depth(line))]
     found: set[int] = set()
     title, holds = None, False  # the open level 1 Scope heading, and whether its region holds another Scope heading
     for i, depth in heads:
-        scope = PRD_SECTION_RES[0][1].search(text := lines[i].lstrip("#")) and not prd_bucket(text.strip())
+        scope = PRD_SECTION_RES[0][1].search(text := lines[i][depth:]) and not prd_bucket(text.strip())
         if depth == 1:
             if title is not None and not holds:
                 found.add(title)
@@ -2764,9 +2799,12 @@ def prd_title(lines: list[str], hidden: set[int]) -> int | None:
     """The index of the PRD's document title among `lines`, fenced lines (`hidden`) left out: its first heading, when
     it is level 1 and the next heading is deeper (`# Project scope: Shop booking` over `## Key journeys`); None
     otherwise, as in a PRD whose sections are level 1. For the release-plan rule a title is never the Scope section,
-    even when it names scope (ESC-973, Leo's decision of 2026-12-05): only a Scope heading below it is (read_prd)."""
-    heads = ((i, len(line) - len(line.lstrip("#"))) for i, line in enumerate(lines)
-             if i not in hidden and line.startswith("#"))
+    even when it names scope (ESC-973, Leo's decision of 2026-12-05): only a Scope heading below it is (read_prd).
+    YAML front matter (prd_front_matter) and tag lines (`#prd #draft`, no heading by prd_depth) above it are skipped
+    (ESC-979)."""
+    front = prd_front_matter(lines)
+    heads = ((i, depth) for i, line in enumerate(lines)
+             if i >= front and i not in hidden and (depth := prd_depth(line)))
     first, after = next(heads, (None, 0)), next(heads, (None, 0))
     return first[0] if first[1] == 1 and after[1] > 1 else None
 
@@ -2786,9 +2824,9 @@ def prd_plan_headings(lines: list[str], hidden: set[int], scope: set[int]) -> se
     title = None  # the open level 1 release-plan heading, while no deeper heading follows it
     scope_at = 0  # the level of the open Scope section's heading, 0 outside one
     for i, line in enumerate(lines):
-        if i in hidden or not line.startswith("#"):
+        if i in hidden or not (depth := prd_depth(line)):
             continue
-        text, depth = line.lstrip("#").strip(), len(line) - len(line.lstrip("#"))
+        text = line[depth:].strip()
         if scope_at and depth <= scope_at:
             scope_at = 0
         if i in scope and not scope_at:
@@ -2847,11 +2885,12 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     decision of 2026-12-05 (ESC-949), an SC id defined in a release-plan section (prd_plan_headings: a top-level
     section outside every Scope section named Milestones, Roadmap, Hoja de ruta…; its lines inside a nested Scope
     section are Scope's, ESC-962) loses to a definition of it under a bucket label or bucket heading, or inside a Scope
-    section, a loose line there included, even in one that opens no bucket (ESC-950), with no defined twice for that
-    pair; an id cited at the start of a list item in another section (Dependencies, Acceptance criteria) does not beat
-    it (ESC-974). For this rule the document title is never the Scope section, even when it names scope (prd_title,
-    ESC-973). Two definitions outside release plans keep the rules above. Ids are
-    read with bold stripped, italics not (ESC-836). A line starting
+    section, a loose line there included, even in one that opens no bucket (ESC-950) unless its heading names a note
+    or log word, `## Scope changes`, `## Scope log` (PRD_LOG_RE, ESC-980), with no defined twice for that pair; an id
+    cited at the start of a list item in another section (Dependencies, Acceptance criteria) does not beat it
+    (ESC-974). For this rule the document title is never the Scope section, even when it names scope (prd_title,
+    ESC-973), YAML front matter or a tag line above it too (ESC-979). Two definitions outside release plans keep the
+    rules above. Ids are read with bold stripped, italics not (ESC-836). A line starting
     with a MET id in the metrics
     section is an error unless the table defines it: a metric is a table row (ESC-839); anywhere else it is a
     reference (ESC-861). A JRN line in a region is an error:
@@ -2885,7 +2924,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     it as its steps, up to the next journey, heading or paragraph (ESC-856). In Scope a line of emphasized text alone
     is a label line when it ends with a colon or is a bucket or note word alone, else prose (ESC-857, ESC-862); so is
     a bucket word alone. A table in a note area is never a metrics table (ESC-860). A setext heading is a heading
-    (prd_setext, ESC-864).
+    (prd_setext, ESC-864); an ATX one needs a space or a tab after its run of `#`, so `#14 tracks …` is a paragraph
+    (prd_depth, ESC-981).
     PRD-1 is on (`on`) when the PRD holds a bracketed canonical id, link text aside, or a metrics table row whose Id
     is MET-nnn (ESC-870); a PRD with only bare ids stays off.
     Fenced code follows CommonMark (prd_fences, ESC-871); a fence still open at the end is an error naming its line.
@@ -3058,8 +3098,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     scoped = prd_scope_headings(lines, fenced)
     scope_lines = scoped - _dropped  # the one definition of the Scope section (ESC-906)
     # For the release-plan rule the Scope sections are the Scope headings but the document title (ESC-973), those that
-    # open no bucket included (ESC-950)
-    rival_lines = scoped - {prd_title(lines, fenced)}
+    # open no bucket included (ESC-950), unless they name a note or log word: a record of the scope (ESC-980)
+    rival_lines = scoped - {prd_title(lines, fenced)} - {i for i in _dropped if PRD_LOG_RE.search(lines[i])}
     rival_at = 0  # the level of the open Scope section's heading for the release-plan rule, 0 outside one
     opened: list[int] = []  # the indexes of the lines that open a bucket: a Scope section must open one (ESC-942)
     scope_at = 0  # the level of the open Scope section's heading, 0 outside one
@@ -3105,11 +3145,11 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
             elif (note is None and (bucket or scope_at or section == "journeys") and not DELIMITER.match(line)
                   and (sk := PRD_SKIPPED_ID_RE.match(cells_of(line)[0]))):  # a lone row starting with an id (ESC-821)
                 skipped(sk.group(1), "a table row", number)
-        if line.startswith("#"):
+        if prd_depth(line):
             close_journey()
             lazy = False
-            title = line.lstrip("#").strip()
-            depth = len(line) - len(line.lstrip("#"))
+            depth = prd_depth(line)
+            title = line[depth:].strip()
             if scope_at and depth <= scope_at:  # a heading of the outer Scope heading's level or higher ends its section
                 scope_at = 0
             if number - 1 in scope_lines and not scope_at:  # a Scope heading at any level (ESC-901, ESC-902); one
@@ -3421,9 +3461,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     ends: dict[int, int] = {}  # each Scope heading → the line of the next heading of its level or higher
     pending: list[tuple[int, int]] = []  # Scope headings whose region is open, their levels rising (ESC-952: linear)
     for i in range(len(lines)):
-        if i in fenced or not lines[i].startswith("#"):
+        if i in fenced or not (d := prd_depth(lines[i])):
             continue
-        d = len(lines[i]) - len(lines[i].lstrip("#"))
         while pending and pending[-1][1] >= d:
             ends[pending.pop()[0]] = i
         if i in scope_lines:
