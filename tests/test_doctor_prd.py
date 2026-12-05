@@ -708,6 +708,472 @@ class PrdDoctorTest(unittest.TestCase):
         self.assertIn("malformed", out)
         self.assertLess(took, 10, f"the doctor took {took:.1f}s on 80000 malformed tokens")
 
+    # ── Round 3 findings (breaker round 3), reproduced ──
+
+    def test_PLAN_001_S1_r3_a_section_heading_worded_or_numbered_off_keeps_its_checks(self):
+        """Breaker round 3 (ESC-655): `## 1. Success metrics`, `## Goals and success metrics`, `## 2. Key journeys`,
+        `## Key user journeys` or `## 3. Scope` matched no section, so its lines were never read: a journey naming a
+        Later or unknown line, a metric with no target, date or how, an unserved journey, a duplicate id and an In line
+        without priority all passed. A heading that names the section is that section; one with none of its words
+        (`## Risks`) is not."""
+        self.base()
+        self.backlog(BOOK_001='["SC-001"]')  # nothing serves JRN-001 or MET-001
+        bad = (PRD.replace("(SC-001, SC-002)", "(SC-010, SC-099)")
+               .replace("| 30 a week | 2030-03-31 | one event per booking, weekly query |", "| more | soon |  |"))
+        self.prd(bad)
+        control = errors_in(self.doctor())  # what the exact headings report
+        for words in (("JRN-001", "SC-010"), ("JRN-001", "SC-099"), ("MET-001", "Target"), ("JRN-001", "no story")):
+            self.assertTrue([e for e in control if all(w in e for w in words)], f"fixture: {words} in {control}")
+        for metrics, journeys in (("## 1. Success metrics", "## 2. Key journeys"),
+                                  ("## Goals and success metrics", "## Key user journeys"),
+                                  ("## 1. Métricas de éxito", "## 2. Recorridos clave"),
+                                  ("## Objetivos y métricas de éxito", "## Principales recorridos del usuario")):
+            with self.subTest(f"{metrics} / {journeys}"):
+                self.prd(bad.replace("## Success metrics", metrics).replace("## Key journeys", journeys))
+                out = self.doctor()
+                for error in control:
+                    self.assertIn(error, errors_in(out), out)
+                self.assertTrue([w for w in warnings_in(out) if "MET-001" in w and "no story" in w], out)
+        self.backlog()
+        scope_bad = PRD.replace("- [SC-003] (could)", "- [SC-003]").replace("**Later:**\n", "**Later:**\n- [SC-001] again\n")
+        for scope in ("## 3. Scope", "## MVP scope", "## 3. Alcance"):
+            with self.subTest(scope):
+                self.prd(scope_bad.replace("## Scope", scope))
+                out = self.doctor()
+                self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+                self.error_naming(out, "SC-001", "twice")
+                self.error_naming(out, "SC-003")
+        with self.subTest("a heading with none of the section's words is no section"):
+            self.prd(PRD + "\n## Risks\n- Few clients book online at first — a flyer in the shop\n"
+                           "| Risk | Likelihood |\n|---|---|\n| no-shows | high |\n"
+                           "\n## Open questions\n- Which SMS provider sends the reminder?\n")
+            self.healthy(self.doctor())
+
+    def test_PLAN_001_S4_r3_scope_ids_without_brackets_do_not_turn_prd_1_off(self):
+        """Breaker round 3 (ESC-656): a PRD whose every scope line wrote its id without brackets (`- SC-001 (must) …`)
+        or in bold (`- **SC-001** (must) …`) had no [SC-nnn], so PRD-1 went off with the "no scope ids yet" warning: a
+        story serving an id the PRD never defines, an In line without priority and a duplicate all passed. Either way
+        is fine, an error naming the line and the [SC-nnn] form, or the line read as a definition and checked; silence
+        is not. A PRD with no SC-like token at all still gets only the one "PRD-1 is off" warning (S4)."""
+        self.base()
+        head, scope = PRD.split("## Scope")
+        scope = scope.replace("- [SC-003] (could)", "- [SC-003]").replace("**Later:**\n", "**Later:**\n- [SC-001] again\n")
+        for case, spelled in (("unbracketed", r"\1"), ("bold", r"**\1**")):
+            with self.subTest(case):
+                self.prd(head + "## Scope" + re.sub(r"\[(SC-\d{3})\]", spelled, scope))
+                self.backlog(BOOK_001='["SC-999", "JRN-001", "MET-001"]')
+                out = self.doctor()
+                self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+                self.error_naming(out, "SC-003")  # "start it with [SC-nnn]" on its line, or "needs a priority"
+                self.error_naming(out, "SC-999")
+                self.assertTrue([e for e in errors_in(out) if "SC-001" in e], out)
+        with self.subTest("no SC-like token at all: one warning, no error"):
+            self.prd(PRD_OLD)
+            self.backlog()
+            out = self.doctor()
+            self.assertEqual(errors_in(out), [], out)
+            self.assertEqual(len([w for w in warnings_in(out) if "PRD-1" in w]), 1, out)
+            self.assertTrue([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+
+    def test_PLAN_001_S1_r3_a_metrics_table_without_outer_pipes_is_read(self):
+        """Breaker round 3 (ESC-657): a GFM table without its outer pipes (`MET-001 | Bookings | 30 a week | …`) was
+        never read: a row with no target, date or how passed, and a story serving MET-001 was told the PRD doesn't
+        define it."""
+        self.base()
+        table = ("| Id | Metric | Target | By | How it is measured |\n|---|---|---|---|---|\n"
+                 "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n")
+        bare = "Id | Metric | Target | By | How it is measured\n---|---|---|---|---\nMET-001 | Bookings | {} | {} | {}\n"
+        with self.subTest("a full row is read: MET-001 is defined"):
+            self.prd(old=table, new=bare.format("30 a week", "2030-03-31", "one event per booking, weekly query"))
+            out = self.doctor()
+            self.no_error_naming(out, "MET-001")
+            self.healthy(out)
+        self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
+        for case, row in (("target without a digit", ("many", "2030-03-31", "a weekly query")),
+                          ("date without a digit", ("30 a week", "soon", "a weekly query")),
+                          ("how it is measured empty", ("30 a week", "2030-03-31", ""))):
+            with self.subTest(case):
+                self.prd(old=table, new=bare.format(*row))
+                self.error_naming(self.doctor(), "MET-001")
+
+    def test_PLAN_001_S1_r3_a_scope_line_starting_bold_defines_its_id(self):
+        """Breaker round 3 (ESC-658): a Scope line with no bullet starting `**[SC-004]**` was taken for a bold bucket
+        heading naming no bucket, so SC-004 was never defined and an unserved must line passed; a plain `[SC-004] …`
+        line defines it."""
+        self.base()
+        for line in ("**[SC-004]** (must) Pay at the door", "**[SC-004]** Pay at the door"):
+            with self.subTest(line):
+                self.prd(old="- [SC-003] (could) Cancel from the reminder — for the client\n",
+                         new=f"- [SC-003] (could) Cancel from the reminder — for the client\n{line}\n")
+                self.error_naming(self.doctor(), "SC-004")
+
+    def test_PLAN_001_S1_r3_an_out_of_scope_heading_is_the_out_bucket(self):
+        """Breaker round 3 follow-up (ESC-655): once `## Out of scope` reads as Scope, its [SC-nnn] lines were under no
+        bucket and got a false "under no In/Later/Out heading" error. A heading that starts with a bucket's word is
+        that bucket: `## Out of scope`, `## Fuera de alcance`, and inside Scope `### Out` or `### Later`. An Out line
+        there served by nobody stays healthy; an open story serving it is an error naming Out."""
+        self.base()
+        out = "\n**Out (explicitly):**\n- [SC-020] Several branches — one shop only\n"
+        for heading in ("## Out of scope", "## 4. Fuera de alcance", "### Out", "### Fuera (explícitamente)"):
+            with self.subTest(heading):
+                self.prd(old=out, new=f"\n{heading}\n- [SC-020] Several branches — one shop only\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        for heading in ("### Later", "### Después"):
+            with self.subTest(heading):
+                self.prd(old="\n**Later:**\n", new=f"\n{heading}\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "Later")
+
+    # ── Round 4 findings (breaker round 4), reproduced ──
+
+    def test_PLAN_001_S1_r4_a_deeper_heading_naming_nothing_keeps_its_section_and_bucket(self):
+        """Breaker round 4 (ESC-659): a subheading that names no section or bucket (`### Payments at the counter` under
+        In, `#### Booking` under `### In (MVP)`, `### Client` under Key journeys, `### Product` under Success metrics)
+        ended the section, so the lines under it were never read: an unserved must line, a journey naming an Out line,
+        a metric with no target and a whole backlog without serves passed. A heading of the section's own level
+        (`## Risks`) still ends it."""
+        self.base()
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        for sub in ("### Payments at the counter", "### Reminders"):
+            with self.subTest(sub):
+                self.prd(old=sc3, new=f"{sc3}\n{sub}\n- [SC-004] (must) Record a cash payment — for the owner\n")
+                self.backlog()
+                self.error_naming(self.doctor(), "SC-004", "no story")
+                self.backlog(BOOK_003='["SC-003", "SC-004"]')
+                self.healthy(self.doctor())
+        with self.subTest("### In (MVP) then #### Booking"):
+            self.prd(old="**In (MVP):**\n", new="### In (MVP)\n\n#### Booking\n")
+            self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
+            out = self.doctor()
+            self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+            self.error_naming(out, "BOOK-001", "serves")
+            self.error_naming(out, "SC-001", "(must)", "no story")
+        with self.subTest("### Client under Key journeys"):
+            self.prd(PRD.replace("## Key journeys\n", "## Key journeys\n### Client\n")
+                     .replace("(SC-001, SC-002)\n", "(SC-001, SC-002)\n- [JRN-002] Client: pay online — pay (SC-020)\n"
+                                                    "- [JRN-003] Client: browse\n"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001", "JRN-002", "JRN-003", "MET-001"]')
+            out = self.doctor()
+            self.error_naming(out, "JRN-002", "SC-020")
+            self.error_naming(out, "JRN-003", "names no")
+        with self.subTest("### Product under Success metrics"):
+            self.prd(PRD.replace("## Success metrics\n", "## Success metrics\n### Product\n")
+                     .replace("| 30 a week | 2030-03-31 | one event per booking, weekly query |", "| lots | soon |  |"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
+            self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("guard: ## Risks after a subheading ends Scope"):
+            self.prd(PRD.replace(sc3, f"{sc3}\n### Payments at the counter\n- [SC-004] (could) Record a cash payment\n")
+                     + "\n## Risks\n- Few clients book online at first — a flyer in the shop\n")
+            self.backlog()
+            self.no_error_naming(self.doctor(), "without an id")
+
+    def test_PLAN_001_S1_r4_a_note_starting_with_a_bucket_word_is_no_bucket(self):
+        """Breaker round 4 (ESC-680): `**Out of hours:** bookings after 20:00 are refused.` inside In, or a
+        `### Out of hours` subheading, switched the bucket to Out, so the In lines after it needed no priority and no
+        story. A bucket label is the bucket's word, maybe a parenthetical, and a colon; `**Out (explicitly):**`,
+        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets."""
+        self.base()
+        for note in ("**Out of hours:** bookings after 20:00 are refused.", "### Out of hours",
+                     "**Fuera de horario:** no se toman turnos después de las 20:00."):
+            with self.subTest(note):
+                self.prd(old="- [SC-003] (could)",
+                         new=f"{note}\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
+                self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
+                out = self.doctor()
+                self.error_naming(out, "SC-004", "(must), (should) or (could)")
+                self.error_naming(out, "SC-003", "(could)", "no story")
+        out_bucket = "**Out (explicitly):**\n"
+        for label in ("**Out (explicitly):**", "**Out:**", "**Fuera:**", "### Out", "## Out of scope"):
+            with self.subTest(f"guard: {label}"):
+                self.prd(old=out_bucket, new=f"{label}\n")
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        with self.subTest("guard: **Later:**"):
+            self.prd()
+            self.backlog(BOOK_002='["SC-002", "SC-010"]')
+            self.error_naming(self.doctor(), "SC-010", "Later")
+
+    # ── Round 5 findings (breaker round 5), reproduced ──
+
+    def test_PLAN_001_S1_r5_a_bucket_label_may_say_scope_or_add_a_note(self):
+        """Breaker round 5 (ESC-681): `**In scope (MVP):**`, `**Out of scope:**`, `**Dentro del alcance:**` or
+        `**Later — after the first 100 bookings:**` named no bucket, so the lines under it kept the bucket above: an Out
+        line read as Later or In, and a story serving it passed. A bucket label is, after optional numbering, the
+        bucket's word, maybe `scope` / `of scope` / `alcance` / `del alcance` / `de alcance`, then the end, a
+        parenthetical, a colon, or a dash and free text; bold or heading. Round 4's notes (`**Out of hours:**`) stay
+        notes (test_PLAN_001_S1_r4_a_note_starting_with_a_bucket_word_is_no_bucket)."""
+        self.base()
+        for label in ("**In scope (MVP):**", "### In scope (MVP)", "**Dentro del alcance:**", "**In — must ship:**"):
+            with self.subTest(label):
+                self.prd(old="**In (MVP):**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(PRD.replace("**In (MVP):**", label).replace("(should) Reminder", "Reminder"))
+                self.error_naming(self.doctor(), "SC-002", "(must), (should) or (could)")
+        for label in ("**Out of scope:**", "**Fuera del alcance:**", "**Out — not this year:**", "### 5. Out of scope"):
+            with self.subTest(label):
+                self.prd(old="**Out (explicitly):**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-020"]')
+                self.error_naming(self.doctor(), "SC-020", "Out")
+        with self.subTest("**Out of scope:** right after In, an Out line keeping its (could)"):
+            self.prd(PRD.replace("**Later:**\n- [SC-010] Online payment — after the first 100 bookings\n\n", "")
+                     .replace("**Out (explicitly):**\n- [SC-020]", "**Out of scope:**\n- [SC-020] (could)"))
+            self.backlog(BOOK_002='["SC-002", "SC-020"]')
+            self.error_naming(self.doctor(), "SC-020", "Out")
+        for label in ("**Later — after the first 100 bookings:**", "### Later — v2", "**Después (v2):**", "### 4.2 Later"):
+            with self.subTest(label):
+                self.prd(old="**Later:**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.backlog(BOOK_002='["SC-002", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "Later")
+
+    def test_PLAN_001_S3_r5_ids_define_themselves_whatever_the_section_heading(self):
+        """Breaker round 5 (ESC-682): the Scope section headed `## Features`, journeys under `## User flows` and the
+        metrics table under `## KPIs` were never read: PRD-1 went off ("no scope ids yet"), or a journey nobody serves
+        and a metric with no date passed. An id defines itself wherever it is: [SC-nnn] starting a list item or line,
+        [JRN-nnn] starting a list item, a table row whose first cell is MET-nnn; PRD-1 is on whenever the PRD has an SC
+        id. Guards: a PRD with no SC token still gets only the one "PRD-1 is off" warning (S4), and ids cited mid-line
+        (a Changes row, a journey's parentheses) are references."""
+        self.base()
+        for heading in ("## Features", "## What we build", "## 3. Funcionalidades"):
+            with self.subTest(heading):
+                self.prd(old="## Scope\n", new=f"{heading}\n")
+                self.backlog(BOOK_002='["SC-020"]', BOOK_003='["SC-001"]')  # SC-002, SC-003 unserved; SC-020 is Out
+                out = self.doctor()
+                self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+                self.error_naming(out, "SC-020", "Out")
+                self.error_naming(out, "SC-002", "(should)", "no story")
+                self.error_naming(out, "SC-003", "(could)", "no story")
+        for heading in ("## User flows", "## Flujos clave"):
+            with self.subTest(heading):
+                self.prd(PRD.replace("## Key journeys\n", f"{heading}\n")
+                         .replace("(SC-001, SC-002)\n", "(SC-001, SC-002)\n- [JRN-002] Owner: see the day — open → list (SC-001)\n"))
+                self.backlog()
+                self.error_naming(self.doctor(), "JRN-002", "no story")
+        with self.subTest("## KPIs"):
+            self.prd(PRD.replace("## Success metrics\n", "## KPIs\n").replace("| 2030-03-31 |", "| soon |"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
+            self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("guard: ids cited mid-line are references"):
+            self.prd(PRD + "\n## Changes\n| Date | Change |\n|---|---|\n"
+                           "| 2030-01-02 | [SC-003] moved from Later; MET-001 target raised to 30; JRN-001 walks SC-002 |\n"
+                           "\nSee [SC-001] and [JRN-001] for the first release.\n")
+            self.backlog()
+            out = self.doctor()
+            self.assertNotIn("twice", out)
+            self.healthy(out)
+        with self.subTest("guard: no SC token at all"):
+            self.prd(PRD_OLD)
+            out = self.doctor()
+            self.assertEqual(errors_in(out), [], out)
+            self.assertEqual(len([w for w in warnings_in(out) if "PRD-1" in w]), 1, out)
+
+    def test_PLAN_001_S1_r5_an_indented_sub_bullet_belongs_to_its_item(self):
+        """Breaker round 5 (ESC-683): an indented sub-bullet (a note under a scope line, numbered steps under a journey)
+        read as a line of its own: "scope line without an id" or "journey without an id" on a valid PRD."""
+        self.base()
+        sc1 = "- [SC-001] (must) Book a slot — for the client\n"
+        jrn = "get the reminder (SC-001, SC-002)\n"
+        for case, old, new in (
+            ("a note under a scope line", sc1, sc1 + "  - done when a booking takes 3 taps or fewer\n"),
+            ("a deeper note, four spaces", sc1, sc1 + "    * the slot is held for 10 minutes\n"),
+            ("steps under a journey", jrn, jrn + "  1. open the link\n  2. pick a slot\n"),
+            ("a note under an Out line", "- [SC-020] Several branches — one shop only\n",
+             "- [SC-020] Several branches — one shop only\n  - revisit after a second shop opens\n"),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "without an id")
+                self.healthy(out)
+
+    # ── Round 6 findings (breaker round 6), reproduced ──
+
+    def test_PLAN_001_S1_r6_a_subheading_with_a_section_word_under_in_raises_no_false_error(self):
+        """Breaker round 6 (ESC-684): `### Booking flow` under In switched the section to Key journeys, so the In lines
+        after it read as malformed journeys. Sections switch only at headings of level 1 or 2."""
+        self.base()
+        for sub in ("### Booking flow", "### Client journeys", "#### Scope of the booking screen"):
+            with self.subTest(sub):
+                self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n\n{sub}\n")
+                self.healthy(self.doctor())
+
+    def test_PLAN_001_S3_r6_a_subheading_with_a_section_word_under_in_keeps_its_lines_checked(self):
+        """Breaker round 6 (ESC-685): `### Owner dashboard and metrics` under In, or `### Panel de métricas` under
+        Dentro, switched the section to metrics, so the In lines after it were never read and an unserved line
+        passed. A `###` or deeper heading never changes the section."""
+        self.base()
+        for priority in ("(could)", "(must)"):
+            with self.subTest(priority):
+                self.prd(old="- [SC-003] (could) Cancel",
+                         new=f"\n### Owner dashboard and metrics\n- [SC-003] {priority} Cancel")
+                self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003
+                self.error_naming(self.doctor(), "SC-003", priority, "no story")
+        with self.subTest("### Panel de métricas"):
+            self.prd(PRD_ES.replace("- [SC-002] (should) Recordatorio", "\n### Panel de métricas\n- [SC-002] (should) Recordatorio"))
+            self.backlog(BOOK_001='["SC-001", "JRN-001", "MET-001"]', BOOK_002='["SC-001"]', BOOK_003='["SC-001"]')
+            self.error_naming(self.doctor(), "SC-002", "(should)", "no story")
+
+    def test_PLAN_001_S4_r6_scope_ids_with_no_bucket_label_turn_prd_1_on_and_are_errors(self):
+        """Breaker round 6 (ESC-686): `## MVP` followed by `- [SC-001] (must) …` lines and no bucket label turned PRD-1
+        off ("no scope ids yet"), so unserved must lines passed. PRD-1 is on whenever the PRD has an SC token; an
+        [SC-nnn] starting an item outside any bucket region is a reference when the id is defined in one, else an error
+        "under no bucket label" (test_PLAN_001_S1_b8_… keeps the reference case healthy)."""
+        self.base()
+        text = PRD.replace("## Scope\n**In (MVP):**\n", "## MVP\n")
+        self.prd(text[:text.index("**Later:**")])
+        self.backlog(BOOK_001='["SC-001", "JRN-001", "MET-001"]', BOOK_002='["SC-001"]', BOOK_003='["SC-001"]')
+        out = self.doctor()
+        self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+        for iid in ("SC-001", "SC-002", "SC-003"):
+            self.error_naming(out, iid, "under no")
+
+    def test_PLAN_001_S1_r6_metric_cells_are_read_by_header_name(self):
+        """Breaker round 6 (ESC-687): metric cells were read by position, so a Baseline column shifted them: a `—`
+        baseline was an error ("needs a number in Target") and an empty How passed. Cells are read by header name."""
+        self.base()
+        table = ("| Id | Metric | Target | By | How it is measured |\n|---|---|---|---|---|\n"
+                 "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n")
+        head = "| Id | Metric | Baseline | Target | By | How it is measured |\n|---|---|---|---|---|---|\n"
+        with self.subTest("a baseline of —"):
+            self.prd(old=table, new=head + "| MET-001 | Bookings made through the app | — (new product) | 30 a week "
+                                           "| 2030-03-31 | one event per booking |\n")
+            self.healthy(self.doctor())
+        with self.subTest("an empty How with a Baseline column"):
+            self.prd(old=table, new=head + "| MET-001 | Bookings made through the app | 4 a week | 30 a week "
+                                           "| 2030-03-31 |  |\n")
+            self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("columns in another order"):
+            self.prd(old=table, new="| Id | How it is measured | By | Target | Metric |\n|---|---|---|---|---|\n"
+                                    "| MET-001 |  | 2030-03-31 | 30 a week | Bookings made through the app |\n")
+            self.error_naming(self.doctor(), "MET-001")
+
+    def test_PLAN_001_S1_r6_a_metrics_table_is_known_by_its_met_rows_and_header_synonyms(self):
+        """Breaker round 6 (ESC-695): `## KPIs` with `| Id | KPI | Goal | Deadline | How |` was never read: a story
+        serving MET-001 was told the PRD doesn't define it, and a row with no number, date or how passed. A table whose
+        rows start with MET-nnn is a metrics table in any section; headers have synonyms (Metric/Métrica/KPI,
+        Target/Objetivo/Meta/Goal, By/Fecha/Para/Date/Deadline, How it is measured/Cómo se mide/How); a missing required
+        column is an error naming it."""
+        self.base()
+        old = ("## Success metrics\n| Id | Metric | Target | By | How it is measured |\n|---|---|---|---|---|\n"
+               "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n")
+        row = "| MET-001 | Bookings made through the app | {} | {} | {} |\n"
+        for head in ("## KPIs\n| Id | KPI | Goal | Deadline | How |\n|---|---|---|---|---|\n",
+                     "## Indicadores\n| Id | Métrica | Objetivo | Fecha | Cómo se mide |\n|---|---|---|---|---|\n"):
+            with self.subTest(head.split("\n")[1]):
+                self.prd(old=old, new=head + row.format("30 a week", "2030-03-31", "a weekly query"))
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(old=old, new=head + row.format("more bookings", "soon", ""))
+                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
+                self.error_naming(self.doctor(), "MET-001")
+        with self.subTest("no By column"):
+            self.prd(old=old, new="## Success metrics\n| Id | Metric | Target | How it is measured |\n|---|---|---|---|\n"
+                                  "| MET-001 | Bookings made through the app | 30 a week | a weekly query |\n")
+            self.backlog()
+            self.error_naming(self.doctor(), "By", "column")
+
+    def test_PLAN_001_S1_r6_an_id_cited_in_a_change_row_or_a_note_is_a_reference(self):
+        """Breaker round 6 (ESC-688): a Changes table under `### Changes` or `## Scope changes`, a `Note: [SC-002] …`
+        line and an italic `_[SC-003] only if…_` inside the scope area read as a second definition: defined twice on a
+        valid PRD."""
+        self.base()
+        changes = ("| Date | Change | Why | Approved by |\n|---|---|---|---|\n"
+                   "| 2030-01-10 | Moved [SC-010] from In to Later | payments provider not ready | Ana |\n")
+        for case, text in (
+            ("## Changes", PRD + "\n## Changes\n" + changes),
+            ("### Changes under Scope", PRD + "\n### Changes\n" + changes),
+            ("## Scope changes", PRD + "\n## Scope changes\n" + changes),
+            ("a note line", PRD.replace("**Later:**", "Note: [SC-002] needs SMS credits before launch.\n\n**Later:**")),
+            ("an italic note", PRD.replace("**Later:**", "_[SC-003] only if time allows._\n\n**Later:**")),
+        ):
+            with self.subTest(case):
+                self.prd(text)
+                out = self.doctor()
+                self.assertNotIn("twice", out)
+                self.healthy(out)
+
+    def test_PLAN_001_S1_r6_a_journey_or_scope_line_in_another_shape_is_read_or_refused(self):
+        """Breaker round 6 (ESC-689): a journey written as a plain line (`[JRN-001] Client: …`, no dash) was never read,
+        so nobody serving it passed; a journey or scope line written as a heading (`### [JRN-001] …`,
+        `### [SC-003] (must) …`) passed silently. The plain line is a definition; a heading is an error asking for a
+        list item."""
+        self.base()
+        jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the "
+               "reminder (SC-001, SC-002)")
+        self.backlog(BOOK_001='["SC-001", "MET-001"]')  # nobody serves JRN-001
+        with self.subTest("a plain journey line"):
+            self.prd(old=jrn, new=jrn[2:])
+            self.error_naming(self.doctor(), "JRN-001", "no story")
+        with self.subTest("a journey as a heading"):
+            self.prd(old=jrn, new="### " + jrn[2:])
+            self.error_naming(self.doctor(), "JRN-001")
+        with self.subTest("a scope line as a heading"):
+            self.prd(old="- [SC-003] (could)", new="### [SC-003] (must)")
+            self.backlog(BOOK_003='["SC-002"]')
+            self.error_naming(self.doctor(), "SC-003")
+
+    def test_PLAN_001_S1_r6_a_bucket_label_as_a_list_item_opens_its_region(self):
+        """Breaker round 6 (ESC-694): buckets written as list items (`- **In (MVP):**` with the lines nested under it)
+        were no labels, so every line was "under no bucket" and a story serving a Later line got no Later error."""
+        self.base()
+        nested = (PRD.replace("**In (MVP):**\n- [SC-001]", "- **In (MVP):**\n  - [SC-001]")
+                  .replace("\n- [SC-002]", "\n  - [SC-002]").replace("\n- [SC-003]", "\n  - [SC-003]")
+                  .replace("**Later:**\n- [SC-010]", "- **Later:**\n  - [SC-010]")
+                  .replace("**Out (explicitly):**\n- [SC-020]", "- **Out (explicitly):**\n  - [SC-020]"))
+        self.prd(nested)
+        self.healthy(self.doctor())
+        self.backlog(BOOK_002='["SC-002", "SC-010"]')
+        self.error_naming(self.doctor(), "SC-010", "Later")
+        self.backlog()
+        self.prd(nested.replace("  - [SC-002] (should)", "  - [SC-002]"))
+        self.error_naming(self.doctor(), "SC-002", "(must), (should) or (could)")
+
+    def test_PLAN_001_S2_r6_a_later_label_in_natural_words_is_read(self):
+        """Breaker round 6 (ESC-696): `**Later: after the first 100 bookings**`, `**Later, once …:**`, `**Más tarde:**`,
+        `__Later:__` and `**Next:**` named no bucket, so the Later lines read as In: a Later line given a priority and
+        served by an open story passed. They are Later labels; round 4's `**Out of hours:**` stays a note."""
+        self.base()
+        for label in ("**Later: after the first 100 bookings**", "**Later, once we have 100 bookings:**",
+                      "**Más tarde:**", "__Later:__", "**Next:**"):
+            with self.subTest(label):
+                self.prd(old="**Later:**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(PRD.replace("**Later:**", label).replace("- [SC-010] Online", "- [SC-010] (could) Online"))
+                self.backlog(BOOK_002='["SC-002", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "Later")
+
+    def test_PLAN_001_S1_r6_a_long_line_after_a_table_row_is_read_in_linear_time(self):
+        """Breaker round 6 (ESC-697): the table delimiter pattern backtracked on a line of spaces ending in `x |`: 40k
+        spaces took 14 s. The padded PRD may take at most 2 s more than the plain one; the run is cut at 60 s."""
+        self.base()
+
+        def timed() -> float:
+            start = time.monotonic()
+            try:
+                run = subprocess.run(["python3", ".keelokit/bin/doctor.py"], cwd=self.root, capture_output=True,
+                                     text=True, env=clean_env(), timeout=60)
+            except subprocess.TimeoutExpired:
+                self.fail("the doctor ran past 60 s")
+            self.assertNotIn("Traceback", run.stdout + run.stderr)
+            return time.monotonic() - start
+
+        plain = timed()
+        self.prd(PRD + "\n| a | b |\n" + " " * 40000 + "x |\n")
+        took = timed()
+        self.assertLess(took - plain, 2, f"the padded PRD took {took:.1f}s, the plain one {plain:.1f}s")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):

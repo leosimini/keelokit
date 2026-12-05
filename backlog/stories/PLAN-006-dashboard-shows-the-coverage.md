@@ -50,3 +50,7 @@ Scenario: [S3] Both languages, and readable without colour
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `## Unreleased` has the
 user-facing line, a reviewer's pass, `Story: PLAN-006` trailer on the completing commit.
+
+## Review
+- Reviewer pass 1 (b49bca5): changes. A reference line above its definition gave a PRD line the wrong text; the summary and the table used different words for the buckets; story links forced the wave view; empty cells for journeys, metrics and unserved Later or Out lines. Fixed in 18cc784 (tests), a7c1522.
+- Reviewer pass 2 (a7c1522): approved. Known limit: a story counts as upkeep from its front matter alone, where the doctor also asks the ledger.

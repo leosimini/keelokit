@@ -61,7 +61,9 @@ def dead_links(html: str) -> list[str]:
     """UX-1, the class: every in-page link (the next step, each waiting item, the stage strip, the
     decisions card, the sections' own links) must land on an element the same page renders."""
     ids = set(re.findall(r'\bid="([^"]+)"', html))
-    return sorted({h for h in re.findall(r'\bhref="#([^"]*)"', html) if html_lib.unescape(h) not in ids})
+    # #story-X lands on the copy of the story in the backlog view showing, story-wave-X or story-epic-X (UI-2).
+    lands = ids | {f"story-{i[len('story-wave-'):]}" for i in ids if i.startswith("story-wave-")}
+    return sorted({h for h in re.findall(r'\bhref="#([^"]*)"', html) if html_lib.unescape(h) not in lands})
 
 
 def duplicate_ids(html: str) -> list[str]:
@@ -602,13 +604,13 @@ class DashboardTest(unittest.TestCase):
 
     def test_I18N_2_a_bold_label_inside_in_or_out_groups_its_bullets(self):
         """Turning every bold line of Scope into a heading ended In at the first sub-label: a PRD that
-        groups its bullets under **Buyers** counted 0 in scope. Only In and Out are headings."""
+        groups its bullets under **Buyers** counted 0 in scope. Only In, Later and Out are headings."""
         for label in ("**Buyers**", "**Buyers:**", "**Integrations**", "**In-store pickup**"):
             with self.subTest(label=label):
                 self.gates("intake")
                 self.context()
                 self.write("docs/prd.md", f"# Shop — PRD\n\n## Scope\n**In (MVP):**\n{label}\n- Checkout\n- Cart\n\n"
-                                          f"**Sellers**\n- Payouts\n\n**Out (explicitly):**\n**Later**\n- Gift cards\n\n## Risks\n- x\n")
+                                          f"**Sellers**\n- Payouts\n\n**Out (explicitly):**\n**Partners**\n- Gift cards\n\n## Risks\n- x\n")
                 self.assertEqual({k: self.state()["counts"][k] for k in ("in", "out")}, {"in": 3, "out": 1})
 
     def test_credit_defaults_and_levels(self):
@@ -1315,9 +1317,9 @@ def load_dashboard():
 # COPY-1 for the dashboard's own copy (the I18N-1 idea: no "1 items"). A number followed by a word
 # needs a singular, so it lives in a (one, other) pair rendered by plural(). Placeholders that are
 # text, not numbers, may sit before a word, and so may a number before a word that doesn't agree
-# with it ("up to {n} at once", "{inn} in scope").
+# with it ("up to {n} at once", "{inn} in", "{later} later", "{inn} dentro", "{later} más adelante").
 TEXT_PLACEHOLDERS = {"name", "when", "new", "date"}
-NOT_A_NOUN = {"a", "at", "de", "en", "in", "of", "out", "afuera"}
+NOT_A_NOUN = {"a", "at", "de", "en", "in", "of", "out", "afuera", "later", "dentro", "más", "fuera"}
 PLACEHOLDER_RE = re.compile(r"\{(\w+)\}")
 
 
@@ -1423,6 +1425,7 @@ HEADING_SOURCES = {
     "scope": ["skills/project-new/references/prd-template.md", "skills/check-bugbash/SKILL.md", "skills/check-security/SKILL.md",
               "workflows/check-bugbash-flow.js"],
     "in": ["skills/project-new/references/prd-template.md"],
+    "later": ["skills/project-new/references/prd-template.md"],
     "out": ["skills/project-new/references/prd-template.md"],
     "pending": ["skills/check-bugbash/SKILL.md", "skills/check-security/SKILL.md", "workflows/check-bugbash-flow.js"],
     "status": ["template/docs/decisions/README.md", "skills/project-new/SKILL.md"],
@@ -1430,11 +1433,12 @@ HEADING_SOURCES = {
 }
 IN_PROSE = {"status"}
 # Words a pattern in dashboard.py may match literally without HEADINGS, because no language changes
-# them: ids and tags (GAP-001, INV-001, [MUST NOT]), the acronym in "<Product> — PRD", a TOML key and
-# table (rules.toml's `id = "`, exceptions.toml's `[[exception]]`) and the parts of a GitHub URL.
+# them: ids and tags (GAP-001, INV-001, [MUST NOT], the PRD's SC-001, JRN-001 and MET-001), the
+# acronym in "<Product> — PRD", a TOML key and table (rules.toml's `id = "`, exceptions.toml's
+# `[[exception]]`) and the parts of a GitHub URL.
 # A phrase of two words or more that a pattern takes from doctor.py's output passes when doctor.py
 # prints it (English by design, I18N-1).
-NEUTRAL_WORDS = {"gap", "inv", "must", "not", "prd", "id", "exception", "http", "https", "git", "github", "com", "ssh"}
+NEUTRAL_WORDS = {"gap", "inv", "must", "not", "prd", "sc", "jrn", "met", "id", "exception", "http", "https", "git", "github", "com", "ssh"}
 RE_CALLS = {"compile", "match", "fullmatch", "search", "findall", "finditer", "sub", "subn", "split"}
 
 
