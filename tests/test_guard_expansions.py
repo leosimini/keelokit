@@ -58,7 +58,7 @@ class ExpansionTest(unittest.TestCase):
                 for name in ("git", "rm"):
                     with open(f"{d}/bin/{name}", "w") as f:
                         f.write(f"#!/bin/sh\necho {name} \"$@\" >> {d}/log\n")
-                    os.chmod(f"{d}/bin/{name}", 0o755)
+                    os.chmod(f"{d}/bin/{name}", 0o700)
                 subprocess.run([BASH, "-c", cmd], cwd=f"{d}/w", capture_output=True, stdin=subprocess.DEVNULL,
                                env={"PATH": f"{d}/bin:/usr/bin:/bin", "LC_ALL": "C"}, timeout=10)
                 log = ""
@@ -131,7 +131,11 @@ class ExpansionTest(unittest.TestCase):
                     "git commit -F- <<E\n$((1 + $(git push -f)))\nE",
                     # the message strip drops only a heredoc bash reads as one, which no shell or argument reader takes
                     "git commit -m \"<<'E'\"\ngit push -f\nE", "git commit -m x # <<E\ngit push -f\nE",
-                    "git commit -m x $'<<E'\ngit push -f\nE"):
+                    "git commit -m x $'<<E'\ngit push -f\nE",
+                    # round 2: a quote or a substitution open at the opener's line end carries it on; the body starts later
+                    "git commit <<E 'x\n'; git commit -n -m y\nE", f"git tag <<E 'x\n'; rm -rf {K}\nE",
+                    "git commit <<E \"x\n\"; git push -f\nE", "git commit <<E $(\n); echo x > .claude/settings.json\nE",
+                    "git commit <<-E 'x\n'; git commit -n -m y\n\tE", "git commit <<E `\n`; git push -f\nE"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
 
@@ -175,11 +179,18 @@ class ExpansionTest(unittest.TestCase):
         for pre, piece in (("echo ", "${x:-a} "), ("echo ", "$'a' "), ("git commit ", "$'\\x41' "), ("echo ", "<<<x "),
                            ("bash ", "<<<'a' "), ("git commit -F- ", "<<E\n$(a)\nE\n"), ("echo ", "\"${x:-$'a'}\" "),
                            ("git commit ", "${x:+-m} "), ("", "cat <<E\n"), ("xargs ", "<<<a "),
-                           ("git commit -F- <<E\n", "$(echo x) ")):  # breaker round 1: one judgment for them all
+                           ("git commit -F- <<E\n", "$(echo x) "),  # breaker round 1: one judgment for them all
+                           ("xargs git <<E\n", "commit\n"), ("bash <<E\n", "x\n")):  # round 2
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_HARN_040_S4_a_heredoc_body_starts_after_its_own_level_s_newline(self):
+        # Round 2: a newline inside a substitution reads none of the outer command's heredocs, as in bash.
+        record: list = []
+        self.module().expanded("a <<A $(b <<B\nbb\nB\n)\naa\nA\n", None, record)
+        self.assertEqual([(d["delimiter"], d["body"]) for d in record], [("A", "aa\n"), ("B", "bb\n")])
 
     def test_HARN_040_S5_the_lexer_writes_back_what_it_reads(self):
         # Without `$'` or `$"` and with no defaults asked, the text comes back as written, whatever its quoting.

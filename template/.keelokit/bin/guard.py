@@ -2720,12 +2720,15 @@ def powershell_problem(cmd: str) -> str | None:
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 
-def strip_message_heredocs(cmd: str, eligible: dict[int, str] | None = None, bodies: list | None = None) -> str:
+def strip_message_heredocs(cmd: str, eligible: dict[int, tuple[str, int]] | None = None,
+                           bodies: list | None = None) -> str:
     """The body of a heredoc given to `git commit` or `git tag` is a message, not commands: dropped before the rules
     read the command (ESC-301), the line that starts it kept. A body whose delimiter line isn't there is kept: read as
     commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter).
-    HARN-040: with `eligible` (where the lexer reads a heredoc no shell or argument reader takes, and its delimiter),
-    a body is dropped only there; each body dropped is added to `bodies`, with whether its delimiter is quoted."""
+    HARN-040: with `eligible` (where the lexer reads a heredoc no shell or argument reader takes: its delimiter and
+    where its body starts), a body is dropped only there, and only when it starts on the line after the opener's (round
+    2: a quote or a substitution left open carries the opener's line on, and the body starts later); each body dropped
+    is added to `bodies`, with whether its delimiter is quoted."""
     lines, out, i = cmd.split("\n"), [], 0
     at: dict[str, list[int]] = {}  # each line's text, tabs stripped -> where it is: one pass, then a search each
     starts, offset = [], 0
@@ -2740,7 +2743,8 @@ def strip_message_heredocs(cmd: str, eligible: dict[int, str] | None = None, bod
         m = HEREDOC.search(line)
         if m and re.search(r"\bgit\b.*\b(?:commit|tag)\b", line[:m.start()]):
             end = m.group(2)
-            if eligible is not None and eligible.get(starts[i - 1] + m.start()) != end:
+            if eligible is not None and eligible.get(starts[i - 1] + m.start()) != \
+                    (end, starts[i] if i < len(lines) else len(cmd)):
                 continue
             places = at.get(end, [])
             k = bisect.bisect_left(places, i)
@@ -3145,18 +3149,20 @@ class Expander:
 
     def __init__(self, text: str, defaults: str | None = None, record: list | None = None, clean: bool = False):
         self.text, self.defaults, self.record, self.n, self.clean = text, defaults, record, len(text), clean
-        self.pending: list[dict] = []  # heredocs whose bodies start after the next newline
+        self.pending: list[dict] = []  # heredocs whose bodies start after the next newline of their own level
+        self.frames = 0  # how many contexts have been opened: each heredoc belongs to the one it was opened in
         self.bracket_in_brace = False  # a `[…]` read now ends at its `]` only (in `${…}`, `$[…]` or arithmetic)
 
     def run(self) -> str:
         return self.parse(0, "top", 0)[0]
 
-    def bodies(self, i: int) -> tuple[str, int]:
-        """Reads the bodies of the pending heredocs from i (just past a newline): returns what is written back (them,
-        or with `clean` their delimiter lines only) and where they end."""
+    def bodies(self, i: int, frame: int) -> tuple[str, int]:
+        """Reads the bodies of the heredocs pending in this context from i (just past one of its newlines): returns what
+        is written back (them, or with `clean` their delimiter lines only) and where they end. A newline inside a
+        substitution reads none of the outer command's heredocs, as in bash (round 2)."""
         text, out = self.text, []
-        for doc in self.pending:
-            start, doc["body"] = i, None
+        for doc in [d for d in self.pending if d["frame"] == frame]:
+            start, doc["body"], doc["body_at"] = i, None, i
             while i < self.n:
                 end = text.find("\n", i)
                 end = self.n if end < 0 else end
@@ -3168,7 +3174,7 @@ class Expander:
             if doc["body"] is None:
                 doc["body"] = text[start:]
                 out.append("" if self.clean else doc["body"])
-        self.pending = []
+        self.pending = [d for d in self.pending if d["frame"] != frame]
         return "".join(out), i
 
     def nested(self, out: list[str], opener: str, at: int, ctx: str, depth: int) -> int:
@@ -3195,6 +3201,8 @@ class Expander:
             raise TooDeep
         text, n, out = self.text, self.n, []
         parens, seg, word_start = 0, i, True  # seg: where the current simple command starts
+        self.frames += 1
+        frame = self.frames
         plain = PLAIN.get(ctx, PLAIN["top"])
         in_brace = ctx in ("brace", "dqbrace")
         while i < n:
@@ -3301,7 +3309,7 @@ class Expander:
                     j += 1
                 end, delimiter, quoted, read = heredoc_word(text, j)
                 if read and (delimiter or quoted):
-                    doc = {"kind": "doc", "at": i, "seg": seg, "delimiter": delimiter, "quoted": quoted, "tabs": tabs,
+                    doc = {"kind": "doc", "at": i, "seg": seg, "delimiter": delimiter, "quoted": quoted, "tabs": tabs, "frame": frame,
                            "body": ""}
                     self.pending.append(doc)
                     if self.record is not None:
@@ -3311,8 +3319,8 @@ class Expander:
                 continue
             out.append(c)
             i += 1
-            if c == "\n" and self.pending:
-                body, i = self.bodies(i)
+            if c == "\n" and any(d["frame"] == frame for d in self.pending):
+                body, i = self.bodies(i, frame)
                 out.append(body)
             if c in ";&|\n()":
                 seg = i
@@ -3388,16 +3396,16 @@ def substitutions(text: str, heredoc: bool = False) -> list[str]:
     return out
 
 
-def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None, dict[int, str]]:
+def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None, dict[int, tuple[str, int]]]:
     """HARN-040: what bash runs from the command's heredocs and here-strings, judged as commands of their own: each
     command substitution in a heredoc whose delimiter is unquoted (bash runs it whatever reads the body), and the text a
     heredoc or a here-string gives a line that holds a shell or another STDIN_RUNNERS program (as a script, like a
-    shell's `-c`; for xargs, as the arguments it adds). Returns why the command is refused, or None, and where the
+    shell's `-c`; for xargs, as the command it runs with the arguments it adds). Returns why the command is refused, or None, and where the
     heredocs that strip_message_heredocs may drop are (none that such a line reads)."""
     record: list[dict] = []
     if expanded(cmd, None, record) is None:
         return EXPANSIONS_WHY, {}
-    eligible: dict[int, str] = {}
+    eligible: dict[int, tuple[str, int]] = {}
     scripts: dict[str, None] = {}  # each distinct one judged once
     newlines = [k for k, c in enumerate(cmd) if c == "\n"]
     names_of: dict[tuple[int, int], set[str]] = {}  # (where the command starts, where its line ends) -> its names
@@ -3415,7 +3423,7 @@ def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None,
                 seen |= command_names(cmd[upto:item["at"]])
                 before[item["seg"]] = (item["at"], seen)
                 if not seen & STDIN_RUNNERS:
-                    eligible[item["at"]] = item["delimiter"]
+                    eligible[item["at"]] = (item["delimiter"], item.get("body_at", -1))
                 fed = item["body"]
                 if not item["quoted"]:
                     scripts.update(dict.fromkeys(substitutions(fed, heredoc=True)))
@@ -3432,9 +3440,7 @@ def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None,
     except (TooDeep, RecursionError):
         return EXPANSIONS_WHY, eligible
     for (start, end), args in fed_args.items():
-        line = cmd[start:end]
-        scripts[" ".join([line, *args])] = None
-        words = line.split()
+        words = cmd[start:end].split()
         at = next((k for k, w in enumerate(words) if Path(w).name == "xargs"), len(words))
         k = at + 1
         while k < len(words) and words[k].startswith("-"):

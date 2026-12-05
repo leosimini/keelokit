@@ -96,9 +96,11 @@ substitution in a heredoc body whose delimiter is unquoted, nested ones too, as 
 reads the body, a message heredoc's included), and the text a heredoc or a here-string feeds a line that holds a shell
 or another program that runs its input (`STDIN_RUNNERS`: shells, `source`, `.`, ssh, xargs, …), as a script; for xargs,
 the line with the text appended. The message-heredoc strip is judged both ways: as on main, and dropping only a body the
-lexer reads as a heredoc, with the same delimiter, on a simple command with no such program (a `<<` in quotes or a
-comment, or `echo git commit; bash <<E`, drops nothing there). For xargs the command it runs is also judged without
-xargs and its options in front, with what it is fed as arguments. Scripts holding no quote, backslash, `#`, heredoc or
+lexer reads as a heredoc, with the same delimiter, starting on the line right after its opener's (round 2: a quote or
+a substitution left open at the end of the opener's line carries that line on, and bash starts the body later; a
+newline inside a substitution reads none of the outer command's heredocs), on a simple command with no such program (a `<<` in quotes or a
+comment, or `echo git commit; bash <<E`, drops nothing there). For xargs, what it is fed is judged as the command it
+runs, without xargs and its options in front, with the fed text as its arguments (round 2: only this form, judged once). Scripts holding no quote, backslash, `#`, heredoc or
 unbalanced parenthesis or brace are judged together, one per line, so a body of thousands of substitutions costs one
 judgment (round 1).
 
@@ -121,6 +123,10 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
 - Over-block: decoding is applied where bash doesn't decode (every `$'…'` in the stateless pass): a harmless text that
   decodes to a refused word is refused.
 - Cap: quotes, substitutions and expansions nested more than 64 deep are refused (EXPANSIONS_WHY).
+- Speed (round 2, fail-closed, accepted by the coordinator): text fed to a shell or to xargs is judged again as a
+  script, and a body of parameter expansions fed to a shell spelled out three ways: at 80 KB a heredoc of many lines fed
+  to bash takes about 5 s against main's 2.3 s, a body of `${x:-a}` fed to bash 2.6 s against 0.7 s (3.7x), a heredoc
+  of 70 KB fed to xargs about 3 s against 0.8 s. All far under the hook entry's 45 s guard budget.
 - The harness-removal rule doesn't look past command runners other than a few (`xargs`, `timeout` and the like in
   front of a removal, or a removal's target piped into xargs): on main too, with no expansion involved (round 1). What
   a heredoc or a here-string feeds xargs is also judged as the command xargs runs, without xargs in front.
@@ -140,3 +146,15 @@ Known limitations (fail-closed, or no worse than main, since main's readings are
     ESC-907.
   - Out of scope, open on main: a command substitution in double quotes or backticks outside a heredoc body (a known
     limitation above).
+- Round 2 · head 5502579ec866e065481950b58f3e8a14532c2be6 · 3 findings (1 HIGH fail-open, open on main; 2 MEDIUM speed): ESC-908, ESC-909 · fixed in the commit that records this round
+  - HIGH, open on main, in the strip this story reworks: a quote or a substitution left open at the end of a message
+    heredoc's opener line carries that line on, so bash starts the body later than the line after it; both strips
+    dropped from the next line, hiding a line bash runs. The strict strip now drops a body only where the lexer starts
+    it, on the line after the opener's, and the lexer reads a heredoc's body only at a newline of its own level, as
+    bash does. The coordinator's call: in scope, fixed. ESC-908.
+  - MEDIUM speed (fail-closed): a heredoc of 70 KB fed to xargs was judged as two reconstructed commands, 6.2 s against
+    main's 0.8 s; only the command xargs runs is judged now (2.8 s), with 0 inputs main refuses let through on 12,000
+    drawn (6,000 shaped for xargs). ESC-909. Text fed to bash at 80 KB, 5 s against 2.3 s, and a body of parameter
+    expansions, 3.7x, are known limitations (the coordinator's call).
+  - 0 regressions against main, 0 new over-blocks on everyday commands, 0 holes in 4,000 inputs wrapped in the story's
+    constructs; about 13,000 runs.
