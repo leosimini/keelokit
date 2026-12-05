@@ -3831,6 +3831,82 @@ class PrdDoctorTest(unittest.TestCase):
                 took = timed()
                 self.assertLess(took - plain, 5, f"{what} took {took:.1f}s, the plain PRD {plain:.1f}s")
 
+    # ── Round 25 findings (breaker round 24 on 6d2cd1f), reproduced ──
+    # ESC-962, a regression from 64de52f, and Leo's decision of 2026-12-05 to narrow the release-plan rule: only a
+    # top-level section outside every Scope section is a release plan. A heading inside a Scope section, at any depth,
+    # is never one (`### Timeline` grouping In lines), and a Scope section nested under a release-plan heading stays
+    # Scope: its lines are Scope's, and Scope wins as before. A top-level section is a heading at the PRD's section
+    # level: level 2 normally, level 1 in an all-level-1 PRD where the level-1 heading is not a title. ESC-963 (an
+    # all-level-1 `# Roadmap` with `## Phase` subsections read as a title) is recorded under "Does NOT do".
+
+    R25_WORDS = tuple(heading[len("## "):] for heading in R24_PLANS)
+    R25_ROADMAP = "## Roadmap\n**Phase 2:**\n- [SC-004] Like a post\n"
+
+    @staticmethod
+    def r25_scope(group: str) -> str:
+        return (f"## Scope\n**In (MVP):**\n### Profile\n- [SC-001] (must) Edit the profile\n### {group}\n"
+                "- [SC-003] (must) See the posts of the people I follow\n- [SC-004] (should) Like a post\n")
+
+    def r25_same_as_feed(self, shape, **serves: str) -> str:
+        """The doctor's output for `shape(word)` for each plan word, checked to give the very ERROR lines of
+        `shape("Feed")`; the Feed output is returned for the caller's own checks of the verdict."""
+        feed = self.r17_project(shape("Feed"), **serves)
+        for word in self.R25_WORDS:
+            with self.subTest(f"### {word}: the same errors as ### Feed"):
+                out = self.r17_project(shape(word), **serves)
+                self.assertEqual(errors_in(out), errors_in(feed), f"### {word}:\n{out}\n### Feed:\n{feed}")
+        return feed
+
+    def test_PLAN_001_S3_r25_a_plan_word_group_inside_scope_does_not_hide_an_unserved_should_line(self):
+        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH, a regression from 64de52f): `## Roadmap` with `**Phase 2:**` and
+        `- [SC-004] Like a post`, then `## Scope` with `**In (MVP):**`, a `### Profile` group (SC-001, must) and a group
+        named by a release-plan word (`### Timeline`, `### Milestones`, `### Releases`, `### Lanzamientos`…) holding
+        SC-003 (must) and SC-004 (should). Every heading naming a plan word counted as a release plan, the group inside
+        Scope too, so Scope's SC-004 lost to the roadmap's Phase 2 line, read as Later, and the unserved should passed.
+        Narrowed: a heading inside a Scope section is never a release plan, so the verdict is the one of the same PRD
+        with the group named `### Feed`: the one ERROR "SC-004 (should) is served by no story"."""
+        feed = self.r25_same_as_feed(lambda group: self.R23_JOURNEYS + self.R25_ROADMAP + self.r25_scope(group),
+                                     A_001='["SC-001", "JRN-001"]', B_001='["SC-003"]')
+        with self.subTest("### Feed: the one ERROR is SC-004 (should) unserved"):
+            self.error_naming(feed, "docs/prd.md", "SC-004 (should) is served by no story")
+            self.assertEqual(len(errors_in(feed)), 1, feed)
+
+    def test_PLAN_001_S2_r25_a_plan_word_group_inside_scope_keeps_its_lines_in(self):
+        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH): the Scope of
+        test_PLAN_001_S3_r25_a_plan_word_group_inside_scope_does_not_hide_an_unserved_should_line with no roadmap, and
+        `## Acceptance criteria` after it with `- [SC-003] posts load in under 2 s`. The group named by a plan word was
+        read as a release plan, so its SC-003 lost to the acceptance-criteria line, a loose one, and B-001, which serves
+        every line, got "serves SC-003, which sits under no bucket label". A heading inside a Scope section is never a
+        release plan: as with `### Feed`, the PRD is healthy."""
+        criteria = "## Acceptance criteria\n- [SC-003] posts load in under 2 s\n"
+        feed = self.r25_same_as_feed(lambda group: self.R23_JOURNEYS + self.r25_scope(group) + criteria,
+                                     A_001='["SC-001", "JRN-001"]', B_001='["SC-003", "SC-004"]')
+        with self.subTest("### Feed: healthy"):
+            self.healthy(feed)
+
+    def test_PLAN_001_S3_r25_a_scope_nested_under_a_release_plan_stays_scope(self):
+        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH): `## Release plan` holds `### MVP scope` with `**In (MVP):**`
+        (`- [SC-001] (must) Book`) and `**Later:**` (`- [SC-010] Pay`), and `## Milestones` with `**Next:**` and
+        `- [SC-001] in week two` stands before or after it. The Scope section sat inside a release plan, so its lines
+        lost to the Milestones line. A Scope section nested under a release-plan heading stays Scope, and Scope wins as
+        before: SC-001 is In, so served the PRD is healthy, and unserved the one ERROR is "SC-001 (must) is served by no
+        story"; nothing says "puts in Later" or "defined twice"."""
+        nested = "## Release plan\n### MVP scope\n**In (MVP):**\n- [SC-001] (must) Book\n**Later:**\n- [SC-010] Pay\n"
+        milestones = "## Milestones\n**Next:**\n- [SC-001] in week two\n"
+        for where, body in (("## Milestones before", milestones + nested), ("## Milestones after", nested + milestones)):
+            text = self.R23_JOURNEYS + body
+            with self.subTest(f"{where}: SC-001 served, healthy, SC-001 In"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.no_complaint_naming(out, "defined twice")
+                self.healthy(out)
+                self.assertEqual(self.prd_buckets().get("SC-001"), "In")
+            with self.subTest(f"{where}: SC-001 unserved, the must-unserved error"):
+                out = self.r17_project(text, A_001='["JRN-001"]')
+                self.error_naming(out, "docs/prd.md", "SC-001 (must) is served by no story")
+                self.assertEqual(len(errors_in(out)), 1, out)
+                self.no_complaint_naming(out, "defined twice")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
