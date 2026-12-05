@@ -198,6 +198,23 @@
   diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
   its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
   diff header no longer moves the lines after it to another file.
+- Fixed (LEDGER-014): a swarm delivery landed by squash or cherry-pick while its `swarm/<task>` branch stays on
+  origin was listed twice by a full history, `in-progress` and `on-trunk`. A story's trunk commit with the same
+  `Swarm-Task:` now drops the in-progress entry, as a shallow clone with a snapshot already did, so both list it
+  once, on the trunk. Another task of the same story stays in progress (ESC-943). One squash that names several
+  tasks, each on a line that is exactly `Swarm-Task: <task>` (GitHub's squash body too), lands every one (ESC-956).
+  Such a line may be indented (git's own squash message), a shallow clone reads it as the full history does, and a
+  reverted squash lists each of its tasks `reverted` (ESC-957, ESC-958, ESC-959). Each landed task is now listed once, `on-trunk`
+  then `reverted`, under the story its `swarm/<task>` branch names, in every squash format, also when a
+  ledger-corrections row is what makes the commit a story's (ESC-964, ESC-965, ESC-966). Once the branches are deleted,
+  or when a branch names an id with no story file, a task stays under the stories named in its own paragraph of the
+  landing message, else under the commit's stories, never under no story (ESC-969). A `Swarm-Task:` line is read as
+  git reads the key, in any letter case and with any spacing after the colon (ESC-970). A corrections row on a
+  trailer-less merge attributes what it brings for the swarm list too (ESC-971). The swarm list holds at most 10000
+  entries and `swarm.error` says when it was cut; `show` names every task a commit holds, and `show --json` adds
+  `swarm_tasks` (ESC-972). Such lines also read a space before the colon and a folded value as git does, `show` and a
+  shallow clone's `--json` say when the list was cut, and a snapshot nested too deep is unreadable, not a crash
+  (ESC-976, ESC-977, ESC-978).
 
 ### Upgrading from 0.17.x
 
