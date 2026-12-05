@@ -116,6 +116,20 @@ class ContinuationTest(unittest.TestCase):
                 guard.bash_problem(cmd, [])
                 self.assertEqual([c.args[0] for c in reading.call_args_list], [cmd])
 
+    def test_HARN_039_S5_a_message_heredoc_without_its_delimiter_hides_nothing(self):
+        # Breaker round 3: a reading that joined a message heredoc's last line onto its delimiter line left the
+        # delimiter unfound, and the whole rest of the command was dropped as message text. Now nothing is dropped
+        # past a delimiter that isn't there (an unterminated message is read as commands: fail-closed).
+        guard = self.module()
+        self.assertEqual(guard.strip_message_heredocs("git commit -F- <<'E'\nmsg\ngit push -f"),
+                         "git commit -F- <<'E'\nmsg\ngit push -f")
+        self.assertEqual(guard.strip_message_heredocs("git commit -F- <<'E'\nmsg\nE\nls"), "git commit -F- <<'E'\nE\nls")
+        with unittest.mock.patch.object(guard, "join_continuations", side_effect=lambda cmd: cmd):  # a desynced lexer
+            for cmd in (f"git commit -F- <<'E'\nmsg{NL}E\ngit push -f", f"git commit -F- <<'E'\nmsg{NL}E\ngit pu{NL}sh -f"):
+                with self.subTest(cmd=cmd):
+                    self.assertIsNotNone(guard.bash_problem(cmd, []))
+        self.assertIsNone(guard.bash_problem("git commit -F- <<'EOF'\nfeat: x\n\nmentions --no-verify\nEOF", []))
+
     def test_HARN_039_S2_heredoc_bodies_are_read_as_bash_reads_them(self):
         # An apostrophe in a heredoc body opens no quote, so a continuation after the heredoc still joins.
         for cmd in (f"cat <<EOF\ndon't\nEOF\ngi{NL}t commit -n -m x", f"cat <<'EOF'\ndon't {NL}x\nEOF\ngi{NL}t push -f",

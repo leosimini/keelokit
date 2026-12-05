@@ -79,7 +79,8 @@ continuation the lexer keeps where bash removes it is still judged joined. Each 
 command without continuations is read once, as written. A command of more than 500 continuations, counted on the
 text as written, is refused: join the lines, or write the script to a file and run it. Every rule and
 helper reads the same text, the named-write, git, settings and inline-config routes included, and a shell's command
-string is read again, with its own continuations, as before. The guard area of `.keelokit/critical.toml` lists the
+string is read again, with its own continuations, as before. A message heredoc of `git commit` or `git tag` is dropped only up to a
+delimiter line that is there; without one, nothing is dropped (round 3). The guard area of `.keelokit/critical.toml` lists the
 new test file, so the lexer's mutants meet its tests (MUT-1).
 
 HARN-034's private join in `config_text_refused` stays: it joins continuations at every depth of quoting, which
@@ -87,12 +88,14 @@ covers a command string the guard doesn't recognise as one (an over-block by des
 outer shell only. HARN-034's listed over-blocks come from option and redirect handling, not from continuations; none
 is lifted.
 
-Known limitations (fail-closed, or no worse than main thanks to the second reading):
+Known limitations (fail-closed, or no worse than main, since main's reading is judged too):
 - The lexer doesn't parse a `case` statement inside `$(…)` (its pattern's `)` closes the substitution early) or
-  quotes nested inside `${…}` in double quotes; such a line is still judged by main's reading. In a pattern of
-  `${…}` in double quotes, where bash honours single quotes, the lexer joins the continuation: the pattern's text
-  changes, nothing it splits (fail-closed).
-- A heredoc opener inside arithmetic `$((…))` or `((…))` is a shift, not a heredoc; any other `<<` outside quotes is
+  quotes nested inside `${…}` in double quotes, where bash honours quotes the lexer reads as closing the double quote:
+  the lexer can lose track of quotes for the rest of the line, keeping continuations bash removes. The naive reading
+  (every continuation removed) is what covers it, and since round 3 a message heredoc's strip hides nothing after a
+  delimiter it can't find. In a pattern of `${…}` in double quotes, where bash honours single quotes, the lexer joins
+  the continuation: the pattern's text changes, nothing it splits (fail-closed).
+- A heredoc opener inside arithmetic (`$((…))`, `((…))`, `$[…]`, a group within them) is a shift, not a heredoc; any other `<<` outside quotes is
   read as a heredoc, as bash reads it.
 - A backslash ending the command is dropped (bash keeps it under `-c`, drops it at the end of a file): the guard
   reads the word without it, which can only make a flag look like itself.
@@ -107,6 +110,9 @@ Known limitations (fail-closed, or no worse than main thanks to the second readi
   join turns into a flag next to git is refused (main over-reads comments the same way).
 - Cap (round 2): a command of more than 500 continuations is refused, a heredoc's body included (a long script written
   through a heredoc with many continuations is refused: write it with the Write tool instead).
+- Over-block (round 3): a `git commit` or `git tag` message heredoc whose delimiter line is never found (unterminated,
+  or joined onto its last line by a reading) is read as commands, not dropped as a message: a message mentioning a
+  refused flag is then refused.
 
 ## Breaker rounds
 - Round 1 · head 6184864c34ed67155b840bbf7d2558fc135107dd · 6 findings (3 HIGH, 3 MEDIUM): ESC-851 to ESC-854 · fixed in the commit that records this round
@@ -126,3 +132,9 @@ Known limitations (fail-closed, or no worse than main thanks to the second readi
     rule, the naive reading is judged too (S5). ESC-855, ESC-856.
   - MEDIUM, in scope, a speed regression against main (fail-closed): the near-miss case of round 1 measured over
     30 s. A command of more than 500 continuations is refused (S4). ESC-857.
+- Round 3 · head 4bdbffd5d248ff96f4a79b653d6b4a3dddb90a1c · 1 finding (1 HIGH): ESC-858 · fixed in the commit that records this round
+  - HIGH, in scope, open on main too: the message-heredoc strip dropped the whole rest of the command when it found no
+    delimiter line, which the blank and naive readings cause when they join a quoted body's last line onto it; with
+    the lexer desynced by a known limitation, all three readings missed what followed. The strip now drops nothing
+    past a delimiter that isn't there. ESC-858.
+  - The round stopped early (a classifier ended the breaker's run): its fail-closed and speed checks are not done.

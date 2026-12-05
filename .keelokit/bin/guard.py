@@ -26,6 +26,7 @@ if sys.version_info < (3, 11):
     print(f"Keelokit guard needs Python 3.11+ (found {sys.version.split()[0]}); it is off.", file=sys.stderr)
     sys.exit(1)  # non-blocking: Claude shows the message, the tool call proceeds
 
+import bisect  # noqa: E402
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
 import fnmatch  # noqa: E402
@@ -2721,8 +2722,12 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 def strip_message_heredocs(cmd: str) -> str:
     """The body of a heredoc given to `git commit` or `git tag` is a message, not commands: dropped before the rules
-    read the command (ESC-301), the line that starts it kept."""
+    read the command (ESC-301), the line that starts it kept. A body whose delimiter line isn't there is kept: read as
+    commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter)."""
     lines, out, i = cmd.split("\n"), [], 0
+    at: dict[str, list[int]] = {}  # each line's text, tabs stripped -> where it is: one pass, then a search each
+    for k, text in enumerate(lines):
+        at.setdefault(text.strip("\t"), []).append(k)
     while i < len(lines):
         line = lines[i]
         out.append(line)
@@ -2730,10 +2735,11 @@ def strip_message_heredocs(cmd: str) -> str:
         m = HEREDOC.search(line)
         if m and re.search(r"\bgit\b.*\b(?:commit|tag)\b", line[:m.start()]):
             end = m.group(2)
-            while i < len(lines) and lines[i].strip("\t") != end:
-                i += 1
-            i += 1 if i < len(lines) else 0
-            out.append(end)
+            places = at.get(end, [])
+            k = bisect.bisect_left(places, i)
+            if k < len(places):
+                i = places[k] + 1
+                out.append(end)
     return "\n".join(out)
 
 
