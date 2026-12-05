@@ -235,7 +235,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
     naming only closed stories is cleared by any named story's cover; `check` fails it BREAKER_MISSING in CI.
   - Held: the ESC-948 scenario with a round and a Decision, commits naming only the closed story, the open story
     closed with its own round, identical copies, release.sh runs the gate first, 220 fuzzed histories with no crash.
-- Round 15 · head a25709052edcb9fd95cc18e5359ca5d46334a3e9 · 1 finding: ESC-960 · a person's Decision is needed
+- Round 15 · head a25709052edcb9fd95cc18e5359ca5d46334a3e9 · 1 finding: ESC-960 · to fix, by Leo's call (2026-12-05: fix, one last round; a Decision if it is not clean)
   - ESC-960 (LOW, older than 36e1657): a commit risky only by a closed story's closing rules (risky.toml widened
     before that close) that also names an open story is refused at the gate as RISKY_OPEN of whichever id the message
     names first, where `check` says BREAKER_STALE of the closed story; and a round on the open story then clears it at
