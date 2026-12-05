@@ -105,15 +105,20 @@ class LocationTest(unittest.TestCase):
                     "git config core.worktree get", "git 2>/dev/null config core.worktree /tmp/x",
                     "git -C . 2>&1 config core.bare true", "git config -- core.worktree /tmp/x",
                     "git config --rename-section foo core", "git config rename-section core foo",
-                    "git config --copy-section foo core.x", "git config -e", "git config --edit", "git config edit",
+                    "git config --copy-section foo core", "git config -e", "git config --edit", "git config edit",
+                    # round 3, the coordinator's conservative rule: any option but one exact read makes it a write
+                    "git config --fil .git/config core.worktree /tmp/w", "git config --typ bool core.bare true",
+                    "git config -t bool core.bare true", "git config -zf .git/config core.worktree /tmp/w",
+                    "git config --ren core foo", "git config --rename-s core foo", "git config --ed", "git config -le",
+                    "git config alias.x core.worktree", "git config --global --get core.bare",
+                    "git config --show-origin core.hooksPath", "git config --unset core.worktree",
                     "git config core.hooksPath /tmp/h"):  # the hooks path: already refused on main
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
         for cmd in ("git config --get core.worktree", "git config get core.bare", "git config --list",
                     "git config -l", "git config core.editor vi", "git config --get-regexp core",
-                    "git config core.bare", "git config --show-origin core.bare", "git config --type=bool core.bare",
-                    "git config --unset core.worktree", "git config unset core.worktree",
-                    "git config --rename-section foo bar"):
+                    "git config core.bare", "git config core.worktree", "git config --get-all core.bare",
+                    "git config --rename-section foo bar", "git config user.name x", "git config --global user.email a@b"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 

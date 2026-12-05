@@ -1772,19 +1772,21 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
     return None
 
 
-CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--get-color", "--get-colorbool", "--list", "-l",
-                "--unset", "--unset-all"}
-CONFIG_VALUED = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--url"}
+CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--list", "-l", "get", "list"}
+CONFIG_CORE = ("core.worktree", "core.bare", "core.hookspath")
 CONFIG_WRITE_WHY = ("QA-2: core.worktree and core.bare decide where git's work tree is, and so where the project's hooks "
-                    "run from, and the core section holds the hooks path: setting them, renaming or copying a section "
-                    "into or out of core, or editing the config is the person's call (read them with git config --get)")
+                    "run from, and the core section holds the hooks path: a git config call that names them (or the core "
+                    "section) other than as a plain read, or that edits the config, is the person's call. Read a key "
+                    "with `git config <key>` or `git config --get <key>` and nothing else")
 
 
 def config_write_problem(cmd: str) -> str | None:
-    """HARN-041 S6 (round 2, a parser replacing a pattern a later word could fool): a `git config` call that writes
-    core.worktree or core.bare (any scope, `set`, --add, --replace-all, a key and a value), renames or copies a section
-    from or to core or a subsection of it, or edits the config. Read from the call's own words: comments cut,
-    redirections skipped, `--` read through; --get*, --list, get, list, --unset* and a key alone are reads."""
+    """HARN-041 S6 (round 3, the coordinator's conservative rule): a `git config` call whose words name core.worktree,
+    core.bare or core.hooksPath anywhere (a key, a value, after `=`; in any case) or the bare word `core` (a section
+    argument) is refused unless its words after `config` are exactly a plain read: one positional and nothing else, or
+    one exact read option or subcommand (CONFIG_READS) and the key. Any other option, known or not, makes it a write.
+    A config edit (`edit`, -e or a short cluster holding e, a prefix of --edit) is refused too. Comments are cut and
+    redirections dropped; the rest is read as git would get it."""
     if not re.search(r"(?i)config", cmd):
         return None
     for segment in segments(cmd):
@@ -1798,40 +1800,29 @@ def config_write_problem(cmd: str) -> str | None:
             _, sub, _ = git_call(words, k, False)
             if sub != "config":
                 continue
-            i = words.index("config", k + 1) + 1
-            options, positional, rest = set(), [], False
+            rest, i = [], words.index("config", k + 1) + 1
             while i < len(words):
                 x = words[i]
-                if m := REDIRECTION.match(x):
+                if (m := REDIRECTION.match(x)) and not x.startswith("-"):
                     i += 2 if m.end() == len(x) else 1
                     continue
-                if rest or not x.startswith("-") or x == "-":
-                    positional.append(x)
-                elif x == "--":
-                    rest = True
-                else:
-                    name = x.partition("=")[0]
-                    options.add(name)
-                    if name in CONFIG_VALUED and "=" not in x:
-                        i += 1
+                if x in ("&&", "||", "|", ";"):
+                    break
+                rest.append(x)
                 i += 1
-            verb = positional[0] if positional and positional[0] in (
-                "get", "list", "set", "unset", "edit", "rename-section", "remove-section", "copy-section") else None
-            args = positional[1:] if verb else positional
-            if verb == "edit" or options & {"-e", "--edit"}:
+            if rest[:1] == ["edit"] or any(
+                    re.fullmatch(r"-[A-Za-z]*e[A-Za-z]*", x) or
+                    (x.startswith("--") and len(x.partition("=")[0]) >= 3 and "--edit".startswith(x.partition("=")[0]))
+                    for x in rest):
                 return CONFIG_WRITE_WHY
-            if verb in ("rename-section", "copy-section") or options & {"--rename-section", "--copy-section"}:
-                if any(a.lower() == "core" or a.lower().startswith("core.") for a in args[:2]):
-                    return CONFIG_WRITE_WHY
+            if not any(c in x.lower() for x in rest for c in CONFIG_CORE) and \
+                    not any(x.lower() == "core" for x in rest):
                 continue
-            if verb in ("get", "list", "unset", "remove-section") or options & CONFIG_READS or \
-                    options & {"--remove-section"}:
-                continue
-            writes = verb == "set" or len(args) >= 2 or options & {"--add", "--replace-all"}
-            if writes and args and args[0].lower() in ("core.worktree", "core.bare"):
+            plain = (len(rest) == 1 and not rest[0].startswith("-")) or \
+                (len(rest) == 2 and rest[0] in CONFIG_READS and not rest[1].startswith("-"))
+            if not plain:
                 return CONFIG_WRITE_WHY
     return None
-
 
 HOOKED_FILES = {".keelokit/bin/guard.py", ".keelokit/bin/ledger.py"}  # what the template's .githooks run
 HOOKS_ON_WHY = ("QA-2: the person turned the git hooks on (core.hooksPath .githooks): changing or removing the hooks, "

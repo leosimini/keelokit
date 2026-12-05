@@ -65,8 +65,8 @@ Scenario: [S6] A config write of core.worktree or core.bare is refused
   Or git config renames or copies a section from or to core (or a subsection of it), or edits the config
   Then the Claude hook refuses it (a persistent write in one call, a commit in the next, moves the hooks as the option
     does)
-  And reading them (--get, get, --list, a key alone) and unsetting them pass; a write of core.hooksPath stays refused,
-    as on main
+  And a plain read passes: the key alone, or one exact read option or subcommand (--get, --get-all, --get-regexp,
+    --list, -l, get, list) and the key; any other call that names these keys or the core section is refused (round 3)
 
 Scenario: [S5] No slowdown on everyday commands
   When a command holds no location option or variable name as text
@@ -119,11 +119,14 @@ a blank in it (a script a shell, eval, ssh, env -S or a pipe may run), to a dept
   reads the raw command, heredoc bodies included, and a here-string's word without its operator. printf's -v operand
   and read's name operands are the only words those setters name.
 
-A git config call (`config_write_problem`, round 2: a parser of the call's own words, comments cut, redirections
-skipped, `--` read through) is refused when it writes core.worktree or core.bare (any scope, `set`, --add,
---replace-all, a key and a value), renames or copies a section from or to core or a subsection of it (which also
-closes that route to the hooks path, which main's rule judges only by its spelled key), or edits the config (S6);
---get*, --list, get, list, a key alone, and --unset or unset, are reads. Run in every reading.
+A git config call (`config_write_problem`, round 3, the coordinator's conservative rule replacing round 2's parser)
+whose words name core.worktree, core.bare or core.hooksPath anywhere, in any case (a key, a value, after `=`), or the
+bare word `core` (a section argument), is refused unless its words after `config` are exactly a plain read: the key
+alone, or one exact read option or subcommand and the key. Any other option, known or not (an abbreviation, a short
+form, a short cluster, a scope, a file), makes it a write. A config edit (`edit`, -e or a short cluster holding e, a
+prefix of --edit) is refused too. Comments are cut and redirections dropped. This closes the route to the hooks path
+through a section rename or copy (`core` as either argument), which main's rule judges only by its spelled key. Run
+in every reading.
 
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
@@ -150,6 +153,10 @@ Known limitations (fail-closed, or no worse than main):
   expansion among its options before a hook-running word (`git -C $dir commit`) is refused on any line: quote it.
 - Data decoded and fed to a shell or xargs (printf escapes, base64), and shell aliases defined on the line, can build
   these words where no reading sees them; on main too (round 1, sent to the backlog).
+- Over-block (round 3): a git config read of these keys with any option but one exact read option (a scope, an
+  origin or type option, --unset) is refused: read with `git config <key>` or `git config --get <key>`. A config edit
+  is refused whatever it edits. A section copied or renamed into a subsection of core (`core.<name>`), which git never
+  reads these keys from, is let through.
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -189,3 +196,13 @@ Known limitations (fail-closed, or no worse than main):
   - After the round, main's ESC-279 test caught a speed regression from round 1 that the round missed: the prefilter
     searched from each git to the line's end for a substitution, about 55 s against 3 s on main at 200 KB of git
     words; now linear (3 s). ESC-949.
+- Round 3 · head 596e0bae7e533bff4f1a02455240008c358670d0 · 4 fail-open in S6 config-write parsing (open on main) · replaced by a conservative rule in the commit that records this round
+  - About 2,800 inputs, about 5,600 guard runs, about 950 oracle runs (bash 5.2 stubs; config cases against real git
+    2.43). 0 regressions (main refuses 691, head 1,831). S1, S2, S4, the expansion rule, the gate and the setter
+    names: no fail-open. No new over-blocks; speed within 1.6 times main at 80 KB, equal at 200 KB.
+  - S6: the parser matched git config's valued options and section options exactly, while git accepts unambiguous
+    long-option prefixes, short forms and short clusters, so a valued option it didn't know shifted the key out of
+    place (3 HIGH, 1 MEDIUM; the section route also reached the hooks path). ESC-950.
+  - The coordinator's call: no grammar resolution; a call naming these keys or the core section is refused unless it
+    is exactly a plain read (rule above). The section-rename route to the hooks path is now closed. The coordinator's
+    cold breaker is round 4.
