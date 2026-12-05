@@ -878,17 +878,26 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 4 (ESC-680): `**Out of hours:** bookings after 20:00 are refused.` inside In, or a
         `### Out of hours` subheading, switched the bucket to Out, so the In lines after it needed no priority and no
         story. A bucket label is the bucket's word, maybe a parenthetical, and a colon; `**Out (explicitly):**`,
-        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets."""
+        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets. Since round 10 (ESC-843) a line in
+        Scope starting with a bold run is a label line: a bold note naming no bucket is no longer silent but one unknown
+        bucket label error, which closes the region; `### Out of hours` still keeps In."""
         self.base()
-        for note in ("**Out of hours:** bookings after 20:00 are refused.", "### Out of hours",
-                     "**Fuera de horario:** no se toman turnos después de las 20:00."):
+        with self.subTest("### Out of hours"):
+            self.prd(old="- [SC-003] (could)",
+                     new="### Out of hours\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
+            self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
+            out = self.doctor()
+            self.error_naming(out, "SC-004", "(must), (should) or (could)")
+            self.error_naming(out, "SC-003", "(could)", "no story")
+        for note, name in (("**Out of hours:** bookings after 20:00 are refused.", "Out of hours"),
+                           ("**Fuera de horario:** no se toman turnos después de las 20:00.", "Fuera de horario")):
             with self.subTest(note):
                 self.prd(old="- [SC-003] (could)",
                          new=f"{note}\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
-                self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
+                self.backlog(BOOK_003='["SC-002"]')
                 out = self.doctor()
-                self.error_naming(out, "SC-004", "(must), (should) or (could)")
-                self.error_naming(out, "SC-003", "(could)", "no story")
+                self.error_naming(out, f'unknown bucket label "{name}', "### subheading")
+                self.no_error_naming(out, "(must), (should) or (could)")  # the region is closed: SC-004 is no In line
         out_bucket = "**Out (explicitly):**\n"
         for label in ("**Out (explicitly):**", "**Out:**", "**Fuera:**", "### Out", "## Out of scope"):
             with self.subTest(f"guard: {label}"):
@@ -1108,8 +1117,9 @@ class PrdDoctorTest(unittest.TestCase):
     def test_PLAN_001_S1_r6_a_journey_or_scope_line_in_another_shape_is_read_or_refused(self):
         """Breaker round 6 (ESC-689): a journey written as a plain line (`[JRN-001] Client: …`, no dash) was never read,
         so nobody serving it passed; a journey or scope line written as a heading (`### [JRN-001] …`,
-        `### [SC-003] (must) …`) passed silently. The plain line is a definition; a heading is an error asking for a
-        list item."""
+        `### [SC-003] (must) …`) passed silently. The plain line is a definition; a heading was an error asking for a
+        list item. Since round 10 (ESC-842) a ### heading with the journey id in brackets defines the journey; either
+        way the id is named in an error here (refused, or served by no story)."""
         self.base()
         jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the "
                "reminder (SC-001, SC-002)")
