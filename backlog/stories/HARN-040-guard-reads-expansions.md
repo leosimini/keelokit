@@ -1,0 +1,124 @@
++++
+id = "HARN-040"
+epic = "HARN"
+title = "The guard reads the words bash builds by expansion"
+wave = 41
+depends_on = ["HARN-039"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_expansions.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-040-guard-reads-expansions.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
+origin = "HARN-039 breaker round 5"
++++
+## Context
+The guard judges a Bash command's text. Bash builds some words by expansion and runs some text the guard read as inert,
+so a command could reach a refused action through a word the guard never saw spelled out. HARN-039's round 5 found
+four classes, all on main and needing no line continuation:
+1. Command substitution in a message heredoc: the strip of a `git commit` or `git tag` message heredoc discarded its
+   body as text, though bash runs the substitutions in a body whose delimiter is unquoted.
+2. ANSI-C quoting: no reading decoded `$'…'`, so its escapes could spell a refused word.
+3. Parameter expansion: the word of a default form (`${x:-word}` and its kin) can be the word bash uses.
+4. Here-strings fed to a shell: the text of `bash <<<'…'` is a script, and it was read as a quoted string.
+
+What this story does NOT do:
+- Track variables set earlier in the same command (`x=…; git commit $x`): see Known limitations.
+- Judge text a shell reads through a pipe or a process substitution from a command that prints it (only heredocs and
+  here-strings are read as what they feed).
+- Fix the rest of the guard's backlog, among it rules that lose track of quotes after an apostrophe in a comment or a
+  heredoc body (on main, with no expansion involved): see Known limitations.
+
+## User story
+As the person who owns the project, I want the guard to judge the words bash builds by expansion and the text bash runs
+from a heredoc or a here-string, so that spelling a refused command through an expansion doesn't hide it.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] ANSI-C quoting is judged decoded
+  When a word holds `$'…'` (hex, octal, Unicode, control and the other escapes bash decodes) or `$"…"`
+  Then the guard also judges the command with each such word as bash builds it, in every reading HARN-039 judges
+    (the lexer's, main's blank one, the bare one), and refuses if any reading is refused
+
+Scenario: [S2] A parameter expansion's word is judged
+  When a word holds `${name:-word}`, `${name-word}`, `${name:=word}`, `${name=word}`, `${name:+word}`, `${name+word}`
+    or a pattern replacement `${name/pattern/word}`, nested ones too
+  Then the guard also judges the command with each such expansion replaced by its word, and with each replaced by
+    nothing, and refuses if any reading is refused
+
+Scenario: [S3] What a heredoc or a here-string feeds a shell is judged as a script
+  When a heredoc or a here-string is given to a line that holds a shell or another program that runs its input
+    (directly, after a command runner, or down a pipe on the same line), or to xargs
+  Then its text is judged as a script, as a shell's `-c` string is, and for xargs as the arguments it adds
+
+Scenario: [S4] Nothing bash runs from a heredoc is dropped
+  When a heredoc's delimiter is unquoted
+  Then each command substitution in its body is judged as a command of its own, a message heredoc's included
+  And a message heredoc is dropped only where bash reads a heredoc that no shell or argument reader takes
+  And a heredoc whose delimiter is quoted stays inert text
+
+Scenario: [S5] Everyday expansions pass, in time
+  When a command uses ordinary `$'…'`, `${VAR:-default}`, a message heredoc with a harmless substitution, or a script
+    given to an interpreter through a quoted heredoc
+  Then the Claude hook lets it through
+  And a command with no `$'`, `$"`, `${` or `<<` is read once, as on main
+  And an 80 KB line of each construct is decided well within the hook entry's budget
+  And a command that nests quotes, substitutions or expansions more than 64 deep is refused with what to do instead
+```
+The guard still only blocks or lets a call through (INV-002).
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| ansi_c: bash's decoding of `$'…'`, checked against real bash | unit | tests/test_guard_expansions.py |
+| Expander, stateless: the spelled-out readings | unit | tests/test_guard_expansions.py |
+| inputs_problem, substitutions, strip_message_heredocs: what heredocs and here-strings run | unit | tests/test_guard_expansions.py |
+| bash_problem: every reading, through the Claude hook | unit | tests/test_guard_expansions.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+`Story: HARN-040` on the completing commit, its breaker rounds recorded below.
+
+## Result (2026-12-05)
+`bash_problem` adds, once a command holds `$'`, `$"` or `${`, spelled-out readings of each reading it already judges
+(the command as written, HARN-039's joined and blank readings): a small lexer (`Expander`) follows quotes,
+substitutions, backticks, `${…}`, comments, arithmetic and heredocs as bash does, decodes each `$'…'` as bash 5 does
+(`ansi_c`, checked against bash 5.2 on every escape form; a zero byte ends the string), reads `$"…"` as `"…"`, and
+writes the command back three ways: decoded only, with each default form and pattern replacement replaced by its word,
+and with each replaced by nothing. Inside `"${…}"` the decoded text is written as double-quoted text, which bash
+expands again (its `extquote`); the lexer runs again on its own output, up to three times, to follow that. These
+readings drop comments and heredoc bodies, so an apostrophe in either can't hide a spelled-out word from the rules (a
+body's own risks are judged from the readings that keep it, and by the inputs pass below). A stateless pass, with no
+quote state at all, decodes every `$'…'` in place and replaces innermost default forms, for each reading and, with a
+continuation, before the bare reading: a lexer that misreads a quote can't hide a decoded word from it. A command with
+none of these is read as on main.
+
+Once a command holds `<<`, `reading_problem` judges what bash runs from its heredocs and here-strings: each command
+substitution in a heredoc body whose delimiter is unquoted, nested ones too, as a command of its own (whichever program
+reads the body, a message heredoc's included), and the text a heredoc or a here-string feeds a line that holds a shell
+or another program that runs its input (`STDIN_RUNNERS`: shells, `source`, `.`, ssh, xargs, …), as a script; for xargs,
+the line with the text appended. The message-heredoc strip is judged both ways: as on main, and dropping only a body the
+lexer reads as a heredoc, with the same delimiter, on a simple command with no such program (a `<<` in quotes or a
+comment, or `echo git commit; bash <<E`, drops nothing there).
+
+Known limitations (fail-closed, or no worse than main, since main's readings are always judged):
+- Variables set earlier in the same command (`x=-n; git commit $x`, `read`, `printf -v`, arrays) are not followed: no
+  conservative rule falls out of a reader that doesn't run the shell. On main too.
+- Other expansions that can build a word from a variable's value (`${x:offset}`, `${x^^}`, `${x@P}`, indirection,
+  `$x` itself) are not spelled out; only forms whose result can be a word written in the command are.
+- Mixed choices: each reading replaces every default form the same way (all by their word, or all by nothing); a
+  command needing some replaced and others not is judged only through those two and the unexpanded text.
+- Text a shell reads from a pipe or a process substitution of a command that prints it (`echo … | bash`,
+  `bash <(…)`) is not judged as a script; a heredoc or a here-string on the same line is. On main too.
+- A command substitution outside a heredoc body is judged as main judges it (main's rules don't read every rule inside
+  `$(…)`). On main too.
+- Rules that lose track of quotes after an apostrophe in a comment or a heredoc body, with no expansion in the command,
+  judge as on main; the spelled-out readings, which drop comments and bodies, don't have this.
+- Over-block: a line that holds a shell and a heredoc reads the heredoc as a script even when the shell doesn't read
+  it (`cat <<E > x.sh && bash x.sh` judges the body, which is what runs). A heredoc's unquoted body holding a
+  substitution that names a refused action is refused even when only `cat` reads it, which is what bash runs.
+- Over-block: decoding is applied where bash doesn't decode (every `$'…'` in the stateless pass): a harmless text that
+  decodes to a refused word is refused.
+- Cap: quotes, substitutions and expansions nested more than 64 deep are refused (EXPANSIONS_WHY).
+- In a C locale bash writes a non-ASCII `\u` escape as text; the guard decodes it as a UTF-8 locale does. The words the
+  guard protects are ASCII, written the same way in both.
+
+## Breaker rounds

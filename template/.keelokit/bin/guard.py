@@ -2720,14 +2720,19 @@ def powershell_problem(cmd: str) -> str | None:
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 
-def strip_message_heredocs(cmd: str) -> str:
+def strip_message_heredocs(cmd: str, eligible: dict[int, str] | None = None, bodies: list | None = None) -> str:
     """The body of a heredoc given to `git commit` or `git tag` is a message, not commands: dropped before the rules
     read the command (ESC-301), the line that starts it kept. A body whose delimiter line isn't there is kept: read as
-    commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter)."""
+    commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter).
+    HARN-040: with `eligible` (where the lexer reads a heredoc no shell or argument reader takes, and its delimiter),
+    a body is dropped only there; each body dropped is added to `bodies`, with whether its delimiter is quoted."""
     lines, out, i = cmd.split("\n"), [], 0
     at: dict[str, list[int]] = {}  # each line's text, tabs stripped -> where it is: one pass, then a search each
+    starts, offset = [], 0
     for k, text in enumerate(lines):
         at.setdefault(text.strip("\t"), []).append(k)
+        starts.append(offset)
+        offset += len(text) + 1
     while i < len(lines):
         line = lines[i]
         out.append(line)
@@ -2735,9 +2740,13 @@ def strip_message_heredocs(cmd: str) -> str:
         m = HEREDOC.search(line)
         if m and re.search(r"\bgit\b.*\b(?:commit|tag)\b", line[:m.start()]):
             end = m.group(2)
+            if eligible is not None and eligible.get(starts[i - 1] + m.start()) != end:
+                continue
             places = at.get(end, [])
             k = bisect.bisect_left(places, i)
             if k < len(places):
+                if bodies is not None:
+                    bodies.append((bool(m.group(1)), "\n".join(lines[i:places[k]])))
                 i = places[k] + 1
                 out.append(end)
     return "\n".join(out)
@@ -3009,6 +3018,426 @@ def bare_reading(cmd: str) -> str | None:
     return text.replace("<<", "< <").replace("$(", "$ (").replace("${", "$ {")
 
 
+ANSI_SIMPLE = {ord("a"): 7, ord("b"): 8, ord("e"): 27, ord("E"): 27, ord("f"): 12, ord("n"): 10, ord("r"): 13,
+               ord("t"): 9, ord("v"): 11, ord("\\"): 92, ord("'"): 39, ord('"'): 34, ord("?"): 63}
+HEX = b"0123456789abcdefABCDEF"
+
+
+def utf8_any(code: int) -> bytes:
+    """A code point in UTF-8 as bash writes it in a UTF-8 locale: surrogates and values past U+10FFFF included."""
+    if code < 0x80:
+        return bytes([code])
+    for size, top in ((2, 0x7FF), (3, 0xFFFF), (4, 0x1FFFFF), (5, 0x3FFFFFF), (6, 0x7FFFFFFF)):
+        if code <= top:
+            tail = [0x80 | (code >> 6 * k) & 0x3F for k in range(size - 1)][::-1]
+            return bytes([(0xFF << 8 - size) & 0xFF | code >> 6 * (size - 1), *tail])
+    return b""
+
+
+def ansi_c(body: str) -> str:
+    """HARN-040: the text bash 5 builds from the inside of `$'…'`: \\a \\b \\e \\E \\f \\n \\r \\t \\v \\\\ \\' \\" \\?,
+    \\NNN (octal, one to three digits), \\xHH and \\x{H…} (hex), \\uHHHH and \\UHHHHHHHH, \\cX (a control character); any
+    other escape is kept as written. A byte of zero ends the string there, as in bash (checked against bash 5.2)."""
+    data, out, i = body.encode("utf-8", "surrogateescape"), bytearray(), 0
+    n = len(data)
+    while i < n:
+        c = data[i]
+        if c != 92 or i + 1 >= n:
+            out.append(c)
+            i += 1
+            continue
+        e, i = data[i + 1], i + 2
+        value: int | None = None
+        if e in ANSI_SIMPLE:
+            value = ANSI_SIMPLE[e]
+        elif 48 <= e <= 55:  # octal: this digit and up to two more
+            j = i
+            while j < n and j < i + 2 and 48 <= data[j] <= 55:
+                j += 1
+            value, i = int(data[i - 1:j], 8) & 0xFF, j
+        elif e == ord("x"):
+            j = i + 1 if i < n and data[i] == ord("{") else i
+            k = j
+            while k < n and data[k] in HEX and (j > i or k < j + 2):
+                k += 1
+            if j > i:  # \x{…}: any number of digits, then the brace if it is there; none is a zero
+                value = int(data[j:k] or b"0", 16) & 0xFF
+                i = k + 1 if k < n and data[k] == ord("}") else k
+            elif k > j:
+                value, i = int(data[j:k], 16), k
+            else:
+                out += b"\\x"
+                continue
+        elif e in (ord("u"), ord("U")):
+            k = i
+            while k < n and data[k] in HEX and k < i + (4 if e == ord("u") else 8):
+                k += 1
+            if k == i:
+                out += data[i - 2:i]
+                continue
+            code = int(data[i:k], 16)
+            if code == 0:
+                break
+            out += utf8_any(code)
+            i = k
+            continue
+        elif e == ord("c") and i < n:
+            x = data[i]
+            i += 2 if x == 92 and i + 1 < n and data[i + 1] == 92 else 1
+            value = 127 if x == ord("?") else x & 0x1F
+        else:
+            out += data[i - 2:i]
+            continue
+        if value == 0:
+            break
+        out.append(value)
+    return out.decode("utf-8", "surrogateescape")
+
+
+def sq_quoted(text: str) -> str:
+    return "'" + text.replace("'", "'\\''") + "'"
+
+
+PARAM_NAME = re.compile(r"!?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]]*\])?", re.S)
+
+
+def default_word(inner: str) -> str | None:
+    """The word a `${…}` (its inside given) can produce whatever the variable holds, or None: the word of
+    `${name:-word}`, `-`, `:=`, `=`, `:+` and `+`, and the replacement of `${name/pattern/replacement}` (and `//`, `/#`,
+    `/%`), which a pattern matching the whole value turns into the whole result."""
+    m = PARAM_NAME.match(inner)
+    if not m:
+        return None
+    rest = inner[m.end():]
+    if op := re.match(r":?[-=+]", rest):
+        return rest[op.end():]
+    if rest.startswith("/"):
+        i, rest = 0, rest[2:] if rest[1:2] in ("/", "#", "%") else rest[1:]
+        while i < len(rest) and rest[i] != "/":
+            i += 2 if rest[i] == "\\" else 1
+        return rest[i + 1:]
+    return None
+
+
+MAX_NESTING = 64  # quotes, substitutions and `${…}` nested deeper than this: refused (EXPANSIONS_WHY)
+EXPANSIONS_WHY = ("QA-2: this command nests quotes, substitutions or parameter expansions deeper than the guard reads: "
+                  "write the script to a file and run it")
+PLAIN = {"top": re.compile(r"[^\\'\"$`#<>;&|()\n\[]+"), "word": re.compile(r"[^\\'\"$` \t\n;&|()<>]+"),
+         "dq": re.compile(r"[^\\\"$`]+"), "brace": re.compile(r"[^\\'\"$`}\[]+"), "dqbrace": re.compile(r"[^\\'\"$`}\[]+"),
+         "arith": re.compile(r"[^\\'\"$`()\[\]]+"), "bracket": re.compile(r"[^\\'\"$`()\[\] \t\n;&|<>]+")}
+COMMANDS = ("top", "sub", "bq")  # contexts where a command is read: comments, heredocs, separators
+CLOSERS = {"dq": '"', "brace": "}", "dqbrace": "}", "bq": "`"}
+
+
+class TooDeep(Exception):
+    pass
+
+
+class Expander:
+    """HARN-040: one pass of a small bash lexer over a reading of the command, writing it back with the words bash
+    builds by expansion spelled out: each `$'…'` decoded (single-quoted, or escaped for the double quotes it sits in),
+    `$"…"` read as "…", and, with `defaults` set, each `${…}` that can produce a word of the command's own (default_word)
+    replaced by that word ("word") or by nothing ("empty"), nested ones too. Quotes, substitutions, backticks, `${…}`
+    (in double quotes too, where bash decodes `$'…'` as well), comments, arithmetic and heredoc bodies are followed as
+    bash follows them; with nothing to spell out the text comes back as written. With `record`, each heredoc (where its
+    opener is, its delimiter, quoting and body) and here-string (its word, spelled out) is listed, with where the
+    simple command it belongs to starts."""
+
+    def __init__(self, text: str, defaults: str | None = None, record: list | None = None, clean: bool = False):
+        self.text, self.defaults, self.record, self.n, self.clean = text, defaults, record, len(text), clean
+        self.pending: list[dict] = []  # heredocs whose bodies start after the next newline
+        self.bracket_in_brace = False  # a `[…]` read now ends at its `]` only (in `${…}`, `$[…]` or arithmetic)
+
+    def run(self) -> str:
+        return self.parse(0, "top", 0)[0]
+
+    def bodies(self, i: int) -> tuple[str, int]:
+        """Reads the bodies of the pending heredocs from i (just past a newline): returns what is written back (them,
+        or with `clean` their delimiter lines only) and where they end."""
+        text, out = self.text, []
+        for doc in self.pending:
+            start, doc["body"] = i, None
+            while i < self.n:
+                end = text.find("\n", i)
+                end = self.n if end < 0 else end
+                line, i = text[i:end], min(end + 1, self.n)
+                if (line.lstrip("\t") if doc["tabs"] else line) == doc["delimiter"]:
+                    doc["body"] = text[start:end - len(line)]
+                    out.append(text[end - len(line):i] if self.clean else text[start:i])
+                    break
+            if doc["body"] is None:
+                doc["body"] = text[start:]
+                out.append("" if self.clean else doc["body"])
+        self.pending = []
+        return "".join(out), i
+
+    def nested(self, out: list[str], opener: str, at: int, ctx: str, depth: int) -> int:
+        """Reads a context opened by `opener` at `at` and writes it back; returns where it ends."""
+        inner, i, closed = self.parse(at + len(opener), ctx, depth + 1)
+        out.append(opener + inner + (self.text[i - 1] if closed else ""))
+        return i
+
+    def arithmetic(self, out: list[str], opener: str, at: int, depth: int) -> int:
+        """Reads `$((…))` or `((…))` (to its first `)` at depth zero, then the second if it is there)."""
+        before = len(out)
+        i = self.nested(out, opener, at, "arith", depth)
+        if out[before].endswith(")") and self.text.startswith(")", i):
+            out.append(")")
+            i += 1
+        return i
+
+    def parse(self, i: int, ctx: str, depth: int) -> tuple[str, int, bool]:
+        """Reads from i in a context: top; dq (to `"`); brace or dqbrace (to `}`, dqbrace inside double quotes); sub
+        (to its `)`); arith (to its `)`); bracket (a `[…]`: to `]`, or before a blank or an operator outside `${…}`);
+        bq (to the backtick); word (a here-string's word, to a blank or an operator). Returns what it wrote back,
+        where it stopped, and whether the context's closing character was there."""
+        if depth > MAX_NESTING:
+            raise TooDeep
+        text, n, out = self.text, self.n, []
+        parens, seg, word_start = 0, i, True  # seg: where the current simple command starts
+        plain = PLAIN.get(ctx, PLAIN["top"])
+        in_brace = ctx in ("brace", "dqbrace")
+        while i < n:
+            m = plain.match(text, i)
+            if m:
+                out.append(m.group())
+                i = m.end()
+                word_start = text[i - 1] in " \t"
+                continue
+            c = text[i]
+            if CLOSERS.get(ctx) == c or ctx in ("sub", "arith") and c == ")" and parens == 0 or \
+                    ctx == "bracket" and c == "]" and parens == 0:
+                return "".join(out), i + 1, True
+            if ctx == "word" and c in " \t\n;&|()<>" or \
+                    ctx == "bracket" and c in " \t\n;&|<>" and not self.bracket_in_brace:
+                return "".join(out), i, False
+            if c == "\\":
+                out.append(text[i:i + 2])
+                i, word_start = i + 2, False
+                continue
+            word_start, was_start = False, word_start
+            if c == "$":
+                if text.startswith("${", i):
+                    inner, i, closed = self.parse(i + 2, "dqbrace" if ctx in ("dq", "dqbrace") else "brace", depth + 1)
+                    word = default_word(inner) if closed and self.defaults else None
+                    out.append("${" + inner + "}" * closed if word is None else word if self.defaults == "word" else "")
+                elif text.startswith("$[", i):
+                    saved, self.bracket_in_brace = self.bracket_in_brace, True
+                    i = self.nested(out, "$[", i, "bracket", depth)
+                    self.bracket_in_brace = saved
+                elif text.startswith("$((", i):
+                    i = self.arithmetic(out, "$((", i, depth)
+                elif text.startswith("$(", i):
+                    i = self.nested(out, "$(", i, "sub", depth)
+                elif text.startswith("$'", i) and ctx != "dq":
+                    end = i + 2
+                    while end < n and text[end] != "'":
+                        end += 2 if text[end] == "\\" else 1
+                    decoded = ansi_c(text[i + 2:min(end, n)])
+                    out.append(decoded if ctx == "dqbrace" else sq_quoted(decoded))  # bash expands it again there
+                    i = end + 1
+                elif text.startswith('$"', i) and ctx != "dq":
+                    inner, i, closed = self.parse(i + 2, "dq", depth + 1)
+                    out.append('"' + inner + '"' * closed)
+                else:
+                    out.append(c)
+                    i += 1
+                continue
+            if c == "`":
+                i = self.nested(out, "`", i, "bq", depth)
+                continue
+            if ctx == "dq":
+                out.append(c)
+                i += 1
+                continue
+            if c == '"':
+                i = self.nested(out, '"', i, "dq", depth)
+                continue
+            if c == "'" and ctx != "dqbrace":
+                end = text.find("'", i + 1)
+                end = n - 1 if end < 0 else end
+                out.append(text[i:end + 1])
+                i = end + 1
+                continue
+            if c == "[" and ctx != "word":
+                saved, self.bracket_in_brace = self.bracket_in_brace, in_brace or ctx == "arith" or \
+                    ctx == "bracket" and self.bracket_in_brace
+                i = self.nested(out, "[", i, "bracket", depth)
+                self.bracket_in_brace = saved
+                continue
+            if ctx in ("arith", "bracket", "sub") and c in "()":
+                parens += 1 if c == "(" else -1
+            if ctx not in COMMANDS:
+                out.append(c)
+                i += 1
+                continue
+            if c == "#" and was_start:
+                end = text.find("\n", i)
+                end = n if end < 0 else end
+                out.append("" if self.clean else text[i:end])
+                i, word_start = end, True
+                continue
+            if text.startswith("((", i) and was_start:
+                i = self.arithmetic(out, "((", i, depth)
+                continue
+            if text.startswith(("<(", ">("), i):
+                i = self.nested(out, text[i:i + 2], i, "sub", depth)
+                continue
+            if text.startswith("<<<", i):
+                j = i + 3
+                while j < n and text[j] in " \t":
+                    j += 1
+                word, k, _ = self.parse(j, "word", depth + 1)
+                if self.record is not None:
+                    self.record.append({"kind": "string", "at": i, "seg": seg, "word": word})
+                out.append(text[i:j] + word)
+                i = k
+                continue
+            if text.startswith("<<", i):
+                j = i + 2
+                tabs = text.startswith("-", j)
+                j += tabs
+                while j < n and text[j] in " \t":
+                    j += 1
+                end, delimiter, quoted, read = heredoc_word(text, j)
+                if read and (delimiter or quoted):
+                    doc = {"kind": "doc", "at": i, "seg": seg, "delimiter": delimiter, "quoted": quoted, "tabs": tabs,
+                           "body": ""}
+                    self.pending.append(doc)
+                    if self.record is not None:
+                        self.record.append(doc)
+                out.append(text[i:end])
+                i = end
+                continue
+            out.append(c)
+            i += 1
+            if c == "\n" and self.pending:
+                body, i = self.bodies(i)
+                out.append(body)
+            if c in ";&|\n()":
+                seg = i
+            word_start = c in " \t\n;&|()<>"
+        return "".join(out), i, False
+
+
+def expanded(text: str, defaults: str | None = None, record: list | None = None, clean: bool = False) -> str | None:
+    """Expander's reading of the text; None when it nests deeper than MAX_NESTING (refused: EXPANSIONS_WHY)."""
+    try:
+        return Expander(text, defaults, record, clean).run()
+    except (TooDeep, RecursionError):
+        return None
+
+
+STATELESS_ANSI = re.compile(r"\$'((?:[^'\\]|\\.)*)'|\$(?=\")", re.S)
+STATELESS_DEFAULT = re.compile(r"\$\{!?(?:[A-Za-z_]\w*|\d+|[@*#?$!-])(?:\[[^\]{}]*\])?"
+                               r"(?::?[-=+]([^{}]*)|/[/#%]?(?:\\.|[^/{}\\])*(?:/([^{}]*))?)\}", re.S)
+
+
+def stateless(text: str, defaults: str | None = None) -> str:
+    """HARN-040: the expansions read with no quote state at all, the backstop for a lexer that misreads one: every
+    `$'…'` decoded in place, bare, `$"` read as `"`, and with `defaults`, each innermost `${…}` that can produce a word
+    (default_word) replaced by that word or by nothing, again until none is left (at most MAX_NESTING times)."""
+    text = STATELESS_ANSI.sub(lambda m: ansi_c(m.group(1)) if m.group(1) is not None else "", text)
+    for _ in range(MAX_NESTING if defaults else 0):
+        text, count = STATELESS_DEFAULT.subn(
+            lambda m: (m.group(1) if m.group(1) is not None else m.group(2) or "") if defaults == "word" else "", text)
+        if not count:
+            break
+    return text
+
+
+# Programs that read their standard input as a script or as arguments: a heredoc or a here-string given to a line that
+# holds one is judged as what it runs (HARN-040), and its body is never dropped as a message.
+STDIN_RUNNERS = (STRING_RUNNERS | {"source", "."}) - {"env", "sudo", "doas", "pkexec", "flock", "watch", "nsenter",
+                                                     "unshare", "chroot", "systemd-run", "setpriv", "firejail", "capsh"}
+
+
+def command_names(text: str) -> set[str]:
+    """The names a text's words could run as: each word between blanks and operators, quotes and openers dropped,
+    its last path component."""
+    return {Path(w.strip("'\"$`!")).name or w for w in re.split(r"[\s;&|()<>{}`]+", text) if w}
+
+
+def substitutions(text: str, heredoc: bool = False) -> list[str]:
+    """HARN-040: the commands bash runs from a text by command substitution: the inside of each `$(…)` and backtick,
+    nested ones too. In a heredoc's body quotes are plain characters; elsewhere single-quoted text is skipped."""
+    out, i, n, lexer = [], 0, len(text), Expander(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "'" and not heredoc:
+            end = text.find("'", i + 1)
+            i = n if end < 0 else end + 1
+            continue
+        if text.startswith("$(", i):
+            inner, i, _ = lexer.parse(i + 2, "sub", 1)
+        elif c == "`":
+            inner, i, _ = lexer.parse(i + 1, "bq", 1)
+            inner = re.sub(r"\\([\\`$])", r"\1", inner)  # in backticks, these backslashes are bash's own
+        else:
+            i += 1
+            continue
+        out.append(inner)
+        out += substitutions(inner)
+    return out
+
+
+def inputs_problem(cmd: str, allow: list[dict], depth: int) -> tuple[str | None, dict[int, str]]:
+    """HARN-040: what bash runs from the command's heredocs and here-strings, judged as commands of their own: each
+    command substitution in a heredoc whose delimiter is unquoted (bash runs it whatever reads the body), and the text a
+    heredoc or a here-string gives a line that holds a shell or another STDIN_RUNNERS program (as a script, like a
+    shell's `-c`; for xargs, as the arguments it adds). Returns why the command is refused, or None, and where the
+    heredocs that strip_message_heredocs may drop are (none that such a line reads)."""
+    record: list[dict] = []
+    if expanded(cmd, None, record) is None:
+        return EXPANSIONS_WHY, {}
+    eligible: dict[int, str] = {}
+    scripts: dict[str, None] = {}  # each distinct one judged once
+    newlines = [k for k, c in enumerate(cmd) if c == "\n"]
+    names_of: dict[tuple[int, int], set[str]] = {}  # (where the command starts, where its line ends) -> its names
+    before: dict[int, tuple[int, set[str]]] = {}  # where a command starts -> how far its names are read, and them
+    fed_args: dict[tuple[int, int], list[str]] = {}  # an xargs line -> what its inputs give it
+    try:
+        for item in record:  # every lookup local or incremental: a line of many heredocs stays linear (ESC-279)
+            k = bisect.bisect_left(newlines, item["at"])
+            key = (item["seg"], newlines[k] if k < len(newlines) else len(cmd))
+            if key not in names_of:
+                names_of[key] = command_names(cmd[key[0]:key[1]])
+            names = names_of[key]
+            if item["kind"] == "doc":
+                upto, seen = before.setdefault(item["seg"], (item["seg"], set()))
+                seen |= command_names(cmd[upto:item["at"]])
+                before[item["seg"]] = (item["at"], seen)
+                if not seen & STDIN_RUNNERS:
+                    eligible[item["at"]] = item["delimiter"]
+                fed = item["body"]
+                if not item["quoted"]:
+                    scripts.update(dict.fromkeys(substitutions(fed, heredoc=True)))
+                    fed = re.sub(r"\\([\\$`])", r"\1", fed)  # what bash hands over: these escapes resolved
+            else:
+                try:
+                    fed = " ".join(shlex.split(item["word"], posix=True))
+                except ValueError:
+                    fed = item["word"]
+            if names & STDIN_RUNNERS:
+                scripts[fed] = None
+            if "xargs" in names:
+                fed_args.setdefault(key, []).append(" ".join(fed.split()))
+    except (TooDeep, RecursionError):
+        return EXPANSIONS_WHY, eligible
+    for (start, end), args in fed_args.items():
+        scripts[" ".join([cmd[start:end], *args])] = None
+    for script in scripts if depth < 3 else []:
+        if why := bash_problem(script, allow, depth + 1):
+            return why, eligible
+    return None, eligible
+
+
+EXPANDS = re.compile(r"\$['\"{]")
+
+
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
     """Why the guard refuses a shell command, or None. HARN-039: the command is read with its continuations as bash
     reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293), and,
@@ -3024,12 +3453,26 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         for reading in (join_continuations(cmd), re.sub(r"\\\r?\n", " ", cmd)):
             if reading not in readings:  # each distinct text judged once
                 readings.append(reading)
+    if EXPANDS.search(cmd):  # HARN-040: the words bash builds by expansion, every reading spelled out three ways
+        for reading in list(readings):
+            for defaults in (None, "word", "empty"):
+                spelled = reading
+                for _ in range(3):  # what a `$'…'` in "${…}" decodes to is expanded again, as bash does
+                    if (again := expanded(spelled, defaults, clean=True)) is None:
+                        return EXPANSIONS_WHY
+                    if again == spelled:
+                        break
+                    spelled = again
+                for text in (spelled, stateless(reading, defaults)):
+                    if text not in readings:
+                        readings.append(text)
     if "\\\n" in cmd:
-        bare = bare_reading(cmd)
-        if bare is None:
-            return CONTINUATIONS_WHY
-        if bare not in readings:
-            readings.append(bare)
+        for text in (cmd, *([stateless(cmd, d) for d in (None, "word", "empty")] if EXPANDS.search(cmd) else [])):
+            bare = bare_reading(text)
+            if bare is None:
+                return CONTINUATIONS_WHY
+            if bare not in readings:
+                readings.append(bare)
     for reading in readings:
         if why := reading_problem(reading, cmd, allow, depth):
             return why
@@ -3039,7 +3482,29 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
 def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str | None:
     """bash_problem for one reading of the command; `written` is the command as written, for config_text_refused,
     which joins every continuation itself, a string's at any depth included (HARN-034 round 27)."""
-    cmd = strip_message_heredocs(cmd)
+    bodies: list[tuple[bool, str]] = []
+    texts = [strip_message_heredocs(cmd, bodies=bodies)]
+    if "<<" in cmd:  # HARN-040: heredocs and here-strings, judged for what bash runs from them
+        why, eligible = inputs_problem(cmd, allow, depth)
+        if why:
+            return why
+        try:
+            subs = [s for quoted, body in bodies if not quoted for s in substitutions(body, heredoc=True)]
+        except (TooDeep, RecursionError):
+            return EXPANSIONS_WHY
+        for script in subs if depth < 3 else []:
+            if why := bash_problem(script, allow, depth + 1):
+                return why
+        if (strict := strip_message_heredocs(cmd, eligible)) not in texts:
+            texts.append(strict)  # dropping only real message heredocs; the first as main read it
+    for text in texts:
+        if why := rules_problem(text, written, allow, depth):
+            return why
+    return None
+
+
+def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str | None:
+    """reading_problem's rules, on one reading with its message heredocs dropped."""
     bare = unquoted(cmd)
     if CHDIR.search(bare):
         allow = []  # no registered path is let through once the shell may be elsewhere

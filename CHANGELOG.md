@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **The guard reads the words bash builds by expansion (HARN-040).** ANSI-C quoting (`$'…'`) is judged decoded, and a
+  parameter expansion with a default, an alternative or a pattern replacement is judged with its word and without it,
+  so a refused command spelled through an expansion is refused. A heredoc or a here-string fed to a shell is judged as
+  the script it is, and a command substitution in a heredoc whose delimiter is unquoted is judged as the command bash
+  runs, in a commit message too (quote the delimiter, `<<'EOF'`, for a message that only mentions one). Ordinary
+  `$'…'`, `${VAR:-default}` and quoted heredocs pass as before; nesting more than 64 deep is refused.
+
 - **The guard reads a line continuation as bash does (HARN-039).** A backslash at the end of a line joins the two
   lines into one word, as bash runs it, so a word split over lines is judged whole; continuations in single quotes,
   comments and quoted heredocs stay as bash keeps them. Long commands split over lines pass as before; a command of
