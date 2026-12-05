@@ -3907,6 +3907,110 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertEqual(len(errors_in(out)), 1, out)
                 self.no_complaint_naming(out, "defined twice")
 
+    # ── Round 26 findings (breaker round 25 on 1d108c2), reproduced ──
+    # ESC-973 and ESC-974, Leo's decision of 2026-12-05. ESC-973: for the release-plan rule, a level-1 document title is
+    # never the Scope section, even when it names scope (`# Project scope: …`, `# Documento de alcance — …`); only a
+    # real Scope heading below the title makes a region "inside Scope". The title's other roles stay as they are.
+    # ESC-974: the release-plan rule is narrowed: a release-plan definition loses only to a definition inside a Scope
+    # section or under a bucket label or bucket heading. An id merely cited at the start of a list item in another
+    # section (Dependencies, Acceptance criteria, Analytics…) does not beat the plan line: the plan line's bucket stands.
+    # ESC-950 (a loose line inside a Scope section that opens no bucket beats the plan) stays as it is.
+
+    R26_JOURNEYS = "## Key journeys\n- [JRN-001] C: a → b (SC-001)\n"
+    R26_TITLED = (  # (what, the title naming scope, the same title without scope, the body after the journeys)
+        ("bucket headings after ## Timeline", "Project scope: Shop booking", "Shop booking",
+         "## Timeline\n**Next (Q2):**\n- [SC-002] Reminder\n## In scope\n- [SC-001] (must) Book\n"
+         "- [SC-002] (should) Reminder\n## Out of scope\n- [SC-020] Branches\n"),
+        ("bold labels in ## Features after ## Roadmap", "Project scope: Shop booking", "Shop booking",
+         "## Roadmap\n**Next:**\n- [SC-002] Reminder\n## Features\n**In (MVP):**\n- [SC-001] (must) Book\n"
+         "- [SC-002] (should) Reminder\n**Out (explicitly):**\n- [SC-020] Branches\n"),
+        ("Spanish, bold labels in ## Funcionalidades after ## Hoja de ruta", "Documento de alcance — Reservas",
+         "Reservas",
+         "## Hoja de ruta\n**Próximamente:**\n- [SC-002] Recordatorio\n## Funcionalidades\n**Dentro (MVP):**\n"
+         "- [SC-001] (must) Reservar\n- [SC-002] (should) Recordatorio\n**Fuera:**\n- [SC-020] Sucursales\n"))
+
+    def test_PLAN_001_S3_r26_a_title_naming_scope_does_not_hide_an_unserved_should_line(self):
+        """Breaker round 25 on 1d108c2 (ESC-973, MEDIUM, a regression from 9a0848d): `# Project scope: Shop booking`,
+        `## Key journeys`, `## Timeline` with `**Next (Q2):**` and `- [SC-002] Reminder`, then `## In scope` (SC-001
+        must, SC-002 should) and `## Out of scope` (SC-020); likewise `## Roadmap` before `## Features` with bold labels,
+        and in Spanish `# Documento de alcance — Reservas` with `## Hoja de ruta` and `**Próximamente:**`. With no
+        deeper Scope heading, the level-1 title was read as the Scope section over the whole PRD, so the plan was
+        "inside Scope", no release plan, and its Later line won: the unserved should passed. A level-1 title is never
+        the Scope section for the release-plan rule, so the verdict is the one of the same PRD titled `# Shop booking`
+        (`# Reservas`): the one ERROR "SC-002 (should) is served by no story", and no "defined twice"."""
+        for what, scoped, plain, body in self.R26_TITLED:
+            with self.subTest(f"{what}, titled # {plain}: the should-unserved error"):
+                control = self.r17_project(f"# {plain}\n{self.R26_JOURNEYS}{body}", BOOK_001='["SC-001", "JRN-001"]')
+                self.error_naming(control, "docs/prd.md", "SC-002 (should) is served by no story")
+                self.assertEqual(len(errors_in(control)), 1, control)
+                self.no_complaint_naming(control, "defined twice")
+            with self.subTest(f"{what}, titled # {scoped}: the same errors as # {plain}"):
+                out = self.r17_project(f"# {scoped}\n{self.R26_JOURNEYS}{body}", BOOK_001='["SC-001", "JRN-001"]')
+                self.error_naming(out, "docs/prd.md", "SC-002 (should) is served by no story")
+                self.no_complaint_naming(out, "defined twice")
+                self.assertEqual(errors_in(out), errors_in(control), f"# {scoped}:\n{out}\n# {plain}:\n{control}")
+
+    def test_PLAN_001_S2_r26_a_title_naming_scope_keeps_a_served_should_line_in(self):
+        """Breaker round 25 on 1d108c2 (ESC-973, MEDIUM): the PRDs of
+        test_PLAN_001_S3_r26_a_title_naming_scope_does_not_hide_an_unserved_should_line with B-001 serving SC-002. The
+        plan's Later line won, so B-001 got "serves SC-002, which docs/prd.md puts in Later". As with the title `# Shop
+        booking`: healthy, SC-002 In in read_prd()["scope"], no "puts in Later", no "defined twice"."""
+        for what, scoped, _plain, body in self.R26_TITLED:
+            with self.subTest(f"{what}, titled # {scoped}: healthy, SC-002 In"):
+                out = self.r17_project(f"# {scoped}\n{self.R26_JOURNEYS}{body}", BOOK_001='["SC-001", "JRN-001"]',
+                                       B_001='["SC-002"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.no_complaint_naming(out, "defined twice")
+                self.healthy(out)
+                self.assertEqual(self.prd_buckets().get("SC-002"), "In")
+
+    R26_SCOPE = "## Scope\n**In (MVP):**\n- [SC-001] (must) Book\n**Out (explicitly):**\n- [SC-020] Branches\n"
+    R26_FEATURES = "## Features\n**In (MVP):**\n- [SC-001] (must) Book\n**Out (explicitly):**\n- [SC-020] Branches\n"
+    R26_ROADMAP = "## Roadmap\n**Later:**\n- [SC-010] Online payment\n"
+    R26_DEPENDENCIES = "## Dependencies\n- [SC-010] needs a Stripe account\n"
+    R26_CRITERIA = "## Acceptance criteria\n- [SC-010] a payment is confirmed in under 5 s\n"
+
+    def r26_cited(self) -> tuple:
+        """ESC-974's PRDs, (what, text): SC-010 defined only under `**Later:**` in `## Roadmap`, and cited at the start
+        of a list item in another section."""
+        head = self.R23_JOURNEYS
+        return (("## Scope, ## Roadmap, then ## Dependencies",
+                 head + self.R26_SCOPE + self.R26_ROADMAP + self.R26_DEPENDENCIES),
+                ("## Scope, ## Dependencies, then ## Roadmap",
+                 head + self.R26_SCOPE + self.R26_DEPENDENCIES + self.R26_ROADMAP),
+                ("## Scope, ## Roadmap, then ## Acceptance criteria",
+                 head + self.R26_SCOPE + self.R26_ROADMAP + self.R26_CRITERIA),
+                ("no Scope section: ## Features, ## Roadmap, then ## Dependencies",
+                 head + self.R26_FEATURES + self.R26_ROADMAP + self.R26_DEPENDENCIES))
+
+    def test_PLAN_001_S3_r26_an_id_cited_in_another_section_does_not_move_a_plan_line(self):
+        """Breaker round 25 on 1d108c2 (ESC-974, MEDIUM, a false error from 64de52f): `## Scope` with `**In (MVP):**`
+        (SC-001, must) and `**Out (explicitly):**` (SC-020), `## Roadmap` with `**Later:**` and `- [SC-010] Online
+        payment`, and `## Dependencies` with `- [SC-010] needs a Stripe account`; the two last sections swapped;
+        `## Acceptance criteria` instead of Dependencies; and with `## Features` and bold labels instead of a Scope
+        section. The Dependencies line was loose, and "a loose line beats the plan", so SC-010 became loose and,
+        unserved, the ERROR "SC-010 sits under no bucket label". Narrowed: a release-plan definition loses only to one
+        inside a Scope section or under a bucket label or heading, so with BOOK-001 serving SC-001 and JRN-001 the PRD
+        is healthy, nothing names SC-010, and SC-010 is Later in read_prd()["scope"]."""
+        for what, text in self.r26_cited():
+            with self.subTest(f"{what}: healthy, SC-010 Later"):
+                out = self.r17_project(text, BOOK_001='["SC-001", "JRN-001"]')
+                self.no_complaint_naming(out, "SC-010")
+                self.healthy(out)
+                self.assertEqual(self.prd_buckets().get("SC-010"), "Later")
+
+    def test_PLAN_001_S2_r26_a_story_serving_a_plan_line_cited_elsewhere_gets_the_later_error(self):
+        """Breaker round 25 on 1d108c2 (ESC-974, MEDIUM): the PRDs of
+        test_PLAN_001_S3_r26_an_id_cited_in_another_section_does_not_move_a_plan_line with B-001 serving SC-010. The
+        cited line made SC-010 loose, so B-001 got "serves SC-010, which sits under no bucket label". The plan line's
+        bucket stands: the one ERROR is "serves SC-010, which docs/prd.md puts in Later", as
+        test_PLAN_001_S2_r24_an_id_only_in_a_release_plan_keeps_its_verdict has it with no citation."""
+        for what, text in self.r26_cited():
+            with self.subTest(f"{what}: B-001 serving SC-010, puts in Later"):
+                out = self.r17_project(text, BOOK_001='["SC-001", "JRN-001"]', B_001='["SC-010"]')
+                self.error_naming(out, "story B-001", "serves SC-010, which docs/prd.md puts in Later")
+                self.assertEqual(len(errors_in(out)), 1, out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
