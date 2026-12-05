@@ -726,9 +726,11 @@ list, and nothing else: no difference, no attribution (a `Swarm-Task:` alone att
 A trunk commit that belongs to a story lands every task it names, by its `Swarm-Task:` trailer or a line that is
 `Swarm-Task: <task>` (indented or not, in its trailer block or not), one rule for every squash format. The key on such
 a line is read as git reads a trailer's: any letter case, spaces or tabs after the colon or none, the value stripped.
-It is still a whole line: a mention in the middle of a line names nothing. A trailer-less merge with an active
-ledger-corrections row attributes the commits it brings, for the swarm list as for `check`. That task's branch is no
-longer listed in progress, and the task is listed once, `on-trunk` (`reverted` once a revert undoes the commit), under
+Spaces or tabs before the colon count too (`Swarm-Task : <task>`), and a value folded onto the next lines that start
+with more spaces or tabs is joined as git joins it, on `Story:` and `Part-of:` lines as well. It is still a whole
+line: a mention in the middle of a line names nothing. A trailer-less merge with an active ledger-corrections row
+attributes the commits it brings, for the swarm list as for `check`. That task's branch is no longer listed in progress,
+and the task is listed once, `on-trunk` (`reverted` once a revert undoes the commit), under
 its own story. That story is the one its `swarm/<task>` branch's deliveries name, while that branch is on origin and
 that story has a file. Otherwise it is each story named on a `Story:` or `Part-of:` line in the same paragraph of the
 commit message as the task's `Swarm-Task:` line (paragraphs are split on blank lines: a `* ` paragraph of GitHub's
@@ -739,7 +741,8 @@ in-progress entry of a story a commit since names.
 
 The lists hold at most 10000 entries in all stories together (`SWARM_ENTRIES`; the environment variable
 `KEELOKIT_SWARM_ENTRIES` can lower it, never raise it). Past that the list is cut, and `swarm.error` says it was cut
-at that number.
+at that number. `show` then says so in a note under the deliveries, `show --json` gives the same text as
+`swarm_error`, and a shallow clone's `--json` gives the error the snapshot stored.
 
 Each entry: `{task, state, branch, head, commits (oldest first), authors (sorted), convoy}`, one per story, task,
 state and convoy; `authors` are the commits' author names as recorded (no mailmap),

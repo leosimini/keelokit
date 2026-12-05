@@ -1750,7 +1750,8 @@ def read_all(state: dict, rules_sha: str | None = None, show: str | None = None)
         level = "error" if os.environ.get("CI", "").lower() not in ("", "0", "false") else "warning"
         view = snapshot_view(cfg, trunk, trunk_sha, refs, graph, stories, tree)
         if view is not None:  # LEDGER-011: the CI's snapshot answers, as of its trunk commit, and says so
-            facts.update(history=f"snapshot:{view['sha']}", stories=view["stories"])
+            facts.update(history=f"snapshot:{view['sha']}", stories=view["stories"],
+                         swarm={"error": view["swarm_error"]})  # the cut the snapshot stored (ESC-977)
             facts["diffs"].append({"level": level, "code": "HISTORY_INCOMPLETE",
                                    "detail": f"{reason}; read from the snapshot of {short(view['sha'])} ({cfg['snapshot']})"})
             facts["diffs"] += view["diffs"]
@@ -2070,16 +2071,18 @@ def swarm_task(trailers: list[tuple[str, str]]) -> str | None:
     return task if task and SWARM_TASK.fullmatch(task) else None
 
 
-SWARM_LINE = re.compile(r"(swarm-task|part-of|story):[ \t]*", re.IGNORECASE | re.ASCII)
-SWARM_KEY = re.compile(r"swarm-task:", re.IGNORECASE | re.ASCII)
+SWARM_LINE = re.compile(r"(swarm-task|part-of|story)[ \t]*:", re.IGNORECASE | re.ASCII)
+SWARM_KEY = re.compile(r"swarm-task[ \t]*:", re.IGNORECASE | re.ASCII)
 
 
 def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
     """task -> the story ids named on `Story:`/`Part-of:` lines of each paragraph (lines between blank lines) that holds
     a `Swarm-Task:` line naming it, one set per paragraph, shared by that paragraph's tasks (memory stays linear in the
-    message, whatever its stories × tasks; paragraph_stories joins them). A line names a key as git reads a trailer's (ESC-970): the key in any ASCII letter case,
-    spaces or tabs after the colon optional, the value stripped; still a whole line, leading spaces and tabs aside, so
-    a mention mid-line names nothing. Anywhere in the message: a squash of several deliveries keeps each one's lines,
+    message, whatever its stories × tasks; paragraph_stories joins them). A line names a key as git reads a trailer's
+    (ESC-970, ESC-976): the key in any ASCII letter case, spaces or tabs before and after the colon optional, the value
+    folded onto the next lines that start with more spaces or tabs than the key's line (git's continuation lines),
+    joined by one space as git unfolds it, then stripped; still a whole line, leading spaces and tabs aside, so a
+    mention mid-line names nothing. Anywhere in the message: a squash of several deliveries keeps each one's lines,
     in its trailer block or not (GitHub's squash body, where each squashed message is a `* ` paragraph, ESC-956),
     indented or not (git's SQUASH_MSG indents each squashed message, ESC-957). Split on newlines only, so U+2028 and
     other separators make no new line."""
@@ -2088,9 +2091,21 @@ def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
     found: dict[str, list[frozenset]] = {}
     tasks: dict[str, None] = {}
     stories: set[str] = set()
+    key, indent, pieces = None, 0, []   # the key line being read, its indentation and its value's lines
     for raw in [*message.split("\n"), ""]:
         line = raw.lstrip(" \t")
-        if not line.rstrip(" \t\r"):  # a blank line ends a paragraph
+        blank = not line.rstrip(" \t\r")
+        if key is not None and not blank and len(raw) - len(line) > indent:  # a continuation line (ESC-976)
+            pieces.append(line.strip())
+            continue
+        if key is not None:
+            value = " ".join(pieces).strip()
+            if key != "swarm-task":
+                stories.update(story_ids(value))
+            elif SWARM_TASK.fullmatch(value):
+                tasks[value] = None
+            key = None
+        if blank:  # a blank line ends a paragraph
             if tasks:
                 shared = frozenset(stories)
                 for task in tasks:
@@ -2098,13 +2113,8 @@ def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
             tasks, stories = {}, set()
             continue
         m = SWARM_LINE.match(line)
-        if m is None:
-            continue
-        value = line[m.end():].strip()
-        if m.group(1).lower() != "swarm-task":
-            stories.update(story_ids(value))
-        elif SWARM_TASK.fullmatch(value):
-            tasks[value] = None
+        if m is not None:
+            key, indent, pieces = m.group(1).lower(), len(raw) - len(line), [line[m.end():].strip()]
     return found
 
 
@@ -2284,8 +2294,8 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
     branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless that task
     landed: a non-merge trunk commit that belongs to a story (its own Story:/Part-of:, an active corrections row on it,
     `fixed`: commit -> stories, else the merges that attribute it) lands every task it names, by its trailer or a
-    `Swarm-Task: <task>` line, indented or not, its key spelled as git reads one (landings: ESC-359's rule, as the
-    shallow path; ESC-943, ESC-956, ESC-957, ESC-966, ESC-970, ESC-971). Each landed task is listed once, on-trunk
+    `Swarm-Task: <task>` line, indented or not, its key and value spelled as git reads one (landings: ESC-359's rule, as
+    the shallow path; ESC-943, ESC-956, ESC-957, ESC-966, ESC-970, ESC-971, ESC-976). Each landed task is listed once, on-trunk
     (`reverted` once a revert on the trunk undid that commit), by the convoy that brought it, under its own story: the
     one its swarm/<task> branch's deliveries name while that branch is on origin and that story has a file, else the
     stories named in the same paragraph of the landing message as its `Swarm-Task:` line, else the landing's stories
@@ -3873,7 +3883,7 @@ def snapshot_behind(ctx: dict) -> list[dict]:
     content = cat_specs([f"{head}:ledger.json"]).get(f"{head}:ledger.json")
     try:
         at = json.loads(content.decode("utf-8")).get("trunk_sha") if content is not None else None
-    except (UnicodeDecodeError, ValueError, AttributeError):
+    except (UnicodeDecodeError, ValueError, AttributeError, RecursionError):
         at = None
     if at == ctx["trunk_sha"]:
         return []
@@ -6208,10 +6218,11 @@ def apply_moves(records: list[dict], moves: dict[str, dict], graph: dict) -> Non
 
 
 def parse_snapshot(content: bytes | None) -> dict | None:
-    """A snapshot's ledger.json when it is schema 1 of a full trunk sha with well-formed stories; else None."""
+    """A snapshot's ledger.json when it is schema 1 of a full trunk sha with well-formed stories; else None (one nested
+    too deep for Python's JSON reader too, as parse_review reads a review, ESC-978)."""
     try:
         data = json.loads(content.decode("utf-8")) if content is not None else None
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         return None
     if not (isinstance(data, dict) and data.get("schema") == 1 and not isinstance(data.get("schema"), bool)
             and isinstance(data.get("trunk_sha"), str) and FULL_SHA.fullmatch(data["trunk_sha"])
@@ -6374,7 +6385,16 @@ def snapshot_view(cfg: dict, trunk: str, trunk_sha: str, refs: dict, graph: dict
     settle_corrections(records, tree or [], trunk_sha, meta, read)
     settle_refs(records, refs, graph, cut, meta.get("refs") if isinstance(meta.get("refs"), dict) else {})
     settle_snapshot_states(stories, records)
-    return {"sha": sha, "stories": list(records.values()), "diffs": diffs, "seen": seen}
+    return {"sha": sha, "stories": list(records.values()), "diffs": diffs, "seen": seen,
+            "swarm_error": stored_swarm_error(snap)}
+
+
+def stored_swarm_error(snap: dict) -> str | None:
+    """The snapshot's `swarm.error` (the cut, ESC-977), when it is text with no character SWARM_UNSAFE screens, at most
+    200 characters as apply_swarm writes it; else None."""
+    swarm = snap.get("swarm")
+    error = swarm.get("error") if isinstance(swarm, dict) else None
+    return error if isinstance(error, str) and len(error) <= 200 and not SWARM_UNSAFE.search(error) else None
 
 
 def trunk_swarm_stale(records: dict) -> None:
@@ -6928,6 +6948,8 @@ def card(ctx: dict, sid: str, lang: str, full: bool) -> list[str]:
             if e["authors"]:
                 parts.append(f"{t['by']} {', '.join(e['authors'])}")
             lines.append(f"  {' · '.join(parts)}")
+    if ctx["facts"]["swarm"]["error"]:  # the list was cut, or could not be read: any story may lack entries (ESC-977)
+        lines.append(f"{t['swarm']}: {ctx['facts']['swarm']['error']}")
     lines.append(f"{t['file']}: {rec['path']}")
     if rec.get("as_of"):
         lines.append(LABELS[lang]["snapshot"].format(sha=short(rec["as_of"])))
@@ -7059,8 +7081,8 @@ def cmd_show(state: dict, args: tuple) -> int:
         why = why_of(ctx, found, rec) if ctx["reason"] is None else None
         work = ctx["facts"]["risky_open"]
         risky = None if work is None else next((w["commits"] for w in work if w["id"] == found), [])
-        print(json.dumps({"schema": 1, **rec, "risky_open": risky, "history": ctx["facts"]["history"], "why": why},
-                         indent=1))
+        print(json.dumps({"schema": 1, **rec, "risky_open": risky, "history": ctx["facts"]["history"],
+                          "swarm_error": ctx["facts"]["swarm"]["error"], "why": why}, indent=1))
         return 0
     full = mode == "full"
     print("\n".join(bounded(card(ctx, found, lang, full), found, lang, full)))

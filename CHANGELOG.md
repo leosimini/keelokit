@@ -121,7 +121,9 @@
   git reads the key, in any letter case and with any spacing after the colon (ESC-970). A corrections row on a
   trailer-less merge attributes what it brings for the swarm list too (ESC-971). The swarm list holds at most 10000
   entries and `swarm.error` says when it was cut; `show` names every task a commit holds, and `show --json` adds
-  `swarm_tasks` (ESC-972).
+  `swarm_tasks` (ESC-972). Such lines also read a space before the colon and a folded value as git does, `show` and a
+  shallow clone's `--json` say when the list was cut, and a snapshot nested too deep is unreadable, not a crash
+  (ESC-976, ESC-977, ESC-978).
 
 ## 0.17.0 — 2026-11-29
 
