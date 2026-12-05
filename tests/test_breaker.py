@@ -1267,6 +1267,61 @@ class Harn027Round14Test(BreakerCase):
         self.assertNotIn("RISKY_OPEN", r.stdout)
 
 
+
+class Harn027Round15Test(BreakerCase):
+    """HARN-027 breaker round 15 (ESC-960): a commit outside the rules in force, risky only by a closed story's closing
+    rules (risky.toml widened before that close), that also names an open story. `check` gives BREAKER_STALE of the
+    closed story; the gate gave RISKY_OPEN of whichever id the message names first, and a round on the open story then
+    cleared it. Leo's decision (2026-12-05): the gate judges such a commit only by the closed stories whose closing
+    rules make it risky, and refuses it under the same code and story as `check`; an open story's round does not clear
+    it. Harn027Round13Test and Harn027Round14Test stay the guards for ESC-948 and ESC-953."""
+
+    RULE = 'paths = ["scripts/**", "**/migrations/**"]\n'
+    WIDER = 'paths = ["scripts/**", "**/migrations/**", "apps/**"]\n'
+
+    def stale(self, trailer: str) -> tuple[GitRepo, str]:
+        """C-001, O-001 and W-001 open; `pre` (Part-of: C-001) changes scripts/c.sh; `x` changes apps/a.ts (not risky
+        then) under `trailer`; a Part-of: W-001 commit widens risky.toml to apps/**, and W-001 closes with a clean round
+        on it; C-001 closes with a clean round on `pre`, which does not reach `x`. O-001 stays open. Published."""
+        repo = self.project({"C-001": story("C-001", touches=("scripts/c.sh", "apps/a.ts")),
+                             "O-001": story("O-001", touches=("apps/a.ts",)),
+                             "W-001": story("W-001", touches=(RISKY,))}, risky=self.RULE)
+        pre = repo.commit("feat: C-001 step\n\nPart-of: C-001", {"scripts/c.sh": "echo c\n"})
+        x = repo.commit(f"feat: both\n\n{trailer}", {"apps/a.ts": "export const a = 1;\n"})
+        harness(repo, "chore: apps is risky\n\nPart-of: W-001", {RISKY: self.WIDER})
+        self.close(repo, "W-001", rounds=round_line(1, HEAD))
+        self.close(repo, "C-001", rounds=round_line(1, pre))
+        return repo, x
+
+    def assert_stale_c(self, repo: GitRepo, x: str) -> None:
+        code, diffs = self.check(repo)
+        errors = [(d["code"], d["detail"]) for d in diffs if d["level"] == "error"]
+        self.assertEqual(code, 1, diffs)
+        self.assertEqual([e[0] for e in errors], ["BREAKER_STALE"], errors)
+        self.assertIn("C-001", errors[0][1], "check: the closed story whose closing rules make x risky")
+        r = repo.ledger("--release", "v9.0.0", "--tip")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.returncode, 1, "the gate refuses x, as check does: " + r.stdout + r.stderr)
+        self.assertRegex(r.stdout, r"error BREAKER_STALE C-001: 1 risky commit\b", "the code and story check gives")
+        self.assertIn(x[:12], r.stdout, "x, the oldest such commit")
+        self.assertNotIn("RISKY_OPEN", r.stdout, "x is no open story's work by the rules in force")
+
+    def test_HARN_027_S7_breaker15_the_gate_names_work_risky_by_a_closes_rules_as_check_does(self):
+        for trailer in ("Part-of: O-001\nPart-of: C-001", "Part-of: C-001\nPart-of: O-001"):
+            with self.subTest(trailer=trailer):
+                repo, x = self.stale(trailer)
+                self.assert_stale_c(repo, x)
+
+    def test_HARN_027_S7_breaker15_an_open_storys_round_does_not_clear_it(self):
+        for trailer in ("Part-of: O-001\nPart-of: C-001", "Part-of: C-001\nPart-of: O-001"):
+            with self.subTest(trailer=trailer):
+                repo, x = self.stale(trailer)
+                text = (repo.path / path_of("O-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, repo.sha())
+                repo.commit("docs: O-001 round\n\nPart-of: O-001", {path_of("O-001"): text})
+                repo.publish()
+                self.assert_stale_c(repo, x)
+
+
 MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
