@@ -1228,7 +1228,7 @@ class Harn027Round13Test(BreakerCase):
                 self.assertNotIn("error", r.stdout)
 
 
-MIG ="apps/api/migrations/m.sql"
+MIG = "apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
 
