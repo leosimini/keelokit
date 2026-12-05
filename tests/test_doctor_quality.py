@@ -1911,6 +1911,104 @@ class QualityDoctorTest(unittest.TestCase):
             (case, "apps/api/perf.test.ts", active[case]) for case in (
                 "ctx.skip() inside an if", "skip() not taken from the first parameter", "describe.runIf(deep)(...)")))
 
+    # ── Breaker round 17 ──
+
+    @staticmethod
+    def r17_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 17 (ESC-884, ESC-885): JS tests citing `title` that never run (inactive), and ones that do
+        (active), by case. One alias table: describe, context, suite; test, it, specify; their x-prefixed forms; and
+        the modifiers chained in any order."""
+        body = "() => {}"
+        inactive = {
+            "context.skip": f"context.skip('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "xcontext": f"xcontext('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "suite.skip": f"suite.skip('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "xsuite": f"xsuite('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "suite.todo": f"suite.todo('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "context.skipIf(cond)(...)": (f"context.skipIf(!process.env.DB)('perf', () => {{\n"
+                                          f"  it('{title}', {body})\n}})\n"),
+            "a context.skip two levels up": (f"context.skip('perf', () => {{\n  describe('day list', () => {{\n"
+                                             f"    it('{title}', {body})\n  }})\n}})\n"),
+            "specify.skip": f"specify.skip('{title}', {body})\n",
+            "xspecify": f"xspecify('{title}', {body})\n",
+            "test.fails": f"test.fails('{title}', {body})\n",
+            "it.fails": f"it.fails('{title}', {body})\n",
+            "test.concurrent.fails": f"test.concurrent.fails('{title}', async {body})\n",
+            "test.skip.for(...)": f"test.skip.for([1, 2])('{title} %i', (n) => {{}})\n",
+            "test.for(...) under suite.skip": (f"suite.skip('perf', () => {{\n"
+                                               f"  test.for([1, 2])('{title} %i', (n) => {{}})\n}})\n"),
+        }
+        active = {
+            "test.for(...)": f"test.for([1, 2])('{title} %i', (n) => {{}})\n",
+            "it.for(...)": f"it.for([[1, 2]])('{title} %i', ([a, b]) => {{}})\n",
+            "describe.for(...)": (f"describe.for([1, 2])('{title} %i', (n) => {{\n"
+                                  "  it('works', () => {})\n})\n"),
+            "test.concurrent.for(...)": f"test.concurrent.for([1, 2])('{title} %i', async (n) => {{}})\n",
+            "test.sequential": f"test.sequential('{title}', async {body})\n",
+            "describe.sequential": (f"describe.sequential('{title}', () => {{\n"
+                                    "  it('works', () => {})\n})\n"),
+            "specify": f"specify('{title}', {body})\n",
+            "context.only": f"context.only('{title}', () => {{\n  it('works', {body})\n}})\n",
+            "guard: context(...) with an active it": f"context('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "guard: suite(...) with an active test": f"suite('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "guard: test.concurrent": f"test.concurrent('{title}', async {body})\n",
+            "guard: test.each(...)": f"test.each([1, 2])('{title} %i', (n) => {{}})\n",
+            "guard: describe.each(...)": (f"describe.each([1, 2])('{title} %i', (n) => {{\n"
+                                          "  it('works', () => {})\n})\n"),
+            "guard: after a closed context.skip": (f"context.skip('old', () => {{\n  it('the old flow', {body})\n}})\n\n"
+                                                   f"context('perf', () => {{\n  it('{title}', {body})\n}})\n"),
+        }
+        return inactive, active
+
+    def test_PLAN_002_S4_r17_the_reader_knows_every_describe_and_test_alias_and_modifier(self):
+        """Breaker round 17 (ESC-884, ESC-885): `test.for(…)('NFR-001 … %i', …)` and `describe.for(…)` never counted,
+        even with the id in the title text (`.each` did), nor did `test.sequential` and `describe.sequential`; Mocha's
+        `context.skip(…)` and `xcontext(…)` and Vitest's `suite.skip(…)` left their titles active, since the reader
+        knew only `describe`. One alias table: describe, context and suite; test, it and specify; their x-prefixed
+        forms (always inactive); modifiers chained in any order. A title counts under `.for(…)`, `.each(…)`,
+        `concurrent`, `sequential`, `serial` and `parallel`; it is inactive under `skip`, `todo`, `fixme` or `skipIf`
+        on the test or an enclosing describe alias, and under Vitest's `fails` (an expected failure, like xfail)."""
+        title = "NFR-001 the day list answers within 800 ms"
+        inactive, active = self.r17_cases(title)
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):  # both copies have the reader
+            for case, text in inactive.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    titles = self.doctor_titles(text, "apps/api/perf.test.ts", doctor)
+                    self.assertFalse([t for t in titles if title in t], text)
+            for case, text in active.items():
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    titles = self.doctor_titles(text, "apps/api/perf.test.ts", doctor)
+                    self.assertTrue([t for t in titles if title in t], f"{text}\nread: {titles}")
+
+    def test_PLAN_002_S4_r17_a_for_or_sequential_title_proves_and_a_skipped_context_or_suite_does_not(self):
+        """Breaker round 17 (ESC-884, ESC-885), end to end: JRN-1 failed on a journey walked under `describe.for(…)`
+        and QUAL-1 on a target proven by `test.for(…)` or `test.sequential`, while `xcontext`, `context.skip` and
+        `suite.skip` proved them with no test running. The active ones satisfy the rule; the inactive ones keep its
+        error. `context(…)` with an active `it`, `test.concurrent` and `.each` still prove the target."""
+        jrn = "JRN-001 a client books a slot"
+        nfr = "NFR-001 the day list answers within 800 ms"
+        jrn_inactive, jrn_active = self.r17_cases(jrn)
+        nfr_inactive, nfr_active = self.r17_cases(nfr)
+        self.base()
+        self.done("BOOK-001", QUAL_TEST)  # the target is proven: only JRN-1 is at stake
+        self.inactive_citations_keep_the_error("JRN-001", "JRN-1", [
+            (case, "e2e/book.spec.ts", jrn_inactive[case]) for case in ("xcontext", "context.skip")])
+        for case in ("describe.for(...)", "guard: context(...) with an active it"):
+            with self.subTest(case):
+                self.write("e2e/book.spec.ts", jrn_active[case])
+                try:
+                    out = self.doctor()
+                    self.no_error_naming(out, "JRN-1")
+                    self.healthy(out)
+                finally:
+                    (self.root / "e2e/book.spec.ts").unlink()
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            (case, "apps/api/perf.test.ts", nfr_inactive[case]) for case in ("suite.skip", "test.fails")])
+        self.active_citations_count(tuple(
+            (case, "apps/api/perf.test.ts", nfr_active[case]) for case in (
+                "test.for(...)", "test.sequential", "guard: test.concurrent", "guard: test.each(...)")))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
