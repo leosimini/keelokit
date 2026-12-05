@@ -131,7 +131,9 @@ main's rule judges only by its spelled key. Run in every reading.
 
 Round 5, the coordinator's simpler conservative rules, all fail-closed, beside the above:
 - S6 (`config_location_problem`): on the text with quotes and backslashes removed, in any case, a line that holds
-  `config` and any of worktree, bare, hookspath or the word core refuses each segment holding `config` unless that
+  `config` and any of worktree, bare, hookspath or the word core, and can run git (it holds `git`, or an expansion,
+  a backtick, a glob or a brace; main's tests let `echo config core.hooksPath x` through), refuses each segment
+  holding `config` unless that
   segment, as written, is exactly a plain read (`git config`, at most one exact read option or subcommand, a location
   key, unquoted, nothing else).
 - S1 (`built_option_problem`), on any line: a git whose option slot, before its subcommand, holds a word the shell

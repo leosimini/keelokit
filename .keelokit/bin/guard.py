@@ -1886,11 +1886,14 @@ CONFIG_PLAIN_READ = re.compile(r"[ \t]*git[ \t]+config(?:[ \t]+(?:--get|--get-al
 
 def config_location_problem(cmd: str) -> str | None:
     """Round 5, the coordinator's rule for S6: on the text with quotes and backslashes removed, in any case, a line
-    that holds `config` and any of worktree, bare, hookspath or the word core refuses each segment holding `config`
-    unless that segment, as written, is exactly a plain read (CONFIG_PLAIN_READ)."""
+    that holds `config` and any of worktree, bare, hookspath or the word core, and can run git (it holds `git`, or an
+    expansion, a backtick, a glob or a brace that can build it), refuses each segment holding `config` unless that
+    segment, as written, is exactly a plain read (CONFIG_PLAIN_READ)."""
     flat = re.sub(r"['\"\\]", "", cmd).lower()
     if "config" not in flat or not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<!\S)core(?!\S)", flat)):
         return None
+    if "git" not in flat and not re.search(r"[$`*?\[{]", cmd):
+        return None  # nothing on the line can run git (main's tests: `echo config core.hooksPath x` passes)
     for segment in segments(cmd):
         if "config" in re.sub(r"['\"\\]", "", segment).lower() and not CONFIG_PLAIN_READ.fullmatch(segment):
             return CONFIG_WRITE_WHY
@@ -4050,7 +4053,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return why
     if why := env_problem(cmd):
         return why
-    if why := location_problem(cmd) or config_location_problem(cmd) or config_write_problem(cmd):
+    if why := location_problem(cmd):
         return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):
@@ -4113,7 +4116,8 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
             return ENV_OWN_WHY if re.match(r"\s*(rm|touch|ln)\b", segment) and ">" not in segment else ENV_WHY
     if secret_in(cmd):
         return f"SEC-1: the command contains a {secret_in(cmd)}"
-    return None
+    # HARN-041 S6, last: a refusal main's rules give keeps main's reason (round 5)
+    return config_location_problem(cmd) or config_write_problem(cmd)
 
 
 def edit_payload(tool: str, args: dict) -> tuple[str, list[str]]:

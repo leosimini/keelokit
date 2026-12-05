@@ -143,12 +143,13 @@ class LocationTest(unittest.TestCase):
                     "git config core.bare ';'", "A=a#b git config core.worktree ../w",
                     "git --namespace=a#b config core.worktree ../w", "A=a#b git config -e",
                     "git config {core.bare,true\\ }", "git config --get-regexp core", "git config --show-origin core.bare",
-                    "git config --unset core.worktree", "k=core.bare; git config $k true"):
+                    "git config --unset core.worktree", "k=core.bare; git config $k true",
+                    "c=config; git $c core.bare true", "c=config; $g $c core.worktree /x"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
         for cmd in ("git config core.bare", "git config --get core.worktree", "git config get core.worktree",
                     "git config --get-all CORE.BARE", "git config --list", "git config -l", "git config core.editor vi",
-                    "git config user.name x", "cd . && git config core.worktree"):
+                    "git config user.name x", "cd . && git config core.worktree", "echo config core.bare x"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
