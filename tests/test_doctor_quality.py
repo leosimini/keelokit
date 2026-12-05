@@ -2474,18 +2474,18 @@ class QualityDoctorTest(unittest.TestCase):
             self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} (see ADR-7 — check: test\n")
             self.r20_needs_check(self.doctor())
 
-    def test_PLAN_002_S2_r21_the_first_dash_led_check_with_a_known_word_is_the_check(self):
-        """Breaker round 21 (ESC-899): `Payment webhooks are idempotent - check: no double charge across 1,000 replays
-        — check: test` took the first dash-led check, an unknown one, so it was a needs-check error and a "needs a
-        number" error (the 1,000 sat after it). Among the dash-led checks the first one with a known word is the
-        check, and the number is read from the text before it. Guard: dash-led checks with no known word are still
-        the needs-check error."""
+    def test_PLAN_002_S2_r22_an_unknown_dash_led_check_is_the_error_even_before_a_known_one(self):
+        """Breaker round 21 (ESC-899) made the first dash-led check with a known word the check, so `Payment webhooks
+        are idempotent - check: no double charge across 1,000 replays — check: test` read as test. Leo's fail-safe
+        decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that rule and this test's old
+        verdict: every dash-led check must name test, monitor or review, so the unknown `no double charge …` check is
+        the needs-check error naming it, and the 1,000 in the target's text means no "needs a number". Guard: dash-led
+        checks with no known word are still the needs-check error."""
         self.base()
         with self.subTest("- check: no double charge …, then — check: test"):
             self.constraints(old=NFR_1, new=self.R21_PAYMENT)
             out = self.doctor()
-            self.no_error_naming(out, "NFR-001")
-            self.healthy(out)
+            self.r22_fail_safe(out, "NFR-001", "no double charge")
         with self.subTest("guard: two dash-led checks, neither known"):
             self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} — check: tests — check: e2e\n")
             self.r20_needs_check(self.doctor())
@@ -2507,8 +2507,11 @@ class QualityDoctorTest(unittest.TestCase):
                 self.healthy(out)
 
     def test_PLAN_002_S2_r21_both_doctor_copies_read_dash_separators_groups_and_known_checks(self):
-        """Breaker round 21 (ESC-897 to ESC-900): both doctor copies read each case alike. The first known dash-led
-        check wins (`-- check: test` over a wrapped `— check: monitor`); the coordinator's own cases read as given."""
+        """Breaker round 21 (ESC-897 to ESC-900): both doctor copies read each case alike; the coordinator's own cases
+        read as given. Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced
+        round 21's "the first known dash-led check wins": the ESC-899 Payment case, an unknown dash-led check before
+        `— check: test`, is now the needs-check error, and `-- check: test` with a `— check: monitor` line under it
+        reads test (the line is a note, or the union of two known checks, which holds test)."""
         head = "# Constraints\n\n## Quality targets\n"
         error = "?"  # the needs-check error alone
         cases = [(f"ESC-897 {case}{', lazy' * (not indent)}",
@@ -2528,8 +2531,9 @@ class QualityDoctorTest(unittest.TestCase):
                    f"{self.R21_LOGIN} — check: monitor (see ADR-7 — check: test\n", "NFR-001", "monitor"),
                   ("ESC-898 unclosed group hides the only check", f"{self.R21_LOGIN} (see ADR-7 — check: test\n",
                    "NFR-001", error),
-                  ("ESC-899 Payment", "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge "
-                                      "across 1,000 replays — check: test (S3)\n", "NFR-004", "test"),
+                  ("ESC-899 Payment, now the fail-safe error",
+                   "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge "
+                   "across 1,000 replays — check: test (S3)\n", "NFR-004", error),
                   ("ESC-899 guard: no known dash-led check", f"{self.R21_LOGIN} — check: tests — check: e2e\n",
                    "NFR-001", error),
                   ("ESC-900 check: (TBD)", f"{self.R21_TBD}\n  Grafana check: monitor\n", "NFR-001", error),
@@ -2548,23 +2552,140 @@ class QualityDoctorTest(unittest.TestCase):
                     self.assertIn("needs '— check: test'", errors[0], target)
                     self.assertNotIn("a number", errors[0], target)
 
-    def test_PLAN_002_S4_r21_a_check_read_past_brackets_strikethrough_or_an_unknown_dash_led_check_keeps_qual_1(self):
-        """Breaker round 21 (ESC-897 to ESC-899), end to end: a done story listing NFR-001 with no test citing it.
+    def test_PLAN_002_S4_r22_a_check_read_past_brackets_or_strikethrough_keeps_qual_1_an_unknown_one_is_the_error(self):
+        """Breaker round 21 (ESC-897, ESC-898), end to end: a done story listing NFR-001 with no test citing it.
         `-- check: test` with `— check: monitor` wrapped under it read as monitor, so QUAL-1 was silent; a test after a
-        bracketed or struck check, after a wrapped bracket line, or after an unknown dash-led check was a false
-        needs-check error instead of QUAL-1. Each reads as test and keeps the QUAL-1 error."""
+        bracketed or struck check, or after a wrapped bracket line, was a false needs-check error instead of QUAL-1.
+        Each reads as test and keeps the QUAL-1 error. Round 21 (ESC-899) also read a test after an unknown dash-led
+        check; Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that: the
+        unknown check is the needs-check error, which no later `— check: test` rescues."""
         self.base()
         self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
         cases = [(f"-- check: test, then — check: monitor{', lazy' * (not indent)}",
                   f"{self.R21_LOGIN} -- check: test\n{indent}— check: monitor\n") for indent in ("  ", "")]
         cases += [("a bracketed check first", self.R21_ADR), ("strikethrough", self.R21_STRIKE),
                   ("a wrapped bracket line", self.r21_wrapped_group("  ")),
-                  ("a wrapped bracket line, lazy", self.r21_wrapped_group("")),
-                  ("an unknown dash-led check, then — check: test", self.R21_PAYMENT)]
+                  ("a wrapped bracket line, lazy", self.r21_wrapped_group(""))]
         for case, new in cases:
             with self.subTest(case):
                 self.constraints(old=NFR_1, new=new)
                 self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("an unknown dash-led check, then — check: test: the fail-safe error"):
+            self.constraints(old=NFR_1, new=self.R21_PAYMENT)
+            self.r22_fail_safe(self.doctor(), "NFR-001", "no double charge")
+
+    # ── Breaker round 22 ──
+    # Leo's fail-safe decision (2026-12-05), which replaces round 21's "the first dash-led check with a known word wins"
+    # (ESC-899): a target passes only when its check is unambiguous. Its text is its first line plus the continuation
+    # lines read as before, groups and strikethrough blanked (ESC-898); every dash-led check in it must name test,
+    # monitor or review, or the target is the needs-check error, which names the check and says to write it once; a
+    # note never supplies the check; several known dash-led checks are their union; a plain `check:` is the fallback
+    # only with no dash-led check; the number is read from the whole text (ESC-903 to ESC-905).
+
+    R22_HINT = "write the check once, as '— check: test|monitor|review'"
+    R22_ANSWERS = "- [NFR-001] [MUST] Answers within 800 ms"
+    R22_UNTIL = "Until then: uptime alert — check: monitor"
+    R22_OPS = "(Ops) until the load test exists — check: monitor"
+    # ESC-899's prose shape, on one line and wrapped (ESC-904): its number sits after the first dash.
+    R22_PAYMENT = "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
+                  "— check: test (S3)\n"
+    R22_WRAPPED = "- [NFR-004] [MUST] Payment webhooks are idempotent -- check: no double charge within 24 h\n" \
+                  "{indent}— check: test (S1)\n"
+    R22_PROSE = (("one line", R22_PAYMENT), ("wrapped", R22_WRAPPED.format(indent="  ")),
+                 ("wrapped, lazy", R22_WRAPPED.format(indent="")))
+    # Two known dash-led checks, in both orders (ESC-905): their union, which holds test.
+    R22_UNION = (("test, then monitor", f"{R22_ANSWERS} — check: test — check: monitor (S1)\n"),
+                 ("monitor, then test", f"{R22_ANSWERS} — check: monitor — check: test (S1)\n"))
+
+    def r22_noted(self) -> list[tuple[str, str, tuple[str, ...]]]:
+        """A placeholder or misspelled first check with a known one after it, on its line or on a line under it
+        (ESC-903): (case, target, the words the error must name). An empty, dotted, dashed or struck-out check has no
+        words to name."""
+        cases = [(f"— check: {check}{', lazy' * (not indent)}",
+                  f"{self.R22_ANSWERS} — check: {check}\n{indent}{self.R22_UNTIL}\n", ())
+                 for check in ("(TBD)", "...", "-", "~~test~~") for indent in ("  ", "")]
+        return cases + [
+            ("— check: TBD (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: TBD (S1)\n  {self.R22_OPS}\n",
+             ("TBD",)),
+            ("— check: tests (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: tests (S1)\n  {self.R22_OPS}\n",
+             ("tests",)),
+            ("— check: tests (see below, closed on the next line",
+             f"{self.R22_ANSWERS} — check: tests (see below\n  for the plan) — check: monitor\n", ("tests",)),
+            ("— check: e2e — fallback - check: monitor",
+             f"{self.R22_ANSWERS} — check: e2e — fallback - check: monitor\n", ("e2e",))]
+
+    def r22_fail_safe(self, out: str, nid: str, *names: str) -> str:
+        """The needs-check error on `nid` that names its unknown check (`names`) and holds the "write the check once"
+        hint, and no complaint about its number."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, nid, "needs", self.R22_HINT)
+        for name in names:
+            self.assertIn(name, error, "the error names the check that has no known word")
+        self.assertEqual([e for e in errors_in(out) if nid in e and "a number" in e], [], out)
+        return error
+
+    def test_PLAN_002_S2_r22_a_note_never_stands_in_for_a_misspelled_or_placeholder_check(self):
+        """Breaker round 22 (ESC-903, a regression from ESC-899): with "the first dash-led check with a known word
+        wins", a placeholder or misspelled check (`(TBD)`, `...`, `-`, `~~test~~`, `TBD (S1)`, `tests (S1)`, `tests
+        (see below`, `e2e`) gave way to a `— check: monitor` that a note under the target, or the same line, held: the
+        target read as monitor, so a done story with no test passed in silence. Leo's fail-safe rule: every dash-led
+        check in the target's text must name test, monitor or review, else the needs-check error, which names the
+        check, says to write it once, and no other check rescues."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
+        for case, new, names in self.r22_noted():
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.r22_fail_safe(self.doctor(), "NFR-001", *names)
+
+    def test_PLAN_002_S2_r22_an_unknown_dash_led_check_names_itself_and_the_number_is_read_from_the_whole_text(self):
+        """Breaker round 22 (ESC-904): ESC-899's prose shape, `Payment webhooks are idempotent - check: no double
+        charge across 1,000 replays — check: test (S3)`, and its wrapped form, `-- check: no double charge within 24 h`
+        with `— check: test (S1)` under it, indented or not. The first read as test, the second was the needs-check
+        error plus a false "needs a number" (the 24 h sat after the first dash). Under Leo's fail-safe rule both are
+        the needs-check error naming the `no double charge` check, with the "write the check once" hint, and neither
+        complains of a number: the number is read from the target's whole text."""
+        self.base()
+        for case, new in self.R22_PROSE:
+            with self.subTest(case):
+                self.constraints(old=NFR_3, new=NFR_3 + new)
+                self.r22_fail_safe(self.doctor(), "NFR-004", "no double charge")
+
+    def test_PLAN_002_S4_r22_several_known_dash_led_checks_are_their_union(self):
+        """Breaker round 22 (ESC-905), end to end: a done story listing NFR-001 with no test citing it. Of two known
+        dash-led checks only the first counted, so `— check: monitor — check: test (S1)` read as monitor and QUAL-1
+        stayed silent. Several dash-led checks that all name known words are their union: test plus monitor, in
+        either order, keeps the QUAL-1 error and no other."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        for case, new in self.R22_UNION:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.error_naming(out, "NFR-001", "QUAL-1")
+                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
+
+    def test_PLAN_002_S2_r22_both_doctor_copies_apply_the_fail_safe_rule(self):
+        """Breaker round 22 (ESC-903 to ESC-905): both doctor copies read each case alike. A placeholder or misspelled
+        dash-led check, with a known one after it on its line or under it, and ESC-899's prose shape, one line or
+        wrapped, are one needs-check error naming the check, with the hint and no number complaint; two known
+        dash-led checks are their union, which holds test."""
+        head = "# Constraints\n\n## Quality targets\n"
+        cases = [(case, new, "NFR-001", names) for case, new, names in self.r22_noted()]
+        cases += [(f"prose, {case}", new, "NFR-004", ("no double charge",)) for case, new in self.R22_PROSE]
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target, nid, names in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {nid: "?"}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    for word in ("needs", self.R22_HINT, *names):
+                        self.assertIn(word, errors[0], target)
+                    self.assertNotIn("a number", errors[0], target)
+            for case, target in self.R22_UNION:
+                with self.subTest(f"union, {case}", doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": "test"}, target)
+                    self.assertEqual(errors, [], target)
 
 
 class QualityProcessTextTest(unittest.TestCase):

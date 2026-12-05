@@ -171,3 +171,9 @@ the completing commit.
 - Round 21 · head b30de24ce3ad4b50f1c26a784433d43971086c8e · 4 findings: ESC-897, ESC-898, ESC-899, ESC-900 · fixed in 8db93d5 (tests), 9e8fb5b
   - MEDIUM: ESC-890 stayed open with the ASCII stand-in `--` (and `&mdash;`): `-- check: tests` with a note holding `check: monitor` read as monitor (ESC-897; `--`, `&mdash;`, `&ndash;`, em and en dash and a spaced hyphen all lead a check). LOW: a `check:` inside a bracketed note or a struck-out old check (`~~— check: monitor~~`) won or cut the list short (ESC-898; groups at any depth and strikethrough are dropped before checks are looked for, and an unclosed group runs to the end of the target). LOW: a spaced hyphen in prose (`idempotent - check: no double charge … — check: test`) hijacked the real check (ESC-899; the first dash-led check with a known word wins, and with none the target errors). LOW: `check: (TBD)` pulled in a note under it, reopening the ESC-667 shape for plain checks (ESC-900; only a dash-led empty list continues).
   - Held: the ESC-890 shapes with em dash, en dash and spaced hyphen, ESC-891 and ESC-889 one-liners, the ESC-667 note line, ESC-888 nested brackets, round 19's sourced plain check, ESC-893 emphasis, joiner and `(` continuations, both copies identical, linear time.
+
+## Known limits
+- Numbers inside struck-out text (`~~800 ms~~`) still count for a target's number rule; only its checks are blanked.
+- Dash characters other than those of ESC-897 are not read as separators before `check:`: `&#8212;`, `―` (U+2015),
+  `−` (U+2212), `‐` (U+2010), or a dash followed by a narrow no-break space (U+202F). A check after one of them is
+  plain text, not a dash-led check.
