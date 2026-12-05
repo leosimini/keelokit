@@ -2082,6 +2082,162 @@ class QualityDoctorTest(unittest.TestCase):
                 "guard: { skip: false }", "guard: { timeout: 5000 }", "guard: { retry: 2 }",
                 "guard: test('...', () => {})", "guard: test('...', async function () {})")))
 
+    # ── Breaker round 19 ──
+
+    R19_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 2 s from 3 regions every minute"
+    # Nested brackets in a check list (ESC-888), on one line and wrapped: each is read as its words outside brackets.
+    R19_NESTED = (("one line", "check: monitor (backup alert (daily)) (S1)", "", "monitor"),
+                  ("three deep", "check: monitor (backup alert (daily (at 02:00))) (S1)", "", "monitor"),
+                  ("before a joiner", "check: monitor (Grafana alert (5 min window)) and test (S1)", "", "test"),
+                  ("wrapped, the source on the bracket line", "check: monitor", "(backup alert (daily)) (S1)",
+                   "monitor"),
+                  ("wrapped, a bracket line after the source", "check: monitor (S1)", "(backup alert (daily))",
+                   "monitor"),
+                  ("wrapped, test after the bracket line", "check: monitor", "(backup alert (daily)) and test (S1)",
+                   "test"))
+
+    def r19_nested(self, checks: str, rest: str, indent: str) -> str:
+        """NFR_1 with its check list `checks`, and `rest` on the next line (none when empty)."""
+        return NFR_1.replace("check: test (S1)\n", checks + "\n" + (indent + rest + "\n" if rest else ""))
+
+    def r19_health(self, check: str, indent: str | None) -> str:
+        """The health-check target (`check:` in its own text), its real `— check: {check}` on the next line under
+        `indent`, or on the same line when `indent` is None."""
+        return self.R19_HEALTH + (" " if indent is None else "\n" + indent) + f"— check: {check}\n"
+
+    def doctor_targets(self, text: str, doctor: Path) -> tuple[dict[str, str], list[str]]:
+        """The doctor's own reader of constraints.md (check_quality_targets) on `text`: its targets and errors."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("keelokit_doctor_r19", doctor)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        probe = self.root / "r19-probe"
+        (probe / "docs/context").mkdir(parents=True, exist_ok=True)
+        (probe / CONSTRAINTS_PATH).write_text(text)
+        module.ROOT = probe
+        return module.check_quality_targets(), list(module.errors)
+
+    def test_PLAN_002_S2_r19_nested_brackets_in_a_check_list_are_dropped_at_any_depth(self):
+        """Breaker round 19 (ESC-888): a bracket inside a bracket in a check list (`— check: monitor (backup alert
+        (daily)) (S1)`), on one line or on a wrapped line that starts with `(`, gave a false "needs '— check: test'…"
+        error: only the innermost group was dropped. Bracketed groups are dropped from the check words at any depth,
+        matched by depth. An unknown check after them is still the usual error; `monitor (backup alert, daily) (S1)`
+        stays monitor."""
+        self.base()
+        for case, checks, rest, _ in self.R19_NESTED:
+            for indent in (("  ", "") if rest else ("",)):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.r19_nested(checks, rest, indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+        for indent in ("  ", ""):
+            with self.subTest("an unknown check after nested brackets is the usual error", indent=bool(indent)):
+                new = self.r19_nested("check: monitor", "(backup alert (daily)) and hope (S1)", indent)
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+        with self.subTest("an unknown check after nested brackets on one line"):
+            new = self.r19_nested("check: monitor (backup alert (daily)) and hope (S1)", "", "")
+            self.constraints(old=NFR_1, new=new)
+            self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+        with self.subTest("guard: monitor (backup alert, daily) (S1)"):
+            self.constraints(old=NFR_2, new=NFR_2.replace("check: monitor (S1)",
+                                                          "check: monitor (backup alert, daily) (S1)"))
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-002")
+            self.healthy(out)
+
+    def test_PLAN_002_S2_r19_check_in_a_targets_own_text_leaves_its_wrapped_check_in_place(self):
+        """Breaker round 19 (ESC-889): `- [NFR-001] [MUST] Health check: GET /health answers within 2 s …` with its real
+        `— check: monitor (S1)` on the next line, indented or not, was a false "needs a number … and check:" error:
+        the `check:` in the target's own text was taken for its check, so the wrapped line became a note. A `check:`
+        is the target's check only when its next word (brackets dropped) is a known check, or when it ends the line and
+        the list goes on on the next line; any other `check:` is plain text and the target's text goes on. A wrapped
+        unknown check, or no number before the real check, is still the usual error."""
+        self.base()
+        for indent in ("  ", ""):
+            for check in ("monitor (S1)", "test (S1)", "review (S1)"):
+                with self.subTest(check, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.r19_health(check, indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+            with self.subTest("a wrapped unknown check names the check, not the number", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.r19_health("hope (S1)", indent))
+                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "check")
+                self.assertNotIn("a number", error)
+            with self.subTest("no number before the real check names the number only", indent=bool(indent)):
+                self.constraints(old=NFR_1, new="- [NFR-001] [MUST] Health check: GET /health answers fast\n"
+                                                + indent + "— check: monitor (S1)\n")
+                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
+                self.assertNotIn("check:", error)
+        for case, new in (("guard: one line", self.r19_health("test (S1)", None)),
+                          ("guard: check: ends the line", self.R19_HEALTH + " — check:\n  monitor (S1)\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S2_r19_both_doctor_copies_read_nested_brackets_and_check_in_the_text(self):
+        """Breaker round 19 (ESC-888, ESC-889): both doctor copies had the two false errors. Each copy reads each case
+        to its check with no error; the guards (`monitor (backup alert, daily) (S1)`, the ESC-667 note line, the
+        one-line health check) keep their reading."""
+        head = "# Constraints\n\n## Quality targets\n"
+        cases = [(f"ESC-888 {case}{', lazy' * (bool(rest) and not indent)}", self.r19_nested(checks, rest, indent),
+                  check)
+                 for case, checks, rest, check in self.R19_NESTED for indent in (("  ", "") if rest else ("",))]
+        cases += [(f"ESC-889 {check}{', lazy' * (not indent)}", self.r19_health(check + " (S1)", indent), check)
+                  for check in ("monitor", "test") for indent in ("  ", "")]
+        cases += [("guard: monitor (backup alert, daily) (S1)",
+                   NFR_1.replace("check: test (S1)", "check: monitor (backup alert, daily) (S1)"), "monitor"),
+                  ("guard: the ESC-667 note line", NFR_1 + "  Also watched, check: monitor\n", "test"),
+                  ("guard: the ESC-667 note line, lazy", NFR_1 + "Also watched, check: monitor\n", "test"),
+                  ("guard: the one-line health check", self.r19_health("test (S1)", None), "test")]
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target, check in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual((found, errors), ({"NFR-001": check}, []), target)
+
+    def test_PLAN_002_S4_r19_nested_brackets_or_check_in_the_text_keep_qual_1(self):
+        """Breaker round 19 (ESC-888, ESC-889), end to end: the health-check target with `— check: test (S1)` on its
+        wrapped line, and a check list with nested brackets before `test`, read as no check, so QUAL-1 stayed silent
+        on a done story with no test. Each reads as test and keeps the QUAL-1 error. Guards: `monitor (backup alert,
+        daily) (S1)` stays monitor (no test needed), the ESC-667 note line stays a note, and the one-line
+        `Health check: … — check: test (S1)` reads test."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        for indent in ("  ", ""):
+            with self.subTest("health check, check: test on the wrapped line", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.r19_health("test (S1)", indent))
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("nested brackets wrapped, then test", indent=bool(indent)):
+                new = self.r19_nested("check: monitor", "(backup alert (daily)) and test (S1)", indent)
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("health check, check: monitor on the wrapped line: no test needed", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.r19_health("monitor (S1)", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+            with self.subTest("guard: the ESC-667 note line", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("nested brackets on one line, then test"):
+            self.constraints(old=NFR_1, new=self.r19_nested(
+                "check: monitor (Grafana alert (5 min window)) and test (S1)", "", ""))
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("guard: the one-line health check reads test"):
+            self.constraints(old=NFR_1, new=self.r19_health("test (S1)", None))
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("guard: monitor (backup alert, daily) (S1) needs no test"):
+            new = NFR_1.replace("check: test (S1)", "check: monitor (backup alert, daily) (S1)")
+            self.constraints(old=NFR_1, new=new)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
