@@ -2671,10 +2671,12 @@ NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
 NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
-# `Check: Test` too (ESC-647); the last one starts the check list (ESC-644), which runs to the end of the target's text;
-# its bracketed groups (an annotation, or the source note at the very end) are no checks (ESC-847, ESC-853)
+# `Check: Test` too (ESC-647); the last one that is the target's check starts the check list (ESC-644, ESC-889), which
+# runs to the end of the target's text; its bracketed groups (an annotation, or the source note at the very end) are no
+# checks, at any depth (ESC-847, ESC-853, ESC-888)
 NFR_CHECK_RE = re.compile(r"(?i)\bcheck:")
-NFR_GROUP_RE = re.compile(r"\([^()\n]*\)")
+# The word after a `check:`, up to a space, a joiner or a bracket (ESC-889)
+NFR_CHECK_WORD_RE = re.compile(r"[^\s,+/&()]*")
 NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|&|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
 # A check list left open at the end of a line, at `check:` or a joiner: it goes on on the next line (ESC-669)
 NFR_CHECK_OPEN_RE = re.compile(r"(?i)(?:\bcheck:|,|\+|/|&|\band|\by)\s*$")
@@ -2692,18 +2694,50 @@ NFR_ENDS_SOURCE_RE = re.compile(NFR_SOURCE_RE.pattern + r"[ \t.;:—–-]*$")
 NFR_CHECKS = ("test", "monitor", "review")
 
 
-def nfr_last_check(text: str) -> re.Match | None:
-    last = None
-    for last in NFR_CHECK_RE.finditer(text):
-        pass
-    return last
+def nfr_group_ends(text: str) -> dict[int, int]:
+    """Where each bracketed group of `text` closes: the index of its `(` → the index of its `)`, matched by depth in
+    one pass (ESC-888). A `(` never closed, or a `)` never opened, is in no group."""
+    opens: list[int] = []
+    ends: dict[int, int] = {}
+    for k, c in enumerate(text):
+        if c == "(":
+            opens.append(k)
+        elif c == ")" and opens:
+            ends[opens.pop()] = k
+    return ends
+
+
+def nfr_drop_groups(text: str) -> str:
+    """`text` with each bracketed group replaced by a space, at any depth (ESC-888): linear."""
+    ends, out, at = nfr_group_ends(text), [], 0
+    for k in range(len(text)):  # a group inside one already dropped is skipped
+        if k >= at and k in ends:
+            out += [text[at:k], " "]
+            at = ends[k] + 1
+    return "".join(out) + text[at:]
+
+
+def nfr_checks(line: str) -> list[re.Match]:
+    """The `check:`s of one line that are a target's check (ESC-889): its next word, bracketed groups skipped, is a
+    known check, or nothing but groups follows it to the line's end, so the list goes on on the next line. Any other
+    `check:` (`Health check: GET /health …`) is plain text. Linear: where the next word starts is found for every
+    position in one pass from the end."""
+    found = list(NFR_CHECK_RE.finditer(line))
+    if not found:
+        return []
+    ends = nfr_group_ends(line)
+    nxt = [len(line)] * (len(line) + 1)  # nxt[k]: the first position from k on not in a space or a group
+    for k in range(len(line) - 1, -1, -1):
+        nxt[k] = nxt[k + 1] if line[k].isspace() else nxt[ends[k] + 1] if k in ends else k
+    return [m for m in found if (at := nxt[m.end()]) == len(line)
+            or NFR_CHECK_WORD_RE.match(line, at).group(0).strip(".;:—–-").lower() in NFR_CHECKS]
 
 
 def nfr_check_words(text: str) -> list[str]:
     """The checks a list names (`text`: what follows its `check:`), split by the joiners (ESC-639, ESC-669),
-    lowercase. Its bracketed groups are left out wherever they are: one with check words after it is an annotation,
-    whatever it holds, and those at the very end are the source note (ESC-847, ESC-853)."""
-    words = (w.strip(" \t.;:—–-") for w in NFR_CHECK_JOIN_RE.split(NFR_GROUP_RE.sub(" ", text).lower()))
+    lowercase. Its bracketed groups are left out wherever they are, at any depth (ESC-888): one with check words
+    after it is an annotation, whatever it holds, and those at the very end are the source note (ESC-847, ESC-853)."""
+    words = (w.strip(" \t.;:—–-") for w in NFR_CHECK_JOIN_RE.split(nfr_drop_groups(text).lower()))
     return [w for w in words if w]
 
 
@@ -2713,13 +2747,16 @@ def check_quality_targets() -> dict[str, str]:
     number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). The check is the last `check:` on the line, and the number is looked for before it (ESC-644),
-    ids left out (ESC-915). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    ids left out (ESC-915); a `check:` counts only when its next word, brackets dropped, is a known check, or when it
+    ends the line and the list goes on on the next line: any other (`Health check: GET /health …`) is plain text, and
+    the target's text goes on (ESC-889), unless its line ends in a source note. The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), as does one the next line goes on with a joiner, `and test (S1)`,
     until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
     after a bracket left open, goes on with it whatever ended the line above (ESC-859). The list's bracketed groups are no checks: those at the very end
     are its source note, and one with check words after it is an annotation, whatever it holds: `monitor (Grafana) and
-    test (S1)` and `monitor (S1), test (S2)` are monitor and test (ESC-847, ESC-853). A sub-bullet that starts with an NFR id is a target, even
+    test (S1)` and `monitor (S1), test (S2)` are monitor and test (ESC-847, ESC-853), and groups inside groups are
+    dropped whole, `monitor (backup alert (daily)) (S1)` (ESC-888). A sub-bullet that starts with an NFR id is a target, even
     under another (ESC-698). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
     error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
@@ -2786,10 +2823,14 @@ def check_quality_targets() -> dict[str, str]:
         # A line that starts with a joiner goes on with the list too, unless the line above ended in a source note,
         # which finishes it (ESC-846, ESC-847). Whatever ended the line above, a line that starts with `(`, or with a
         # joiner and a check, goes on with it, and so does a line after a bracket left open (ESC-859). The first line
-        # that does not is a note, and so is every line after it.
-        j, checked = i + 1, bool(NFR_CHECK_RE.search(rest))
-        sourced = checked and bool(NFR_ENDS_SOURCE_RE.search(rest))
-        reading = not checked or (not sourced and bool(NFR_CHECK_OPEN_RE.search(rest)))
+        # that does not is a note, and so is every line after it. Only a `check:` that is the target's check counts
+        # (ESC-889); a line with another `check:` that ends in a source note (`— check: hope (S1)`) finishes the text
+        # too, so a note after it stays a note. `last`: where the last check of `rest` is.
+        j, own = i + 1, nfr_checks(rest)
+        last = (own[-1].start(), own[-1].end()) if own else None
+        checked = bool(own)
+        sourced = (checked or bool(NFR_CHECK_RE.search(rest))) and bool(NFR_ENDS_SOURCE_RE.search(rest))
+        reading = not sourced and (not checked or bool(NFR_CHECK_OPEN_RE.search(rest)))
         brackets, noted = max(0, rest.count("(") - rest.count(")")), False  # brackets left open; a note seen
         while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
                 and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
@@ -2798,10 +2839,13 @@ def check_quality_targets() -> dict[str, str]:
             if not noted and (reading or brackets or line_j.lstrip().startswith("(")
                                         or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
                                         or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))):
-                rest += " " + line_j.strip()
-                checked = checked or bool(NFR_CHECK_RE.search(line_j))
-                sourced = checked and bool(NFR_ENDS_SOURCE_RE.search(line_j))
-                reading = not checked or (not sourced and bool(NFR_CHECK_OPEN_RE.search(line_j)))
+                at, line_j = len(rest) + 1, line_j.strip()
+                rest += " " + line_j
+                if own := nfr_checks(line_j):
+                    last = (at + own[-1].start(), at + own[-1].end())
+                checked = checked or bool(own)
+                sourced = (checked or bool(NFR_CHECK_RE.search(line_j))) and bool(NFR_ENDS_SOURCE_RE.search(line_j))
+                reading = not sourced and (not checked or bool(NFR_CHECK_OPEN_RE.search(line_j)))
                 brackets = max(0, brackets + line_j.count("(") - line_j.count(")"))
             else:
                 noted = True  # a note: the lines after it are notes too
@@ -2816,13 +2860,13 @@ def check_quality_targets() -> dict[str, str]:
             errors.append(f"{CONSTRAINTS_PATH}: {nid} is defined twice — an id is unique and never reused")
             continue
         level = NFR_LEVEL_RE.match(rest)
-        body = rest[level.end():] if level else rest
+        start = level.end() if level else 0
         level = level or lead
-        check = nfr_last_check(body)  # the last one: the line's own `— check: <kind>` (ESC-644)
+        # The last check: the line's own `— check: <kind>` (ESC-644), never a `check:` in the target's text (ESC-889).
         # One check or several joined (ESC-639), each word test, monitor or review; with test among them, QUAL-1 holds.
-        kinds = nfr_check_words(body[check.end():]) if check else []
+        kinds = nfr_check_words(rest[last[1]:]) if last else []
         known = bool(kinds) and all(w in NFR_CHECKS for w in kinds)
-        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", body[:check.start()] if check else body))
+        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", rest[start:last[0]] if last else rest[start:]))
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
                                          ("'— check: test', 'monitor' or 'review' (several joined by ',', 'and' or "
