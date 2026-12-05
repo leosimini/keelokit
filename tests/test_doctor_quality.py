@@ -1465,6 +1465,93 @@ class QualityDoctorTest(unittest.TestCase):
                 self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
                 self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
+    # ── Breaker round 12 ──
+
+    def test_PLAN_002_S2_r12_a_bracketed_annotation_in_a_check_list_is_skipped(self):
+        """Breaker round 12 (ESC-847): a bracketed note in the middle of a check list (`— check: monitor (Grafana p95
+        alert) and test (S1)`) ended the list, so the words after it were never checked. The check list runs from
+        `check:` to the end of the target's text, wrapped lines included; a source note (`(S1)`, `(S1, S2)`…) ends it,
+        any other bracketed group is an annotation that is skipped; each remaining word must be a known check."""
+        self.base()
+        for case, new in (
+                ("inline annotation", NFR_1.replace("check: test (S1)", "check: monitor (Grafana p95 alert) and test (S1)")),
+                ("annotation after test", NFR_1.replace("check: test (S1)", "check: test (k6 in CI) and monitor (S1)")),
+                ("guard: test (k6 in CI) (S1)", NFR_1.replace("check: test (S1)", "check: test (k6 in CI) (S1)")),
+                ("wrapped annotation, indented", self.wrapped_check(" monitor (Grafana)", "and test (S1)", "  ")),
+                ("wrapped annotation, lazy", self.wrapped_check(" monitor (Grafana)", "and test (S1)", ""))):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for case, new in (
+                ("an unknown check after an annotation",
+                 NFR_1.replace("check: test (S1)", "check: monitor (Grafana) and hope (S1)")),
+                ("an unknown check after a wrapped annotation",
+                 self.wrapped_check(" monitor (Grafana)", "and hope (S1)", "  "))):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+
+    def test_PLAN_002_S4_r12_a_bracketed_annotation_keeps_the_rest_of_the_check_list(self):
+        """Breaker round 12 (ESC-847): `— check: monitor (Grafana p95 alert) and test (S1)`, inline or wrapped after
+        the annotation, read as monitor only, so QUAL-1 was silent with no test. The annotation is skipped and the
+        list is monitor and test. `test (k6 in CI) (S1)` stays test, and a note line after a finished list adds no
+        check (ESC-667)."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for case, new in (
+                ("inline annotation", NFR_1.replace("check: test (S1)", "check: monitor (Grafana p95 alert) and test (S1)")),
+                ("wrapped annotation, indented", self.wrapped_check(" monitor (Grafana)", "and test (S1)", "  ")),
+                ("wrapped annotation, lazy", self.wrapped_check(" monitor (Grafana)", "and test (S1)", "")),
+                ("test (k6 in CI) and monitor (S1)",
+                 NFR_1.replace("check: test (S1)", "check: test (k6 in CI) and monitor (S1)")),
+                ("guard: test (k6 in CI) (S1)", NFR_1.replace("check: test (S1)", "check: test (k6 in CI) (S1)")),
+                ("guard: the ESC-667 note line", NFR_1 + "  Also watched, check: monitor\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("monitor (Grafana) and review: no test needed"):
+            self.constraints(old=NFR_1, new=NFR_1.replace("check: test (S1)", "check: monitor (Grafana) and review (S1)"))
+            out = self.doctor()
+            self.no_error_naming(out, "QUAL-1")
+            self.healthy(out)
+
+    def test_PLAN_002_S4_r12_a_skipping_fixture_applied_by_pytestmark_usefixtures_proves_nothing(self):
+        """Breaker round 12 (ESC-848): a skipping fixture from the same file applied through
+        `pytestmark = pytest.mark.usefixtures(…)`, at module or class level, in a pytestmark list, or added with `+=`
+        or `append`, left the tests active; the decorator form already made them inactive (ESC-699). A pytestmark
+        usefixtures naming a fixture that does not skip, or one from another file, leaves them active."""
+        name = "test_NFR_001_the_day_list_answers_within_800_ms"
+        gpu = "import pytest\n\n\n@pytest.fixture\ndef gpu():\n    pytest.skip('no gpu runner yet')\n\n\n"
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        self.inactive_citations_keep_the_error("NFR-001", "QUAL-1", [
+            ("module pytestmark = usefixtures", "tests/test_q.py",
+             gpu + f"pytestmark = pytest.mark.usefixtures('gpu')\n\n\ndef {name}():\n    pass\n"),
+            ("class pytestmark = usefixtures", "tests/test_q.py",
+             gpu + f"class TestList:\n    pytestmark = pytest.mark.usefixtures('gpu')\n\n    def {name}(self):\n"
+                   "        assert True\n"),
+            ("module pytestmark list with usefixtures", "tests/test_q.py",
+             gpu + f"pytestmark = [pytest.mark.slow, pytest.mark.usefixtures('gpu')]\n\n\ndef {name}():\n    pass\n"),
+            ("class pytestmark list with usefixtures", "tests/test_q.py",
+             gpu + "class TestList:\n    pytestmark = [pytest.mark.usefixtures('gpu')]\n\n"
+                   f"    def {name}(self):\n        assert True\n"),
+            ("module pytestmark += [usefixtures]", "tests/test_q.py",
+             gpu + "pytestmark = [pytest.mark.slow]\npytestmark += [pytest.mark.usefixtures('gpu')]\n\n\n"
+                   f"def {name}():\n    pass\n"),
+            ("module pytestmark.append(usefixtures)", "tests/test_q.py",
+             gpu + "pytestmark = []\npytestmark.append(pytest.mark.usefixtures('gpu'))\n\n\n"
+                   f"def {name}():\n    pass\n"),
+        ])
+        self.active_citations_count((
+            ("pytestmark usefixtures naming a fixture that does not skip", "tests/test_q.py",
+             "import pytest\n\n\n@pytest.fixture\ndef db():\n    return object()\n\n\n"
+             f"pytestmark = pytest.mark.usefixtures('db')\n\n\ndef {name}():\n    pass\n"),
+            ("pytestmark usefixtures naming a fixture from another file", "tests/test_q.py",
+             f"import pytest\n\npytestmark = pytest.mark.usefixtures('gpu')\n\n\ndef {name}():\n    pass\n"),
+        ))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
