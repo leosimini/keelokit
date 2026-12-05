@@ -279,4 +279,5 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - Held: the summary equal to `check`'s RISKY_OPEN in every history, a tag at the tip equal to `--tip`, no false
     pass or over-block with the rule present from the start, every other gate key one `check` gives, the ESC-948,
     ESC-953, ESC-960, ESC-967 and ESC-975 shapes, upkeep stories, identical copies, no crash or exit 2.
+- Decision · Leo · 2026-12-05 · HARN-027 lands as round 18's fixes left it: ESC-983 and ESC-984 fixed with tests in 7079d4a and 1441f24; ESC-982 and ESC-985 stay known limitations (history from before risky.toml), as does a commit naming both a story closed before the rule and an open story whose round covers it, which the gate refuses (fail-safe) where check passes; no further round (written by Claude under Leo's explicit delegation in chat, 2026-12-05)
 
