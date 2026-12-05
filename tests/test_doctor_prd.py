@@ -115,9 +115,27 @@ depends_on = []
 touches = ["apps/api/{slug}/"]
 dimensions = ["logic"]
 {extra}+++
+## Context
+Why this story exists.
+
+Does NOT do:
+- Anything else.
+
+## User story
+As a user, I want x, so that y.
+
+## Acceptance criteria
 ```gherkin
 Scenario: [S1] works
 ```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| x | unit | tests/test_x.py |
+
+## Definition of done
+verify green.
 """
 
 # What each story of the healthy backlog serves: every In line, the journey and the metric are served.

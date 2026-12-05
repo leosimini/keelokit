@@ -80,9 +80,27 @@ touches = ["apps/api/{slug}/"]
 dimensions = {dims}
 serves = {serves}
 {extra}+++
+## Context
+Why this story exists.
+
+Does NOT do:
+- Anything else.
+
+## User story
+As a user, I want x, so that y.
+
+## Acceptance criteria
 ```gherkin
 Scenario: [S1] works
 ```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| x | unit | tests/test_x.py |
+
+## Definition of done
+verify green.
 """
 
 # The healthy backlog: every In line, the journey and the metric served (PRD-1); BOOK-001 can break NFR-001.
