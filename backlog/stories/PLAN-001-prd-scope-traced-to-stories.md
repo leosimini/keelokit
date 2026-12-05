@@ -250,7 +250,7 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     in the heading that holds the scope lines; bucket headings in bold or with closing hashes are not read.
   - Held: identical copies on 3000 fuzzed PRDs, linear time, the filled template clean in English and Spanish with
     Milestones or Hitos, ESC-962's shapes, 18 ordinary group names inside Scope.
-- Round 26 · head 75c8c852f2538cbb6568e2a4d5b63cf16e41db14 · 3 findings: ESC-979, ESC-980, ESC-981 · fixed in eb96edd (tests) and the next commit; Leo's Decision (2026-12-05)
+- Round 26 · head 75c8c852f2538cbb6568e2a4d5b63cf16e41db14 · 3 findings: ESC-979, ESC-980, ESC-981 · fixed in eb96edd (tests), 3a4fa04; Leo's Decision (2026-12-05)
   - ESC-979 (MEDIUM, ESC-973 again): YAML front matter or a tag line (`#prd #draft`) above the title hides it from
     prd_title (the closing `---` reads as a setext heading, `#prd` as a level-1 heading), so `# Project scope: …` is a
     Scope section again for the release-plan rule and a `**Next:**` before the scope lines decides the bucket.

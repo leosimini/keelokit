@@ -127,6 +127,10 @@ An existing `docs/prd.md` without ids gets one warning and PRD-1 stays off: noth
 done need nothing: while one of them has no `serves`, an In line or journey no story serves is a warning, not an
 error, since it may be that done story's work.
 
+Once the PRD has ids, an `[SC-nnn]` written under no bucket label (a loose line, or a label that names no bucket)
+is read as a must on the safe side: while no story serves it, the doctor fails. Move it under In, Later or Out, or
+add it to a story's `serves`.
+
 ## 0.17.0 — 2026-11-29
 
 - **No submodule setting hides a change from the ledger or the doctor (HARN-028).** git applies
