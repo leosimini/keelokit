@@ -36,6 +36,7 @@ Known limitations (recorded, not fixed: the coordinator's stopping rule after ro
 - Nested configs with none at the root read as "no ESLint config at the repository root"; files past 20000 are warned
   about, not asked; a child process that leaves the process group can't be stopped; a config written to lie to the
   doctor is the project's own code.
+- ESLint 8.23 to 8.56 with eslint.config.js reads as couldn't resolve, by Leo's call: upgrade to 8.57 (ESC-955).
 
 ## User story
 As someone whose project enables house rules through a shared preset, I want the doctor to see them

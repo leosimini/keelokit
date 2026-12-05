@@ -784,6 +784,35 @@ try {
   let { rules, files, shown } = JSON.parse(fs.readFileSync(input, 'utf8'));
   const ESLint = typeof eslintModule.loadESLint === 'function' ? await eslintModule.loadESLint() : eslintModule.ESLint;
   const cwd = process.cwd();
+  if (typeof eslintModule.loadESLint !== 'function') {
+    // ESLint before 8.57: the class above is the eslintrc one, while the CLI (8.23 on) switches to flat config as that
+    // version's own shouldUseFlatConfig says (eslint.config.js only, searched upwards; ESLINT_USE_FLAT_CONFIG where it
+    // reads it). Then the eslintrc reading is not what `eslint .` does: say so, never guess (ESC-955)
+    let flat = false, own;
+    try { const m = await import('eslint/use-at-your-own-risk'); own = (m.default || m).shouldUseFlatConfig; } catch {}
+    if (typeof own === 'function') flat = await own();
+    else {
+      const [cli, flatSource] = await (async () => {  // lib/cli.js decides; 8.21 and 8.22 have flat-eslint.js unused
+        const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+        try {
+          const lib = path.dirname((await import('node:module')).createRequire(path.join(cwd, 'package.json')).resolve('eslint'));
+          return [read(path.join(lib, 'cli.js')), read(path.join(lib, 'eslint/flat-eslint.js'))];
+        } catch { return ['', '']; }
+      })();
+      const env = /ESLINT_USE_FLAT_CONFIG/.test(cli + flatSource) ? process.env.ESLINT_USE_FLAT_CONFIG : undefined;
+      const found = (d) => {  // find-up's way: a file (or a link to one) named eslint.config.js, cwd and upwards
+        for (;;) {
+          try { if (fs.statSync(path.join(d, 'eslint.config.js')).isFile()) return true; } catch {}
+          const up = path.dirname(d);
+          if (up === d) return false;
+          d = up;
+        }
+      };
+      flat = /findFlatConfigFile|shouldUseFlatConfig/.test(cli) && (env === 'true' || (env !== 'false' && found(cwd)));
+    }
+    if (flat) done({ error: `ESLint ${ESLint.version || ''} would use the flat config here, and ESLint before 8.57 with a `
+      + 'flat config isn\'t supported; upgrade ESLint to 8.57 or later' });
+  }
   const eslint = new ESLint({ cwd });
   const legacy = ESLint.configType === 'eslintrc';
   // ESLint 8's eslintrc mode answers for any file; `eslint .` lints scripts there (overrides aside): ask about those
