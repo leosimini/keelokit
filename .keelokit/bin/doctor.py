@@ -791,7 +791,8 @@ try {
       + 'flat config isn\'t supported; upgrade ESLint to 8.57 or later' });
   }
   const eslint = new ESLint({ cwd });
-  const legacy = ESLint.configType === 'eslintrc';
+  // eslintrc mode: 8.57's eslintrc class, or before 8.57 (no configType then) a CLI that would not use flat config
+  const legacy = ESLint.configType === 'eslintrc' || typeof eslintModule.loadESLint !== 'function';
   // ESLint 8's eslintrc mode answers for any file; `eslint .` lints scripts there (overrides aside): ask about those
   const listed = files;
   if (legacy) files = files.filter((f) => /\.[cm]?[jt]sx?$/.test(f));

@@ -65,6 +65,7 @@
   Plug'n'Play project is told PnP isn't supported: set `nodeLinker: node-modules` in `.yarnrc.yml` and reinstall.
   ESLint 8.23 to 8.56 with a flat config (`eslint.config.js`) is told it isn't supported: upgrade ESLint to 8.57 or
   later, since those versions can't be asked for the flat config their command line uses.
+  ESLint before 8.57 with an `.eslintrc` reads it as 8.57 does: the same files, cascade holes and comment holes.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in
