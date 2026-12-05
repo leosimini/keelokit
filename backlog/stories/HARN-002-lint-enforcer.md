@@ -350,4 +350,5 @@ trailer on the completing commit, addendum if the result differs.
     stops the probe pass: every rule "couldn't resolve" and `--ci` fails, where `eslint .` passes. 8.50 and later read.
   - Held: eslintrc cascades and comment holes on 8.0, 8.40, 8.52 to 8.57.1; ESLint 9 in eslintrc mode; 29da6aa's flat
     check on 8.40, 8.48, 8.52; flat configs on 9.0, 9.15, 10.0, 10.1; no traceback, hang or unbounded output.
+- Decision · Leo · 2026-12-05 · HARN-002 lands as round 14 left it: ESLint before 8.50 in eslintrc mode is named unsupported (ESC-968) with an upgrade hint instead of a false error; ESC-946, ESC-955 and ESC-968 stay known limitations; no further round (written by Claude under Leo's explicit delegation in chat, 2026-12-05)
 
