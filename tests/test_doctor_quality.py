@@ -1598,6 +1598,54 @@ class QualityDoctorTest(unittest.TestCase):
                 self.no_error_naming(out, "QUAL-1")
                 self.healthy(out)
 
+    # ── Breaker round 14 ──
+
+    R14_WRAPS = (("a bracket on the next line", " monitor", "(Grafana p95 alert) and test (S1)"),
+                 ("per-check sources", " monitor (S1)", "and test (S2)"),
+                 ("a wrap inside a bracket", " monitor (Grafana", "p95 alert) and test (S1)"),
+                 ("review, then a bracket", " review", "(design QA) + test (S2)"))
+
+    def test_PLAN_002_S2_r14_a_check_list_wrapped_at_a_bracket_is_read_whole(self):
+        """Breaker round 14 (ESC-859): a check list hard-wrapped at a bracket lost its rest, and a wrap inside a
+        bracket was a false "needs check" error. A continuation line continues the check list, whatever ended the line
+        before, when it starts with `(` or with a joiner and a known check word; a bracket open at a line's end goes
+        on until it closes. `check: monitor (S1)` then `and also watched` stays a note (ESC-846)."""
+        self.base()
+        for indent in ("  ", ""):
+            for case, first, rest in self.R14_WRAPS:
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+            with self.subTest("an unknown check after a bracket line is the usual error", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", "(Grafana) and hope (S1)", indent))
+                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
+            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S4_r14_a_check_list_wrapped_at_a_bracket_keeps_its_test(self):
+        """Breaker round 14 (ESC-859): the check lists wrapped at a bracket read as monitor (or review) only, so QUAL-1
+        was silent with no test. Each is read in full. The ESC-846 and ESC-667 notes add no check."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)
+        for indent in ("  ", ""):
+            for case, first, rest in self.R14_WRAPS:
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
+                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
+                out = self.doctor()
+                self.no_error_naming(out, "QUAL-1")
+                self.healthy(out)
+            with self.subTest("guard: the ESC-667 note line", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
