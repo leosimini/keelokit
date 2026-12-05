@@ -2641,8 +2641,9 @@ NFR_LEADS_RE = re.compile(r"(?i)^[ \t]*(?:\*\*)?\[?NFR[-_ \u2013\u2014]?\d")  # 
 # heading, `- MUST: [NFR-004]` (ESC-918). Inline code (`nfrs = ["NFR-001"]`) is an example, as a fenced block is.
 NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
-# Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
-NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
+# An id in the target's text is no number (ESC-915, ESC-928): any id-shaped token, letters, a dash and digits
+# (`[GAP-003]`, `NFR-001`, `ESC-012`, `BOOK-004`), and a bare URL (`http…` up to the next space); `p95` has no dash
+NFR_ID_TOKEN_RE = re.compile(r"(?i)\bhttps?://\S*|\b[a-z]+-\d+\b")
 # `Check: Test` too (ESC-647); the last one that is the target's check starts the check list (ESC-644, ESC-889), which
 # runs to the end of the target's text; its bracketed groups (an annotation, or the source note at the very end) are no
 # checks, at any depth (ESC-847, ESC-853, ESC-888)
@@ -2724,17 +2725,24 @@ def nfr_blank(line: str, depth: int) -> tuple[str, int]:
 
 def nfr_no_number(text: str) -> str:
     """`text` with what never holds a target's number made spaces (ESC-925): numeric HTML entities, footnote markers,
-    and each `<del>…</del>` or `<s>…</s>`, its tags included; a tag never closed hides nothing. Linear: the tags are
-    paired in one pass."""
+    and each `<del>…</del>` or `<s>…</s>`, its tags included, as matched pairs: a closing tag pairs with the nearest
+    opening one not yet paired, and an opening tag never closed is plain text (ESC-929). Linear: the tags are paired in
+    one pass, and the pairs' spans are blanked in one sweep."""
     out = list(NFR_NO_NUMBER_RE.sub(lambda e: " " * len(e.group(0)), text))
-    opens: dict[str, int] = {}
+    opens: dict[str, list[int]] = {"del": [], "s": []}
+    cover = [0] * (len(text) + 1)  # +1 where a pair's span starts, -1 where it ends
     for tag in NFR_STRUCK_TAG_RE.finditer(text):
-        name = tag.group(2).lower()
+        stack = opens[tag.group(2).lower()]
         if not tag.group(1):
-            opens.setdefault(name, tag.start())
-        elif name in opens:
-            begin = opens.pop(name)
-            out[begin:tag.end()] = [" "] * (tag.end() - begin)
+            stack.append(tag.start())
+        elif stack:
+            cover[stack.pop()] += 1
+            cover[tag.end()] -= 1
+    depth = 0
+    for k in range(len(text)):
+        depth += cover[k]
+        if depth:
+            out[k] = " "
     return "".join(out)
 
 
@@ -2781,11 +2789,12 @@ def check_quality_targets() -> dict[str, str]:
     at it or at a joiner, never to pull in a note (ESC-900). A line that starts with `— check:` goes on with a target that has no
     dash-led check yet (ESC-891); once the target's last plain `check:` is not counted (its next word, brackets
     skipped, is not a known check, and it does not end the raw line) and the text holds no dash-led one, only such a
-    line goes on (ESC-922), and when the next line holds a dash-led check later on, the needs-check error names that
-    plain check and the fix (ESC-924); a counted plain check wraps as a dash-led one does (ESC-923). The number is
-    looked for in the target's whole text (ESC-904), with ids (ESC-915), bracketed groups (the source note too), struck
-    text and known check lists left out (ESC-921), and numeric entities, `<del>`/`<s>` text and footnote markers
-    (ESC-925); the error says when the only number is inside brackets. Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    line goes on (ESC-922), and when a following line, however many down, holds a dash-led check, the needs-check
+    error names that plain check and the fix (ESC-924, ESC-926); a counted plain check wraps as a dash-led one does
+    (ESC-923). The number is looked for in the target's whole text (ESC-904), with ids (ESC-915; any id-shaped token
+    and bare URLs, ESC-928), bracketed groups (the source note too), struck text (wrapped too, ESC-927) and known
+    check lists left out (ESC-921), and numeric entities, `<del>`/`<s>` text as matched pairs (ESC-929) and footnote
+    markers (ESC-925); the error says when the only number is inside brackets. Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), or a dash-led one empty once its bracketed groups are dropped (ESC-892), as does one the next line goes on with a joiner, `and test (S1)`,
     until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
@@ -2911,8 +2920,8 @@ def check_quality_targets() -> dict[str, str]:
                 j += 1
                 if plained and not dashes:  # after an uncounted plain `check:`, only a `— check:` line goes on
                     goes = bool(NFR_DASH_LINE_RE.match(line_j))  # (ESC-922, ESC-923)
-                    if not goes and not noted and NFR_DASH_CHECK_RE.search(line_j):
-                        ambiguous = cut  # the ambiguous wrap: named in the needs-check error (ESC-924)
+                    if (noted or not goes) and NFR_DASH_CHECK_RE.search(line_j):
+                        ambiguous = cut  # the ambiguous wrap, however many lines down (ESC-924, ESC-926)
                 else:
                     goes = bool(reading or brackets or line_j.startswith("(") or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
                                 or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))
@@ -2961,10 +2970,14 @@ def check_quality_targets() -> dict[str, str]:
         # its known check lists blanked, which hold no digit once their groups are; an unknown list keeps its number,
         # as it is the needs-check error already (ESC-904). Ids are no number (ESC-915), nor are numeric entities,
         # `<del>`/`<s>` text and footnote markers (ESC-925). A number found only inside brackets is named (ESC-925).
-        target = nfr_no_number(NFR_ID_TOKEN_RE.sub("", clean[start:]))
+        # A `~~…~~` wrapped across the target's lines is blanked too (ESC-927), and so are other ids and bare URLs
+        # (ESC-928).
+        def unstruck(joined: str) -> str:
+            return NFR_STRIKE_RE.sub(lambda t: " " * len(t.group(0)), joined)
+        target = nfr_no_number(NFR_ID_TOKEN_RE.sub("", unstruck(clean)[start:]))
         number = "a number (800 ms, 50 at once, 24 h, 99.9%)"
         if not re.search(r"\d", target) and re.search(r"\d", nfr_no_number(NFR_ID_TOKEN_RE.sub(
-                "", NFR_SOURCE_RE.sub("", " ".join(segs)[start:])))):
+                "", NFR_SOURCE_RE.sub("", unstruck(" ".join(segs))[start:])))):
             number += " outside brackets: numbers inside brackets do not count"
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          (number, re.search(r"\d", target)),
