@@ -245,7 +245,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - Held: identical copies; 208 fuzzed histories comparing `check`, the summary, `show --json` and the gate (no crash,
     no exit 2, only the settled two-open-stories case differs); 66 comparing a tag at the tip with `--tip`; ESC-948
     and ESC-953.
-- Round 16 · head 242227f637b9fff22fd5b68966ebe9a1400c0f3d · 1 finding: ESC-967 · to fix fail-safe, by Leo's call (2026-12-05: every judging story's cover, another round)
+- Round 16 · head 242227f637b9fff22fd5b68966ebe9a1400c0f3d · 1 finding: ESC-967 · fixed fail-safe in 210299a (tests), 725235b, by Leo's call (2026-12-05: every judging story's cover, another round)
   - ESC-967 (LOW, older than 36e1657): the gate clears a commit when any judging story's round covers it, so a closed
     story whose own round misses the commit, or that closed with no round, passes the gate on another named story's
     round (an open one's, or in the ESC-960 branch another closed one's); `check` refuses it in CI as BREAKER_STALE or
