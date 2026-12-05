@@ -109,7 +109,7 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     list (neither in progress nor reverted).
   - Held: a one-task GitHub squash, ESC-956's trailer-block squash, `cherry-pick -x`, a second task left on its branch,
     prose mentions, `show` and `--json` agree, identical copies.
-- Round 7 · head 7d727e8fe6e3cb0fd7db2fd68ce3f9689a556328 · 3 findings: ESC-964, ESC-965, ESC-966 · not clean after the last round Leo allowed: a person's Decision is needed
+- Round 7 · head 7d727e8fe6e3cb0fd7db2fd68ce3f9689a556328 · 3 findings: ESC-964, ESC-965, ESC-966 · to fix, by Leo's call (2026-12-05: fix all three, another round)
   - ESC-964 (MEDIUM, from e398301's ESC-959 part): a reverted multi-task landing lists every task under the squash
     commit's own stories, not under each branch's story (AUTH-002 lists AUTH-001's task as reverted).
   - ESC-965 (LOW): a multi-task landing shows differently by format (a GitHub squash puts the trailer block's task
