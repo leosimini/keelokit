@@ -119,4 +119,17 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     squash with a `Co-authored-by` paragraph last) never lands its tasks: the delivery stays in progress.
   - Held: hostile messages through the indented-line parser, linear time to 80k tasks on one commit, ESC-957 and
     ESC-958, a reverted delivery never back in progress, both paths dropping what the snapshot cannot vouch for.
+- Round 8 · head 1ec02fd45179c9a104fd09dad119b4f456dbede1 · 4 findings: ESC-969, ESC-970, ESC-971, ESC-972 · a person's Decision is needed
+  - ESC-969 (MEDIUM): a landed task's story is taken from its branch while the branch is on origin, else from the
+    landing commit's stories; once the branches are deleted (the normal state after a landing) a squash carrying two
+    stories' deliveries lists both tasks under the trailer block's story, or under both. A branch naming an id with no
+    story file lists the landing under no story until the branch is deleted.
+  - ESC-970 (LOW): the branch side reads `Swarm-Task:` as git does (any case, any spacing), the landing-line reader
+    only `Swarm-Task: ` exactly, so a delivery written `swarm-task:` stays in progress after a GitHub squash.
+  - ESC-971 (LOW): a corrections row on a trailer-less merge attributes the piece for `check` but not for the swarm
+    list (attributing_merges ignores rows).
+  - ESC-972 (LOW): one commit naming 100 stories and 4000 tasks prints 400k entries (88 MB, 7 s); output grows as
+    stories times tasks. Also: show's per-commit `swarm:` names one task for a commit landing two.
+  - Held: linear to 8000 attributing merges, ESC-964 and ESC-965 while branches exist, ESC-966 on the landing commit,
+    the shallow path dropping a superset, no crash or exit 2, check unchanged by swarm data.
 
