@@ -169,12 +169,21 @@ VENDORED = {"node_modules", ".venv", "venv", "site-packages", "__pycache__", ".t
 # A Python test's name cites ids with underscores: test_AUTH_001_S1_works → "test AUTH-001.S1 works".
 PY_CITE_RE = re.compile(r"(?<![A-Za-z0-9])([A-Z][A-Z0-9]*)_(\d+)(?:_([Ss]\d+))?(?=_|$)")
 # Title of an active test/describe call. `.skip`, `.todo`, `xit` and friends never match, so a
-# skipped test (or a comment) can't satisfy a rule or a scenario.
+# skipped test (or a comment) can't satisfy a rule or a scenario. `.runIf(…)` runs when its condition holds: active.
 TEST_TITLE_RE = re.compile(
     r"(?<![\w.])(?:it|test|describe|test\.describe)"
-    r"(?:\.(?:only|concurrent|serial|parallel|each\((?:[^()]|\([^()]*\))*\)))*\s*\(\s*(['\"`])((?:\\.|(?!\1).)*)\1",
+    r"(?:\.(?:only|concurrent|serial|parallel|(?:each|runIf)\((?:[^()]|\([^()]*\))*\)))*\s*\(\s*(['\"`])((?:\\.|(?!\1).)*)\1",
     re.S,
 )
+# A call that opens a test, describe or hook block, active or not, up to its `(`: `test.describe.fixme(`,
+# `describe.skipIf(cond)(`, `xit(`, `test.skip(` (ESC-858). Group 1 is the dotted name, arguments left out.
+TEST_CALL_RE = re.compile(
+    r"(?<![\w.])(x?(?:it|test|describe)(?:\.(?:(?:each|for|skipIf|runIf)\((?:[^()]|\([^()]*\))*\)|\w+))*)\s*\(")
+TEST_CALL_ARGS_RE = re.compile(r"\((?:[^()]|\([^()]*\))*\)")
+# Modifiers that keep a test a test (`test.only(…)`); any other (`test.beforeEach`, `test.describe`) opens no test.
+TEST_MODIFIERS = {"only", "concurrent", "serial", "parallel", "each", "for", "runIf", "skip", "fixme", "todo",
+                  "skipIf", "failing", "fails", "fail"}
+TEST_OFF_MODIFIERS = {"skip", "fixme", "todo", "skipIf", "failing", "fails", "fail"}  # a block that never runs
 # What a project can be (.keelokit/profile.toml `traits`). A rule with `needs` applies only when the
 # profile lists every trait it needs, so a plugin without UI or hosting isn't held to UI or deploy
 # rules. No profile file → every rule applies (projects from before profiles).
@@ -735,7 +744,51 @@ def strip_js_comments(text: str) -> str:
 def test_titles(text: str, path: str = "") -> list[str]:
     if path.endswith(".py"):
         return py_test_titles(text)
-    return [m.group(2) for m in TEST_TITLE_RE.finditer(strip_js_comments(text))]
+    return js_test_titles(strip_js_comments(text))
+
+
+def js_test_titles(text: str) -> list[str]:
+    """Active JS/TS test and describe titles (`text`: comments already left out). As in the Python reader, a title is
+    inactive when its test or a describe that encloses it is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)` (or
+    `.failing`, `.fails`, `.fail`), `xit`, `xtest` or `xdescribe`, chains too (`test.describe.fixme(…)`), or when a
+    top-level statement of its body calls `test.skip(…)`, `test.fixme(…)` or `test.fail(…)`, with or without a
+    condition (ESC-858). `.runIf(…)` and `.only` stay active, and so does such a call inside an `if` or another
+    function. Blocks are found by matching brackets from the call that opens each: a closer that does not match the
+    innermost open bracket is ignored. The title itself is skipped, but no other string, template or regex literal is
+    tracked, so a bracket in one can shift the blocks (a known limit, as with comments). Two passes: linear."""
+    blocks: list[tuple[bool, int]] = []  # each call that opens a block: (found off, the call that encloses it or -1)
+    tests: list[bool] = []  # whether that call is a test (`it`, `test`, not a describe or a hook)
+    titles: list[tuple[str, int]] = []  # each title, and the call it belongs to
+    stack: list[tuple[str, int, int]] = []  # open brackets: (bracket, its call or -1, the innermost call at it or -1)
+    token = re.compile(TEST_CALL_RE.pattern + r"|([(\[{])|([)\]}])")
+    pairs = {")": "(", "]": "[", "}": "{"}
+    found = {m.start(): m for m in TEST_TITLE_RE.finditer(text)}  # each title, by where its call starts
+    skip = 0  # the end of the last title: a bracket in it is no block
+    for m in token.finditer(text):
+        if m.start() < skip:
+            continue
+        if m.group(2):
+            stack.append((m.group(2), -1, stack[-1][2] if stack else -1))
+            continue
+        if m.group(3):
+            if stack and stack[-1][0] == pairs[m.group(3)]:
+                stack.pop()
+            continue
+        names = TEST_CALL_ARGS_RE.sub("", m.group(1)).split(".")
+        if names[0] == "test" and len(names) == 2 and names[1] in ("skip", "fixme", "fail") \
+                and len(stack) >= 2 and stack[-1][0] == "{" and stack[-2][1] != -1 and tests[stack[-2][1]]:
+            blocks[stack[-2][1]] = (True, blocks[stack[-2][1]][1])  # a top-level statement of a test's body
+        off = names[0].startswith("x") or any(n in TEST_OFF_MODIFIERS for n in names[1:])
+        blocks.append((off, stack[-1][2] if stack else -1))
+        tests.append(names[0] in ("it", "test", "xit", "xtest") and all(n in TEST_MODIFIERS for n in names[1:]))
+        stack.append(("(", len(blocks) - 1, len(blocks) - 1))
+        if (title := found.get(m.start())) is not None:
+            titles.append((title.group(2), len(blocks) - 1))
+            skip = title.end()
+    inactive: list[bool] = []  # in order: a call encloses only later ones
+    for off, parent in blocks:
+        inactive.append(off or (parent != -1 and inactive[parent]))
+    return [title for title, at in titles if not inactive[at]]
 
 
 def py_test_titles(text: str) -> list[str]:
@@ -764,13 +817,17 @@ def py_test_titles(text: str) -> list[str]:
         return []
     # What the file calls pytest and unittest, and the names it imports from them: `import pytest as pt`,
     # `from pytest import skip, mark`, `from unittest import skipIf` (ESC-830). Read from its top-level imports.
+    # pytest_asyncio too, for its fixtures (ESC-880): `import pytest_asyncio as pa`, `from pytest_asyncio import fixture`.
     pytest_as, unittest_as, imported = {"pytest"}, {"unittest"}, {}  # imported: local name → (module, name)
+    asyncio_as = {"pytest_asyncio"}
     for stmt in tree.body:
         if isinstance(stmt, ast.Import):
             for a in stmt.names:
-                if a.name in ("pytest", "unittest"):
-                    (pytest_as if a.name == "pytest" else unittest_as).add(a.asname or a.name)
-        elif isinstance(stmt, ast.ImportFrom) and stmt.module in ("pytest", "unittest") and not stmt.level:
+                if a.name in ("pytest", "unittest", "pytest_asyncio"):
+                    {"pytest": pytest_as, "unittest": unittest_as, "pytest_asyncio": asyncio_as}[a.name].add(
+                        a.asname or a.name)
+        elif isinstance(stmt, ast.ImportFrom) and stmt.module in ("pytest", "unittest", "pytest_asyncio") \
+                and not stmt.level:
             for a in stmt.names:
                 imported[a.asname or a.name] = (stmt.module, a.name)
 
@@ -850,13 +907,20 @@ def py_test_titles(text: str) -> list[str]:
         args = node.args
         return [a.arg for a in args.posonlyargs + args.args + args.kwonlyargs]
 
+    def is_fixture(node: ast.AST) -> bool:
+        """`pytest.fixture`, `pytest_asyncio.fixture` (or an alias's), or `fixture` imported from either (ESC-880)."""
+        if isinstance(node, ast.Attribute) and node.attr == "fixture" and is_module(node.value, asyncio_as):
+            return True
+        return from_pytest(node, "fixture") or (isinstance(node, ast.Name)
+                                                and imported.get(node.id) == ("pytest_asyncio", "fixture"))
+
     def fixture_of(s: ast.stmt) -> tuple[str, bool] | None:
-        """For a pytest fixture, the name a test takes it under (`@pytest.fixture(name=…)` too) and whether it is
-        autouse; None for anything else."""
+        """For a pytest fixture (`@pytest.fixture` or `@pytest_asyncio.fixture`, called or not, ESC-880), the name a
+        test takes it under (`@pytest.fixture(name=…)` too) and whether it is autouse; None for anything else."""
         if not isinstance(s, (ast.FunctionDef, ast.AsyncFunctionDef)):
             return None
         for d in s.decorator_list:
-            if from_pytest(d.func if isinstance(d, ast.Call) else d, "fixture"):
+            if is_fixture(d.func if isinstance(d, ast.Call) else d):
                 keywords = d.keywords if isinstance(d, ast.Call) else []
                 named = [k.value.value for k in keywords
                          if k.arg == "name" and isinstance(k.value, ast.Constant) and isinstance(k.value.value, str)]
@@ -2513,6 +2577,7 @@ def check_quality_targets() -> dict[str, str]:
                               "test|monitor|review (S1)'")
             continue
         lead, opened, nid, closed, rest = m.groups()
+        rest = rest.replace(" ", " ")  # a no-break space is a space in and around the check list (ESC-881)
         # The target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835), until it holds its
         # `check:` and the check list is finished, not left open at `check:` or a joiner (ESC-669): the lines after
         # that are a note, never read for checks (ESC-667). Each line is searched once: linear.
@@ -2527,7 +2592,7 @@ def check_quality_targets() -> dict[str, str]:
         while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
                 and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
                 and not NFR_LEADS_RE.match(lines[j]):
-            line_j = lines[j]
+            line_j = lines[j].replace(" ", " ")  # ESC-881
             if not noted and (reading or brackets or line_j.lstrip().startswith("(")
                                         or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
                                         or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))):
