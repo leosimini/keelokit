@@ -221,7 +221,7 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     16.4 s). To fix: scan forward.
   - Held: both copies alike on 15k fuzzed PRDs, the dashboard names, `read_prd()` with no argument, nested bucket
     headings, the ESC-941 and ESC-942 shapes, rounds 15–21's verdicts.
-- Round 24 · head 6d2cd1fa523a35321040a07e39104862255c749c · 2 findings: ESC-962, ESC-963 · ESC-962 to fix by narrowing, ESC-963 under Does NOT do, by Leo's call (2026-12-05: one last round; a Decision if it is not clean)
+- Round 24 · head 6d2cd1fa523a35321040a07e39104862255c749c · 2 findings: ESC-962, ESC-963 · ESC-962 fixed by narrowing in 7150cee (tests), 9a0848d, ESC-963 under Does NOT do, by Leo's call (2026-12-05: one last round; a Decision if it is not clean)
   - ESC-962 (HIGH, a regression from 64de52f): every heading naming a release-plan word counts as a release plan, a
     group inside Scope too (`### Timeline`, `### Milestones`, `### Releases`, `### Lanzamientos`), and a Scope nested
     under `## Release plan`: Scope's own lines then lose to any other definition. A roadmap line makes an unserved
