@@ -1792,7 +1792,8 @@ class PrdDoctorTest(unittest.TestCase):
         without a word, so a journey or must line nobody serves passed. A closing check: every SC, JRN or MET token on a
         line in Scope, Key journeys or the metrics section is read as a definition or a reference, else it is an error
         naming the id and what to write (`[JRN-002] …`, a list item or a ### heading with the id in brackets; for a
-        metric, the table row). Note areas, comments and fences are left out."""
+        metric, the table row). Note areas, comments and fences are left out. Round 12 (ESC-854) narrowed the check to
+        an id that starts its line (the cases here); its message asks for the brackets, in words of its own."""
         self.base()
         jrn = "get the reminder (SC-001, SC-002)\n"
         for case, text, iid in (
@@ -1806,7 +1807,7 @@ class PrdDoctorTest(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.prd(text)
-                self.error_naming(self.doctor(), "docs/prd.md", iid, "write it as", f"[{iid}]")
+                self.error_naming(self.doctor(), "docs/prd.md", iid, f"[{iid}]")  # the bracketed form to write
         with self.subTest("a plain line in the metrics section"):
             self.prd(old="| one event per booking, weekly query |\n",
                      new="| one event per booking, weekly query |\n\nMET-002: repeat clients, 40% by 2030-06-30\n")
