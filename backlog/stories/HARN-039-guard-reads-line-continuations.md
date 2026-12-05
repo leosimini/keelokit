@@ -79,7 +79,8 @@ continuation (the last is dropped). `bash_problem` judges that reading, and, whe
 holds a continuation, the bare reading (round 4, the coordinator's design, replacing round 2's naive join):
 continuations joined where the backslashes before the newline are odd in number, a line holding `#` or ending in an
 escaped carriage return also read from its next line on, every escape resolved, and quotes, `#`, backticks and the
-openers other parsers drop text at taken out, so no quote, comment or heredoc state can hide a word from it. Each
+openers other parsers drop text at taken out, so no quote, comment, heredoc or escape state can hide a word from it
+(it expands no word and runs no substitution: see Known limitations). Each
 distinct text is judged once; a command without continuations is read once, as written. A command of more than 500
 continuations, counted on the text as written, or of more than 16 lines read both ways, is refused: join the lines, or
 write the script to a file and run it. Every rule and
@@ -101,6 +102,10 @@ outer shell only. HARN-034's listed over-blocks come from option and redirect ha
 is lifted.
 
 Known limitations (fail-closed, or no worse than main, since main's reading is judged too):
+- Scope (round 5): the bare reading covers the quote, comment, heredoc and escape state that could hide a word; it
+  does not expand words (no decoding of `$'…'` escapes, no parameter expansion or defaults, no here-string fed to an
+  interpreter) and does not run a command substitution inside a message heredoc of `git commit` or `git tag` whose
+  body the message strip discards. Both classes are on main too, need no continuation, and go to a follow-up story.
 - The lexer doesn't parse a `case` statement inside `$(…)` (its pattern's `)` closes the substitution early) or
   quotes nested inside `${…}` in double quotes, where bash honours quotes the lexer reads as closing the double quote:
   the lexer can lose track of quotes for the rest of the line, keeping continuations bash removes. The bare reading
@@ -170,3 +175,13 @@ Known limitations (fail-closed, or no worse than main, since main's reading is j
   - The coordinator's call, past the cap: the naive reading gives way to the bare reading (S5), which depends on no
     quote, comment or heredoc state, and the desync clusters are fixed (ambiguity reads as no heredoc, joined).
   - Checked by the execution-oracle fuzz above: 0 holes on 11,802 inputs with a continuation.
+- Round 5 · head 8dae08bdd5e83607357906dc512e02db04cb2071 · clean
+  - The coordinator's final cold breaker: 0 regressions against main (main's reading is always judged). The lexer
+    against bash on 10,000 scripts: 0 mismatches; 12,000 commands without continuations against main: 0 differences;
+    continuations inserted at every position of 16 refused commands: 0 let through; the commit pattern's prefilter
+    against the pattern on 100,000 strings: 0 misses; an execution oracle with real git and real hooks on about 14,000
+    inputs, about 6,250 with continuations: 0 holes. Speed at most two to three times main on continuation inputs.
+  - Two classes on main too, needing no continuation, are out of this story's scope and go to a follow-up story: words
+    built by shell expansion (ANSI-C escapes, parameter defaults, here-strings fed to an interpreter), and a command
+    substitution inside an unquoted-delimiter message heredoc of commit or tag, whose body the message strip discards.
+  - LOW: on a backslash before a carriage return and a newline the head follows bash (no join), where main over-blocked.
