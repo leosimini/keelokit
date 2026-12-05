@@ -237,7 +237,7 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     (`## Features and roadmap`) shares ESC-962's cause.
   - Held: identical copies, 3000 fuzzed PRDs with no traceback, linear time (80k sections in 6.0 s), the filled
     template clean in English and Spanish with Milestones or Hitos and Now/Next roadmaps, ESC-949 at level 2.
-- Round 25 · head 1d108c20fc764b53cde45772a07e4a1fd9f68cbb · 2 findings: ESC-973, ESC-974 · to fix, by Leo's call (2026-12-05: fix both, the rule narrowed for ESC-974, another round)
+- Round 25 · head 1d108c20fc764b53cde45772a07e4a1fd9f68cbb · 2 findings: ESC-973, ESC-974 · fixed in 043da6b (tests), 158fc76, by Leo's call (2026-12-05: fix both, the rule narrowed for ESC-974, another round)
   - ESC-973 (MEDIUM, a regression from 9a0848d): a level-1 title that names scope (`# Project scope: …`,
     `# Documento de alcance — …`) with no deeper Scope heading is read as the Scope section over the whole document,
     so a `## Timeline` or `## Roadmap` under it is "inside Scope", no release plan, and its `**Next:**` decides the
