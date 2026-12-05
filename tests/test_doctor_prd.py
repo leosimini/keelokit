@@ -1497,9 +1497,10 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(PRD.replace("## Key journeys\n", heading).replace(jrn, jrn2))
                 self.error_naming(self.doctor(), "JRN-002", "names no")
         with self.subTest("guard: a journey in a note area is a note"):
-            self.prd(PRD + "\n## Open questions\n- [JRN-003] does the owner need a weekly view?\n")
+            # a defined id: since round 11 (ESC-849) a note naming an id defined nowhere is an error
+            self.prd(PRD + "\n## Open questions\n- [JRN-001] does the owner need a weekly view too?\n")
             out = self.doctor()
-            self.no_error_naming(out, "JRN-003")
+            self.assertNotIn("twice", out)
             self.healthy(out)
 
     def test_PLAN_001_S1_r8_an_id_on_a_bucket_labels_line_is_an_error(self):
@@ -1826,7 +1827,7 @@ class PrdDoctorTest(unittest.TestCase):
             self.healthy(self.doctor())
             self.backlog()
         for case, text in (
-            ("a note area in Scope", PRD.replace("\n**Later:**", "\n### Notes\n- JRN-002 and SC-004 may come next year.\n"
+            ("a note area in Scope", PRD.replace("\n**Later:**", "\n### Notes\n- JRN-001 and SC-010 may change next year.\n"
                                                                  "\n**Later:**")),
             ("a comment in Key journeys", PRD.replace(jrn, jrn + "<!-- JRN-002 Owner sees the day, draft -->\n")),
             ("a comment in Scope", PRD.replace("\n**Later:**", "\n<!-- SC-004 (must) Owner sees bookings -->\n\n**Later:**")),
