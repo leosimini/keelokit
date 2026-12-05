@@ -55,6 +55,10 @@ The doctor's PRD-1 is on when `docs/prd.md` exists and holds at least one bracke
 `[MET-001]`) or a MET id in its metrics table's Id column. A project whose PRD predates the ids gets one warning
 (PRD-1 is off until `/keelokit:plan-backlog` re-plans it, the upgrading note says how), never a red build.
 
+An id written in a release-plan section (a heading named Milestones, Roadmap, Timeline, Phases, Releases, Release plan,
+Hitos, Hoja de ruta, Cronograma, Fases or Lanzamientos) loses to any other definition of it, a loose line under no
+bucket label included, and that pair is not "defined twice". An id written only in a release plan keeps its bucket.
+
 Does NOT do:
 - Quality targets (`NFR-nnn`) and the proof of a finished journey (`JRN-1`): PLAN-002.
 - Compare the PRD with the trunk's copy in a pull request (HARN-029 style): a pull request that strips the PRD's ids
@@ -64,6 +68,8 @@ Does NOT do:
   subsections are not read: use bold labels or bucket headings there.
 - A hard-wrapped item line that ends in a colon closes the bucket like a label: keep a blank line or indent the
   continuation.
+- An all-level-1 PRD whose `# Scope` holds a Scope-named subsection that opens no bucket keeps `# Scope` as a title
+  (ESC-951).
 - Check that the PRD's lines trace back to `docs/context` facts, or that a story really delivers the line it cites:
   that is judgement, PLAN-004's auditors.
 - Change the dashboard: PLAN-006.

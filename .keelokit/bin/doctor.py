@@ -2465,6 +2465,10 @@ PRD_PATH = "docs/prd.md"
 PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "journeys?|recorridos?|flows?|flujos?"),
                 ("metrics", "metrics?|métricas?|metricas?"))
 PRD_SECTION_RES = tuple((name, re.compile(rf"(?i)\b(?:{words})\b")) for name, words in PRD_SECTIONS)
+# A release-plan section (ESC-949, Leo's decision of 2026-12-05): a heading naming a release plan, in English or
+# Spanish (prd_plan_headings). An SC id defined in one loses to any other definition of it (read_prd).
+PRD_PLAN_RE = re.compile(r"(?i)\b(?:milestones?|roadmaps?|timelines?|phases|releases|release plans?|hitos?|"
+                         r"hojas? de ruta|cronogramas?|fases|lanzamientos?)\b")
 PRD_BUCKETS = (("In", "in|dentro"),
                ("Later", "later|later releases|next|next release|después|despues|más adelante|mas adelante|"
                          r"más tarde|mas tarde|future|futuro|post[- ]?mvp|(?:phase|fase) (?:[2-9]|[1-9]\d+)|"  # ESC-824
@@ -2727,6 +2731,33 @@ def prd_scope_headings(lines: list[str], hidden: set[int]) -> set[int]:
     return found
 
 
+def prd_plan_headings(lines: list[str], hidden: set[int], scope: set[int]) -> set[int]:
+    """The indexes of the release-plan headings among `lines` (ESC-949): a heading naming a release plan
+    (PRD_PLAN_RE: `## Milestones`, `## Roadmap`, `## Hoja de ruta`) that is no Scope heading (`scope`,
+    prd_scope_headings), no bucket heading by prd_bucket (`### Later releases`) and no note area. One of level 1 is a
+    title, not a release plan, when a deeper heading sits in its region (`# Timeline — PRD` over `## Scope`). Fenced
+    lines (`hidden`) are left out. The section runs to the next heading of the same or a higher level (read_prd)."""
+    found: set[int] = set()
+    title = None  # the open level 1 release-plan heading, while no deeper heading follows it
+    for i, line in enumerate(lines):
+        if i in hidden or not line.startswith("#"):
+            continue
+        text, depth = line.lstrip("#").strip(), len(line) - len(line.lstrip("#"))
+        plan = (i not in scope and PRD_PLAN_RE.search(text) is not None and not prd_bucket(text)
+                and not PRD_NOTE_RE.fullmatch(text))
+        if depth == 1:
+            if title is not None:
+                found.add(title)
+            title = i if plan else None
+            continue
+        title = None
+        if plan:
+            found.add(i)
+    if title is not None:
+        found.add(title)
+    return found
+
+
 def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     """docs/prd.md's ids, comments and fenced code blocks left out (ESC-624); None when there is no PRD. Strict: an id
     the reader can't place is a complaint saying what to write, never silence. Below, "an error" is such a complaint;
@@ -2762,7 +2793,10 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     bucket or loose, wins: one
     outside it is then a reference and defines no bucket, so an id loose in Scope stays loose (ESC-933, ESC-934). An
     outside occurrence under a bucket heading (`## Out of scope`, `## Later`) is still defined twice when Scope
-    defines the id under a bucket; one under a bold or plain label, or under no bucket, is not (ESC-935). Ids are
+    defines the id under a bucket; one under a bold or plain label, or under no bucket, is not (ESC-935). By Leo's
+    decision of 2026-12-05 (ESC-949), an SC id defined in a release-plan section (prd_plan_headings: Milestones,
+    Roadmap, Hoja de ruta…) loses to any other definition of it, a loose line included (ESC-950), with no defined
+    twice for that pair; two definitions outside release plans keep the rules above. Ids are
     read with bold stripped, italics not (ESC-836). A line starting
     with a MET id in the metrics
     section is an error unless the table defines it: a metric is a table row (ESC-839); anywhere else it is a
@@ -2836,6 +2870,24 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     twice_outside: list[str] = []  # SC ids defined twice outside the Scope section: twice unless Scope defines them
     headed_outside: set[str] = set()  # SC ids written outside the Scope section under a bucket heading (ESC-935)
     loose_inside: set[str] = set()  # SC ids loose inside the Scope section: they stay loose (ESC-934)
+    planned: dict[str, None] = {}  # SC ids defined, so far, only in a release-plan section (ESC-949)
+    plan_twice: set[str] = set()  # SC ids defined twice in release-plan sections: twice unless defined elsewhere
+    loose_plan: dict[str, None] = {}  # SC ids loose in a release-plan section: loose when nothing else defines them
+
+    def unplan(iid: str) -> None:  # another definition beats the release plan's (ESC-949, ESC-950)
+        del planned[iid], prd["scope"][iid]
+        seen.discard(iid)
+        plan_twice.discard(iid)
+
+    def loosen(iid: str) -> None:  # an [SC-nnn] under no bucket label, or one naming no bucket (ESC-872, ESC-932)
+        if plan_at:  # in a release plan it loses to any other definition (ESC-949)
+            loose_plan.setdefault(iid)
+            return
+        loose.setdefault(iid)
+        if scope_at:  # loose inside Scope: it stays loose (ESC-934)
+            loose_inside.add(iid)
+        if iid in planned:  # a loose line beats a release plan's definition: the id is loose (ESC-950)
+            unplan(iid)
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, ("scope" if bucket or scope_at else section,
@@ -2948,6 +3000,8 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     scope_lines = prd_scope_headings(lines, fenced) - _dropped  # the one definition of the Scope section (ESC-906)
     opened: list[int] = []  # the indexes of the lines that open a bucket: a Scope section must open one (ESC-942)
     scope_at = 0  # the level of the open Scope section's heading, 0 outside one
+    plan_lines = prd_plan_headings(lines, fenced, scope_lines)  # ESC-949
+    plan_at = 0  # the level of the open release-plan section's heading, 0 outside one
     for number, line in enumerate(lines, 1):
         line = line.rstrip()
         if number - 1 in fenced:  # a fenced code block: an example, not the PRD
@@ -2997,6 +3051,10 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
                 scope_at = 0
             if number - 1 in scope_lines and not scope_at:  # a Scope heading at any level (ESC-901, ESC-902); one
                 scope_at = depth                              # nested in the Scope section restarts nothing (ESC-930)
+            if plan_at and depth <= plan_at:  # likewise a release-plan section (ESC-949)
+                plan_at = 0
+            if number - 1 in plan_lines and not plan_at:
+                plan_at = depth
             if note is not None and depth <= note:
                 note = None
             if steps is not None and depth <= steps[2]:
@@ -3129,9 +3187,7 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
                         prd["unnamed"][group] += "; if it groups the lines below, use a ### subheading"
                         group = None
                 else:  # under no bucket label, or one naming no bucket: loose (ESC-872, ESC-932)
-                    loose.setdefault(valid)
-                    if scope_at:  # loose inside Scope: it stays loose (ESC-934)
-                        loose_inside.add(valid)
+                    loosen(valid)
             elif valid and valid.startswith("JRN-") and bucket:
                 close_journey()
                 journey_in_scope(valid, number)
@@ -3185,9 +3241,7 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
                 if bucket:
                     line_id, rest = valid, start.group(2)
                 else:  # under no bucket label, or one naming no bucket: loose (ESC-872, ESC-932)
-                    loose.setdefault(valid)
-                    if scope_at:  # loose inside Scope: it stays loose (ESC-934)
-                        loose_inside.add(valid)
+                    loosen(valid)
             elif unknown and not bucket and (idlike or PRD_BARE_SC_RE.match(body)):
                 token = start.group(1) if idlike else PRD_BARE_SC_RE.match(body).group(1)
                 unplaced(re.sub(r"[-_ ]", "-", token.strip().upper(), count=1))  # one error, no reference (ESC-849)
@@ -3258,10 +3312,21 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
             if not bullet and journey is not None:  # a title line: the list after it is its steps (ESC-856)
                 steps, journey = [*journey, 99], None
             continue
+        sc = line_id.startswith("SC-")
+        priority = re.match(r"\((must|should|could)\)", rest) if sc else None
+        if sc and plan_at:  # a release plan's definition loses to any other, with no defined twice (ESC-949)
+            if line_id in planned:
+                plan_twice.add(line_id)
+            elif line_id not in seen and line_id not in loose:
+                planned[line_id] = None
+                seen.add(line_id)
+                prd["scope"][line_id] = (bucket, priority and priority.group(1))
+            continue
+        if line_id in planned:  # this definition beats the release plan's (ESC-949)
+            unplan(line_id)
         # With a Scope section, a definition inside it wins; one outside it is a reference when Scope defines the id
         # too, with no defined twice (ESC-933) unless it sits under a bucket heading (ESC-935)
         inside = not scope_lines or bool(scope_at)
-        sc = line_id.startswith("SC-")
         if sc and not inside and bucket_head:
             headed_outside.add(line_id)
         if line_id in seen and line_id in outside and inside:  # Scope defines it after an outside definition
@@ -3276,7 +3341,6 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
         if sc and not inside:
             outside.add(line_id)
         if sc:
-            priority = re.match(r"\((must|should|could)\)", rest)
             prd["scope"][line_id] = (bucket, priority and priority.group(1))
         else:
             cells = cells_of(line)
@@ -3285,16 +3349,22 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
             prd["metrics"][line_id] = (target, by, how)
     close_journey()
     close_steps()
-    heads = [(i, len(lines[i]) - len(lines[i].lstrip("#"))) for i in range(len(lines))
-             if i not in fenced and lines[i].startswith("#")]
-    empty, at = set(), 0  # Scope headings whose region opens no bucket: references, not a Scope section (ESC-942)
-    for n, (i, d) in enumerate(heads):
+    ends: dict[int, int] = {}  # each Scope heading → the line of the next heading of its level or higher
+    pending: list[tuple[int, int]] = []  # Scope headings whose region is open, their levels rising (ESC-952: linear)
+    for i in range(len(lines)):
+        if i in fenced or not lines[i].startswith("#"):
+            continue
+        d = len(lines[i]) - len(lines[i].lstrip("#"))
+        while pending and pending[-1][1] >= d:
+            ends[pending.pop()[0]] = i
         if i in scope_lines:
-            end = next((j for j, e in heads[n + 1:] if e <= d), len(lines))
-            while at < len(opened) and opened[at] <= i:
-                at += 1
-            if not (at < len(opened) and opened[at] < end):
-                empty.add(i)
+            pending.append((i, d))
+    empty, at = set(), 0  # Scope headings whose region opens no bucket: references, not a Scope section (ESC-942)
+    for i in sorted(scope_lines):
+        while at < len(opened) and opened[at] <= i:
+            at += 1
+        if not (at < len(opened) and opened[at] < ends.get(i, len(lines))):
+            empty.add(i)
     if empty:  # one more pass at most: without them, no other Scope heading's region loses a bucket
         return read_prd(_dropped | empty)
     for iid in loose_inside & outside:  # loose in Scope beats a definition outside it (ESC-934)
@@ -3303,6 +3373,9 @@ def read_prd(_dropped: frozenset[int] = frozenset()) -> dict | None:
     prd["twice"].extend(iid for iid in twice_outside if iid in outside)  # Scope never defined it (ESC-933)
     prd["twice"].extend(iid for iid in sorted(headed_outside) if iid in prd["scope"] and iid not in outside
                         and iid not in prd["twice"])  # Scope defines it, and a bucket heading outside (ESC-935)
+    prd["twice"].extend(iid for iid in sorted(plan_twice))  # twice in release plans, defined nowhere else (ESC-949)
+    for iid in loose_plan:  # loose in a release plan: loose when nothing else defines it (ESC-949)
+        loose.setdefault(iid)
     prd["on"] = prd["on"] or bool(prd["metrics"])  # or a MET-nnn row in a metrics table (ESC-870)
     for iid, how, args in shapes:  # an id defined elsewhere is a reference: no complaint, no advice (ESC-869)
         if iid in prd["scope"] or iid in loose or iid in prd["journeys"] or iid in prd["metrics"]:
