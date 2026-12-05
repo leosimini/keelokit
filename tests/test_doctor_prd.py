@@ -878,26 +878,17 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 4 (ESC-680): `**Out of hours:** bookings after 20:00 are refused.` inside In, or a
         `### Out of hours` subheading, switched the bucket to Out, so the In lines after it needed no priority and no
         story. A bucket label is the bucket's word, maybe a parenthetical, and a colon; `**Out (explicitly):**`,
-        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets. Since round 10 (ESC-843) a line in
-        Scope starting with a bold run is a label line: a bold note naming no bucket is no longer silent but one unknown
-        bucket label error, which closes the region; `### Out of hours` still keeps In."""
+        `**Later:**`, `**Fuera:**`, `### Out` and `## Out of scope` still are buckets."""
         self.base()
-        with self.subTest("### Out of hours"):
-            self.prd(old="- [SC-003] (could)",
-                     new="### Out of hours\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
-            self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
-            out = self.doctor()
-            self.error_naming(out, "SC-004", "(must), (should) or (could)")
-            self.error_naming(out, "SC-003", "(could)", "no story")
-        for note, name in (("**Out of hours:** bookings after 20:00 are refused.", "Out of hours"),
-                           ("**Fuera de horario:** no se toman turnos después de las 20:00.", "Fuera de horario")):
+        for note in ("**Out of hours:** bookings after 20:00 are refused.", "### Out of hours",
+                     "**Fuera de horario:** no se toman turnos después de las 20:00."):
             with self.subTest(note):
                 self.prd(old="- [SC-003] (could)",
                          new=f"{note}\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
-                self.backlog(BOOK_003='["SC-002"]')
+                self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
                 out = self.doctor()
-                self.error_naming(out, f'unknown bucket label "{name}', "### subheading")
-                self.no_error_naming(out, "(must), (should) or (could)")  # the region is closed: SC-004 is no In line
+                self.error_naming(out, "SC-004", "(must), (should) or (could)")
+                self.error_naming(out, "SC-003", "(could)", "no story")
         out_bucket = "**Out (explicitly):**\n"
         for label in ("**Out (explicitly):**", "**Out:**", "**Fuera:**", "### Out", "## Out of scope"):
             with self.subTest(f"guard: {label}"):
@@ -1862,9 +1853,11 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 10 (ESC-843): a bold label with text after the bold (`**Later** releases:`, `**Phase 2**
         features:`, `**Out** of scope:`, `**Not now** (v2):`, `**Won't have** (this time):`) was neither read as a
         label nor reported: the lines kept the bucket above, so an open story serving a Later line passed, or an Out
-        line read as Later. In Scope a line (no list item) starting with a bold run holding no id is a label line: if
-        the bold text, a trailing colon stripped, is a bucket word, the line is that label and the text after is
-        ignored; a note word is a note area; anything else is the unknown bucket label error with its ### hint."""
+        line read as Later. In Scope a line (no list item) starting with a bold run holding no id is a label line when
+        nothing but a colon follows the bold run or the line ends with a colon: if the bold text, a trailing colon
+        stripped, is a bucket word, the line is that label and the text after is ignored; a note word is a note area;
+        anything else is the unknown bucket label error with its ### hint. A bold lead-in followed by prose
+        (`**Out of hours:** the page shows closed.`) is a paragraph in its region."""
         self.base()
         for old, label, iid, bucket in (("**Later:**", "**Later** releases:", "SC-010", "Later"),
                                         ("**Later:**", "**Phase 2** features:", "SC-010", "Later"),
@@ -1884,6 +1877,16 @@ class PrdDoctorTest(unittest.TestCase):
                 out = self.doctor()
                 self.assertEqual(len(errors_in(out)), 1, out)
                 self.error_naming(out, f'unknown bucket label "{name}', "### subheading")
+        with self.subTest("guard: a bold lead-in with prose is a paragraph; alone on its line it is a label line"):
+            self.prd(old="- [SC-003] (could)", new="**Out of hours:** the page shows closed.\n"
+                                                   "- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
+            self.backlog()
+            out = self.doctor()
+            self.no_error_naming(out, "unknown bucket label")
+            self.error_naming(out, "SC-004", "(must), (should) or (could)")  # still In
+            self.prd(old="- [SC-003] (could)", new="**Out of hours:**\n- [SC-004] Refund on cancel — for the client\n"
+                                                   "- [SC-003] (could)")
+            self.error_naming(self.doctor(), 'unknown bucket label "Out of hours', "### subheading")
         with self.subTest("guard: a bold note word with text after is a note area"):
             self.prd(PRD + "\n**Changes** since v1:\n- [SC-010] moved from In to Later on 2030-01-10\n")
             self.backlog()
