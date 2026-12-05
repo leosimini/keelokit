@@ -2665,8 +2665,9 @@ NFR_SOURCE_RE = re.compile(r"\([A-Z]\d+(?:[ \t]*[,;][ \t]*[A-Z]\d+)*\)")
 NFR_ENDS_SOURCE_RE = re.compile(NFR_SOURCE_RE.pattern + r"[ \t.;:—–-]*$")
 NFR_CHECKS = ("test", "monitor", "review")
 # A `check:` led by a dash: an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;`, or a
-# hyphen with spaces around it (ESC-890, ESC-897). It beats any plain `check:` (ESC-891); among the dash-led checks the
-# first one whose words hold a known check is the check, and with none the target needs one (ESC-899).
+# hyphen with spaces around it (ESC-890, ESC-897). It beats any plain `check:` (ESC-891). Every dash-led check in the
+# target's text must name only known checks, else the target needs one (ESC-903); all known, they are their union
+# (ESC-905).
 NFR_DASH_CHECK_RE = re.compile(r"(?i)(?:[—–]|&[mn]dash;|--|(?:^|(?<=\s))-(?=\s))[ \t]*\bcheck:")
 # A line that starts with a dash-led `check:`: it goes on with the target above while that has none (ESC-891)
 NFR_DASH_LINE_RE = re.compile(r"(?i)^[ \t]*(?:[—–]|&[mn]dash;|--)[ \t]*check:")
@@ -2750,14 +2751,16 @@ def check_quality_targets() -> dict[str, str]:
     the id. A list line under `## Quality targets` whose id is malformed (`[NFR-04]`, `[nfr-001]`) is an error naming
     the token (ESC-643). Bracketed groups, at any depth (an unclosed one to the end of the target's text), and `~~…~~`
     are dropped before checks are looked for (ESC-898). A `check:` led by a dash (an em dash, an en dash, `--`,
-    `&mdash;`, `&ndash;`, a hyphen with spaces; ESC-897) ends the target's text whatever word follows; the check is the
-    first dash-led one whose words hold a known check, and with none the target needs one (ESC-890, ESC-899). With no
-    dash-led check, it is the last plain `check:` whose next word, brackets dropped, is a known check, or that nothing
+    `&mdash;`, `&ndash;`, a hyphen with spaces; ESC-897) ends the target's text whatever word follows (ESC-890). Every
+    dash-led check in the target's text must name test, monitor or review; one that does not (empty, a placeholder, a
+    misspelling, a struck-out word) is the needs-check error, which names it and says to write the check once, and no
+    other check rescues it (Leo's fail-safe rule, ESC-903, ESC-904). Several dash-led checks that all name known checks
+    are their union (ESC-905). With no dash-led check, it is the last plain `check:` whose next word, brackets dropped, is a known check, or that nothing
     but groups follows; any other (`Health check: GET /health …`) is plain text, and the target's text goes on
     (ESC-889), unless its line ends in a source note. A plain `check:` goes on on the next line only when its line ends
     at it or at a joiner, never to pull in a note (ESC-900). A line that starts with `— check:` goes on with a target that has no
-    dash-led check yet (ESC-891). The number is looked for in the target's text before its check (ESC-644), ids left
-    out (ESC-915). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    dash-led check yet (ESC-891). The number is looked for in the target's whole text (ESC-904), ids and the source
+    note left out (ESC-915). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), or a dash-led one empty once its bracketed groups are dropped (ESC-892), as does one the next line goes on with a joiner, `and test (S1)`,
     until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
@@ -2884,26 +2887,29 @@ def check_quality_targets() -> dict[str, str]:
         level = NFR_LEVEL_RE.match(rest)
         start = level.end() if level else 0
         level = level or lead
-        # The check: the first dash-led `check:` whose words hold a known check, else the first dash-led one (ESC-890,
-        # ESC-899), else the last plain one that is a check (ESC-644, ESC-889); its list runs to the next dash-led
-        # `check:` or the text's end, and the number is looked for before it. One check or several joined (ESC-639),
-        # each word test, monitor or review; with test among them, QUAL-1 holds.
+        # The checks (Leo's fail-safe rule, ESC-903 to ESC-905): each dash-led `check:` lists the words up to the next
+        # one or the text's end, and every list must be known checks, one or several joined (ESC-639), each test,
+        # monitor or review; their union is the target's checks. With no dash-led check, the last plain one that is a
+        # check (ESC-644, ESC-889). With test among them, QUAL-1 holds. The number is looked for in the whole text.
         clean = " ".join(cleans)
-        chosen, after = plain, None
-        for k, span in enumerate(dashes):
-            upto = dashes[k + 1][0] if k + 1 < len(dashes) else None
-            hit = any(w in NFR_CHECKS for w in nfr_check_words(clean[span[1]:upto]))
-            if hit or not k:  # the first one stands when none holds a known check
-                chosen, after = span, upto
-            if hit:
-                break
-        kinds = nfr_check_words(clean[chosen[1]:after]) if chosen else []
-        known = bool(kinds) and all(w in NFR_CHECKS for w in kinds)
-        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", rest[start:chosen[0]] if chosen else rest[start:]))
+        spans = dashes or ([plain] if plain else [])
+        lists = [clean[span[1]:spans[k + 1][0] if k + 1 < len(spans) else None] for k, span in enumerate(spans)]
+        kinds, unknown = [], []
+        for text_k in lists:
+            words = nfr_check_words(text_k)
+            if words and all(w in NFR_CHECKS for w in words):
+                kinds += [w for w in dict.fromkeys(words) if w not in kinds]
+            else:
+                unknown.append(NFR_SPACES_RE.sub(" ", text_k).strip(" \t.;:—–-"))
+        known = bool(kinds) and not unknown
+        needs = "'— check: test', 'monitor' or 'review' (several joined by ',', 'and' or '+')"
+        if dashes and unknown:  # name each dash-led check that has no known word (ESC-904)
+            named = ", ".join(f"'{u[:60]}{'…' * (len(u) > 60)}'" for u in unknown if u) or "an empty one"
+            needs += f", not {named}: write the check once, as '— check: test|monitor|review'"
+        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", rest[start:]))
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
-                                         ("'— check: test', 'monitor' or 'review' (several joined by ',', 'and' or "
-                                          "'+')", known)) if not ok]
+                                         (needs, known)) if not ok]
         if missing:
             errors.append(f"{CONSTRAINTS_PATH}: quality target {nid} needs {', '.join(missing)}")
         found[nid] = ("test" if "test" in kinds else kinds[0]) if known else "?"
