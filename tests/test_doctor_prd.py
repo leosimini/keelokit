@@ -1,5 +1,6 @@
 """PLAN-001: the PRD's lines have ids (SC, JRN, MET) and the doctor checks the link from the PRD to the stories (PRD-1).
 Run: python3 -m unittest tests.test_doctor_prd -q"""
+import json
 import os
 import re
 import shutil
@@ -3609,19 +3610,21 @@ class PrdDoctorTest(unittest.TestCase):
                 "- [SC-002] (must) Remind\n")
 
     def test_PLAN_001_S3_r22_a_lazy_continuation_line_never_closes_a_bucket(self):
-        """Breaker round 21 on 29b0044 (ESC-936, LOW): under `**In (MVP):**`, `- [SC-001] (must) The form fills in` is
-        followed with no blank line by the unindented `the fields below:`, then `  - name` and `- [SC-002] (must)
-        Remind`. The continuation line was read as a line naming no bucket: it closed the In region and SC-002 became
-        loose. A lazy continuation line that names no bucket never closes a bucket region: with stories serving SC-001
-        and SC-002 the PRD is healthy, and with only SC-001 served it is "SC-002 (must) is served by no story"."""
+        """Breaker round 21 on 29b0044 (ESC-936, LOW), reverted in round 23 (ESC-941): under `**In (MVP):**`,
+        `- [SC-001] (must) The form fills in` is followed with no blank line by the unindented `the fields below:`, then
+        `  - name` and `- [SC-002] (must) Remind`. Round 22 made such a lazy continuation line never close a bucket
+        region, but that let a real label naming no bucket (`Not now:`, `Must have for the owner:`) right after an item
+        keep the ids under it in the bucket above (breaker round 22, ESC-941). The coordinator reverted ESC-936: the
+        colon line closes the region again, as at 29b0044, so SC-002 is loose. The correct story serving SC-002 gets the
+        clear error "serves SC-002, which sits under no bucket label", and with only SC-001 served it is the loose-id
+        error. The name is kept as the escape log cites it; the story's "Does NOT do" records the limit."""
         for heading in ("## Scope", "## Features"):
             text = f"# Shop\n{heading}\n{self.R22_LAZY}"
-            with self.subTest(f"{heading}: both served, healthy"):
-                self.healthy(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'))
-            with self.subTest(f"{heading}: SC-002 unserved, the In-line error"):
-                out = self.r17_project(text, A_001='["SC-001"]')
-                self.error_naming(out, "SC-002 (must) is served by no story")
-                self.assertEqual(len(errors_in(out)), 1, out)
+            with self.subTest(f"{heading}: B-001 serving SC-002 gets the loose story error"):
+                self.assert_loose(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'),
+                                  served=[("B-001", "SC-002")])
+            with self.subTest(f"{heading}: SC-002 unserved, the loose-id error"):
+                self.assert_loose(self.r17_project(text, A_001='["SC-001"]'), unserved=["SC-002"])
 
     def test_PLAN_001_S2_r22_a_bucket_label_right_after_an_item_still_opens_its_bucket(self):
         """Guard for ESC-936 (the r16 and r20 plain-label tests cover it too): under `## Scope`, plain `In:` items
@@ -3632,6 +3635,79 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(f"{label}: B-001 serving SC-010 is told it is Later"):
                 out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-010"]')
                 self.error_naming(out, "B-001", "SC-010", "puts in Later")
+
+    # ── Round 23 findings (breaker round 22 on e39dcf8), reproduced ──
+    # ESC-941 and ESC-942, both regressions from round 22's fixes. The coordinator's decisions: REVERT ESC-936, so a
+    # lazy continuation line that is a colon line naming no bucket closes the bucket region again, as at 29b0044 (a
+    # hard-wrapped item line ending in a colon closes the bucket like a label: keep a blank line or indent it). NARROW
+    # ESC-934: "an occurrence inside the Scope section beats every occurrence outside it" applies only to a Scope
+    # section that opens at least one bucket, through a bucket label or a bucket heading inside it. A Scope-named
+    # heading whose region opens no bucket (`## Scope changes`, `## Changes to scope`, `## Scope decisions`, `## Open
+    # questions about scope`, `## Risks and scope creep`) is no Scope section for that rule or for loose ids: the ids
+    # under it are references.
+
+    R23_JOURNEYS = "# Shop\n## Key journeys\n- [JRN-001] C: a → b (SC-001)\n"
+
+    def test_PLAN_001_S3_r23_a_colon_line_naming_no_bucket_right_after_an_item_closes_the_bucket(self):
+        """Breaker round 22 on e39dcf8 (ESC-941, HIGH, a regression from ESC-936): under `## Scope`, plain `In:` holds
+        `- [SC-001] (must) Book`, then with no blank line `Not now:` (or `Nice to have:`, `Won't do:`, `Deseables:`,
+        `*Not now:*`) holds `- [SC-002] Online payment`. ESC-936 read the label as a lazy continuation of the item, so
+        it never closed the In region: SC-002 stayed In, and B-001 serving a line the founder put off got no error.
+        Reverted: a colon line naming no bucket closes the region, so SC-002 is loose and B-001 serving it gets the
+        error "serves SC-002, which sits under no bucket label"."""
+        for label in ("Not now:", "Nice to have:", "Won't do:", "Deseables:", "*Not now:*"):
+            text = f"{self.R23_JOURNEYS}## Scope\nIn:\n- [SC-001] (must) Book\n{label}\n- [SC-002] Online payment\n"
+            with self.subTest(f"{label}: B-001 serving SC-002 gets the loose story error"):
+                self.assert_loose(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'),
+                                  served=[("B-001", "SC-002")])
+
+    def test_PLAN_001_S3_r23_a_must_line_under_a_colon_line_after_later_is_not_later(self):
+        """Breaker round 22 on e39dcf8 (ESC-941, HIGH): under `## Scope`, `In:` holds `- [SC-001] (must) Book`, `Later:`
+        holds `- [SC-010] Pay`, then with no blank line `Must have for the owner:` holds `- [SC-002] (must) Owner
+        dashboard`. ESC-936 kept the Later region open over the colon line, so the must line became Later and, served by
+        no story, passed in silence. Reverted: the line closes the Later region, SC-002 is loose, and unserved it is the
+        ERROR "SC-002 sits under no bucket label and no story serves it"."""
+        text = (f"{self.R23_JOURNEYS}## Scope\nIn:\n- [SC-001] (must) Book\nLater:\n- [SC-010] Pay\n"
+                "Must have for the owner:\n- [SC-002] (must) Owner dashboard\n")
+        self.assert_loose(self.r17_project(text, A_001='["SC-001", "JRN-001"]'), unserved=["SC-002"])
+
+    def prd_buckets(self) -> dict:
+        """read_prd()["scope"] of the project's docs/prd.md, as {id: bucket}, from the project's own doctor copy."""
+        code = ("import importlib.util, json, sys; sys.argv = ['doctor.py']; "
+                "spec = importlib.util.spec_from_file_location('doctor_r23', '.keelokit/bin/doctor.py'); "
+                "m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); "
+                "print(json.dumps({k: v[0] for k, v in m.read_prd()['scope'].items()}))")
+        out = subprocess.run(["python3", "-c", code], cwd=self.root, capture_output=True, text=True, env=clean_env())
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout.strip().splitlines()[-1])
+
+    R23_NO_BUCKET = ("## Scope changes", "## Changes to scope", "## Scope decisions", "## Open questions about scope",
+                     "## Risks and scope creep")
+
+    def test_PLAN_001_S2_r23_a_scope_heading_that_opens_no_bucket_holds_references(self):
+        """Breaker round 22 on e39dcf8 (ESC-942, MEDIUM, a regression from ESC-934): `## Features` holds bold
+        `**In (MVP):**` (SC-001 and SC-002, both must) and `**Later:**` (SC-010), and `## Scope changes` after it holds
+        `- [SC-010] moved from In to Later on 2026-11-01`. `## Scope changes` names scope, so it was read as the Scope
+        section, and its loose SC-010 beat the Later definition: the healthy PRD got the loose-id error. Narrowed: a
+        Scope-named heading whose region opens no bucket is no Scope section for the "inside wins" rule or for loose
+        ids, so the line is a reference: the PRD is healthy and SC-010 stays Later in read_prd()["scope"]. Likewise,
+        with bucket headings `## In scope` / `## Later` / `## Out of scope`, a `## Changes to scope`, `## Scope
+        decisions`, `## Open questions about scope` or `## Risks and scope creep` citing `- [SC-002] …` gives B-001,
+        which serves SC-002, no error. The r20 `## Context and scope` and `## Scope and user flows` tests and the r22
+        ESC-934 test (their Scope sections open buckets) are the guards."""
+        text = (f"{self.R23_JOURNEYS}## Features\n**In (MVP):**\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n"
+                "**Later:**\n- [SC-010] Pay\n## Scope changes\n- [SC-010] moved from In to Later on 2026-11-01\n")
+        with self.subTest("## Scope changes after ## Features: healthy, SC-010 stays Later"):
+            self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'))
+            self.assertEqual(self.prd_buckets().get("SC-010"), "Later")
+        headed = (f"{self.R23_JOURNEYS}## In scope\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n## Later\n"
+                  "- [SC-010] Pay\n## Out of scope\n- [SC-020] Several branches\n")
+        for heading in self.R23_NO_BUCKET[1:]:
+            with self.subTest(f"{heading} after bucket headings: B-001 serving SC-002 gets no error"):
+                out = self.r17_project(f"{headed}{heading}\n- [SC-002] moved up from Later on 2026-11-01\n",
+                                       A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]')
+                self.no_error_naming(out, "B-001")
+                self.healthy(out)
 
     # ── S5: vague words don't pass in the PRD ──
 

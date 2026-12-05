@@ -62,6 +62,8 @@ Does NOT do:
 - Plain labels outside the Scope section are not read: use bold labels or bucket headings.
 - A level-1 `# Scope` whose first subsection is `## Scope overview` acts as a title, so plain labels in its sibling
   subsections are not read: use bold labels or bucket headings there.
+- A hard-wrapped item line that ends in a colon closes the bucket like a label: keep a blank line or indent the
+  continuation.
 - Check that the PRD's lines trace back to `docs/context` facts, or that a story really delivers the line it cites:
   that is judgement, PLAN-004's auditors.
 - Change the dashboard: PLAN-006.
