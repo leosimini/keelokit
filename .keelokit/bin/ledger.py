@@ -2065,6 +2065,19 @@ def swarm_task(trailers: list[tuple[str, str]]) -> str | None:
     return task if task and SWARM_TASK.fullmatch(task) else None
 
 
+SWARM_TASK_LINE = "Swarm-Task: "
+
+
+def swarm_task_lines(message: str) -> set[str]:
+    """The task ids a message names on lines that are exactly `Swarm-Task: <task>` (trailing spaces, tabs and CR
+    aside), anywhere in it: a squash of several deliveries keeps each one's line, in its trailer block or not (GitHub's
+    squash body, ESC-956). Split on newlines only, so U+2028 and other separators make no new line."""
+    if SWARM_TASK_LINE not in message:
+        return set()
+    return {task for line in message.split("\n") if line.startswith(SWARM_TASK_LINE)
+            and SWARM_TASK.fullmatch(task := line.rstrip(" \t\r")[len(SWARM_TASK_LINE):])}
+
+
 def authors_of(shas: list[str], anchor: str) -> dict[str, str]:
     """commit -> its author's name as recorded (no mailmap: a .mailmap is a file the branch under judgment writes),
     control characters shown as ?, cut to SWARM_AUTHOR. Always one `git log` (with no commit, of `anchor` alone), so
@@ -2187,8 +2200,8 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
     """Fill each story's `swarm` list (docs/ledger.md, "Harbor and Swarm"): a delivery not yet integrated is an origin
     branch swarm/<task> holding commits off the trunk with `Part-of: <ID>` and `Swarm-Task: <task>` (that task, the
     branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless a trunk commit
-    names that task and is some story's (a squash or cherry-pick landed it: ESC-359's rule, as the shallow path;
-    ESC-943); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
+    names that task on a `Swarm-Task: <task>` line and is some story's (a squash or cherry-pick landed it: ESC-359's
+    rule, as the shallow path; ESC-943; a squash of several tasks lands each, ESC-956); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
     Story:/Part-of:, else the merges that attribute them), by the convoy that brought them (`reverted` once a revert on
     the trunk undid them). Merges are no deliveries. Never raises: whatever is wrong, the lists stay empty and the
     answer is the error."""
@@ -2217,12 +2230,18 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                         open_heads[(v["branch"], v["head"])] = n
         arrival_of = placed[0]
         pieces = [(c, task) for c in log if len(c["parents"]) < 2 and (task := swarm_task(c["trailers"]))]
-        via = attributing_merges(graph, log, arrival_of, [c["sha"] for c, _ in pieces
+        # every task a non-merge trunk commit names on a `Swarm-Task:` line, trailer block or not (ESC-956)
+        named = {c["sha"]: tasks for c in log if len(c["parents"]) < 2 and (tasks := swarm_task_lines(c["message"]))}
+        for c, task in pieces:
+            named.setdefault(c["sha"], set()).add(task)
+        by_sha = {c["sha"]: c for c in log if c["sha"] in named}
+        via = attributing_merges(graph, log, arrival_of, [sha for sha, c in by_sha.items()
                                                            if not (c["story"] or c["part_of"])])
-        stories_of = {c["sha"]: sorted((set(c["story"]) | set(c["part_of"]) or via.get(c["sha"], set()))
-                                       & records.keys()) for c, _ in pieces}
-        # a task some story's trunk commit carries landed (squash, cherry-pick): by task, never by story (ESC-943)
-        landed = {task for c, task in pieces if stories_of[c["sha"]]}
+        stories_of = {sha: sorted((set(c["story"]) | set(c["part_of"]) or via.get(sha, set())) & records.keys())
+                      for sha, c in by_sha.items()}
+        # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-943), each
+        # task of a squash of several (ESC-956); a multi-task commit is still no delivery of its own
+        landed = {task for sha, tasks in named.items() if stories_of[sha] for task in tasks}
         for sid, entry in sorted(branches.items()):
             if sid not in records:
                 continue

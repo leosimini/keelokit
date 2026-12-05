@@ -110,7 +110,8 @@
 - Fixed (LEDGER-014): a swarm delivery landed by squash or cherry-pick while its `swarm/<task>` branch stays on
   origin was listed twice by a full history, `in-progress` and `on-trunk`. A story's trunk commit with the same
   `Swarm-Task:` now drops the in-progress entry, as a shallow clone with a snapshot already did, so both list it
-  once, on the trunk. Another task of the same story stays in progress (ESC-943).
+  once, on the trunk. Another task of the same story stays in progress (ESC-943). One squash that names several
+  tasks, each on a line that is exactly `Swarm-Task: <task>` (GitHub's squash body too), lands every one (ESC-956).
 
 ## 0.17.0 — 2026-11-29
 
