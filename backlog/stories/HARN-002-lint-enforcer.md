@@ -327,7 +327,7 @@ trailer on the completing commit, addendum if the result differs.
     the probe pass, so a project whose `eslint .` runs past about 85 s hits the 60 s cap.
   - Held: both copies alike, 176 tests green on ESLint 10.16.0, nested git repos, a staged `git mv`, a deleted file
     with no processor, plugin rule ids, symlinked roots, no superlinear pass.
-- Round 12 · head 31710a7f5ec8b8796c2088af5e2cdc998addebb9 · 1 finding: ESC-955 · not fixed yet
+- Round 12 · head 31710a7f5ec8b8796c2088af5e2cdc998addebb9 · 1 finding: ESC-955 · to fix fail-safe, by Leo's call (2026-12-05: a clear error, one more round)
   - ESC-955 (LOW, a false pass and a false error): ESLint 8.23 to 8.56 has no `loadESLint`, so the doctor asks the
     eslintrc class, while that CLI switches to flat config whenever `eslint.config.js` exists. A flat config with the
     rule off next to a leftover `.eslintrc.json` with it on reads as enforced; a flat config alone reads as "couldn't
