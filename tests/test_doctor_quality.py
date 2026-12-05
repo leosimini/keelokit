@@ -2238,6 +2238,179 @@ class QualityDoctorTest(unittest.TestCase):
             self.no_error_naming(out, "NFR-001")
             self.healthy(out)
 
+    # ── Breaker round 20 ──
+
+    R20_LIST = "- [NFR-001] [MUST] The day's list answers within 800 ms at p95"
+    R20_NOTE = "Also on the Grafana board; check: monitor"
+    # A dash before `check:` (ESC-890): an em dash, an en dash, or a hyphen with spaces around it.
+    R20_DASHES = (("an em dash", " — "), ("an en dash", " – "), ("a hyphen with spaces", " - "))
+    R20_UNKNOWN = ("tests", "monitoring", "unit test", "e2e", "load test")
+    R20_UPTIME = "- [NFR-001] [MUST] Uptime check: monitor pings every 60 s — check: tests\n"
+    R20_SMOKE = "- [NFR-001] [MUST] Smoke check: test suite finishes in 5 min"
+    R20_HEALTH = "- [NFR-002] [MUST] Health check: GET /health answers within 2 s\n  — check: monitor (S1)\n"
+    R20_BACKUP = "- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h. " \
+                 "Backup check: review (S2)\n"
+    R20_BRACKETS = R20_LIST + " — check: (k6 nightly)"
+    # Markdown emphasis around the check keyword or its words (ESC-893).
+    R20_EMPHASIS = (("**test**", "— check: **test** (S1)"), ("`test`", "— check: `test` (S1)"),
+                    ("**check:**", "— **check:** test (S1)"), ("_check: test_", "— _check: test_ (S1)"))
+    # An underscore inside a word is no emphasis (ESC-893): each is still no check.
+    R20_UNDERSCORE = (("check: test_suite", R20_LIST + " — check: test_suite (S1)\n"),
+                      ("run_check: test", R20_LIST + " — run_check: test (S1)\n"))
+
+    def r20_needs_check(self, out: str) -> None:
+        """The "needs '— check: test'…" error on NFR-001, and no complaint about its number."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "check: test")
+        self.assertNotIn("a number", error)
+
+    def test_PLAN_002_S2_r20_a_dash_led_check_is_the_check_whatever_word_follows_and_ends_the_target(self):
+        """Breaker round 20 (ESC-890, reopens ESC-667): since round 19 a `check:` counts only when a known check
+        follows it, so `— check: tests` was plain text, the target's text went on, and a note right under it,
+        `Also on the Grafana board; check: monitor`, became its check: a done story with no test passed in silence. A
+        `check:` led by a dash (an em dash, an en dash, a hyphen with spaces) is always the target's check, whatever
+        word follows, and it ends the target's text: an unknown word is the usual "needs '— check: test'…" error,
+        and no note under it, indented or not, stands in for the check, not even one that reads `— check: test (S1)`."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
+        for word in self.R20_UNKNOWN:
+            for indent in ("  ", ""):
+                with self.subTest(word, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: {word}\n{indent}{self.R20_NOTE}\n")
+                    self.r20_needs_check(self.doctor())
+        for case, dash in self.R20_DASHES:
+            for note in ("Also on the Grafana board; check: monitor", "Reviewed each release; check: review"):
+                with self.subTest(case, note=note):
+                    self.constraints(old=NFR_1, new=f"{self.R20_LIST}{dash}check: tests\n  {note}\n")
+                    self.r20_needs_check(self.doctor())
+        for indent in ("  ", ""):
+            with self.subTest("a note line `— check: test (S1)` stands in for nothing", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: tests\n{indent}— check: test (S1)\n")
+                self.r20_needs_check(self.doctor())
+        with self.subTest("guard: an unknown dash-led check alone is the usual error"):
+            self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: e2e\n")
+            self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r20_a_plain_check_in_the_text_yields_to_a_dash_led_check_on_any_line(self):
+        """Breaker round 20 (ESC-891): a plain `X check:` in the target's text (no dash before it) was taken for its
+        check whenever a known word followed it. `Uptime check: monitor pings every 60 s — check: tests` then also
+        complained of no number, and `Smoke check: test suite finishes in 5 min` turned its wrapped `— check: monitor
+        (S1)` into a note. A plain `check:` is the check only when the target, across its continuation lines, has no
+        dash-led check; a line that starts with `— check:` right under a target goes on with it; the number is read
+        from the target's whole text before its check. Guards: the ESC-889 health check and a target whose only check
+        is a plain `Backup check: review (S2)` keep their reading."""
+        self.base()
+        with self.subTest("Uptime check: monitor … — check: tests is the check error only"):
+            self.constraints(old=NFR_1, new=self.R20_UPTIME)
+            self.r20_needs_check(self.doctor())
+        for indent in ("  ", ""):
+            with self.subTest("Smoke check: test …, then — check: monitor (S1)", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R20_SMOKE}\n{indent}— check: monitor (S1)\n")
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for case, new in (("guard: the ESC-889 health check, then — check: monitor (S1)", self.R20_HEALTH),
+                          ("guard: only a plain Backup check: review (S2)", self.R20_BACKUP)):
+            with self.subTest(case):
+                self.constraints(old=NFR_2, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-002")
+                self.healthy(out)
+
+    def test_PLAN_002_S2_r20_a_check_list_empty_after_its_brackets_goes_on_on_the_next_line(self):
+        """Breaker round 20 (ESC-892): `— check: (k6 nightly)` with `test (S1)` on the next line was a false "needs
+        '— check: test'…" error: the list was read as finished on its first line, though nothing but a bracketed
+        group follows `check:`. A check list that is empty once its bracketed groups are dropped goes on on the next
+        line, indented or not; an unknown word there is still the usual error."""
+        self.base()
+        for indent in ("  ", ""):
+            for check in ("test", "monitor"):
+                with self.subTest(check, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}{check} (S1)\n")
+                    out = self.doctor()
+                    self.no_error_naming(out, "NFR-001")
+                    self.healthy(out)
+            with self.subTest("guard: an unknown word on the next line is the usual error", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}hope (S1)\n")
+                self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r20_markdown_emphasis_around_check_or_its_words_is_ignored(self):
+        """Breaker round 20 (ESC-893): Markdown emphasis around the check keyword or its words, `— check: **test**
+        (S1)`, `` — check: `test` (S1) ``, `— **check:** test (S1)` or `— _check: test_ (S1)`, was a false "needs
+        '— check: test'…" error. The emphasis marks are ignored; an underscore inside a word (`test_suite`,
+        `run_check:`) is no emphasis, so those are still no check."""
+        self.base()
+        for case, check in self.R20_EMPHASIS:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=f"{self.R20_LIST} {check}\n")
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        for case, new in self.R20_UNDERSCORE:
+            with self.subTest("guard: " + case):
+                self.constraints(old=NFR_1, new=new)
+                self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r20_both_doctor_copies_read_the_dash_led_check_brackets_and_emphasis(self):
+        """Breaker round 20 (ESC-890 to ESC-893): both doctor copies read each case alike: an unknown dash-led check is
+        the check error alone, whatever note follows; a plain `check:` yields to a dash-led one on its line or the
+        next; an empty list after brackets goes on; emphasis is ignored. The guards keep their reading."""
+        head = "# Constraints\n\n## Quality targets\n"
+        error = "?"  # the needs-check error alone
+        cases = [(f"ESC-890 {word}{dash}", f"{self.R20_LIST}{dash}check: {word}\n  {self.R20_NOTE}\n", "NFR-001", error)
+                 for word in self.R20_UNKNOWN for dash in (" — ", " – ", " - ")]
+        cases += [("ESC-890 lazy note", f"{self.R20_LIST} — check: tests\n{self.R20_NOTE}\n", "NFR-001", error),
+                  ("ESC-890 note `— check: test (S1)`", f"{self.R20_LIST} — check: tests\n  — check: test (S1)\n",
+                   "NFR-001", error),
+                  ("ESC-891 Uptime", self.R20_UPTIME, "NFR-001", error),
+                  ("ESC-891 Smoke", f"{self.R20_SMOKE}\n  — check: monitor (S1)\n", "NFR-001", "monitor"),
+                  ("ESC-891 Smoke, lazy", f"{self.R20_SMOKE}\n— check: monitor (S1)\n", "NFR-001", "monitor"),
+                  ("ESC-892", f"{self.R20_BRACKETS}\n  test (S1)\n", "NFR-001", "test"),
+                  ("ESC-892, lazy", f"{self.R20_BRACKETS}\ntest (S1)\n", "NFR-001", "test")]
+        cases += [(f"ESC-893 {case}", f"{self.R20_LIST} {check}\n", "NFR-001", "test")
+                  for case, check in self.R20_EMPHASIS]
+        cases += [("guard: the ESC-889 health check", self.R20_HEALTH, "NFR-002", "monitor"),
+                  ("guard: only a plain Backup check: review (S2)", self.R20_BACKUP, "NFR-002", "review"),
+                  ("guard: the ESC-667 note line", NFR_1 + "  Also watched, check: monitor\n", "NFR-001", "test")]
+        cases += [(f"guard: {case}", new, "NFR-001", error) for case, new in self.R20_UNDERSCORE]
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target, nid, check in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {nid: check}, target)
+                    if check != error:
+                        self.assertEqual(errors, [], target)
+                        continue
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("needs '— check: test'", errors[0], target)
+                    self.assertNotIn("a number", errors[0], target)
+
+    def test_PLAN_002_S4_r20_a_check_read_past_a_plain_check_brackets_or_emphasis_keeps_qual_1(self):
+        """Breaker round 20 (ESC-891 to ESC-893), end to end: a done story listing NFR-001 with no test citing it.
+        `— check: test (S1)` wrapped under a target with a plain `Smoke check:` in its text, `test (S1)` wrapped
+        after `— check: (k6 nightly)`, and an emphasised `test` each read as test and keep the QUAL-1 error; so does
+        `— check: **test** (S1)` with the ESC-667 note line under it. Guard: the one-line ESC-889 health check reads
+        test."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        for indent in ("  ", ""):
+            with self.subTest("Smoke check: monitor …, then — check: test (S1)", indent=bool(indent)):
+                self.constraints(old=NFR_1, new="- [NFR-001] [MUST] Smoke check: monitor pings finish in 5 min\n"
+                                                f"{indent}— check: test (S1)\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+            with self.subTest("— check: (k6 nightly), then test (S1)", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}test (S1)\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        for case, check in self.R20_EMPHASIS:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=f"{self.R20_LIST} {check}\n")
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("**test**, then the ESC-667 note line"):
+            self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: **test** (S1)\n  Also watched, check: monitor\n")
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        with self.subTest("guard: the one-line health check reads test"):
+            self.constraints(old=NFR_1, new=self.r19_health("test (S1)", None))
+            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
