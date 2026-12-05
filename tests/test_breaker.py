@@ -1322,6 +1322,111 @@ class Harn027Round15Test(BreakerCase):
                 self.assert_stale_c(repo, x)
 
 
+class Harn027Round16Test(BreakerCase):
+    """HARN-027 breaker round 16 (ESC-967): the gate cleared a commit when any story judging it covered it, so a closed
+    story whose own round misses the commit, or that closed with no round, passed the gate on another named story's
+    round (an open one's, or another closed one's), while `check` refuses it in CI as BREAKER_STALE or BREAKER_MISSING.
+    Leo's decision (2026-12-05, fail-safe, one verdict with check): the gate clears a commit only when EVERY story
+    judging it covers it (each named open story where it is risky by the rules in force, and each closed story whose
+    rules make it risky), and refuses it under the code and story `check` gives. Harn027Round13Test, Round14Test and
+    Round15Test stay the guards for ESC-948, ESC-953 and ESC-960."""
+
+    RULE = 'paths = ["scripts/**"]\n'
+    WIDER = 'paths = ["scripts/**", "apps/**"]\n'
+
+    def gate_both(self, repo: GitRepo) -> list:
+        """The gate's verdict on the trunk's tip: `--tip`, then a tag at the tip; [(exit code, output), ...]."""
+        found = []
+        r = repo.ledger("--release", "v9.0.0", "--tip")
+        self.assertNotIn("Traceback", r.stderr)
+        found.append((r.returncode, r.stdout + r.stderr))
+        repo.tag("v9.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        r = repo.ledger("--release", "v9.0.0")
+        self.assertNotIn("Traceback", r.stderr)
+        found.append((r.returncode, r.stdout + r.stderr))
+        return found
+
+    def assert_refused(self, repo: GitRepo, x: str, code: str, sid: str) -> None:
+        rc, diffs = self.check(repo)
+        errors = [(d["code"], d["detail"]) for d in diffs if d["level"] == "error"]
+        self.assertEqual(rc, 1, diffs)
+        self.assertEqual([e[0] for e in errors], [code], errors)
+        self.assertIn(sid, errors[0][1], f"check: {code} of {sid}")
+        for kind, (rc, out) in zip(("--tip", "tag"), self.gate_both(repo)):
+            with self.subTest(gate=kind):
+                self.assertEqual(rc, 1, f"the gate ({kind}) refuses x, as check does: " + out)
+                self.assertRegex(out, rf"error {code} {sid}: 1 risky commit\b", "the code and story check gives")
+                self.assertIn(x[:12], out, "x, the oldest such commit")
+                self.assertNotIn("RISKY_OPEN", out, "the open story's round covers x")
+
+    def assert_passes(self, repo: GitRepo) -> None:
+        self.assertEqual(self.check(repo), (0, []), "check: every judging story covers x")
+        for kind, (rc, out) in zip(("--tip", "tag"), self.gate_both(repo)):
+            with self.subTest(gate=kind):
+                self.assertEqual(rc, 0, f"the gate ({kind}): every judging story covers x: " + out)
+                self.assertNotIn("error", out)
+
+    def closed_and_open(self, trailer: str, c_round: str | None, with_pre: bool = True) -> tuple[GitRepo, str]:
+        """C-001 and O-001 open; `pre` (Part-of: C-001, when `with_pre`) changes scripts/c.sh; `x` changes scripts/c.sh
+        under `trailer`; C-001 closes with a clean round on `c_round` ("pre" or "x"; None: no round at all); O-001
+        records a clean round on `x` and stays open. Published."""
+        repo = self.project({"C-001": story("C-001", touches=("scripts/c.sh",)),
+                             "O-001": story("O-001", touches=("scripts/c.sh",))}, risky=self.RULE)
+        pre = repo.commit("feat: C-001 step\n\nPart-of: C-001", {"scripts/c.sh": "echo c\n"}) if with_pre else None
+        x = repo.commit(f"feat: both\n\n{trailer}", {"scripts/c.sh": "echo both\n"})
+        if c_round is None:
+            self.close(repo, "C-001")
+        else:
+            self.close(repo, "C-001", rounds=round_line(1, {"pre": pre, "x": x}[c_round]))
+        text = (repo.path / path_of("O-001")).read_text() + "\n## Breaker rounds\n" + round_line(1, x)
+        repo.commit("docs: O-001 round\n\nPart-of: O-001", {path_of("O-001"): text})
+        repo.publish()
+        return repo, x
+
+    def two_closed(self, c2_round: str) -> tuple[GitRepo, str]:
+        """C-001, C-002 and W-001 open; `pre` (Part-of: C-002) changes scripts/c2.sh; `x` changes apps/a.ts (not risky
+        then) under Part-of: C-001, C-002; a Part-of: W-001 commit widens risky.toml to apps/**, and W-001 closes with a
+        clean round on it; C-001 closes with a clean round on `x`; C-002 closes with a clean round on `c2_round` ("pre",
+        which does not reach `x`, or "x"). Published."""
+        repo = self.project({"C-001": story("C-001", touches=("apps/a.ts",)),
+                             "C-002": story("C-002", touches=("scripts/c2.sh", "apps/a.ts")),
+                             "W-001": story("W-001", touches=(RISKY,))}, risky=self.RULE)
+        pre = repo.commit("feat: C-002 step\n\nPart-of: C-002", {"scripts/c2.sh": "echo c2\n"})
+        x = repo.commit("feat: both\n\nPart-of: C-001, C-002", {"apps/a.ts": "export const a = 1;\n"})
+        harness(repo, "chore: apps is risky\n\nPart-of: W-001", {RISKY: self.WIDER})
+        self.close(repo, "W-001", rounds=round_line(1, HEAD))
+        self.close(repo, "C-001", rounds=round_line(1, x))
+        self.close(repo, "C-002", rounds=round_line(1, {"pre": pre, "x": x}[c2_round]))
+        return repo, x
+
+    def test_HARN_027_S7_breaker16_an_open_storys_round_does_not_clear_a_closed_storys_stale_commit(self):
+        for trailer in ("Part-of: C-001, O-001", "Part-of: O-001, C-001"):
+            with self.subTest(trailer=trailer):
+                repo, x = self.closed_and_open(trailer, c_round="pre")
+                self.assert_refused(repo, x, "BREAKER_STALE", "C-001")
+
+    def test_HARN_027_S7_breaker16_an_open_storys_round_does_not_clear_a_close_with_no_round(self):
+        # no `pre` here: C-001's only risky commit is x, so the gate's refusal can only be about x
+        for trailer in ("Part-of: C-001, O-001", "Part-of: O-001, C-001"):
+            with self.subTest(trailer=trailer):
+                repo, x = self.closed_and_open(trailer, c_round=None, with_pre=False)
+                self.assert_refused(repo, x, "BREAKER_MISSING", "C-001")
+
+    def test_HARN_027_S7_breaker16_one_closed_storys_round_does_not_clear_anothers_stale_commit(self):
+        repo, x = self.two_closed(c2_round="pre")
+        self.assert_refused(repo, x, "BREAKER_STALE", "C-002")
+
+    def test_HARN_027_S7_breaker16_every_judging_story_covering_it_clears_the_gate(self):
+        for trailer in ("Part-of: C-001, O-001", "Part-of: O-001, C-001"):
+            with self.subTest(case="closed and open", trailer=trailer):
+                repo, _ = self.closed_and_open(trailer, c_round="x")
+                self.assert_passes(repo)
+        with self.subTest(case="two closed"):
+            repo, _ = self.two_closed(c2_round="x")
+            self.assert_passes(repo)
+
+
 MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
