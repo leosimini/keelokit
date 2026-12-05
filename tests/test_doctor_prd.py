@@ -2065,6 +2065,127 @@ class PrdDoctorTest(unittest.TestCase):
                 self.commit("docs: plan\n\nNo-story: docs")
                 self.healthy(self.doctor())
 
+    # ── Round 12 findings (breaker round 12), reproduced ──
+
+    def test_PLAN_001_S1_r12_a_bare_id_mid_line_is_a_reference(self):
+        """Breaker round 12 (ESC-854, a regression from ESC-842): a prose note naming a defined id mid-line
+        (`Bookings (MET-001) are counted from the booking event.` under the metrics table, `Everything below waits
+        until SC-001 has run for a month.` in Scope) got "not read, write it as …". The closing check flags a bare id
+        only when it starts the line (after heading marks, a list marker or emphasis); mid-line it is a reference, fine
+        when the id is defined and the ESC-849 error when it is defined nowhere."""
+        self.base()
+        metric_row = "| one event per booking, weekly query |\n"
+        for case, old, new in (
+            ("a bare metric id under the table", metric_row,
+             metric_row + "\nBookings (MET-001) are counted from the booking event, not page views.\n"),
+            ("a bare scope id in Scope", "**Later:**\n", "Everything below waits until SC-001 has run for a month.\n\n"
+                                                         "**Later:**\n"),
+            ("guard: a bracketed mid-sentence [MET-001]", metric_row,
+             metric_row + "\nBookings [MET-001] are counted from the booking event.\n"),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "not read")
+                self.healthy(out)
+        with self.subTest("guard: a mid-line id defined nowhere is the ESC-849 error"):
+            self.prd(old="**Later:**\n", new="Everything below waits until SC-004 has run for a month.\n\n**Later:**\n")
+            self.error_naming(self.doctor(), "SC-004", "defined nowhere")
+        full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+        self.backlog(BOOK_003='["SC-001"]')  # neither PRD below has SC-003
+        for case, text in (("guard: the filled template", full), ("guard: the Spanish PRD", PRD_ES)):
+            with self.subTest(case):
+                self.prd(text)
+                self.healthy(self.doctor())
+
+    def test_PLAN_001_S1_r12_a_malformed_id_is_caught_on_every_path(self):
+        """Breaker round 12 (ESC-855): a malformed id on a nested item (`  - [sc-004] (should) …`), a plain line
+        (`[SC_004] (should) …` in In, `[jrn-002] Owner: …` under Key journeys) or a heading passed silently, so an
+        unserved line passed. Id detection is case-insensitive and accepts `_`, a space or no separator on every path;
+        anything not exactly SC-nnn, JRN-nnn or MET-nnn gets the malformed-id error naming the canonical form."""
+        self.base()
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        jrn = "get the reminder (SC-001, SC-002)\n"
+        for case, old, new, canonical in (
+            ("a nested item, lower case", sc3, sc3 + "  - [sc-004] (should) Pick a stylist — for the client\n", "SC-004"),
+            ("a plain line, underscore", sc3, sc3 + "\n[SC_004] (should) Pick a stylist — for the client\n", "SC-004"),
+            ("a plain line, no separator", sc3, sc3 + "\n[SC004] (should) Pick a stylist — for the client\n", "SC-004"),
+            ("a plain journey line, lower case", jrn, jrn + "\n[jrn-002] Owner: see the day — open → list (SC-003)\n",
+             "JRN-002"),
+            ("a heading in Scope", sc3, sc3 + "\n### [sc 004] (must) Pick a stylist\n", "SC-004"),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                self.error_naming(self.doctor(), "malformed", canonical)
+
+    def test_PLAN_001_S1_r12_a_journey_title_line_owns_the_steps_below_it(self):
+        """Breaker round 12 (ESC-856): a bold journey title `**[JRN-001] Client books a slot from the phone**` followed
+        by numbered steps got "journey without an id" on each step and named nothing. A journey defined by a line that
+        is no list item (bold or plain) owns the list after it as its steps, up to the next journey or heading; every SC
+        id in the steps counts (ESC-852). A `### [JRN-001]` heading with steps still works."""
+        self.base()
+        jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder "
+               "(SC-001, SC-002)\n")
+        steps = "1. Open the link\n2. Pick a slot (SC-001)\n3. Get the reminder (SC-002)\n"
+        for case, title in (("a bold title", "**[JRN-001] Client books a slot from the phone**"),
+                            ("a plain title", "[JRN-001] Client books a slot from the phone"),
+                            ("guard: a ### heading", "### [JRN-001] Client books a slot from the phone")):
+            with self.subTest(case):
+                self.prd(old=jrn, new=f"{title}\n{steps}")
+                out = self.doctor()
+                self.no_error_naming(out, "without an id")
+                self.healthy(out)
+        with self.subTest("a step naming an Out line"):
+            self.prd(old=jrn, new="**[JRN-001] Client books a slot from the phone**\n1. Open the link\n"
+                                  "2. Pick a slot (SC-001, SC-020)\n")
+            self.error_naming(self.doctor(), "JRN-001", "SC-020", "Out")
+        with self.subTest("the steps end at the next journey"):
+            self.prd(old=jrn, new=f"**[JRN-001] Client books a slot from the phone**\n{steps}\n"
+                                  "**[JRN-002] Owner sees the day**\n1. Open the app (SC-001)\n")
+            out = self.doctor()
+            self.no_error_naming(out, "without an id")
+            self.error_naming(out, "journey JRN-002", "no story")
+
+    def test_PLAN_001_S2_r12_an_italic_or_plain_label_alone_on_its_line_is_read(self):
+        """Breaker round 12 (ESC-857): in Scope `*Later:*`, `_Later:_`, `***Later:***` or a plain `Later` was no label,
+        so its lines stayed in the bucket above: a Later line read as In, an Out line as Later. A non-list line that is
+        only emphasized text (any emphasis), or whose whole text (colon stripped) is a bucket word, is a label line: a
+        bucket, a note area for a note word, or the unknown-label error. Prose (`Later we may add payments.`) is no
+        label."""
+        self.base()
+        for label in ("*Later:*", "_Later:_", "*Later*", "_Later_", "***Later:***", "Later"):
+            with self.subTest(label):
+                self.prd(old="**Later:**", new=label)
+                self.backlog()
+                self.healthy(self.doctor())
+                self.prd(PRD.replace("**Later:**", label).replace("- [SC-010] Online", "- [SC-010] (could) Online"))
+                self.backlog(BOOK_003='["SC-003", "SC-010"]')
+                self.error_naming(self.doctor(), "SC-010", "puts in Later")
+        with self.subTest("*Out (explicitly):*"):
+            self.prd(old="**Out (explicitly):**", new="*Out (explicitly):*")
+            self.backlog(BOOK_003='["SC-003", "SC-020"]')
+            self.error_naming(self.doctor(), "SC-020", "puts in Out")
+        with self.subTest("*For the owner:* is an unknown bucket label"):
+            self.prd(old="**Later:**", new="*For the owner:*")
+            self.backlog()
+            self.error_naming(self.doctor(), 'unknown bucket label "For the owner')
+        with self.subTest("*Notes:* is a note area"):
+            self.prd(old="\n**Later:**", new="\n*Notes:*\n- reminders go out by SMS\n\n**Later:**")
+            self.backlog()
+            self.healthy(self.doctor())
+        with self.subTest("guard: a prose line is no label"):
+            self.prd(old="- [SC-003] (could)", new="Later we may add payments.\n- [SC-003] (could)")
+            self.backlog()  # SC-003 stays In: BOOK-003 serving it is fine
+            self.healthy(self.doctor())
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
