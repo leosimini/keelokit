@@ -1490,8 +1490,8 @@ LOCATION_SAFE = {"status", "log", "diff", "show", "rev-parse", "ls-files", "ls-t
                  "name-rev", "diff-tree", "diff-files", "diff-index", "merge-base", "count-objects", "version", "help",
                  "var", "check-ignore", "check-attr", "check-ref-format", "whatchanged", "cherry", "range-diff",
                  "verify-commit", "verify-tag", "fsck", "archive", "reflog", "add", "rm", "mv", "restore", "checkout",
-                 "switch", "reset", "branch", "fetch", "init", "clone", "config", "remote", "clean", "gc"}
-LOCATION_TEXT = re.compile(r"(?i)--git-dir|--work-tree|--bare\b|core\.(?:worktree|bare|hookspath)|"
+                 "switch", "reset", "branch", "fetch", "config", "remote", "clean", "gc"}  # round 5: not init or clone
+LOCATION_TEXT = re.compile(r"(?i)--git-dir|--separate-git-dir|--work-tree|--bare\b|core\.(?:worktree|bare|hookspath)|"
                            r"GIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)"
                            r"(?!\w)|GIT_\w*\{")
 LOCATION_SETTERS = {"export", "declare", "typeset", "readonly", "local", "read", "mapfile", "readarray", "printf",
@@ -1584,31 +1584,40 @@ READ_TAKES = {"-p", "-d", "-t", "-n", "-N", "-u", "-i", "-C", "-c", "-O", "-s"} 
 
 def setter_names(words: list[str]) -> list[str]:
     """The words a setter takes as names (round 2): printf's -v operand; read's, mapfile's and getopts' name
-    operands; every operand's name part for the others, and a nameref's value too."""
+    operands; every operand's name part for the others, and a nameref's value too. One pass (round 5: linear): each
+    setter's words run to the next setter."""
     names: list[str] = []
-    for k, w in enumerate(words):
-        if w not in LOCATION_SETTERS:
+    mode, skip, operands, nameref, after_v = "", False, 0, False, False
+    for x in words:
+        if x in LOCATION_SETTERS:
+            mode, skip, operands, after_v = x, False, 0, False
+            nameref = False
             continue
-        rest = words[k + 1:]
-        if w == "printf":
-            names += [rest[j + 1] for j, x in enumerate(rest[:-1]) if x == "-v"]
-            names += [x[2:] for x in rest if x.startswith("-v") and len(x) > 2]
-        elif w in ("read", "mapfile", "readarray", "getopts"):
-            j = 0
-            operands = []
-            while j < len(rest):
-                if rest[j] in READ_TAKES:
-                    j += 2
-                    continue
-                if not rest[j].startswith("-"):
-                    operands.append(rest[j])
-                j += 1
-            names += operands[1:] if w == "getopts" else operands
-        elif w == "eval":
-            names += [x for x in rest if not re.fullmatch(r"\$\(.*\)", x, re.S)]
+        if not mode:
+            continue
+        if mode == "printf":
+            if after_v:
+                names.append(x)
+            elif x.startswith("-v") and len(x) > 2:
+                names.append(x[2:])
+            after_v = x == "-v"
+        elif mode in ("read", "mapfile", "readarray", "getopts"):
+            if skip:
+                skip = False
+            elif x in READ_TAKES:
+                skip = True
+            elif not x.startswith("-"):
+                operands += 1
+                if mode != "getopts" or operands > 1:
+                    names.append(x)
+        elif mode == "eval":
+            if not re.fullmatch(r"\$\(.*\)", x, re.S):
+                names.append(x)
         else:
-            nameref = any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", x) for x in rest)
-            names += [x if nameref else x.partition("=")[0] for x in rest if not x.startswith("-")]
+            if re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", x):
+                nameref = True
+            if not x.startswith("-"):
+                names.append(x if nameref else x.partition("=")[0])
     return names
 
 
@@ -1677,6 +1686,74 @@ def setter_builds(cmd: str) -> bool:
     return False
 
 
+GIT_TAKES_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                   "--shallow-file"}
+
+
+def built_option_problem(cmd: str) -> str | None:
+    """Round 5, the coordinator's rule, on any line: a git whose option slot, before its subcommand, holds a word the
+    shell builds (an option word with an expansion, a backtick, a glob, a brace, a quote or a backslash; a value word
+    with one of the first four outside quotes, which can split it into more words), and whose subcommand is off
+    LOCATION_SAFE, built, or missing, is refused: the built word may be a location option."""
+    if "git" not in cmd or not re.search(r"[$`*?\[{'\"\\]", cmd):
+        return None
+    for segment in segments(cmd):
+        if "git" not in segment:
+            continue
+        words = raw_words(segment)
+        for k, w in enumerate(words):
+            if not is_git_name(re.sub(r"['\"\\]", "", w)):
+                continue
+            i, built = k + 1, False
+            while i < len(words):
+                x = words[i]
+                plain = re.sub(r"['\"\\]", "", x)
+                if REDIRECTION.match(plain) and not plain.startswith("-"):
+                    i += 2 if REDIRECTION.match(plain).end() == len(plain) else 1
+                    continue
+                shaped = bool(re.search(r"[$`*?\[{'\"\\]", x))
+                if not plain.startswith("-") and not shaped:
+                    break  # the subcommand, spelled out
+                if not plain.startswith("-"):
+                    built = True  # a built word where an option or the subcommand goes
+                    i += 1
+                    continue
+                if shaped:
+                    built = True
+                name, eq, _ = plain.partition("=")
+                if name in GIT_TAKES_VALUE and not eq:
+                    if i + 1 < len(words) and re.search(r"[$`*?\[{]", unquoted(words[i + 1])):
+                        built = True  # a value that can split into more words
+                    i += 1
+                i += 1
+            if not built:
+                continue
+            sub = re.sub(r"['\"\\]", "", words[i]) if i < len(words) else None
+            if sub is None or sub not in LOCATION_SAFE:
+                return LOCATION_BUILT_WHY
+    return None
+
+
+SETTER_ANY = re.compile(r"(?<!\S)(?:export|declare|typeset|local|readonly|env|read|printf|set|mapfile|readarray|eval)"
+                        r"(?!\S)|(?<![\w$])[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
+BRACE_BUILDS = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+NAMEREF_ANY = re.compile(r"(?<!\S)(?:declare|typeset|local)(?:\s+-\w+)*\s+-\w*n")
+
+
+def built_name_problem(cmd: str) -> str | None:
+    """Round 5, the coordinator's rule: a line with a hook-running git or one the guard can't name, and a setter
+    anywhere (a word that sets or exports, or an assignment), and either a brace list or sequence anywhere (quoted or
+    not, escapes ignored) or a nameref with any expansion anywhere, may build a location variable's name: refused."""
+    if "{" not in cmd and "-" not in cmd:
+        return None
+    flat = re.sub(r"['\"\\]", "", cmd)
+    braces = "{" in flat and bool(BRACE_BUILDS.search(flat))
+    nameref = not braces and ("$" in cmd or "`" in cmd) and bool(NAMEREF_ANY.search(flat))
+    if (braces or nameref) and SETTER_ANY.search(flat) and hooked_somewhere(cmd, 0):
+        return LOCATION_BUILT_WHY
+    return None
+
+
 def location_problem(cmd: str) -> str | None:
     """HARN-041: a git command that runs the project's hooks or writes history (any subcommand off LOCATION_SAFE, an
     alias, one the shell builds), pointed at another git directory, work tree or index by its own options; or such a
@@ -1684,6 +1761,8 @@ def location_problem(cmd: str) -> str | None:
     anywhere on it. A line that names another location (an option or a variable, as text) refuses a git whose
     subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
     read further."""
+    if why := built_name_problem(cmd) or built_option_problem(cmd):
+        return why
     flat = re.sub(r"['\"\\]", "", cmd)
     if not LOCATION_TEXT.search(flat) and not re.search(r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", flat) and \
             not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", cmd)):
@@ -1761,6 +1840,9 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
                 if built and ahead[k + 1]:
                     return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
                 unsafe = sub is not None and sub not in LOCATION_SAFE
+                if sub in ("init", "clone") and any(x == "--bare" or x.startswith("--separate-git-dir")
+                                                    for x in words[k + 1:]):
+                    return LOCATION_OPTION_WHY  # round 5: a new repository that is bare, or whose git dir is elsewhere
                 if moved and (unsafe or built):
                     return LOCATION_OPTION_WHY
                 if built and (named or env):
@@ -1798,21 +1880,38 @@ CONFIG_WRITE_WHY = ("QA-2: core.worktree and core.bare decide where git's work t
                     "with `git config <key>` or `git config --get <key>` and nothing else")
 
 
+CONFIG_PLAIN_READ = re.compile(r"[ \t]*git[ \t]+config(?:[ \t]+(?:--get|--get-all|--get-regexp|get))?[ \t]+"
+                               r"(?i:core\.(?:worktree|bare|hookspath))[ \t]*|[ \t]*git[ \t]+config[ \t]+(?:--list|-l|list)[ \t]*")
+
+
+def config_location_problem(cmd: str) -> str | None:
+    """Round 5, the coordinator's rule for S6: on the text with quotes and backslashes removed, in any case, a line
+    that holds `config` and any of worktree, bare, hookspath or the word core refuses each segment holding `config`
+    unless that segment, as written, is exactly a plain read (CONFIG_PLAIN_READ)."""
+    flat = re.sub(r"['\"\\]", "", cmd).lower()
+    if "config" not in flat or not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<!\S)core(?!\S)", flat)):
+        return None
+    for segment in segments(cmd):
+        if "config" in re.sub(r"['\"\\]", "", segment).lower() and not CONFIG_PLAIN_READ.fullmatch(segment):
+            return CONFIG_WRITE_WHY
+    return None
+
+
 def config_write_problem(cmd: str) -> str | None:
     """HARN-041 S6 (round 3, the coordinator's conservative rule): a `git config` call whose words name core.worktree,
     core.bare or core.hooksPath anywhere (a key, a value, after `=`; in any case) or the bare word `core` (a section
     argument) is refused unless its words after `config` are exactly a plain read: one positional and nothing else, or
     one exact read option or subcommand (CONFIG_READS) and the key. Any other option, known or not, makes it a write.
-    A config edit (`edit`, -e or a short cluster holding e, a prefix of --edit) is refused too. Comments are cut; a
-    word shaped like a redirection is kept as an operand (round 4: a quoted one is git's), so a read with one is no
+    A config edit (`edit`, -e or a short cluster holding e, a prefix of --edit) is refused too. Comments are not cut
+    (round 5: a `#` inside a word is no comment); a word shaped like a redirection is kept as an operand (round 4: a quoted one is git's), so a read with one is no
     plain read."""
     if not re.search(r"(?i)config", cmd):
         return None
     for segment in segments(cmd):
         try:
-            words = shlex.split(segment, comments=True, posix=True)
+            words = shlex.split(segment, posix=True)  # no comment cut: shlex cuts at a `#` inside a word (round 5)
         except ValueError:
-            words = re.sub(r"['\"\\]", "", segment.split("#")[0]).split()
+            words = re.sub(r"['\"\\]", "", segment).split()
         for k, w in enumerate(words):
             if not is_git_name(w):
                 continue
@@ -3951,7 +4050,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return why
     if why := env_problem(cmd):
         return why
-    if why := location_problem(cmd) or config_write_problem(cmd):
+    if why := location_problem(cmd) or config_location_problem(cmd) or config_write_problem(cmd):
         return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):

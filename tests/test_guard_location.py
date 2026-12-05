@@ -116,7 +116,7 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
         for cmd in ("git config --get core.worktree", "git config get core.bare", "git config --list",
-                    "git config -l", "git config core.editor vi", "git config --get-regexp core",
+                    "git config -l", "git config core.editor vi",
                     "git config core.bare", "git config core.worktree", "git config --get-all core.bare",
                     "git config --rename-section foo bar", "git config user.name x", "git config --global user.email a@b"):
             with self.subTest(cmd=cmd):
@@ -135,6 +135,58 @@ class LocationTest(unittest.TestCase):
         # The over-block, a known limitation: a plain read with a redirection on the same call is no plain read.
         self.assertTrue(self.refused("git config core.bare 2>/dev/null"))
         self.assertFalse(self.refused("git config core.bare"))
+
+    def test_HARN_041_S6_round_5_a_config_call_near_a_location_key_must_be_a_plain_read(self):
+        # Round 5, the coordinator's rule: a line holding `config` and a location key word refuses each segment holding
+        # `config` unless it is exactly a plain read, whatever quoting, escapes, comments or braces it uses.
+        for cmd in ("git con\"\"fig core.worktree ../w", "git c\\onfig core.bare true", "git config core.worktree '&&' x",
+                    "git config core.bare ';'", "A=a#b git config core.worktree ../w",
+                    "git --namespace=a#b config core.worktree ../w", "A=a#b git config -e",
+                    "git config {core.bare,true\\ }", "git config --get-regexp core", "git config --show-origin core.bare",
+                    "git config --unset core.worktree", "k=core.bare; git config $k true"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git config core.bare", "git config --get core.worktree", "git config get core.worktree",
+                    "git config --get-all CORE.BARE", "git config --list", "git config -l", "git config core.editor vi",
+                    "git config user.name x", "cd . && git config core.worktree"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_round_5_a_moved_init_or_clone_is_refused(self):
+        for cmd in ("git --git-dir=.git --work-tree=w init -q; git commit -m x", "git init --bare .git",
+                    "git clone --bare src dst", "git init --separate-git-dir=/tmp/g", "git --work-tree=/tmp/w clone src",
+                    "git --git-dir=/tmp/g init"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git init", "git init -q new-project", "git clone https://example.com/r.git"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_round_5_an_option_the_shell_builds_is_refused_on_any_line(self):
+        for cmd in ("o=-work-tree=w; git -$o commit", "k=-tree; git --work$k=w commit", "o=--work-tre; git \"$o\"e=w commit",
+                    "git -C $dir commit -m x", "git $opts", "git $(echo status)", "git --no-pager \"--$x\" push",
+                    "git -c$k=v commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git -C \"$dir\" commit -m x", "git -c user.name=\"$N\" commit -m x", "git commit -m \"$msg\"",
+                    "git push origin \"$branch\"", "git -C \"$REPO\" log --grep='fix$'", "git -C $dir status"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S2_S4_round_5_a_name_built_by_a_brace_or_a_nameref_is_refused(self):
+        for cmd in ("export {F..G}IT_WORK_TREE=w; git commit -m x", "env {F..G}IT_WORK_TREE=w git commit",
+                    "export {GIT_WORK_TRE,\"a b\"}E=w; git commit", "typeset -x {GIT_INDEX_F,\\ }ILE=/x; git commit",
+                    "declare -n ref; ref=GIT_WORK_TRE$n; export ref=w; git commit",
+                    "declare -n ref; for ref in GIT_WORK_TRE$n; do :; done; export ref=w; git commit",
+                    "declare -n \"r;\" x$y; git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        # Over-block, a known limitation: a brace list and a setting on a line that commits.
+        self.assertTrue(self.refused("X=1 git commit -m 'touch {a,b}'"))
+        self.assertTrue(self.refused("export X={a,b}; git status"))  # the brace list may be git's program word
+        for cmd in ("echo {a,b}; git commit -m x", "declare -n r=x; echo $r"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
 
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
@@ -260,7 +312,10 @@ class LocationTest(unittest.TestCase):
                            ("", "git "), ("", "git $(x) "),  # after round 2: a prefilter scanned from each git
                            # round 4: one long word on a location line, and setters repeated
                            ("git --git-dir=/x log ", "a" * 80_000), ("GIT_DIR=/x ", "b" * 80_000),
-                           ("", "export a "), ("", "declare -n r ")):
+                           ("", "export a "), ("", "declare -n r "),
+                           # round 5: repeated setters after location text (setter_names was quadratic)
+                           ("git --git-dir=x status ", "read "), ("echo core.bare ", "read "),
+                           ("echo --bare ", "export x "), ("echo --bare ", "eval ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

@@ -98,7 +98,8 @@ a blank in it (a script a shell, eval, ssh, env -S or a pipe may run), to a dept
   `--bare`, and `-c` or `--config-env` of core.worktree, core.bare or core.hooksPath move it (`--git-dir .git`, and
   `--work-tree .` next to it, are the repository git finds without them, as main's tests use); a moved git whose
   subcommand is off `LOCATION_SAFE` (read-only commands and a few that write no commit and run no hook of the
-  project's: add, checkout, reset, fetch …), or built by the shell, is refused;
+  project's: add, checkout, reset, fetch …; not init or clone, round 5), or built by the shell, is refused; init and
+  clone with --bare or --separate-git-dir are refused on any line (round 5);
 - on a line that names another location as text, a git whose subcommand or options the shell builds, or a program the
   shell builds, is refused (`o=--git-dir=…; git $o commit`);
 - the line-wide refusals below need a git that runs hooks or writes history, or one the guard can't name, somewhere
@@ -124,9 +125,23 @@ whose words name core.worktree, core.bare or core.hooksPath anywhere, in any cas
 bare word `core` (a section argument), is refused unless its words after `config` are exactly a plain read: the key
 alone, or one exact read option or subcommand and the key. Any other option, known or not (an abbreviation, a short
 form, a short cluster, a scope, a file), makes it a write. A config edit (`edit`, -e or a short cluster holding e, a
-prefix of --edit) is refused too. Comments are cut and redirections dropped. This closes the route to the hooks path
-through a section rename or copy (`core` as either argument), which main's rule judges only by its spelled key. Run
-in every reading.
+prefix of --edit) is refused too. Comments are not cut, and a word shaped like a redirection stays an operand (rounds
+4 and 5). This closes the route to the hooks path through a section rename or copy (`core` as either argument), which
+main's rule judges only by its spelled key. Run in every reading.
+
+Round 5, the coordinator's simpler conservative rules, all fail-closed, beside the above:
+- S6 (`config_location_problem`): on the text with quotes and backslashes removed, in any case, a line that holds
+  `config` and any of worktree, bare, hookspath or the word core refuses each segment holding `config` unless that
+  segment, as written, is exactly a plain read (`git config`, at most one exact read option or subcommand, a location
+  key, unquoted, nothing else).
+- S1 (`built_option_problem`), on any line: a git whose option slot, before its subcommand, holds a word the shell
+  builds (an option word with an expansion, a backtick, a glob, a brace, a quote or a backslash; a value word with an
+  expansion, a backtick, a glob or a brace outside quotes, which can split it), and whose subcommand is off
+  `LOCATION_SAFE`, built or missing, is refused.
+- S2/S4 (`built_name_problem`): a line with a hook-running git or one the guard can't name, a setter anywhere (a word
+  that sets or exports, or an assignment), and a brace list or sequence anywhere (quoted or not, escapes ignored) or a
+  nameref with any expansion anywhere, is refused.
+- `setter_names` reads each setter's words in one pass, up to the next setter.
 
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
@@ -153,6 +168,14 @@ Known limitations (fail-closed, or no worse than main):
   expansion among its options before a hook-running word (`git -C $dir commit`) is refused on any line: quote it.
 - Data decoded and fed to a shell or xargs (printf escapes, base64), and shell aliases defined on the line, can build
   these words where no reading sees them; on main too (round 1, sent to the backlog).
+- Over-block (round 5): on a line holding `config` and a location key word (worktree, bare, hookspath, core), every
+  segment holding `config` that isn't exactly a plain read is refused, a `-m` message or an unrelated config call
+  included; a config pattern read (`--get-regexp core`) is refused. A brace list and a setting on a line with a
+  hook-running git, or a brace list in a program word, are refused (`X=1 git commit -m '{a,b}'`). A git with an
+  option the shell builds before an unknown subcommand is refused on any line, `git $(…)` included. The hooks path's
+  own rule on main refuses `git config get core.hooksPath` (only `--get` is a read there).
+- Over-block (rounds 2 and 5, sent to the backlog): a location name only mentioned, with any expansion or glob on
+  the line, is refused even with no hook-running git (reading `$GIT_DIR` next to a commit).
 - Over-block (round 3): a git config read of these keys with any option but one exact read option (a scope, an
   origin or type option, --unset) is refused: read with `git config <key>` or `git config --get <key>`. A config edit
   is refused whatever it edits. A section copied or renamed into a subsection of core (`core.<name>`), which git never
@@ -218,3 +241,17 @@ Known limitations (fail-closed, or no worse than main):
     main at 80 KB); they now search from the first setter of each piece. All now at main's speed. ESC-952.
   - Pre-existing, sent to the backlog by the coordinator: a location name spelled with a glob.
   - Rounds past the cap of three are the coordinator's call; the coordinator's final breaker is round 5.
+- Round 5 · head 137f8dfd21b47adb83c0f7046d8829192fb7c165 · 3 HIGH and 5 MEDIUM fail-open (all open on main: config call misread, names and options built by the shell, a moved init), 1 MEDIUM speed (quadratic on repeated setters), 0 regressions · replaced with simpler conservative rules in the commit that records this round
+  - The coordinator's cold breaker: about 11,000 differential inputs, 0 regressions against main.
+  - S6: the config gate read raw text, a quoted separator operand cut the call's words, a `#` inside a word was cut
+    as a comment, and a brace list with an escaped blank built the operands. Replaced by the plain-read allowlist.
+    ESC-953.
+  - S1: init and clone were on the safe list though a moved one writes the location keys; options built by the shell
+    from data or joined by quotes reached the option slot on a line with no location text. ESC-954.
+  - S2/S4: brace sequences, brace lists with quoted, escaped or blank alternatives, and a nameref declared before its
+    target is assigned built a location name. ESC-955.
+  - MEDIUM speed: the setter reading walked every later word for each setter, quadratic on a line of repeated
+    setters after location text (44 to 80 s against 1 s on main at 80 KB); now one pass. ESC-956.
+  - Sent to the backlog by the coordinator: a mere mention with an expansion refused with no hook-running git; main's
+    include rule and a config file named with --file.
+  - Rounds past the cap of three are the coordinator's call; the coordinator's next breaker is round 6.
