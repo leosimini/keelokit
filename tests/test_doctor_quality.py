@@ -2955,6 +2955,94 @@ class QualityDoctorTest(unittest.TestCase):
                 self.assertIn("a number", errors[0])
                 self.assertIn("inside brackets", errors[0])
 
+    # ── Breaker round 25 ──
+    # Leo's decisions. The ESC-924 hint shows whenever the target holds an uncounted plain `check:`, read no dash-led
+    # check, and one of its following lines (up to the next list item, heading or blank line) holds a dash-led
+    # `— check:`, however many lines down (ESC-926). Before the number is read, `~~…~~` wrapped across the target's
+    # lines is blanked (ESC-927), and so are id-shaped tokens (letters, a dash, digits: `ESC-012`) and bare URLs
+    # (ESC-928); `<s>` and `<del>` are blanked only as matched pairs, each opening tag with its nearest closing one, so
+    # an unclosed opening tag is plain text (ESC-929).
+
+    R25_HEALTH = ("- [NFR-001] [MUST] The health check: GET /health answers 200 within 1 s from",
+                  "every region, measured each minute by the external uptime",
+                  "probe — check: monitor (S1)")
+    R25_HINT = "start the next line with '— check:'"
+    # Targets whose only digits sit in `~~…~~` wrapped across lines, an id-shaped token or a bare URL: (case, target).
+    R25_NO_NUMBER = (("~~…~~ wrapped across two lines",
+                      "- [NFR-001] [MUST] Pages answer fast ~~within 800 ms at\n  p95~~ — check: test (S1)\n"),
+                     ("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
+                     ("BOOK-004 and PLAN-002",
+                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 and PLAN-002 say — check: test (S1)\n"),
+                     ("a bare URL",
+                      "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says — check: test (S1)\n"))
+    # Guard: `p95` has no dash, so it is no id; the target's 800 ms counts.
+    R25_P95 = "- [NFR-001] [MUST] Pages load at p95 under 800 ms — check: test (S1)\n"
+    # An unclosed `<s>` before the number, and a later `<s>old</s>` pair: the pair hides only `old`.
+    R25_UNCLOSED = "- [NFR-001] [MUST] Pages load <s>fast within 800 ms, unlike the <s>old</s> site — check: test (S1)\n"
+
+    def r25_health(self, indent: str) -> str:
+        first, second, third = self.R25_HEALTH
+        return f"{first}\n{indent}{second}\n{indent}{third}\n"
+
+    def test_PLAN_002_S2_r25_the_ambiguous_wrap_hint_shows_however_many_lines_down_the_dash_led_check_is(self):
+        """Breaker round 25 (ESC-926): the ESC-924 hint showed only when the dash-led check sat on the line right under
+        the target. `The health check: GET /health answers 200 within 1 s from` / `every region, …` / `probe — check:
+        monitor (S1)`, indented or not, is the needs-check error with no word on the plain check or the fix. The hint
+        shows whenever the target holds an uncounted plain `check:`, read no dash-led check, and a following line up to
+        the next list item, heading or blank line holds a dash-led `— check:`. The verdict stays the needs-check error;
+        its message names the plain check (`health check: GET`) and the fix. Both doctor copies alike."""
+        self.base()
+        head = "# Constraints\n\n## Quality targets\n"
+        for indent in ("  ", ""):
+            target = self.r25_health(indent)
+            with self.subTest(lazy=not indent):
+                self.constraints(old=NFR_1, new=target)
+                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs")
+                for words in ("needs '— check: test'", "health check: GET", self.R25_HINT):
+                    self.assertIn(words, error)
+            for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+                with self.subTest(lazy=not indent, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": "?"})
+                    self.assertEqual(len(errors), 1, errors)
+                    for words in ("needs '— check: test'", "health check: GET", self.R25_HINT):
+                        self.assertIn(words, errors[0])
+
+    def test_PLAN_002_S2_r25_wrapped_strikethrough_ids_and_urls_never_supply_the_number(self):
+        """Breaker round 25 (ESC-927, ESC-928): a target with no number of its own passed when its only digits sat in
+        `~~…~~` struck text wrapped across its lines (`~~within 800 ms at` / `p95~~`), in an id-shaped token (`ESC-012`,
+        `BOOK-004`, `PLAN-002`) or in a bare URL. Each is blanked before the number is read: the "needs a number" error
+        with the check read as test, in both doctor copies. Guard: `p95 under 800 ms` passes, as `p95` has no dash."""
+        self.base()
+        for case, new in self.R25_NO_NUMBER:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.r23_needs_number(self.doctor())
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            copy = doctor.relative_to(REPO).as_posix()
+            for case, target in self.R25_NO_NUMBER:
+                with self.subTest(case, doctor=copy):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": "test"}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("a number", errors[0], target)
+            with self.subTest("guard: p95 under 800 ms", doctor=copy):
+                self.assertEqual(self.doctor_targets(head + self.R25_P95, doctor), ({"NFR-001": "test"}, []))
+
+    def test_PLAN_002_S2_r25_an_unclosed_struck_tag_hides_no_number(self):
+        """Breaker round 25 (ESC-929): `Pages load <s>fast within 800 ms, unlike the <s>old</s> site — check: test
+        (S1)` was "needs a number": the first, unclosed `<s>` was paired with the `</s>` of the later `<s>old</s>`, so
+        800 ms was blanked. Each opening tag pairs with its nearest closing one, and an unclosed opening tag is plain
+        text: the target passes, its check test, in both doctor copies."""
+        self.base()
+        self.constraints(old=NFR_1, new=self.R25_UNCLOSED)
+        self.no_error_naming(self.doctor(), "NFR-001")
+        head = "# Constraints\n\n## Quality targets\n"
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
+                self.assertEqual(self.doctor_targets(head + self.R25_UNCLOSED, doctor), ({"NFR-001": "test"}, []))
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""

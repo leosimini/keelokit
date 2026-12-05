@@ -186,3 +186,6 @@ the completing commit.
 - Dash characters other than those of ESC-897 and ESC-925 are not read as separators before `check:`: `―` (U+2015),
   `−` (U+2212), `‐` (U+2010), or a dash followed by a narrow no-break space (U+202F). A check after one of them is
   plain text, not a dash-led check.
+- Under ESC-891, a counted plain `check: test` followed by a dash-led `— check:` on a continuation line is replaced
+  by the dash-led check, not joined with it: `Pages load within 800 ms; check: test` with `— check: monitor (S1)` on
+  the next line reads monitor, so QUAL-1 does not require a test.
