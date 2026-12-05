@@ -920,6 +920,44 @@ class LintEnforcer:
             self.assertIn("nodeLinker: node-modules", line)
             self.assertNotIn("install the project's dependencies", line)
 
+    # --- Breaker round 12 (past the cap, by Leo's call: ESC-955, fail-safe) -------------------------------------
+
+    OLD_ESLINT = "8.56.0"  # 8.23 to 8.56: no loadESLint, yet the CLI uses eslint.config.js when it exists
+
+    def assert_old_eslint_flat_config_unsupported(self, out: str) -> None:
+        lines = self.rule_lines(out)
+        self.assertEqual(len(lines), 1, out)
+        line = lines[0]
+        self.assertIn("ERROR rule R-1: couldn't resolve the ESLint config (", line)
+        self.assertIn("8.57", line)
+        self.assertIn("flat config", line)
+
+    def test_HARN_002_S3_eslint_before_8_57_with_a_flat_config_and_a_leftover_eslintrc_is_unsupported(self):
+        """ESC-955 repro A: the doctor asked the eslintrc class (rule on) while that CLI reads eslint.config.js (rule
+        off): a false pass."""
+        files = {"eslint.config.js": "module.exports = [{ rules: { 'no-console': 'off' } }];\n",
+                 ".eslintrc.json": '{ "root": true, "rules": { "no-console": "error" } }\n',
+                 "src/a.js": "console.log(1);\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, None, files, eslint=self.OLD_ESLINT))
+            self.assert_old_eslint_flat_config_unsupported(out)
+
+    def test_HARN_002_S3_eslint_before_8_57_with_only_a_flat_config_is_unsupported(self):
+        """ESC-955 repro B: a flat config alone read as "No ESLint configuration found"."""
+        files = {"eslint.config.js": "module.exports = [{ rules: { 'no-console': 'error' } }];\n",
+                 "src/a.js": "console.log(1);\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, None, files, eslint=self.OLD_ESLINT))
+            self.assert_old_eslint_flat_config_unsupported(out)
+
+    def test_HARN_002_S1_eslint_before_8_57_with_only_an_eslintrc_is_still_read(self):
+        """ESC-955 guard: without a flat config, ESLint 8.56 keeps today's eslintrc reading."""
+        files = {".eslintrc.json": '{ "root": true, "rules": { "no-console": "error" } }\n', "src/a.js": "console.log(1);\n"}
+        for which in self.each():
+            out = self.doctor(self.project(which, None, files, eslint=self.OLD_ESLINT))
+            self.assertNotIn("couldn't resolve", out)
+            self.assertEqual(self.rule_lines(out), [], out)
+
     # --- HARN-033: a rule counts only on files of a language it runs on ---------------------------------------
 
     JSON = (ESLINT, "@eslint/json@2.1.1")
