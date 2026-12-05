@@ -1228,7 +1228,46 @@ class Harn027Round13Test(BreakerCase):
                 self.assertNotIn("error", r.stdout)
 
 
-MIG = "apps/api/migrations/m.sql"
+class Harn027Round14Test(BreakerCase):
+    """HARN-027 breaker round 14 (ESC-953): the round-13 fix (36e1657) judges a commit naming a closed and an open story
+    by the open one alone, even where the commit is risky only by a risky.toml widened later under the closed story.
+    `check`, the summary and `show` read it by the rules in force when it landed: not risky. The gate must give the
+    same verdict (Leo's rule: one verdict). Harn027Round13Test stays the guard that the ESC-948 case still refuses."""
+
+    RULE = 'paths = ["scripts/verify.sh"]\ndeciders = ["Leo"]\n'
+    WIDER = 'paths = ["scripts/verify.sh", "apps/api/**"]\ndeciders = ["Leo"]\n'
+
+    def widened_later(self) -> tuple[GitRepo, str]:
+        """AUTH-001 and AUTH-002 open; `x` changes apps/api/x.ts (not risky then) under both; a Part-of: AUTH-001
+        commit widens risky.toml to apps/api/**; AUTH-001 closes with a clean round on that head; AUTH-002 stays open
+        with no round. Published."""
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("apps/api/x.ts", RISKY)),
+                             "AUTH-002": story("AUTH-002", touches=("apps/api/x.ts",))}, risky=self.RULE)
+        x = repo.commit("feat: both\n\nPart-of: AUTH-001, AUTH-002", {"apps/api/x.ts": "export const x = 1;\n"})
+        harness(repo, "chore: apps/api is risky\n\nPart-of: AUTH-001", {RISKY: self.WIDER})
+        self.close(repo, "AUTH-001", rounds=round_line(1, HEAD))
+        return repo, x
+
+    def test_HARN_027_S7_breaker14_work_risky_only_by_later_rules_is_no_open_storys(self):
+        repo, x = self.widened_later()
+        code, diffs = self.check(repo)
+        self.assertEqual((code, diffs), (0, []), "check: x was not risky when it landed")
+        self.assertEqual(json.loads(repo.ledger("--json").stdout)["risky_open"], [])
+        self.assertNotIn("RISKY", repo.ledger("show", "AUTH-002").stdout)
+        r = repo.ledger("--release", "v9.0.0", "--tip")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.returncode, 0, "the gate (--tip), one verdict with check: " + r.stdout + r.stderr)
+        self.assertNotIn("RISKY_OPEN", r.stdout)
+        self.assertNotIn(x[:12], r.stdout, "x is no open story's risky work")
+        repo.tag("v9.0.0")
+        repo.git("push", "-q", "origin", "--tags")
+        r = repo.ledger("--release", "v9.0.0")
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertEqual(r.returncode, 0, "the gate (tag), one verdict with check: " + r.stdout + r.stderr)
+        self.assertNotIn("RISKY_OPEN", r.stdout)
+
+
+MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
 
