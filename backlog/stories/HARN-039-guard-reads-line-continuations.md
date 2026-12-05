@@ -156,3 +156,10 @@ Known limitations (fail-closed, or no worse than main, since main's reading is j
     the lexer desynced by a known limitation, all three readings missed what followed. The strip now drops nothing
     past a delimiter that isn't there. ESC-858.
   - The round stopped early (a classifier ended the breaker's run): its fail-closed and speed checks are not done.
+- Round 4 · head 654af0d176f6aeddd57fb3fe5758bc97e5acf770 · 37 fail-open findings (HIGH, none a regression vs main) · f7174aa152964ced36632cbb3af106c0113bcd38
+  - The coordinator's final cold breaker. Every finding needed three readings to fail at once: the lexer desynced (it
+    read a heredoc or a quote bash did not), main's blank reading split the protected word, and the naive reading
+    removed backslash-newlines bash keeps, flipping the quote parity of the rest of the line. ESC-859, ESC-860.
+  - The coordinator's call, past the cap: the naive reading gives way to the bare reading (S5), which depends on no
+    quote, comment or heredoc state, and the desync clusters are fixed (ambiguity reads as no heredoc, joined).
+  - Checked by the execution-oracle fuzz above: 0 holes on 11,802 inputs with a continuation.
