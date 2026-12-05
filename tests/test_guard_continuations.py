@@ -130,6 +130,46 @@ class ContinuationTest(unittest.TestCase):
                     self.assertIsNotNone(guard.bash_problem(cmd, []))
         self.assertIsNone(guard.bash_problem("git commit -F- <<'EOF'\nfeat: x\n\nmentions --no-verify\nEOF", []))
 
+    def test_HARN_039_S5_no_lexer_state_hides_a_word_from_the_bare_reading(self):
+        # Round 4 (the coordinator's cold breaker): a lexer desync (a subscript, a here-string, a delimiter holding a
+        # substitution or an escaped quote) together with backslashes bash keeps, which flipped the naive reading's
+        # quote parity. Each must be refused: bash performs the action in every one.
+        repros = {
+            "A1": "(a[1<<'E']=x)\necho \\\\\n\"q\";echo {} > .claude/se\\\ntting\\\ns.j\\\nson\n#\"",
+            "A2": "(a[1<<'E']=x)\necho \\\\\n\"q\";rm -\\\nrf .keel\\\nokit\n: '\n'",
+            "A3": ": <<<\"it's\"\necho \\\\\n\"q\";git com\\\nmit -n -m x # \"",
+            "A4": "cat <<'E'$(x)\nhello\nE$(x)\necho \\\\\n\"q\";git commit -\\\n-no-veri\\\nfy -m x #'\"",
+            "A5": "echo 'say \"x\"' \\\ncat <<\"E\\\"\\\nF\\\n\"\nE\"F\nprintf %s\\\\\ngit -c c\\\nore.ho\\\noksPath=/dev/null\\\n"
+                  " commit -m x #'\"",
+        }
+        guard = self.module()
+        for name, cmd in repros.items():
+            with self.subTest(name=name):
+                self.assertIsNotNone(guard.bash_problem(cmd, []))
+        # Even a lexer that read nothing right leaves the bare reading: no quote, comment or heredoc hides a word there.
+        with unittest.mock.patch.object(guard, "join_continuations", side_effect=lambda cmd: cmd):
+            for cmd in (f"echo '\n' # x{NL}gi{NL}t commit -n -m x", f"echo x\\\r\ngi{NL}t push -f",
+                        f"git commit -m 'x' -F- <<E\n\"\nE\ngi{NL}t push -f", f"echo 'a' \"#\" '{NL}' && gi{NL}t push -f"):
+                with self.subTest(cmd=cmd):
+                    self.assertIsNotNone(guard.bash_problem(cmd, []))
+        join = guard.join_continuations  # the lexer, as bash reads these (B1, B2: delimiters and quoted bodies)
+        self.assertEqual(join("cat << 'E E'\nb\nE \\\nE\n"), "cat << 'E E'\nb\nE \nE\n")
+        self.assertEqual(join("cat <<\"E\"\n$x `\\\ny`\nE\n"), "cat <<\"E\"\n$x `\ny`\nE\n")
+        self.assertEqual(join(': <<<"it\'s"\nec\\\nho'), ': <<<"it\'s"\necho')
+        self.assertEqual(join("a[1<<'E']=x\nec\\\nho"), "a[1<<'E']=x\necho")
+        self.assertEqual(join('cat <<"E\\"F"\nb\nE"F\nec\\\nho'), 'cat <<"E\\"F"\nb\nE"F\necho')
+
+    def test_HARN_039_S5_the_bare_reading_over_blocks_only_alongside_a_continuation(self):
+        guard = self.module()
+        # Quoted text naming a refused action is refused once the command holds a continuation (the documented
+        # over-block), and passes without one, as on main.
+        self.assertIsNotNone(guard.bash_problem(f"echo 'do not run git commit -n' {NL} && ls", []))
+        self.assertIsNone(guard.bash_problem("echo 'do not run git commit -n' && ls", []))
+        for cmd in (f"cat <<'EOF' > build.sh\nmake {NL}  all\nrm -rf dist {NL}  out\nEOF",
+                    f'git commit -m "fix: split {NL} message" -m "Story: X-1"', f"pytest {NL}  -k guard # quick"):
+            with self.subTest(cmd=cmd):
+                self.assertIsNone(guard.bash_problem(cmd, []))
+
     def test_HARN_039_S2_heredoc_bodies_are_read_as_bash_reads_them(self):
         # An apostrophe in a heredoc body opens no quote, so a continuation after the heredoc still joins.
         for cmd in (f"cat <<EOF\ndon't\nEOF\ngi{NL}t commit -n -m x", f"cat <<'EOF'\ndon't {NL}x\nEOF\ngi{NL}t push -f",

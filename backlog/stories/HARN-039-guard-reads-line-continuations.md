@@ -53,7 +53,9 @@ Scenario: [S4] Everyday multi-line commands pass, in time
 
 Scenario: [S5] A continuation is judged joined however the lexer reads it
   When the lexer misreads where a quote, a comment or a heredoc starts or ends
-  Then the command is also judged with every continuation removed, and refused if that reading is
+  Then the command is also judged bare: continuations joined by a local count of backslashes, no quote, comment or
+    heredoc detected, every escape resolved, and refused if that reading is
+  And a message heredoc hides nothing past a delimiter line that isn't there
 ```
 The guard still only blocks or lets a call through (INV-002).
 
@@ -73,15 +75,25 @@ removes them outside quotes, in double quotes, in backticks and in an unquoted h
 single quotes, `$'…'`, a comment (which ends at its newline) and a quoted heredoc's body; an escaped backslash before
 a newline, a backslash before a carriage return and a newline, and a backslash ending the command are no
 continuation (the last is dropped). `bash_problem` judges that reading, and, where it differs, also main's reading
-(each continuation a blank), so a line the lexer misreads is judged at least as main judged it, and the naive
-reading (every continuation removed; round 2, the coordinator's call after two rounds in a row found misreads), so a
-continuation the lexer keeps where bash removes it is still judged joined. Each distinct text is judged once; a
-command without continuations is read once, as written. A command of more than 500 continuations, counted on the
-text as written, is refused: join the lines, or write the script to a file and run it. Every rule and
+(each continuation a blank), so a line the lexer misreads is judged at least as main judged it, and, once the command
+holds a continuation, the bare reading (round 4, the coordinator's design, replacing round 2's naive join):
+continuations joined where the backslashes before the newline are odd in number, a line holding `#` or ending in an
+escaped carriage return also read from its next line on, every escape resolved, and quotes, `#`, backticks and the
+openers other parsers drop text at taken out, so no quote, comment or heredoc state can hide a word from it. Each
+distinct text is judged once; a command without continuations is read once, as written. A command of more than 500
+continuations, counted on the text as written, or of more than 16 lines read both ways, is refused: join the lines, or
+write the script to a file and run it. Every rule and
 helper reads the same text, the named-write, git, settings and inline-config routes included, and a shell's command
 string is read again, with its own continuations, as before. A message heredoc of `git commit` or `git tag` is dropped only up to a
 delimiter line that is there; without one, nothing is dropped (round 3). The guard area of `.keelokit/critical.toml` lists the
 new test file, so the lexer's mutants meet its tests (MUT-1).
+
+Execution-oracle fuzz (round 4, the coordinator's request): refused commands with continuations, escaped
+backslashes, quotes, comment signs, escaped carriage returns and lexer-desync lines inserted at random, each run by
+bash 5.2 in a throwaway directory with git and rm as logging stubs; bash performing the action (a write to Claude
+Code's settings, removing `.keelokit`, git committing with its hooks skipped or the hooks path set) while the guard
+lets the command through is a hole. Seeds 201 to 206, 20,000 inputs drawn, 11,802 with a real continuation, 2,727
+where bash acted: 0 holes. The same oracle, seed 201 on 1,000 inputs, finds 52 holes on main and 8 on round 4's head.
 
 HARN-034's private join in `config_text_refused` stays: it joins continuations at every depth of quoting, which
 covers a command string the guard doesn't recognise as one (an over-block by design), while the lexer reads the
@@ -91,23 +103,29 @@ is lifted.
 Known limitations (fail-closed, or no worse than main, since main's reading is judged too):
 - The lexer doesn't parse a `case` statement inside `$(…)` (its pattern's `)` closes the substitution early) or
   quotes nested inside `${…}` in double quotes, where bash honours quotes the lexer reads as closing the double quote:
-  the lexer can lose track of quotes for the rest of the line, keeping continuations bash removes. The naive reading
-  (every continuation removed) is what covers it, and since round 3 a message heredoc's strip hides nothing after a
-  delimiter it can't find. In a pattern of `${…}` in double quotes, where bash honours single quotes, the lexer joins
+  the lexer can lose track of quotes for the rest of the line, keeping continuations bash removes. The bare reading
+  (no quote, comment or heredoc detection) is what covers it, and since round 3 a message heredoc's strip hides nothing
+  after a delimiter it can't find. In a pattern of `${…}` in double quotes, where bash honours single quotes, the lexer joins
   the continuation: the pattern's text changes, nothing it splits (fail-closed).
-- A heredoc opener inside arithmetic (`$((…))`, `((…))`, `$[…]`, a group within them) is a shift, not a heredoc; any other `<<` outside quotes is
-  read as a heredoc, as bash reads it.
+- A heredoc opener inside arithmetic (`$((…))`, `((…))`, `$[…]`, a group within them) or inside `[…]` (a subscript, or
+  a glob, read the same way) is a shift, not a heredoc; a here-string is no heredoc; a delimiter word holding an
+  expansion or a substitution, or an unclosed quote, opens no heredoc the lexer reads (its body is read as commands);
+  any other `<<` outside quotes is read as a heredoc, as bash reads it (round 4).
 - A backslash ending the command is dropped (bash keeps it under `-c`, drops it at the end of a file): the guard
   reads the word without it, which can only make a flag look like itself.
 - Where unsure, the lexer joins (round 1): an escaped character, a substitution or arithmetic just closed, and
   anything inside `${…}` start no comment and open no heredoc, and `$$` opens no ANSI-C quote.
 - Speed (fail-closed): main's `commit -n` pattern scans from every `commit` word to the end of its segment, so a line
   of thousands of `commit` words in one segment that ends with a flag almost like `-n` takes tens of seconds at 80 KB
-  on main already. A line holding continuations is judged in up to three readings, so such a line can take two to
-  three times main's time; a line without a `-…n` flag is not scanned at all (round 1), and past the hook's 60 s the
+  on main already. A line holding continuations is judged in up to three readings (the bare one up to three times
+  the command's length), so such a line can take two to three times main's time; a line without a `-…n` flag is not scanned at all (round 1), and past the hook's 60 s the
   call is blocked.
-- Over-block (round 2): the naive reading joins continuations in single quotes and comments too, so such text that a
-  join turns into a flag next to git is refused (main over-reads comments the same way).
+- Over-block (round 4): in a command that holds a continuation, the bare reading reads quoted text, comments and
+  heredoc bodies as commands, so one that names a refused action (a message quoting `git commit -n`, a script body
+  that writes a protected path) is refused: join the lines, or write the script to a file and run it. Without a
+  continuation such a command is judged as on main.
+- Cap (round 4): a command with more than 16 lines that hold `#` or end in an escaped carriage return and continue is
+  refused, as is one whose both-ways copies would outgrow twice its length.
 - Cap (round 2): a command of more than 500 continuations is refused, a heredoc's body included (a long script written
   through a heredoc with many continuations is refused: write it with the Write tool instead).
 - Over-block (round 3): a `git commit` or `git tag` message heredoc whose delimiter line is never found (unterminated,
