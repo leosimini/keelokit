@@ -610,11 +610,11 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(line):
                 self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n{line}\n")
                 self.format_warning(self.doctor(), "docs/prd.md", "without an id")
-        with self.subTest("- (SC-004) (must) Pay at the door: a warning, and SC-004 named but defined nowhere"):
+        with self.subTest("- (SC-004) (must) Pay at the door: warnings only, SC-004 is a bare token (ESC-867, ESC-870)"):
             self.prd(old="**In (MVP):**\n", new="**In (MVP):**\n- (SC-004) (must) Pay at the door\n")
             out = self.doctor()
-            self.warning_naming(out, "docs/prd.md", "without an id")
-            self.error_naming(out, "SC-004", "defined nowhere")
+            self.format_warning(out, "docs/prd.md", "without an id")
+            self.no_error_naming(out, "SC-004")
 
     def test_PLAN_001_S1_b6_an_id_like_scope_token_is_malformed(self):
         """Breaker round 2 (ESC-650): `[sc-004]`, `[SC_004]`, `[SC 004]`, an en dash, spaces inside the brackets or a
@@ -795,7 +795,9 @@ class PrdDoctorTest(unittest.TestCase):
         or in bold (`- **SC-001** (must) …`) had no [SC-nnn], so PRD-1 went off with the "no scope ids yet" warning: a
         story serving an id the PRD never defines, an In line without priority and a duplicate all passed. Either way
         is fine, an error naming the line and the [SC-nnn] form, or the line read as a definition and checked; silence
-        is not. A PRD with no SC-like token at all still gets only the one "PRD-1 is off" warning (S4)."""
+        is not. A PRD with no SC-like token at all still gets only the one "PRD-1 is off" warning (S4). Since ESC-870
+        PRD-1 is on here because of the bracketed [JRN-001] and the MET-001 row of the metrics table; a PRD with only
+        bare ids stays off (test_PLAN_001_S4_r15_…)."""
         self.base()
         head, scope = PRD.split("## Scope")
         scope = scope.replace("- [SC-003] (could)", "- [SC-003]").replace("**Later:**\n", "**Later:**\n- [SC-001] again\n")
@@ -1818,7 +1820,8 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 9 (ESC-841): an old PRD listing NIST controls as bullets (`- SC-8 transmission
         confidentiality`, `- SC-28 encryption at rest`) or a table code `| SC-1 | Shop client |` turned PRD-1 on, so
         every id-less line became an error. PRD-1 turns on only for a three-digit SC id (SC-nnn, SC_nnn) in a defining
-        position, or any bracketed [SC-…]."""
+        position, or any bracketed [SC-…]. ESC-870 replaced that rule: PRD-1 turns on only for a bracketed canonical id
+        or a MET-nnn in a metrics table's Id column; these cases stay off under both."""
         self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
         for case, text in (
             ("NIST controls as bullets", PRD_OLD + "\n## Requirements beyond features\n- SC-8 transmission confidentiality "
@@ -1986,7 +1989,9 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 11 (ESC-849): a note area inside In (`Notes:`, `**Notes:**`, `### Notes`) swallowed a later
         `- [SC-004] (must) Export bookings` line after a blank line, so an unserved In line passed. Every id the PRD
         names must be defined in it: a reference to an SC, JRN or MET id defined nowhere (in a note area, a Changes
-        table, a list outside Scope or anywhere else) is an error: SC-004 is named in … but defined nowhere."""
+        table, a list outside Scope or anywhere else) is an error: SC-004 is named in … but defined nowhere. Since
+        ESC-870 only a bracketed reference keeps the error; a bare token defined nowhere is a warning (the open question
+        below names [MET-004] for that reason)."""
         self.base()
         sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
         sc4 = "- [SC-004] (must) Export bookings — for the owner\n"
@@ -1998,7 +2003,7 @@ class PrdDoctorTest(unittest.TestCase):
             ("a Changes table row", "\n## Changes\n| Date | Change |\n|---|---|\n| 2030-01-10 | [SC-012] moved to Later |\n",
              "SC-012"),
             ("a Risks list item", "\n## Risks\n- [JRN-005] breaks if the SMS provider is down\n", "JRN-005"),
-            ("an open question", "\n## Open questions\n- does MET-004 need a weekly report?\n", "MET-004"),
+            ("an open question", "\n## Open questions\n- does [MET-004] need a weekly report?\n", "MET-004"),
         ):
             with self.subTest(case):
                 self.prd(PRD + tail)
@@ -2125,8 +2130,8 @@ class PrdDoctorTest(unittest.TestCase):
         until SC-001 has run for a month.` in Scope) got "not read, write it as …". The closing check flags a bare id
         only in a definition shape: it starts a heading or a list item, it is bold, or it is followed directly by a
         colon, a dash or `(`; then the error asks for brackets. Anywhere else, mid-line or starting prose
-        (`JRN-001 is what moves MET-001.`), it is a reference: fine when the id is defined, the ESC-849 error when it is
-        defined nowhere."""
+        (`JRN-001 is what moves MET-001.`), it is a reference: fine when the id is defined, and, since ESC-870, a
+        warning when it is defined nowhere (a bracketed reference defined nowhere keeps the ESC-849 error)."""
         self.base()
         metric_row = "| one event per booking, weekly query |\n"
         for case, old, new in (
@@ -2143,12 +2148,15 @@ class PrdDoctorTest(unittest.TestCase):
                 out = self.doctor()
                 self.no_complaint_naming(out, "not read")
                 self.healthy(out)
-        with self.subTest("guard: a mid-line id defined nowhere is the ESC-849 error"):
+        with self.subTest("guard: a bare mid-line id defined nowhere is a warning (ESC-870)"):
             self.prd(old="**Later:**\n", new="Everything below waits until SC-004 has run for a month.\n\n**Later:**\n")
+            self.format_warning(self.doctor(), "SC-004", "defined nowhere")
+        with self.subTest("guard: a bracketed mid-line id defined nowhere is the ESC-849 error"):
+            self.prd(old="**Later:**\n", new="Everything below waits until [SC-004] has run for a month.\n\n**Later:**\n")
             self.error_naming(self.doctor(), "SC-004", "defined nowhere")
-        with self.subTest("guard: prose starting with an id defined nowhere is the ESC-849 error"):
+        with self.subTest("guard: prose starting with a bare id defined nowhere is a warning (ESC-870)"):
             self.prd(old="(SC-001, SC-002)\n", new="(SC-001, SC-002)\n\nJRN-005 is what moves MET-001.\n")
-            self.error_naming(self.doctor(), "JRN-005", "defined nowhere")
+            self.format_warning(self.doctor(), "JRN-005", "defined nowhere")
         full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
                 .replace("<Product>", "Shop")
                 .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
@@ -2268,8 +2276,11 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertNotIn("twice", out)
                 self.no_complaint_naming(out, "metrics table")
                 self.healthy(out)
-        with self.subTest("an id defined nowhere in a Changes table is the ESC-849 error"):
+        with self.subTest("a bare id defined nowhere in a Changes table is a warning (ESC-870)"):
             self.prd(PRD + "\n## Changes\n| Id | Change | Date |\n|---|---|---|\n| MET-004 | added | 2027-01-10 |\n")
+            self.format_warning(self.doctor(), "MET-004", "defined nowhere")
+        with self.subTest("a bracketed id defined nowhere in a Changes table is the ESC-849 error"):
+            self.prd(PRD + "\n## Changes\n| Id | Change | Date |\n|---|---|---|\n| [MET-004] | added | 2027-01-10 |\n")
             self.error_naming(self.doctor(), "MET-004", "defined nowhere")
         full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
                 .replace("<Product>", "Shop")
@@ -2289,8 +2300,8 @@ class PrdDoctorTest(unittest.TestCase):
     def test_PLAN_001_S1_r13_a_list_item_starting_with_a_defined_metric_id_is_a_reference(self):
         """Breaker round 13 (ESC-861): `- MET-001 depends on …` under Risks or Requirements, `- [MET-001] may
         undercount …`, or `- MET-001: …` under the table got "a metric is a row of the metrics table", though MET-001
-        is defined. Such an item is a reference, as SC and JRN items are; the ESC-839 error stays for a MET id defined
-        nowhere."""
+        is defined. Such an item is a reference, as SC and JRN items are; the ESC-839 complaint stays for a MET id
+        defined nowhere, a warning since ESC-867 and ESC-870 (an unbracketed id defined nowhere is a format mistake)."""
         self.base()
         metric_row = "| one event per booking, weekly query |\n"
         for case, text in (
@@ -2305,9 +2316,9 @@ class PrdDoctorTest(unittest.TestCase):
                 out = self.doctor()
                 self.no_complaint_naming(out, "a metric is a row")
                 self.healthy(out)
-        with self.subTest("guard: a metric list item defined nowhere is still an error"):
+        with self.subTest("guard: a metric list item defined nowhere is still named, as a warning (ESC-867, ESC-870)"):
             self.prd(PRD + "\n## Risks\n- MET-004 depends on clients booking through the link.\n")
-            self.error_naming(self.doctor(), "MET-004")
+            self.format_warning(self.doctor(), "MET-004")
 
     def test_PLAN_001_S1_r13_an_emphasized_sentence_in_scope_is_prose(self):
         """Breaker round 13 (ESC-862, narrowing ESC-857): an italic sentence in Scope (`*Prices include VAT.*`,
@@ -2588,7 +2599,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
         with self.subTest("(c) an id the PRD names but defines nowhere"):
             self.backlog()
-            self.prd(sloppy + "\n## Open questions\n- does SC-012 need a second shop?\n")
+            self.prd(sloppy + "\n## Open questions\n- does [SC-012] need a second shop?\n")  # bracketed: ESC-870
             run = self.ci()
             self.error_naming(run.stdout, "SC-012", "defined nowhere")
             self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
