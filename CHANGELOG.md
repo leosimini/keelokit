@@ -9,8 +9,9 @@
   story's work), an open story serving a Later, Out or unknown-label line, and an id the PRD names but doesn't
   define. How the PRD is written (a malformed id, a line without an id, a missing priority or metric column) is a
   warning that says what to write. A line in a release plan (a top-level `## Milestones`, `## Roadmap`, `## Hoja de
-  ruta`… outside Scope) never decides an id's bucket when the id is written anywhere else too; a plan heading inside
-  Scope is Scope's.
+  ruta`… outside Scope) loses to the same id written under a bucket label or heading, or inside a Scope section; an
+  id only cited in another section (Dependencies, Acceptance criteria) leaves the plan's bucket standing. A plan
+  heading inside Scope is Scope's, and a document title that names scope is no Scope section.
   `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit

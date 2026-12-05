@@ -56,10 +56,14 @@ The doctor's PRD-1 is on when `docs/prd.md` exists and holds at least one bracke
 (PRD-1 is off until `/keelokit:plan-backlog` re-plans it, the upgrading note says how), never a red build.
 
 An id written in a release-plan section (a top-level section outside Scope named Milestones, Roadmap, Timeline,
-Phases, Releases, Release plan, Hitos, Hoja de ruta, Cronograma, Fases or Lanzamientos) loses to any other definition
-of it, a loose line under no bucket label included, and that pair is not "defined twice". An id written only in a
-release plan keeps its bucket. A plan heading inside Scope (`### Timeline` grouping In lines) is Scope's, and so is a
-Scope section nested under a plan heading.
+Phases, Releases, Release plan, Hitos, Hoja de ruta, Cronograma, Fases or Lanzamientos) loses only to a definition of
+it under a bucket label (bold, or plain where plain labels count) or a bucket heading, or inside a Scope section, a
+loose line there included, even in a Scope section that opens no bucket (ESC-950); that pair is not "defined twice".
+An id only cited at the start of a list item in another section (Dependencies, Acceptance criteria, Analytics…) does
+not beat the plan line: its bucket stands (ESC-974). An id written only in a release plan keeps its bucket. A plan
+heading inside Scope (`### Timeline` grouping In lines) is Scope's, and so is a Scope section nested under a plan
+heading. For this rule a level-1 document title is never the Scope section, even when it names scope (`# Project
+scope: …`): only a Scope heading below the title is (ESC-973).
 
 Does NOT do:
 - Quality targets (`NFR-nnn`) and the proof of a finished journey (`JRN-1`): PLAN-002.
