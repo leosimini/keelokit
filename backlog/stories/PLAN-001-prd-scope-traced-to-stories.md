@@ -51,9 +51,9 @@ reused (like `INV-nnn`). The bucket of a scope line is the bold heading above it
 `(must)`, `(should)` or `(could)`. A journey ends with the in-scope lines it walks, in parentheses. A story says
 what it serves in its front matter: `serves = ["SC-001", "JRN-001", "MET-001"]`.
 
-The doctor's PRD-1 is on when `docs/prd.md` exists and defines at least one `SC-` id. A project whose PRD predates
-the ids gets one warning (PRD-1 is off until `/keelokit:plan-backlog` re-plans it, the upgrading note says how),
-never a red build.
+The doctor's PRD-1 is on when `docs/prd.md` exists and holds at least one bracketed id (`[SC-001]`, `[JRN-001]`,
+`[MET-001]`) or a MET id in its metrics table's Id column. A project whose PRD predates the ids gets one warning
+(PRD-1 is off until `/keelokit:plan-backlog` re-plans it, the upgrading note says how), never a red build.
 
 Does NOT do:
 - Quality targets (`NFR-nnn`) and the proof of a finished journey (`JRN-1`): PLAN-002.
