@@ -62,6 +62,11 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 - Stories already done (`on-trunk` or later in `python3 .keelokit/bin/ledger.py`) are never edited,
   renumbered or deleted; changes to done work become new stories. While the ledger says `unknown`,
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
+- A story `in-progress` or `delivered` in the ledger is never edited here either: an agent is
+  building it or has built it. A finding the auditor gives on one is a note for the person, shown
+  with the verdict. A doctor backlog error on a story past `ready` is not a note: it makes the
+  verdict NOT READY, and the story is still never edited here. Show the person the error and the
+  ways out: take the line back through feature mode, or stop or re-scope the story.
 - After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
   stories with `origin = "feature:<date>"`, each one serving their new ids.
 - A done story whose line moved to Out is never edited. The amendment added an In line for the
@@ -69,8 +74,10 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
   and serves that line, or moving the line back to In.
 - Moving a line back to In goes through plan-intake's feature mode, never here: a Changes row and
   the person's approval come first, then the stories.
-- An open story whose line moved to Later or Out is dropped (its id is never reused), or re-pointed
-  to In ids in `serves` when it still delivers one.
+- An open story not past `ready` whose line moved to Later or Out is dropped (its id is never
+  reused), or re-pointed to In ids in `serves` when it still delivers one. A story the ledger lists
+  past `ready` is never dropped, deleted or edited: its PRD-1 error stays and makes the verdict
+  NOT READY, with the ways out above (feature mode, stop, re-scope).
 - Every In line and every journey of the PRD is served by at least one story; every story
   `serves` at least one id. A PRD without ids (written before them) gets them now: number its
   lines, keep the buckets, and add `serves` to every open story.
@@ -108,8 +115,39 @@ outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 ## 5. Check
 
 Run `python3 .keelokit/bin/doctor.py` and fix every backlog error (ids, file names, unknown
-dependencies, stray `status`). Refresh the dashboard (`/keelokit:project-dashboard`): it shows the
-stories by wave and by epic. Then show the user in the chat: epics, stories per wave, the first
-ready stories, and any story blocked by a gap — and ask them to approve the order. Talking to the
-user in Spanish, waves are **olas de desarrollo**; say once what one is (stories that don't touch
-the same files, so they can be built at the same time).
+dependencies, stray `status`).
+
+At the start of each round, when `origin` is reachable, bring the trunk up to date with
+`git pull --ff-only`; if it fails (local commits, a diverged trunk), stop for the person. Then
+record `git rev-parse HEAD` as the round's base and pass it to the auditor. Then run the
+`backlog-auditor` agent. It judges every story file under `backlog/stories/` on disk, your drafts
+included, except the ones the ledger lists past `ready`. It didn't write the backlog: it checks that
+each story delivers the PRD lines it serves, finds hidden dependencies and missing touches, and
+checks the wave order. Fix what it finds and run the doctor, then run the auditor again, once more,
+never a third time. A fix that needs a fact nobody has becomes a gap, not a guess. Findings still
+open after the second run go to the person as they are. The runs are counted per round: a round
+starts at your draft, at a change the person asks for, and at a resume. A resume after a recorded
+stop starts a new round too: record a new base and run the auditor again before the person is
+asked, so they approve on the fresh verdict. While the stop is open, automatic mode still waits for
+the person after that run.
+
+Refresh the dashboard (`/keelokit:project-dashboard`): it shows the stories by wave and by epic.
+Then show the user in the chat the auditor's latest verdict, its `READ:` line and its open findings,
+the epics, the stories per wave, the first ready stories, and any story blocked by a gap — and ask
+them to approve the order. On `NOT READY`, or findings still open, a bare yes doesn't approve it:
+the person says what to change, or accepts each open finding by name. When they say what to change,
+make it, run the auditor once more (a new round), show that verdict and ask again. Only a clean
+verdict, or each open finding accepted by name, approves the order. Talking to the user in Spanish,
+waves are **olas de desarrollo**; say once what one is (stories that don't touch the same files, so
+they can be built at the same time).
+
+In automatic mode (`[run] mode = "auto"` in `.keelokit/state.toml`), the order is approved by itself
+only on the auditor's latest `READY` with no blocking gap open; any other verdict waits for the
+person. Every automatic run, a re-plan after a feature intake included, records that stop as
+project-new does: a comment under `[gates]` in `.keelokit/state.toml`
+(`# backlog stopped <date>: NOT READY`). A `READ: partial` line from the auditor (a partial read of
+the ledger) is a stop too, whatever the verdict. A recorded stop stays open until the person
+approves. On their approval, write the new `backlog = "<date>"` and remove the stop's comment line.
+After a feature intake, commit the amendment and its stories in that same step. Automatic mode never
+removes a stop: with an open stop under `[gates]`, on a resume or a new run, it waits for the
+person.

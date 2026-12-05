@@ -72,10 +72,14 @@ say so to the user: it changes which rules apply and what the bug bash hunts.
 ## 5. Check and hand back
 
 1. If the project has `.keelokit/bin/doctor.py`, run it and fix every `docs/context` error.
-2. For a deep review, delegate to the `context-auditor` agent (it didn't write the context, so it
-   catches invention and vagueness the author misses).
-3. Report: sources used, questions asked, gaps open by owner (blocking first), and the questions
-   to ask next.
+2. Run the `context-auditor` agent on `docs/context/` (and `docs/prd.md` if it exists), every
+   time. It didn't write the context, so it catches invention and vagueness the author misses.
+   Fix each finding the sources support; what they don't support becomes a gap in `gaps.md`, never
+   a guess. After the fixes, run the doctor again and the auditor once more, never a third time:
+   its latest verdict is the one that counts. The runs are counted per round: a round starts at
+   your draft, at a change the person asks for, and at a resume.
+3. Report: the auditor's latest verdict and the findings still open, sources used, questions
+   asked, gaps open by owner (blocking first), and the questions to ask next.
 
 Resumable: the files on disk are the state. On a new session, read `docs/context/` and
 `gaps.md`, say what is covered and continue with the open gaps.
@@ -85,9 +89,12 @@ Resumable: the files on disk are the state. On a new session, read `docs/context
 When `docs/prd.md` exists and is approved, a new feature amends what is there; it does not start
 over. The PRD counts as approved when its `Status:` line says `approved (<date>)`, or when
 `.keelokit/state.toml` has a date for gate 2 (`product = "<date>"` under `[gates]`). Otherwise (a
-draft, no Status line, a new or an adopted project), approve it first: show the person the scope by
-bucket, the key journeys and the metrics, get their yes, and write `Status: approved (<date>)` on
-the PRD's Status line. Then go on with step 1.
+draft, no Status line, a new or an adopted project), approve it first: run the `context-auditor`
+on it in full, with its rounds as in step 5, then show the person its latest verdict, the scope by
+bucket, the key journeys and the metrics, and get their yes. On `NOT READY`, or findings still
+open, a bare yes doesn't approve it: the person answers, says what to change, or accepts each open
+finding by name. With their yes, write `Status: approved (<date>)` on the PRD's Status line. Then
+go on with step 1.
 
 1. Read the request, `docs/context/` and the PRD. Show what they already answer, as in step 1.
 2. Ask only the delta: new users, new rules and invariants, new quality targets, new gaps. The rules
@@ -101,10 +108,15 @@ the PRD's Status line. Then go on with step 1.
    in one sentence. A new line gets a Changes row too. A built line (a done story serves it) that
    moves to Out also adds an In line for the removal, e.g. `[SC-031] (must) Remove <capability>`,
    with its own Changes row; the removal story serves that line.
-5. Show the amendment to the person for approval: the new lines, the moved lines and their
-   Changes rows. For each line moved to Out, list the done stories that serve it (done: `on-trunk`
-   or later in `python3 .keelokit/bin/ledger.py`) and say a removal story will follow. Once they
-   approve, write their name in `Approved by`. No story is planned before the amendment is
-   approved; then hand over to `/keelokit:plan-backlog`.
-6. Commit the amendment together with its stories, once plan-backlog has written them. Alone, the
-   new In lines have no story yet and the doctor fails (PRD-1).
+5. Run the `context-auditor` on the delta: the new facts in `docs/context/` and the new and moved
+   PRD lines. Fix what it finds as in section 5.
+6. Show the amendment to the person for approval, with the auditor's latest verdict: the new
+   lines, the moved lines and their Changes rows. On `NOT READY`, or findings still open, no bare
+   yes approves it: each open finding is accepted by name. For each line moved to Out, list the
+   done stories that serve it (done: `on-trunk` or later in `python3 .keelokit/bin/ledger.py`) and
+   say a removal story will follow. Once they approve, write their name in `Approved by`. No story
+   is planned before the amendment is approved; then hand over to `/keelokit:plan-backlog`.
+7. Commit the amendment together with its stories, and only once the backlog order is approved:
+   by the person, or by automatic mode on a clean verdict. While a stop is open they stay on disk,
+   uncommitted, so no build picks them up. Alone, the new In lines have no story yet and the
+   doctor fails (PRD-1).
