@@ -2759,8 +2759,9 @@ def check_quality_targets() -> dict[str, str]:
     but groups follows; any other (`Health check: GET /health …`) is plain text, and the target's text goes on
     (ESC-889), unless its line ends in a source note. A plain `check:` goes on on the next line only when its line ends
     at it or at a joiner, never to pull in a note (ESC-900). A line that starts with `— check:` goes on with a target that has no
-    dash-led check yet (ESC-891). The number is looked for in the target's whole text (ESC-904), ids and the source
-    note left out (ESC-915). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
+    dash-led check yet (ESC-891); once the target's text holds a plain `check:`, whatever word follows it, and no
+    dash-led one, only such a line goes on (ESC-922). The number is looked for in the target's whole text (ESC-904),
+    with ids (ESC-915), bracketed groups (the source note too), struck text and known check lists left out (ESC-921). Emphasis (`**`, `*`, `_`, backticks) around `check:` and its words is ignored (ESC-893). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), or a dash-led one empty once its bracketed groups are dropped (ESC-892), as does one the next line goes on with a joiner, `and test (S1)`,
     until a line ends in a source note (ESC-846); a line that starts with `(` or with a joiner and a check, or comes
@@ -2837,12 +2838,15 @@ def check_quality_targets() -> dict[str, str]:
         # above ended in a source note, which finishes it (ESC-846, ESC-847). Whatever ended the line above, a line that
         # starts with `(`, or with a joiner and a check, goes on with it, and so does a line after a bracket left open
         # (ESC-859); a line that starts with `— check:` goes on with a target that has no dash-led check yet (ESC-891).
+        # Once the text holds a plain `check:`, whatever word follows it, and no dash-led one, only such a line goes
+        # on (ESC-922): a note never supplies the check.
         # The first line that does not is a note, and so is every line after it. Checks are looked for in `clean`, the
         # text with its groups and strikethrough made spaces (ESC-898). Each line is searched once: linear.
         # `dashes`: spans in `rest` of the dash-led checks; `plain`: of the last plain one that is a check (ESC-889).
         dashes: list[tuple[int, int]] = []
         plain = None
         j, seg, off, listed, noted, brackets, cleans = i + 1, rest, 0, False, False, 0, []
+        plained = False  # the target's text holds a plain `check:`, whatever word follows it (ESC-922)
         while seg is not None:
             before = (dashes[0] if dashes else None) or plain
             cseg, brackets = nfr_blank(seg, brackets)  # brackets left open
@@ -2850,6 +2854,7 @@ def check_quality_targets() -> dict[str, str]:
             found_dashes = list(NFR_DASH_CHECK_RE.finditer(cseg))
             dashes += [(off + d.start(), off + d.end()) for d in found_dashes]
             ends = {d.end() for d in found_dashes}
+            plained = plained or any(p.end() not in ends for p in NFR_CHECK_RE.finditer(cseg))
             if plains := [p for p in nfr_checks(cseg) if p.end() not in ends]:
                 plain = (off + plains[-1].start(), off + plains[-1].end())
             chosen = (dashes[0] if dashes else None) or plain
@@ -2867,10 +2872,13 @@ def check_quality_targets() -> dict[str, str]:
                     and not lines[j].lstrip().startswith("|") and not NFR_LEADS_RE.match(lines[j]):
                 line_j = NFR_EMPHASIS_RE.sub("", lines[j].replace("\u00a0", " ")).strip()  # ESC-881, ESC-893
                 j += 1
-                if not noted and (reading or brackets or line_j.startswith("(")
-                                  or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
-                                  or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))
-                                  or (not dashes and NFR_DASH_LINE_RE.match(line_j))):
+                if plained and not dashes:  # after a plain `check:`, only a `— check:` line goes on (ESC-922)
+                    goes = bool(NFR_DASH_LINE_RE.match(line_j))
+                else:
+                    goes = bool(reading or brackets or line_j.startswith("(") or NFR_CHECK_LEAD_KNOWN_RE.match(line_j)
+                                or (checked and not sourced and NFR_CHECK_LEAD_RE.match(line_j))
+                                or (not dashes and NFR_DASH_LINE_RE.match(line_j)))
+                if not noted and goes:
                     off, seg = len(rest) + 1, line_j
                     rest += " " + line_j
                     break
@@ -2906,7 +2914,10 @@ def check_quality_targets() -> dict[str, str]:
         if dashes and unknown:  # name each dash-led check that has no known word (ESC-904)
             named = ", ".join(f"'{u[:60]}{'…' * (len(u) > 60)}'" for u in unknown if u) or "an empty one"
             needs += f", not {named}: write the check once, as '— check: test|monitor|review'"
-        target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", rest[start:]))
+        # The number (ESC-921): the whole text with its bracketed groups (the source note too), its struck text and
+        # its known check lists blanked, which hold no digit once their groups are; an unknown list keeps its number,
+        # as it is the needs-check error already (ESC-904). Ids are no number (ESC-915).
+        target = NFR_ID_TOKEN_RE.sub("", clean[start:])
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
                                          ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
                                          (needs, known)) if not ok]
