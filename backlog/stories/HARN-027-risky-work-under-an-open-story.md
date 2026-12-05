@@ -266,7 +266,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - Held: no verdict disagreement between `check` and the gate over about 1,300 fuzzed histories (no false pass, no
     over-block), the summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`, no crash or exit 2,
     the ESC-948, ESC-953, ESC-960 and ESC-967 shapes, own-resolution merges on a risky path.
-- Round 18 · head 8c13bb973d2e73e772d1f23d3ef885f0b15e8be2 · 4 findings: ESC-982, ESC-983, ESC-984, ESC-985 · ESC-983 and ESC-984 to fix; ESC-982 and ESC-985 recorded as known limitations; then Leo's Decision (2026-12-05, only LOW)
+- Round 18 · head 8c13bb973d2e73e772d1f23d3ef885f0b15e8be2 · 4 findings: ESC-982, ESC-983, ESC-984, ESC-985 · ESC-983 and ESC-984 fixed in 7079d4a (tests), 1441f24; ESC-982 and ESC-985 recorded as known limitations; then Leo's Decision (2026-12-05, only LOW)
   - ESC-982 (LOW, a verdict, only for work begun before the rule): a story in flight when risky.toml arrives, closed
     with a clean round on its branch's commit only; its trunk commit made before the rule is BREAKER_STALE in `check`
     (ESC-325 judges pre-rule commits by the closing rules) while the gate passes it (only after the rule's start).
