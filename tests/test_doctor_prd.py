@@ -2397,6 +2397,202 @@ class PrdDoctorTest(unittest.TestCase):
                 self.warning_naming(out, "unknown bucket label", "choose In or Later")
                 self.error_naming(out, "BOOK-003", "SC-010")  # an open story serving a line under an unknown label
 
+    # ── Round 14 (Leo's decision, 2026-12-05): only scope and id breaks fail ──
+
+    def ci(self) -> subprocess.CompletedProcess:
+        """`doctor --ci`, as CI runs it (INV-006: an error exits non-zero, warnings alone exit 0)."""
+        return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
+                              text=True, env=clean_env())
+
+    @staticmethod
+    def filled_template() -> str:
+        """skills/project-new's PRD template with every placeholder filled, as the round 10 to 13 guards fill it."""
+        return ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+
+    def test_PLAN_001_S1_r14_the_filled_template_with_each_format_mistake_warns_and_exits_0(self):
+        """Leo's decision of 2026-12-05, after thirteen breaker rounds of false errors in the PRD's format reading: a
+        complaint about how the PRD is written is a warning. The filled template PRD plus one format mistake of each
+        kind prints that mistake's warning, has no error, and `doctor --ci` exits 0; so does the template with every
+        mistake at once. Only an unserved In line, an open story serving a Later, Out or unknown-label line, and an
+        undefined id stay errors (the other r14 cases)."""
+        full = self.filled_template()
+        self.assertNotIn("<capability>", full, "fixture: every scope placeholder filled")
+        row = "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |\n"
+        jrn = "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)\n"
+        sc2 = "- [SC-002] (should) Book — for the client\n"
+        later = "- [SC-010] Pay — when: 100 bookings\n"
+        out_line = "- [SC-020] Branches — one shop\n"
+        mistakes = (  # kind, the template line to change, what it becomes, the words its warning names
+            ("unknown bucket label", out_line, out_line + "\n**Nice to have:**\n- [SC-030] Gift cards — for regulars\n",
+             ('unknown bucket label "Nice to have',)),
+            ("malformed id", sc2, sc2 + "- [SC-04] (could) Cancel — for the client\n", ("SC-04", "malformed")),
+            ("an id that must be written with brackets", sc2, sc2 + "- SC-005 (could) Export — for the owner\n",
+             ("SC-005", "[SC-005]")),
+            ("scope line without an id", sc2, sc2 + "- Pay at the door — for the client\n",
+             ("without an id", "Pay at the door")),
+            ("a table row instead of a list item", "\n**Later:**", "\n| SC-006 | could | Owner sees bookings |\n\n**Later:**",
+             ("SC-006", "write it as a list item", "- [SC-006]")),
+            ("a metrics table without a Target column", row,
+             row + "\n| Id | Metric | By | How it is measured |\n|---|---|---|---|\n"
+                   "| MET-002 | Repeat clients | 2030-06-30 | a monthly query |\n", ("has no Target column",)),
+            ("a metrics table without a How it is measured column", row,
+             row + "\n| Id | Metric | Target | By |\n|---|---|---|---|\n| MET-003 | Reviews | 20 a month | 2030-06-30 |\n",
+             ("has no How it is measured column",)),
+            ("a metric row without an id", row, row + "| Repeat bookings | 40 a month | 2030-06-30 | a monthly query |\n",
+             ("metric row without an id", "Repeat bookings")),
+            ("a metric target and date without a number", row,
+             "| MET-001 | Bookings | many | soon | one event per booking |\n",
+             ("metric MET-001", "a number in Target", "a date in By")),
+            ("a journey without an id", jrn, jrn + "- Owner: see the day — open → list (SC-001)\n",
+             ("journey without an id",)),
+            ("a journey that names no in-scope line", jrn, jrn + "- [JRN-002] Owner: browse the shop\n",
+             ("journey JRN-002", "names no in-scope line")),
+            ("an In line without a priority", sc2, "- [SC-002] Book — for the client\n",
+             ("SC-002", "(must), (should) or (could)")),
+            ("an id defined twice", later, later + "- [SC-010] Pay by card — when: 200 bookings\n", ("SC-010", "twice")),
+            ("an id line written as a heading", later, later + "\n### [SC-011] Gift cards — when: 50 regulars\n",
+             ("SC-011", "not a heading")),
+            ("an id under no bucket label", "## Scope\n", "## Scope\n- [SC-008] Loyalty points — for regulars\n\n",
+             ("SC-008", "under no bucket label")),
+        )
+        self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+        self.story("BOOK-002", '["SC-002"]')
+        self.prd(full)
+        self.commit("docs: plan\n\nNo-story: docs")
+        run = self.ci()
+        self.healthy(run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        everything = full
+        for kind, old, new, words in mistakes:
+            with self.subTest(kind):
+                # the journey naming no line is served: unserved, it would be an error of its own
+                self.story("BOOK-001", '["SC-001", "JRN-001", "JRN-002", "MET-001"]' if "JRN-002" in new
+                           else '["SC-001", "JRN-001", "MET-001"]')
+                self.prd(full, old, new)
+                run = self.ci()
+                self.format_warning(run.stdout, *words)
+                self.assertEqual(run.returncode, 0, f"INV-006: warnings alone exit 0\n{run.stdout}")
+            self.assertIn(old, everything, f"fixture: {kind} applies on top of the others")
+            everything = everything.replace(old, new, 1)
+        with self.subTest("every mistake at once"):
+            self.story("BOOK-001", '["SC-001", "JRN-001", "JRN-002", "MET-001"]')
+            self.prd(everything)
+            run = self.ci()
+            for kind, _, _, words in mistakes:
+                self.warning_naming(run.stdout, *words)
+            self.healthy(run.stdout)
+            self.assertEqual(run.returncode, 0, f"INV-006: warnings alone exit 0\n{run.stdout}")
+
+    def test_PLAN_001_S3_r14_an_in_line_with_no_priority_and_no_story_is_an_error(self):
+        """Leo's decision of 2026-12-05, error (a): an In line that no open or done story serves. A missing priority is
+        a warning, yet the line still counts for (a), as a must: unserved, it is an error and `--ci` exits 1."""
+        self.base()
+        for case, old, new in (
+            ("under In", "- [SC-003] (could)", "- [SC-004] Export bookings — for the owner\n- [SC-003] (could)"),
+            ("under a ### group in In", "\n**Later:**", "\n### For the owner\n- [SC-004] Export bookings\n\n**Later:**"),
+        ):
+            with self.subTest(case):
+                self.backlog()
+                self.prd(old=old, new=new)
+                run = self.ci()
+                self.warning_naming(run.stdout, "SC-004", "(must), (should) or (could)")
+                self.error_naming(run.stdout, "SC-004", "no story")
+                self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+                self.backlog(BOOK_003='["SC-003", "SC-004"]')  # served: only the warning is left
+                run = self.ci()
+                self.format_warning(run.stdout, "SC-004", "(must), (should) or (could)")
+                self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_PLAN_001_S2_r14_a_malformed_or_unbracketed_id_served_by_an_open_story_is_an_error(self):
+        """Leo's decision of 2026-12-05, error (c): a line whose id is malformed or written without brackets is no
+        definition. It gets its warning, and an open story serving the id gets the error that docs/prd.md doesn't
+        define it."""
+        self.base()
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        for case, line, words in (
+            ("lower case", "- [sc-004] (could) Export bookings — for the owner", ("malformed", "SC-004")),
+            ("underscore", "- [SC_004] (could) Export bookings — for the owner", ("malformed", "SC-004")),
+            ("three-digit look-alike", "- [SC-0004] (could) Export bookings — for the owner", ("SC-0004", "malformed")),
+            ("without brackets", "- SC-004 (could) Export bookings — for the owner", ("SC-004", "[SC-004]")),
+        ):
+            with self.subTest(case):
+                self.prd(old=sc3, new=f"{sc3}{line}\n")
+                self.backlog()
+                self.format_warning(self.doctor(), *words)  # nothing serves it: the warning alone, healthy
+                self.backlog(BOOK_003='["SC-003", "SC-004"]')
+                run = self.ci()
+                self.warning_naming(run.stdout, *words)
+                self.error_naming(run.stdout, "BOOK-003", "SC-004", "doesn't define")
+                self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+
+    def test_PLAN_001_S2_r14_an_open_story_serving_a_line_under_an_unknown_label_is_an_error(self):
+        """Leo's decision of 2026-12-05, error (b): an open story that serves a Later or Out line, or a line under an
+        unknown bucket label. The unknown label itself is a warning: with nothing serving its lines the doctor stays
+        healthy; once an open story serves one, that story's line is an error and `--ci` exits 1."""
+        self.base()
+        for old, label, name, iid in (("**Later:**", "**Nice to have:**", "Nice to have", "SC-010"),
+                                      ("**Out (explicitly):**", "**Won't do:**", "Won't do", "SC-020"),
+                                      ("**Later:**", "**For the owner:**", "For the owner", "SC-010")):
+            with self.subTest(label):
+                self.prd(old=old, new=label)
+                self.backlog()
+                run = self.ci()
+                self.format_warning(run.stdout, f'unknown bucket label "{name}')
+                self.assertEqual(run.returncode, 0, run.stdout)
+                self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
+                run = self.ci()
+                self.warning_naming(run.stdout, f'unknown bucket label "{name}')
+                self.error_naming(run.stdout, "BOOK-003", iid)
+                self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+
+    def test_PLAN_001_S4_r14_INV_006_holds_on_a_mix_of_errors_and_warnings(self):
+        """INV-006 under Leo's decision of 2026-12-05: format warnings alone leave `doctor --ci` at 0, and any one of
+        the three errors next to them makes it exit 1, with the warnings still printed."""
+        self.base()
+        sloppy = (PRD.replace("- [SC-002] (should) Reminder", "- [SC-002] Reminder")  # no priority, served
+                  .replace("**Out (explicitly):**", "**Won't do:**")  # an unknown label, its line served by no one
+                  .replace("- [SC-003] (could) Cancel from the reminder — for the client\n",
+                           "- [SC-003] (could) Cancel from the reminder — for the client\n- [sc-004] (could) Refunds\n")
+                  .replace("| 30 a week |", "| many |"))  # a metric target without a number
+        warned = (("SC-002", "(must), (should) or (could)"), ('unknown bucket label "Won\'t do',), ("malformed", "SC-004"),
+                  ("metric MET-001", "a number in Target"))
+        self.prd(sloppy)
+        run = self.ci()
+        for words in warned:
+            self.warning_naming(run.stdout, *words)
+        self.healthy(run.stdout)
+        self.assertEqual(run.returncode, 0, f"INV-006: warnings alone exit 0\n{run.stdout}")
+        for case, overrides, words in (
+            ("(a) an In line served by no story", {"BOOK_003": '["SC-001"]'}, ("SC-003", "no story")),
+            ("(b) an open story serving a Later line", {"BOOK_003": '["SC-003", "SC-010"]'}, ("BOOK-003", "SC-010")),
+            ("(b) an open story serving a line under the unknown label", {"BOOK_003": '["SC-003", "SC-020"]'},
+             ("BOOK-003", "SC-020")),
+            ("(c) an open story serving an id the PRD doesn't define", {"BOOK_003": '["SC-003", "SC-099"]'},
+             ("BOOK-003", "SC-099")),
+            ("(c) a malformed id served", {"BOOK_003": '["SC-003", "SC-004"]'}, ("BOOK-003", "SC-004")),
+        ):
+            with self.subTest(case):
+                self.backlog(**overrides)
+                run = self.ci()
+                self.error_naming(run.stdout, *words)
+                for warning in warned:
+                    self.warning_naming(run.stdout, *warning)
+                self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+        with self.subTest("(c) an id the PRD names but defines nowhere"):
+            self.backlog()
+            self.prd(sloppy + "\n## Open questions\n- does SC-012 need a second shop?\n")
+            run = self.ci()
+            self.error_naming(run.stdout, "SC-012", "defined nowhere")
+            self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
