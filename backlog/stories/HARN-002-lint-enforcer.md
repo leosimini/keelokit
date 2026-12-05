@@ -336,4 +336,11 @@ trailer on the completing commit, addendum if the result differs.
   - Held: round 11's fixes (files gone from disk, a file replaced by a directory, submodules; `.pnp.cjs` as a file, a
     directory, or next to node_modules), odd file names in the comment probe, ESLint 9 in eslintrc mode, the trust
     gate, answer bounds, both copies alike.
+- Round 13 · head c953f1430a2bd2c51ea41fb86220724dc6259e78 · 1 finding: ESC-961 · a person's Decision is needed
+  - ESC-961 (HIGH, older than 29da6aa): `ESLint.configType` exists only from 8.57, so on every ESLint before 8.57 the
+    doctor takes the flat path for an `.eslintrc` project: a package.json or README naming "eslint " sends a file to the
+    probe, whose flat-style options ESLint 8 refuses ("couldn't resolve"); non-script files count as linted, so a plugin
+    rule off for all code reads as enforced under `--ci`; nested `root: true` holes and the future-scope reading are lost.
+  - Held: 29da6aa's flat check per version, 8.57.1 in eslintrc mode, 86322fc's skips, Plug'n'Play only when ESLint is
+    missing, identical copies, no traceback, hang or unbounded output.
 
