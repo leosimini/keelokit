@@ -26,6 +26,7 @@ if sys.version_info < (3, 11):
     print(f"Keelokit guard needs Python 3.11+ (found {sys.version.split()[0]}); it is off.", file=sys.stderr)
     sys.exit(1)  # non-blocking: Claude shows the message, the tool call proceeds
 
+import bisect  # noqa: E402
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
 import fnmatch  # noqa: E402
@@ -237,6 +238,9 @@ GIT_NO_HOOKS = [
      r"|--m(i(r(r(or?)?)?)?)?(?![\w-]))", "QA-2: no force-push (use --force-with-lease on your own branch)"),
     (rf"{GIT}push\b{GIT_ARGS}\s\+[\w./:@$-]+", "QA-2: `+ref` is a force-push"),
 ]
+# What a pattern above can't match without: a text that lacks it is not searched, so a line of many `commit` words
+# and no `-…n` flag costs no scan per word (HARN-039 round 1; the scan is the same where the flag is there).
+GIT_NO_HOOKS_NEEDS = {"QA-2: `commit -n` skips the git hooks": re.compile(r"\s-[aeiopqsvz]*n")}
 WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\btruncate\b|\brm\b|\btouch\b|\bln\b|\bdd\b)")
 
 
@@ -2718,8 +2722,12 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_]\w*)\1")
 
 def strip_message_heredocs(cmd: str) -> str:
     """The body of a heredoc given to `git commit` or `git tag` is a message, not commands: dropped before the rules
-    read the command (ESC-301), the line that starts it kept."""
+    read the command (ESC-301), the line that starts it kept. A body whose delimiter line isn't there is kept: read as
+    commands, it can't hide what follows (HARN-039 round 3: a reading that joined its last line onto the delimiter)."""
     lines, out, i = cmd.split("\n"), [], 0
+    at: dict[str, list[int]] = {}  # each line's text, tabs stripped -> where it is: one pass, then a search each
+    for k, text in enumerate(lines):
+        at.setdefault(text.strip("\t"), []).append(k)
     while i < len(lines):
         line = lines[i]
         out.append(line)
@@ -2727,18 +2735,311 @@ def strip_message_heredocs(cmd: str) -> str:
         m = HEREDOC.search(line)
         if m and re.search(r"\bgit\b.*\b(?:commit|tag)\b", line[:m.start()]):
             end = m.group(2)
-            while i < len(lines) and lines[i].strip("\t") != end:
-                i += 1
-            i += 1 if i < len(lines) else 0
-            out.append(end)
+            places = at.get(end, [])
+            k = bisect.bisect_left(places, i)
+            if k < len(places):
+                i = places[k] + 1
+                out.append(end)
     return "\n".join(out)
 
 
+COMMENT_AFTER = " \t\n;&|()<>"
+ARITHMETIC = ("A", "a", "B", "P", "K")  # K: a subscript `[…]`, where << is a shift too (round 4)
+MAX_CONTINUATIONS = 500  # more, and the command is refused: each reading grows with them (round 2)
+CONTINUATIONS_WHY = ("QA-2: this many line continuations (a backslash ending a line), or this many after comments, are more "
+                     "than the guard reads: join the lines, or write the script to a file and run it")  # a `#` after one of these, or first, starts a comment
+WORD_END = " \t\n;&|()<>"
+
+
+def heredoc_word(cmd: str, i: int) -> tuple[int, str, bool, bool]:
+    """The delimiter word of a heredoc starting at cmd[i]: (where it ends, the delimiter, whether it is quoted, whether
+    the lexer reads it). A continuation inside it joins, as everywhere outside quotes, and quotes nothing (round 1); a
+    backslash in double quotes escapes only what bash lets it (round 4). A word holding `$`, a backtick or a parenthesis,
+    or an unclosed quote, is not read: no heredoc, and the lines after it are read as commands (round 4)."""
+    word, quoted, n = [], False, len(cmd)
+    while i < n and cmd[i] not in WORD_END:
+        c = cmd[i]
+        if c == "\\" and i + 1 < n:
+            if cmd[i + 1] != "\n":
+                quoted = True
+                word.append(cmd[i + 1])
+            i += 2
+        elif c == "'" or (c == "$" and cmd.startswith("$'", i)):
+            quoted, i = True, i + (2 if c == "$" else 1)  # bash's delimiter is the quoted text, no dollar (round 2)
+            end = cmd.find("'", i)
+            if end < 0:
+                return n, "", False, False
+            word.append(cmd[i:end])
+            i = end + 1
+        elif c == '"' or (c == "$" and cmd.startswith('$"', i)):
+            quoted, i = True, i + (2 if c == "$" else 1)
+            while i < n and cmd[i] != '"':
+                if cmd[i] == "\\" and i + 1 < n and cmd[i + 1] in '"\\$`\n':
+                    if cmd[i + 1] != "\n":
+                        word.append(cmd[i + 1])
+                    i += 2
+                elif cmd[i] in "$`":
+                    return n, "", False, False
+                else:
+                    word.append(cmd[i])
+                    i += 1
+            if i >= n:
+                return n, "", False, False
+            i += 1
+        elif c in "$`":
+            return i, "", False, False
+        else:
+            word.append(c)
+            i += 1
+    if i < n and cmd[i] in "()":
+        return i, "", False, False
+    return min(i, n), "".join(word), quoted, True
+
+
+def heredoc_body(cmd: str, i: int, out: list[str], delimiter: str, quoted: bool, tabs: bool) -> int:
+    """Copies the body of one heredoc from cmd[i] to its delimiter line, included, and returns where it ends. An
+    unquoted body has its continuations removed, as bash does before it looks for the delimiter; a quoted one keeps
+    its text, but a backslash ending a line is dropped so the newline stays a newline to the rules."""
+    n = len(cmd)
+    while i < n:
+        end = cmd.find("\n", i)
+        end = n if end < 0 else end
+        line = cmd[i:end]
+        if not quoted:
+            while line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 and end < n:
+                nxt = cmd.find("\n", end + 1)
+                nxt = n if nxt < 0 else nxt
+                line, end = line[:-1] + cmd[end + 1:nxt], nxt
+        done = (line.lstrip("\t") if tabs else line) == delimiter  # a quoted body's line as written (round 2)
+        if quoted and line.endswith("\\") and end < n:
+            line = line[:-1]
+        out.append(line)
+        i = end
+        if i < n:
+            out.append("\n")
+            i += 1
+        if done:
+            break
+    return i
+
+
+def join_continuations(cmd: str) -> str:
+    """HARN-039: the command with its line continuations read as bash reads them. A backslash-newline is removed
+    outside quotes, in double quotes and in backticks, joining what it splits into one word (`gi\\<newline>t` is git);
+    it is kept in single quotes and `$'…'`, and a comment or a quoted heredoc's line ends at the newline (the backslash
+    is dropped there, so the next line stays a line of its own). A backslash ending the command is dropped. One pass.
+    Where unsure, it joins: a continuation kept where bash removes it would split a word for both of bash_problem's
+    readings, while one joined where bash keeps it only changes text main's reading still sees apart (round 1)."""
+    out: list[str] = []
+    # What is open: ' $' " ` ( a subshell, S a substitution ($( <( >( ), { a ${…} outside double quotes, and arithmetic,
+    # where << is a shift: A $((…)), a ((…)), B $[…], P a group inside arithmetic, K a `[…]` (a subscript or a glob:
+    # read as arithmetic, no heredoc and no comment inside, round 4).
+    stack: list[str] = []
+    heredocs: list[tuple[str, bool, bool]] = []  # read once the line ends: (delimiter, quoted, tabs stripped)
+    prev, i, n = "\n", 0, len(cmd)  # prev: the last character read, "a" after one that can't end a word
+    while i < n:
+        top, c = stack[-1] if stack else "", cmd[i]
+        if top in ("'", "$'"):
+            if c == "\\" and top == "$'" and i + 1 < n:
+                piece = cmd[i:i + 2]
+            else:
+                piece = c
+                if c == "'":
+                    stack.pop()
+        elif c == "\\":
+            if i + 1 == n:
+                break  # nothing follows: dropped
+            if cmd[i + 1] == "\n":
+                i += 2
+                continue
+            out.append(cmd[i:i + 2])
+            prev, i = "a", i + 2  # an escaped character is part of a word: no comment starts after it
+            continue
+        elif top == "`":
+            piece = c
+            if c == "`":
+                stack.pop()
+        elif c == "`":
+            stack.append("`")
+            piece = c
+        elif cmd.startswith("$$", i):
+            piece = "$$"  # the shell's pid: a quote after it is a plain one
+        elif cmd.startswith("$((", i):
+            stack.append("A")
+            piece = "$(("
+        elif cmd.startswith("$[", i):
+            stack.append("B")
+            piece = "$["
+        elif cmd.startswith("$(", i):
+            stack.append("S")
+            piece = "$("
+        elif top == '"':
+            piece = c
+            if c == '"':
+                stack.pop()
+        elif cmd.startswith("$'", i):
+            stack.append("$'")
+            piece = "$'"
+        elif c in "'\"":
+            stack.append(c)
+            piece = c
+        elif cmd.startswith("${", i):
+            stack.append("{")
+            piece = "${"
+        elif top in ARITHMETIC:
+            piece = c
+            if c == "(":
+                stack.append("P")
+            elif c == "[":
+                stack.append("K")
+            elif top in "BK" and c == "]" or top == "P" and c == ")":
+                stack.pop()
+            elif top in "Aa" and cmd.startswith("))", i):
+                stack.pop()
+                piece = "))"
+            elif top in "Aa" and c == ")":  # `$((cmd) )`: a substitution holding a subshell, not arithmetic (round 2)
+                stack[-1] = "S" if top == "A" else "("
+        elif top == "{":
+            piece = c
+            if c == "}":
+                stack.pop()
+        elif c == "[":
+            stack.append("K")
+            piece = c
+        elif cmd.startswith(("<(", ">("), i):
+            stack.append("S")
+            piece = cmd[i:i + 2]
+        elif c == "(":
+            stack.append("a" if cmd.startswith("((", i) else "(")
+            piece = "((" if stack[-1] == "a" else "("
+        elif c == ")":
+            piece = c
+            if top in ("(", "S"):
+                if stack.pop() == "S":
+                    out.append(c)
+                    prev, i = "a", i + 1  # a substitution is part of a word
+                    continue
+        elif c == "#" and prev in COMMENT_AFTER:
+            end = cmd.find("\n", i)
+            end = n if end < 0 else end
+            piece = cmd[i:end]
+            if piece.endswith("\\"):
+                piece = piece[:-1]
+            out.append(piece)
+            prev, i = "#", end
+            continue
+        elif cmd.startswith("<<<", i):
+            piece = "<<<"  # a here-string: no heredoc at its second `<` (round 4)
+        elif cmd.startswith("<<", i):
+            j = i + 2
+            tabs = cmd.startswith("-", j)
+            j += tabs
+            while j < n and cmd[j] in " \t":
+                j += 1
+            end, delimiter, quoted, read = heredoc_word(cmd, j)
+            if read and (delimiter or quoted):
+                heredocs.append((delimiter, quoted, tabs))
+            out.append(cmd[i:end])
+            prev, i = "a", end
+            continue
+        elif c == "\n" and heredocs:
+            out.append(c)
+            i += 1
+            for delimiter, quoted, tabs in heredocs:
+                i = heredoc_body(cmd, i, out, delimiter, quoted, tabs)
+            heredocs, prev = [], "\n"
+            continue
+        else:
+            piece = c
+        out.append(piece)
+        prev = "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]  # arithmetic is part of a word
+        i += len(piece)
+    return "".join(out)
+
+
+BARE_WORDISH = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-=+:,@%^~")
+MAX_BARE_RESTARTS = 16  # lines that may end a comment or a CRLF line and continue: more, and the command is refused
+
+
+def bare_reading(cmd: str) -> str | None:
+    """HARN-039 round 4 (the coordinator's design): the command read with no quote, comment or heredoc detection at all,
+    so that no state of the lexer can hide a word from it. A backslash-newline ends a line's continuation where the
+    backslashes before the newline are odd in number (a local count, no quote state); continued lines are joined. A line
+    holding `#`, or one ending in a backslash, a carriage return and a newline, may end where bash ends it (a comment, an
+    escaped carriage return): its continuation is read both ways, joined and as a new line from the next line on. Then
+    every escape is resolved (`\\x` is x for a word character, a placeholder letter for any other), and quotes, `#`,
+    backticks and the openers bash's other parsers might drop text at (`<<`, `$(`, `${`) are taken out or spaced.
+    None when more than MAX_BARE_RESTARTS lines would be read both ways, or the both-ways copies would outgrow twice
+    the command: refused (CONTINUATIONS_WHY)."""
+    lines = cmd.split("\n")
+    out: list[str] = []  # the joined logical lines, then each restart's
+    restarts: list[int] = []  # physical lines a restart begins at
+    logical: list[str] = []
+    for k, line in enumerate(lines):
+        crlf = line.endswith("\r") and (len(line) - 1 - len(line[:-1].rstrip("\\"))) % 2 == 1
+        go_on = k + 1 < len(lines) and ((len(line) - len(line.rstrip("\\"))) % 2 == 1 or crlf)
+        if go_on and ("#" in line or crlf):
+            restarts.append(k + 1)
+        logical.append(line[:-2] if crlf and go_on else line[:-1] if go_on else line)
+        if not go_on:
+            out.append("".join(logical))
+            logical = []
+    if logical:
+        out.append("".join(logical))
+    if len(restarts) > MAX_BARE_RESTARTS:
+        return None
+    extra = 0
+    for start in restarts:
+        logical, k = [], start
+        while k < len(lines):
+            line = lines[k]
+            crlf = line.endswith("\r") and (len(line) - 1 - len(line[:-1].rstrip("\\"))) % 2 == 1
+            go_on = k + 1 < len(lines) and ((len(line) - len(line.rstrip("\\"))) % 2 == 1 or crlf)
+            logical.append(line[:-2] if crlf and go_on else line[:-1] if go_on else line)
+            k += 1
+            if not go_on:
+                break
+        out.append("".join(logical))
+        extra += len(out[-1])
+        if extra > 2 * len(cmd):
+            return None
+    text = re.sub(r"\\(.)", lambda m: m.group(1) if m.group(1) in BARE_WORDISH else "_", "\n".join(out), flags=re.S)
+    text = re.sub(r"\$(?=['\"])", "", text.rstrip("\\"))
+    text = re.sub(r"['\"#`]", "", text)
+    return text.replace("<<", "< <").replace("$(", "$ (").replace("${", "$ {")
+
+
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
-    written = cmd  # as written, for config_text_refused, which joins continuations as bash does (HARN-034 round 27)
-    cmd = re.sub(r"\\\r?\n", " ", cmd)  # a line continuation is a blank to the shell (ESC-293)
-    cmd = strip_message_heredocs(cmd)
+    """Why the guard refuses a shell command, or None. HARN-039: the command is read with its continuations as bash
+    reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293), and,
+    once it holds a continuation, bare (bare_reading; round 4, replacing round 2's naive join): no quote, comment or
+    heredoc the lexer misreads can hide a word from every reading. A command of more than MAX_CONTINUATIONS
+    continuations is refused, and so is one bare_reading can't bound."""
+    if cmd.count("\\\n") > MAX_CONTINUATIONS:  # every one, a heredoc's included: the lexer isn't trusted to count
+        return CONTINUATIONS_WHY
     allow = committed_registry() if allow is None else allow
+    readings = [cmd]  # no continuation and no backslash at the end: read once, as written, as main read it
+    if "\\\n" in cmd or cmd.endswith("\\"):
+        readings = []
+        for reading in (join_continuations(cmd), re.sub(r"\\\r?\n", " ", cmd)):
+            if reading not in readings:  # each distinct text judged once
+                readings.append(reading)
+    if "\\\n" in cmd:
+        bare = bare_reading(cmd)
+        if bare is None:
+            return CONTINUATIONS_WHY
+        if bare not in readings:
+            readings.append(bare)
+    for reading in readings:
+        if why := reading_problem(reading, cmd, allow, depth):
+            return why
+    return None
+
+
+def reading_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str | None:
+    """bash_problem for one reading of the command; `written` is the command as written, for config_text_refused,
+    which joins every continuation itself, a string's at any depth included (HARN-034 round 27)."""
+    cmd = strip_message_heredocs(cmd)
     bare = unquoted(cmd)
     if CHDIR.search(bare):
         allow = []  # no registered path is let through once the shell may be elsewhere
@@ -2748,6 +3049,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
             return "QA-4: only a human may allow a skipped test or silenced check"
     words_read = dequoted(cmd)
     for pattern, why in GIT_NO_HOOKS:
+        if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
+            continue
         if re.search(pattern, bare) or re.search(pattern, words_read):
             return why
     if alias_bypass(cmd):
