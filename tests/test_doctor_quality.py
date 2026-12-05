@@ -1,0 +1,515 @@
+"""PLAN-002: quality targets (NFR-nnn in docs/context/constraints.md) are asked by the intake, listed by the stories that
+can break them (`nfrs`) and proven by tests (QUAL-1); a journey whose serving stories are all done is walked by a test
+(JRN-1).
+Run: python3 -m unittest tests.test_doctor_quality -q"""
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import textwrap
+import tomllib
+import unittest
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[1]
+DOCTOR = REPO / "template/.keelokit/bin/doctor.py"
+LEDGER = DOCTOR.with_name("ledger.py")
+
+CI = """\
+name: CI
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pnpm lint
+"""
+
+PRD_RULE = """\
+[[rule]]
+id = "PRD-1"
+level = "MUST"
+rule = "r"
+why = "w"
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
+"""
+
+# The PRD as tests/test_doctor_prd.py has it (PLAN-001): PRD-1 is on, so every open story serves something.
+PRD = """\
+# Shop — PRD
+
+## Success metrics
+| Id | Metric | Target | By | How it is measured |
+|---|---|---|---|---|
+| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |
+
+## Key journeys
+- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder (SC-001, SC-002)
+
+## Requirements beyond features
+NFR-001, NFR-002 and NFR-003 in docs/context/constraints.md.
+
+## Scope
+**In (MVP):**
+- [SC-001] (must) Book a slot — for the client
+- [SC-002] (should) Reminder the day before — for the client
+- [SC-003] (could) Cancel from the reminder — for the client
+
+**Out (explicitly):**
+- [SC-020] Several branches — one shop only
+"""
+
+# constraints.md in the format of PLAN-002's Context (and of context-format.md once S1 is done).
+NFR_1 = ("- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people using it at once "
+         "— check: test (S1)\n")
+NFR_2 = "- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h — check: monitor (S1)\n"
+NFR_3 = "- [NFR-003] [SHOULD] Every screen meets WCAG 2.1 AA — check: review (S2)\n"
+CONSTRAINTS = "# Constraints\n\n## Budget\n- [MUST NOT] exceed 50 USD a month in services. (S1)\n\n" \
+              "## Quality targets\n" + NFR_1 + NFR_2 + NFR_3
+
+STORY = """\
++++
+id = "{id}"
+epic = "{epic}"
+title = "t"
+wave = 1
+depends_on = []
+touches = ["apps/api/{slug}/"]
+dimensions = {dims}
+serves = {serves}
+{extra}+++
+```gherkin
+Scenario: [S1] works
+```
+"""
+
+# The healthy backlog: every In line, the journey and the metric served (PRD-1); BOOK-001 can break NFR-001.
+SERVES = {
+    "BOOK-001": '["SC-001", "JRN-001", "MET-001"]',
+    "BOOK-002": '["SC-002"]',
+    "BOOK-003": '["SC-003"]',
+}
+NFRS = {"BOOK-001": '["NFR-001"]'}
+
+# Test titles, as a JS test file has them (TEST_TITLE_RE): active, and a comment that is no title.
+QUAL_TEST = "it('NFR-001 the day list answers within 800 ms at p95 with 50 people at once', () => {})\n"
+QUAL_COMMENT = "// NFR-001 the day list answers within 800 ms\nit('something else', () => {})\n"
+JRN_TEST = "test('JRN-001 a client books a slot from the phone and gets the reminder', async () => {})\n"
+# Skipped tests, as a Python file has them (py_test_titles): a skip decorator, and a skipTest first statement. The JS
+# spelling of a skipped test is QA-4's pattern, which the guard keeps out of a commit; the doctor reads both alike.
+QUAL_SKIPPED_PY = ("import unittest\n\n\nclass T(unittest.TestCase):\n    @unittest.skip('slow')\n"
+                   "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n        pass\n")
+JRN_SKIPPED_PY = ("import unittest\n\n\nclass T(unittest.TestCase):\n"
+                  "    def test_JRN_001_a_client_books_a_slot_and_gets_the_reminder(self):\n"
+                  "        self.skipTest('later')\n")
+
+
+def clean_env() -> dict:
+    """No GIT_* from a hook that runs these tests (stable-tests rule 7)."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
+def sh(cwd: Path, *cmd: str) -> str:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, env=clean_env()).stdout
+
+
+def errors_in(out: str) -> list[str]:
+    return [ln.strip()[len("ERROR "):] for ln in out.splitlines() if ln.strip().startswith("ERROR ")]
+
+
+def warnings_in(out: str) -> list[str]:
+    return [ln.strip()[len("warn "):].strip() for ln in out.splitlines() if ln.strip().startswith("warn ")]
+
+
+class QualityDoctorTest(unittest.TestCase):
+    """A tiny project as tests/test_doctor_prd.py builds it (PRD-1 on), plus quality targets in constraints.md."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.root)
+        self.write(".keelokit/bin/doctor.py", DOCTOR.read_text())
+        self.write(".keelokit/bin/ledger.py", LEDGER.read_text())
+        self.write(".github/workflows/ci.yml", CI)
+        self.write("eslint.config.mjs", "rules: { 'no-explicit-any': 'error', 'no-console': 'off' }")
+        for f in ("product", "domain", "environments"):
+            self.write(f"docs/context/{f}.md", f"# {f}\n")
+        self.write("docs/context/gaps.md",
+                   "| Id | File | Missing | Owner | Question | Blocking |\n|---|---|---|---|---|---|\n")
+        self.write(".keelokit/harness/rules.toml", PRD_RULE)
+        self.write("docs/prd.md", PRD)
+        self.constraints()
+        sh(self.root, "git", "init", "-q", "-b", "main")
+        sh(self.root, "git", "config", "user.email", "t@example.com")
+        sh(self.root, "git", "config", "user.name", "T")
+
+    def write(self, rel: str, text: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text))
+
+    def commit(self, message: str) -> None:
+        sh(self.root, "git", "add", "-A")
+        sh(self.root, "git", "commit", "-qm", message, "--allow-empty")
+
+    def doctor(self, *args: str) -> str:
+        return sh(self.root, "python3", ".keelokit/bin/doctor.py", *args)
+
+    def constraints(self, old: str | None = None, new: str | None = None, text: str = CONSTRAINTS) -> None:
+        if old is not None:
+            self.assertIn(old, text, "fixture: the line to change is in constraints.md")
+            text = text.replace(old, new, 1)
+        self.write("docs/context/constraints.md", text)
+
+    def story(self, sid: str, serves: str, nfrs: str | None = None, dims: str | None = None) -> None:
+        """An open story; `nfrs` is the TOML value written as is (None: no nfrs). With nfrs, the story declares the
+        `nfr` dimension unless `dims` says otherwise."""
+        if dims is None:
+            dims = '["logic", "nfr"]' if nfrs is not None else '["logic"]'
+        extra = "" if nfrs is None else f"nfrs = {nfrs}\n"
+        epic, slug = sid.split("-")[0], sid.lower()
+        self.write(f"backlog/stories/{sid}-x.md",
+                   STORY.format(id=sid, epic=epic, slug=slug, dims=dims, serves=serves, extra=extra))
+
+    def backlog(self, **nfrs: str | None) -> None:
+        """The healthy backlog, a story's nfrs replaced by `nfrs` (BOOK_001=None: no nfrs)."""
+        lists = {**NFRS, **{k.replace("_", "-"): v for k, v in nfrs.items()}}
+        for sid, serves in SERVES.items():
+            self.story(sid, serves, lists.get(sid))
+
+    def done(self, sid: str, titles: str = "") -> None:
+        """The story lands on main with a test citing its scenario (TRACE-1) and the extra `titles`."""
+        self.write(f"apps/api/{sid.lower()}.test.ts", f"it('{sid}.S1 works', () => {{}})\n" + titles)
+        self.commit(f"feat: {sid}\n\nStory: {sid}")
+
+    def healthy(self, out: str) -> None:
+        self.assertEqual(errors_in(out), [], out)
+        self.assertIn("harness healthy", out)
+
+    def error_naming(self, out: str, *words: str) -> str:
+        """The ERROR line that names every word, or a failure that shows the output."""
+        hit = [e for e in errors_in(out) if all(w in e for w in words)]
+        self.assertTrue(hit, f"no ERROR naming {', '.join(words)} in:\n{out}")
+        return hit[0]
+
+    def no_error_naming(self, out: str, word: str) -> None:
+        self.assertEqual([e for e in errors_in(out) if word in e], [], out)
+
+    def base(self) -> str:
+        """The healthy project committed (stories open), and the doctor's output on it."""
+        self.backlog()
+        self.commit("docs: plan\n\nNo-story: docs")
+        out = self.doctor()
+        self.healthy(out)
+        return out
+
+    # ── S2: quality targets are well formed ──
+
+    def test_PLAN_002_S2_a_target_defined_twice_is_an_error_naming_it(self):
+        self.base()
+        self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-002] [SHOULD] Backups run every 6 h — check: monitor (S2)\n")
+        self.error_naming(self.doctor(), "NFR-002")
+
+    def test_PLAN_002_S2_a_target_needs_must_or_should(self):
+        self.base()
+        for case, new in (("no level", "- [NFR-003] Every screen meets WCAG 2.1 AA — check: review (S2)\n"),
+                          ("another level", "- [NFR-003] [MAY] Every screen meets WCAG 2.1 AA — check: review (S2)\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_3, new=new)
+                self.error_naming(self.doctor(), "NFR-003")
+
+    def test_PLAN_002_S2_a_target_needs_a_number(self):
+        """The number is in the target itself: the id's digits and the source `(S2)` don't count."""
+        self.base()
+        self.constraints(old=NFR_3, new="- [NFR-003] [SHOULD] Every screen can be read with a screen reader "
+                                        "— check: review (S2)\n")
+        self.error_naming(self.doctor(), "NFR-003")
+
+    def test_PLAN_002_S2_a_target_needs_check_test_monitor_or_review(self):
+        self.base()
+        for case, new in (("no check", "- [NFR-002] [MUST] At most 24 h of data can be lost (S1)\n"),
+                          ("an unknown check", "- [NFR-002] [MUST] At most 24 h of data can be lost — check: hope (S1)\n")):
+            with self.subTest(case):
+                self.constraints(old=NFR_2, new=new)
+                self.error_naming(self.doctor(), "NFR-002")
+
+    def test_PLAN_002_S2_a_target_inside_an_html_comment_is_ignored(self):
+        """A commented-out target is neither checked nor defined: a malformed one and a copy of NFR-001 there are no
+        error, and a story may not list an id that only a comment holds."""
+        self.base()
+        comment = ("<!--\n- [NFR-009] An example with no level, no number and no check\n" + NFR_1 + "-->\n")
+        self.constraints(old="## Quality targets\n", new="## Quality targets\n" + comment)
+        out = self.doctor()
+        self.no_error_naming(out, "NFR-009")
+        self.no_error_naming(out, "NFR-001")
+        self.healthy(out)
+        self.backlog(BOOK_002='["NFR-009"]')
+        self.error_naming(self.doctor(), "NFR-009")
+
+    # ── S3: stories list the targets they can break ──
+
+    def test_PLAN_002_S3_nfrs_naming_an_undefined_target_is_an_error(self):
+        self.base()
+        self.backlog(BOOK_002='["NFR-099"]')
+        self.error_naming(self.doctor(), "NFR-099")
+
+    def test_PLAN_002_S3_nfrs_must_be_a_list_of_ids(self):
+        self.base()
+        for case, value in (("a text, not a list", '"NFR-001"'), ("a list of numbers", "[1]")):
+            with self.subTest(case):
+                self.backlog(BOOK_002=value)
+                out = self.doctor()
+                self.assertNotIn("Traceback", out)
+                self.error_naming(out, "BOOK-002", "nfrs")
+
+    def test_PLAN_002_S3_nfrs_without_the_nfr_dimension_is_an_error(self):
+        self.base()
+        self.story("BOOK-002", SERVES["BOOK-002"], '["NFR-001"]', dims='["logic"]')
+        self.error_naming(self.doctor(), "BOOK-002", "nfr")
+
+    def test_PLAN_002_S3_a_tested_target_no_story_lists_is_a_warning(self):
+        def nfr_001_warned(out: str) -> bool:
+            return bool([w for w in warnings_in(out) if "NFR-001" in w])
+
+        self.commit("docs: context\n\nNo-story: docs")
+        out = self.doctor()  # no story yet: nothing to list the targets with
+        self.assertFalse(nfr_001_warned(out), out)
+        out = self.base()  # BOOK-001 lists NFR-001
+        self.assertFalse(nfr_001_warned(out), out)
+        self.backlog(BOOK_001=None)
+        out = self.doctor()
+        self.assertTrue(nfr_001_warned(out), out)
+        self.no_error_naming(out, "NFR-001")
+        self.healthy(out)
+
+    # ── S4: a done story proves its tested targets (QUAL-1) ──
+
+    def test_PLAN_002_S4_a_done_story_whose_tested_target_no_active_title_cites_is_a_qual_1_error(self):
+        out = self.base()
+        self.assertNotIn("QUAL-1", out)  # open: no test needed yet
+        self.done("BOOK-001")
+        line = self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        self.assertIn("BOOK-001", line)
+
+    def test_PLAN_002_S4_a_title_citing_the_target_proves_it(self):
+        self.base()
+        self.done("BOOK-001")
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        # BOOK-001 is the only story serving JRN-001: once done, the journey needs its test too (JRN-1)
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST + JRN_TEST)
+        out = self.doctor()
+        self.assertNotIn("QUAL-1", "\n".join(errors_in(out)))
+        self.healthy(out)
+
+    def test_PLAN_002_S4_a_python_test_name_citing_the_target_proves_it(self):
+        self.base()
+        self.done("BOOK-001")
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+        self.write("tests/test_speed.py", "import unittest\n\n\nclass T(unittest.TestCase):\n"
+                                          "    def test_NFR_001_the_day_list_answers_within_800_ms(self):\n"
+                                          "        pass\n")
+        # BOOK-001 is the only story serving JRN-001: once done, the journey needs its test too (JRN-1)
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST)
+        self.healthy(self.doctor())
+
+    def test_PLAN_002_S4_a_skipped_test_or_a_comment_proves_nothing(self):
+        """As INV-1: only an active test title counts, never a skipped test or a comment."""
+        self.base()
+        self.write("tests/test_speed.py", QUAL_SKIPPED_PY)
+        self.done("BOOK-001", QUAL_COMMENT)
+        self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
+    def test_PLAN_002_S4_a_monitor_or_review_target_needs_no_test(self):
+        """A done story listing all three targets, with no test: QUAL-1 names the tested one only."""
+        self.backlog(BOOK_002='["NFR-001", "NFR-002", "NFR-003"]', BOOK_003='["NFR-002", "NFR-003"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.healthy(self.doctor())
+        self.done("BOOK-002")
+        out = self.doctor()
+        self.error_naming(out, "NFR-001", "QUAL-1")
+        self.no_error_naming(out, "NFR-002")
+        self.no_error_naming(out, "NFR-003")
+        self.done("BOOK-003")  # monitor and review targets only
+        out = self.doctor()
+        self.assertEqual([e for e in errors_in(out) if "BOOK-003" in e], [], out)
+
+    def test_PLAN_002_S4_INV_006_doctor_ci_exits_1_on_a_qual_1_error_and_0_on_the_unlisted_target_warning(self):
+        """INV-006 both ways: a QUAL-1 error (a done story's tested target cited by no test) makes `doctor --ci` exit 1;
+        the warning for a tested target no story lists leaves it at 0."""
+        def ci() -> subprocess.CompletedProcess:
+            return subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
+                                  text=True, env=clean_env())
+
+        self.backlog(BOOK_001=None)
+        self.commit("docs: plan\n\nNo-story: docs")
+        run = ci()
+        self.assertTrue([w for w in warnings_in(run.stdout) if "NFR-001" in w], run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.backlog()
+        self.done("BOOK-001")
+        run = ci()
+        self.error_naming(run.stdout, "NFR-001", "QUAL-1")
+        self.assertEqual(run.returncode, 1, "INV-006: an error means a non-zero exit\n" + run.stdout)
+
+    # ── S5: a finished journey is walked by a test (JRN-1) ──
+
+    def test_PLAN_002_S5_a_journey_whose_serving_stories_are_all_done_needs_an_active_title_citing_it(self):
+        self.backlog()
+        self.story("BOOK-002", '["SC-002", "JRN-001"]')  # two stories serve the journey
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.assertNotIn("JRN-1", self.doctor())  # none done
+        self.done("BOOK-001", QUAL_TEST)
+        out = self.doctor()  # BOOK-002 still open: the journey isn't finished
+        self.assertNotIn("JRN-1", out)
+        self.healthy(out)
+        self.done("BOOK-002")
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+
+    def test_PLAN_002_S5_a_title_citing_the_journey_proves_it(self):
+        self.base()
+        self.done("BOOK-001", QUAL_TEST)
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+        self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + QUAL_TEST + JRN_TEST)
+        out = self.doctor()
+        self.assertNotIn("JRN-1", "\n".join(errors_in(out)))
+        self.healthy(out)
+
+    def test_PLAN_002_S5_a_skipped_journey_test_proves_nothing(self):
+        self.base()
+        self.write("tests/test_walk.py", JRN_SKIPPED_PY)
+        self.done("BOOK-001", QUAL_TEST)
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+
+    def test_PLAN_002_S5_a_journey_no_story_serves_is_not_finished(self):
+        """No serving story at all is PRD-1's error, never JRN-1's: 'every serving story is done' needs at least one."""
+        self.backlog()
+        self.story("BOOK-001", '["SC-001", "MET-001"]', '["NFR-001"]')
+        self.commit("docs: plan\n\nNo-story: docs")
+        self.done("BOOK-001", QUAL_TEST)
+        out = self.doctor()
+        self.error_naming(out, "JRN-001", "PRD-1")
+        self.assertNotIn("JRN-1", "\n".join(errors_in(out)))
+        self.story("BOOK-004", '["JRN-001"]')
+        self.commit("docs: BOOK-004 walks the journey\n\nNo-story: docs")
+        self.assertNotIn("JRN-1", "\n".join(errors_in(self.doctor())))  # open
+        self.done("BOOK-004")
+        self.error_naming(self.doctor(), "JRN-001", "JRN-1")
+
+
+class QualityProcessTextTest(unittest.TestCase):
+    """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
+
+    @staticmethod
+    def text(rel: str) -> str:
+        return (REPO / rel).read_text()
+
+    @staticmethod
+    def section(text: str, heading: str, level: str = "##") -> str:
+        """The text under a heading of `level` that starts with `heading`, up to the next heading of that level."""
+        m = re.search(rf"(?ms)^{level} {re.escape(heading)}[^\n]*\n(.*?)(?=^{level} |\Z)", text)
+        return m.group(1) if m else ""
+
+    # ── S1 ──
+
+    def test_PLAN_002_S1_the_question_bank_has_a_q_block_for_quality_targets(self):
+        text = self.text("skills/plan-intake/references/question-bank.md")
+        block = self.section(text, "Q")
+        self.assertTrue(block, "question-bank.md has a '## Q …' section")
+        rows = re.findall(r"(?m)^\|\s*(Q\d{2}[a-z]?)\s*\|(.*)$", block)
+        self.assertGreaterEqual(len(rows), 4, "the Q block's rows have ids Q01, Q02, …")
+        self.assertEqual(rows[0][0], "Q01")
+        for qid, rest in rows:
+            cells = [c.strip() for c in rest.split("|")]
+            self.assertGreaterEqual(len(cells), 2, f"{qid}: a question and what its answer must contain")
+            self.assertTrue(cells[0] and cells[1], f"{qid}: a question and what its answer must contain")
+        low = block.lower()
+        topics = {
+            "volume now and in 12 months": r"12 months",
+            "peak at once": r"at once|at the same time|concurrent|peak",
+            "response time of the main action": r"response time|how fast|answer within|\bms\b|seconds",
+            "availability and downtime": r"down",
+            "data that may be lost": r"\blos[te]\b|\blose\b",
+            "time to restore": r"restor|back (up|within)",
+            "retention": r"kept|keep|retention|retain",
+            "deletion": r"delet",
+            "accessibility level": r"accessib|wcag",
+            "who is told when it breaks": r"\btold\b|alert|notif",
+        }
+        for topic, pattern in topics.items():
+            with self.subTest(topic):
+                self.assertRegex(low, pattern, f"the Q block asks about {topic}")
+
+    def test_PLAN_002_S1_context_format_shows_quality_targets_in_the_nfr_format(self):
+        text = self.text("skills/plan-intake/references/context-format.md")
+        # The example is a fenced block with its own `## ` headings: read it up to the next file's section.
+        m = re.search(r"(?ms)^## constraints\.md[^\n]*\n(.*?)(?=^## environments\.md|\Z)", text)
+        constraints = m.group(1) if m else ""
+        self.assertTrue(constraints, "context-format.md has a '## constraints.md' section")
+        targets = self.section(constraints, "Quality targets")
+        self.assertTrue(targets, "constraints.md's example has a '## Quality targets' section")
+        self.assertRegex(targets, r"(?m)^- \[NFR-\d{3}\] \[MUST\] [^\n]*\d[^\n]*— check: test\b",
+                         "an example target: `- [NFR-001] [MUST] <a number> — check: test`")
+        for check in ("monitor", "review"):
+            self.assertIn(check, targets)
+
+    def test_PLAN_002_S1_the_prd_template_points_at_the_nfr_ids(self):
+        text = self.text("skills/project-new/references/prd-template.md")
+        beyond = self.section(text, "Requirements beyond features")
+        self.assertTrue(beyond, "prd-template.md has '## Requirements beyond features'")
+        self.assertRegex(beyond, r"NFR-")
+
+    # ── S6 ──
+
+    def test_PLAN_002_S6_rules_toml_has_qual_1_and_jrn_1(self):
+        rules = tomllib.loads(self.text("template/.keelokit/harness/rules.toml"))["rule"]
+        for rid in ("QUAL-1", "JRN-1"):
+            with self.subTest(rid):
+                found = [r for r in rules if r.get("id") == rid]
+                self.assertEqual(len(found), 1, f"one {rid} rule")
+                rule = found[0]
+                self.assertEqual(rule.get("level"), "MUST")
+                self.assertIn("script:.keelokit/bin/doctor.py", rule.get("enforced_by", []))
+                self.assertIn("ci:checks", rule.get("enforced_by", []))
+
+    def test_PLAN_002_S6_the_dimensions_nfr_row_names_the_listed_targets(self):
+        row = re.search(r"(?m)^\| `nfr` \|.*$", self.text("references/dimensions.md"))
+        self.assertTrue(row, "dimensions.md has an `nfr` row")
+        self.assertIn("NFR-", row.group(0))
+        self.assertIn("nfrs", row.group(0))
+        self.assertRegex(row.group(0), r"\bcheck\b")
+
+    def test_PLAN_002_S6_build_story_contract_names_targets_and_the_journey_test(self):
+        contract = self.section(self.text("skills/build-story/SKILL.md"), "2. Contract")
+        self.assertTrue(contract, "build-story has a '## 2. Contract' section")
+        self.assertIn("nfrs", contract, "each target the story lists (`nfrs`)")
+        self.assertRegex(contract, r"\bcheck\b", "with its check")
+        self.assertRegex(contract, r"(?is)JRN-.{0,300}(end-to-end|end to end|e2e)|(end-to-end|end to end|e2e).{0,300}JRN-",
+                         "the story that finishes a journey adds the end-to-end test titled with its JRN id")
+
+    def test_PLAN_002_S6_the_verifier_writes_nfr_and_jrn_tests(self):
+        mode_a = self.section(self.text("agents/verifier.md"), "Mode A")
+        self.assertTrue(mode_a, "verifier.md has '## Mode A'")
+        self.assertIn("NFR-", mode_a)
+        self.assertIn("JRN-", mode_a)
+        self.assertRegex(mode_a, r"(?i)title")
+
+    def test_PLAN_002_S6_check_bugbash_nfr_lens_walks_each_target(self):
+        text = self.text("skills/check-bugbash/SKILL.md")
+        self.assertRegex(text, r"(?is)`nfr`.{0,300}(quality target|NFR-)|(quality target|NFR-).{0,300}`nfr`",
+                         "the `nfr` lens walks each quality target")
+
+    def test_PLAN_002_S6_plan_backlog_assigns_targets_to_stories(self):
+        text = self.text("skills/plan-backlog/SKILL.md")
+        self.assertIn("nfrs", text)
+        self.assertIn("NFR-", text)
+
+    def test_PLAN_002_S6_backlog_readme_shows_nfrs_in_the_front_matter(self):
+        text = self.text("template/backlog/README.md")
+        block = re.search(r"(?s)```\n\+\+\+\n(.*?)\n\+\+\+\n```", text)
+        self.assertTrue(block, "template/backlog/README.md has a front matter example")
+        self.assertRegex(block.group(1), r"(?m)^nfrs\s*=\s*\[")
+
+
+if __name__ == "__main__":
+    unittest.main()

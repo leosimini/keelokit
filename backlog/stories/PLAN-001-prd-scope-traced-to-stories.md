@@ -4,7 +4,7 @@ epic = "PLAN"
 title = "Every line of the PRD has an id, and the backlog provably covers it"
 wave = 40
 depends_on = []
-touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", ".keelokit/critical.toml", "template/.keelokit/harness/rules.toml", "skills/project-new/", "skills/plan-backlog/", "skills/plan-intake/", "template/backlog/README.md", "tests/test_doctor_prd.py", "tests/", "README.md", "README.es.md", "CHANGELOG.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md"]
+touches = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py", ".keelokit/critical.toml", "template/.keelokit/harness/rules.toml", "skills/project-new/", "skills/plan-backlog/", "skills/plan-intake/", "template/backlog/README.md", "tests/test_doctor_prd.py", "tests/", "README.md", "README.es.md", "CHANGELOG.md", "docs/escapes.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md"]
 dimensions = ["dx", "docs", "logic", "integrity"]
 invariants = ["INV-006"]
 risky = true
@@ -125,3 +125,9 @@ alike, `## Unreleased` has the user-facing line and an `### Upgrading from 0.17.
 recorded below, `Story: PLAN-001` trailer on the completing commit.
 
 ## Breaker rounds
+- Round 1 · head e45fca763f548c4c7b6ed964cae8979fff0d8d5d · 5 findings: ESC-622, ESC-623, ESC-624, ESC-625, ESC-626 · fixed in 67ae54e (tests), b707617
+  - MEDIUM: an In line with a malformed id or another bullet was never read (ESC-622); a bold bucket heading with text after the bold kept the previous bucket (ESC-623). LOW: ids in fenced code blocks counted (ESC-624); a journey ending in punctuation lost its lines (ESC-625); two regexes took time with the square of odd input (ESC-626).
+  - Held: per-id errors, Spanish headings, CRLF and BOM, non-UTF-8, every malformed serves, vague phrases outside comments, 200k scope lines in 1 s, INV-006 on every probe, both copies alike.
+- Round 2 · head c5d11b1d976a6d76ed1d98dc8cd7a63c3f0dce29 · 5 findings: ESC-650, ESC-651, ESC-652, ESC-653, ESC-654 · fixed in 28f72b1 (tests), fdb55a1
+  - MEDIUM: a scope bullet with no id, or an id spelled another way, was skipped (ESC-650); deleting `serves` from a done story in a pull request turned an unserved In line into a warning (ESC-651). LOW: an id cited in another section read as defined twice (ESC-652); a journey naming a malformed id and a bracketed metric id passed unread (ESC-653); many distinct malformed tokens took quadratic time (ESC-654).
+  - Held: both copies alike on every probe, INV-006, no traceback, malformed serves flagged, fences and comments hide ids.

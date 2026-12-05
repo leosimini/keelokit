@@ -125,6 +125,13 @@ Write the story's done-contract as a checklist and show it in one block, then co
 - each scenario `<ID>.S<n>`;
 - each invariant the story lists (`invariants`), with its class and the test that class calls
   for, from `${CLAUDE_PLUGIN_ROOT}/references/invariants.md`;
+- each quality target the story lists (`nfrs`, `NFR-nnn` in `docs/context/constraints.md`), with
+  its `check`: `test` → a test titled with the NFR id proves the number on seeded volume (QUAL-1);
+  `monitor` → the alert or dashboard that watches it, named for `/keelokit:ship-setup`; `review` →
+  a line in the addendum saying who judged it and how;
+- when the story finishes a journey (it is the last open story whose `serves` lists that
+  `JRN-nnn`), the end-to-end test that walks the journey from its first step to its last, titled
+  with the JRN id (JRN-1);
 - for each declared dimension, its lines from `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`;
 - dimensions the `touches` imply but the story forgot (a screen → `ux`, `ui`, `i18n`, `a11y`; a
   critical area → `integrity`): add them to the story's front matter now;

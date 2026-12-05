@@ -13,8 +13,8 @@ when its state is `on-trunk` or later.
 ## 1. Epics
 
 3–7 epics that map to the PRD's in-scope capabilities, each with: id (short uppercase word,
-e.g. `AUTH`), goal in one sentence, the PRD line it serves, and what is explicitly outside it.
-Anything in the PRD's "out" list never becomes a story.
+e.g. `AUTH`), goal in one sentence, the PRD lines it serves (`SC-nnn`), and what is explicitly
+outside it. Anything in the PRD's Later or Out bucket never becomes a story.
 
 ## 2. Stories
 
@@ -27,7 +27,10 @@ Anything in the PRD's "out" list never becomes a story.
   `${CLAUDE_PLUGIN_ROOT}/references/dimensions.md`: a screen implies at least `ux`, `ui`, `i18n`,
   `a11y`; an endpoint implies `api`, `contract`, `auth`), and `invariants` (the `INV-nnn` from
   `docs/context/domain.md` the story must keep; listing any means declaring `integrity`, and
-  touching a critical area from `.keelokit/critical.toml` means both). No `status`. Optional
+  touching a critical area from `.keelokit/critical.toml` means both), and `serves` (the PRD ids
+  it delivers: In lines `SC-nnn`, journeys `JRN-nnn`, metrics `MET-nnn`; never a Later or Out
+  line), and `nfrs` (the quality targets, `NFR-nnn` in `docs/context/constraints.md`, the story
+  can break; listing any means declaring `nfr`). No `status`. Optional
   `origin` when the story comes from somewhere other than the first plan:
   `"bugbash:<date> <finding id>"` or `"feature:<date>"` (a later feature intake).
 - Body sections, in order:
@@ -59,12 +62,35 @@ Anything in the PRD's "out" list never becomes a story.
 - Stories already done (`on-trunk` or later in `python3 .keelokit/bin/ledger.py`) are never edited,
   renumbered or deleted; changes to done work become new stories. While the ledger says `unknown`,
   treat every story as possibly done: `ledger.py` says why (a cut history: `ledger.py history --ensure`).
-- Every PRD in-scope line is covered by at least one story; every story traces to one.
+- After a PRD amendment (a feature intake, approved by the person), plan the new lines as new
+  stories with `origin = "feature:<date>"`, each one serving their new ids.
+- A done story whose line moved to Out is never edited. The amendment added an In line for the
+  removal (`[SC-031] (must) Remove <capability>`): propose a new story that removes the capability
+  and serves that line, or moving the line back to In.
+- Moving a line back to In goes through plan-intake's feature mode, never here: a Changes row and
+  the person's approval come first, then the stories.
+- An open story whose line moved to Later or Out is dropped (its id is never reused), or re-pointed
+  to In ids in `serves` when it still delivers one.
+- Every In line and every journey of the PRD is served by at least one story; every story
+  `serves` at least one id. A PRD without ids (written before them) gets them now: number its
+  lines, keep the buckets, and add `serves` to every open story.
+- Every metric measured in the product (a count of bookings, not a survey) gets a story that
+  instruments it — an event, a query or a report — and serves its `MET-nnn`.
+- Every quality target (`NFR-nnn` under `## Quality targets` in `docs/context/constraints.md`) is
+  assigned to the stories that can break it: each one lists it in `nfrs` and declares the `nfr`
+  dimension (the day list's response time → every story that changes that list or its query). A
+  `check: test` target no story lists is a warning; a story that lists one proves it with a test
+  titled with its id once done (QUAL-1).
+- The story that finishes a journey (the last of its serving stories in wave order) walks it end to
+  end in a test titled with its `JRN-nnn` (JRN-1): say so in its acceptance criteria.
+- `python3 .keelokit/bin/doctor.py` checks all of this (rules PRD-1, QUAL-1, JRN-1): an open story
+  without `serves`, an id the PRD doesn't define, a Later or Out line served, an In line or journey
+  no story serves, `nfrs` naming a target constraints.md doesn't define or without `nfr`.
 
 ## 4. Prioritise and wave
 
-1. Order: what unblocks the most first (foundations, then the core user journey), then PRD
-   priority, then risk (unknowns early).
+1. Order: dependencies first (foundations, then the core user journey), then the PRD priority of
+   the In lines a story serves: must, then should, then could; then risk (unknowns early).
 2. Waves: a story goes in the earliest wave where all `depends_on` are in earlier waves **and**
    its `touches` don't overlap any other story in the same wave (same file, or one path inside
    another) **and** it shares no critical area with another story of the wave. Overlap → next

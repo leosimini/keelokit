@@ -21,6 +21,10 @@ something the profile doesn't, update the profile first (`/keelokit:check-health
 skipped lens in the report with its reason. The
 `integrity` lens attacks every invariant in `docs/context/domain.md` with its class's attack from
 `${CLAUDE_PLUGIN_ROOT}/references/invariants.md`, the way `agents/breaker.md` does for one story.
+The `nfr` lens walks each quality target (`NFR-nnn` under `## Quality targets` in
+`docs/context/constraints.md`) against seeded volume at the target's own number: it measures a
+`check: test` target in the running app, checks that the alert or dashboard a `check: monitor` target
+names exists and fires, and judges a `check: review` target as its line says.
 
 ## How it runs
 

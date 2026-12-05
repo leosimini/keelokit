@@ -90,11 +90,13 @@ Before writing it, say what a PRD is: the Product Requirements Document — what
 builds, what it deliberately leaves out, and which numbers will say it worked; what isn't in it
 doesn't get built.
 
-Write `docs/prd.md` from the context using `references/prd-template.md`. Every metric has a
-number and a date; every scope line is either in or out. Anything the context doesn't support
-becomes a gap in `docs/context/gaps.md`, not an assumption. Refresh the dashboard and show in the
-chat the **scope** (every in and out line) and the **metrics** (metric, target, date). Then ask
-for approval.
+Write `docs/prd.md` from the context using `references/prd-template.md`. Every line gets its id
+(`SC-nnn`, `JRN-nnn`, `MET-nnn`). Every metric has a number, a date and how it is measured; every
+scope line is In, Later or Out, and every In line has a priority: must, should or could. Anything
+the context doesn't support becomes a gap in `docs/context/gaps.md`, not an assumption. Refresh the
+dashboard and show in the chat the **scope** by bucket (In with each line's priority, then Later,
+then Out), the **key journeys** (each with the In lines it walks) and the **metrics** (metric,
+target, date). Then ask for approval.
 
 ## 3. Stack
 

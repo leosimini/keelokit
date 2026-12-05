@@ -32,7 +32,10 @@ backlog stories are well-formed, an open one has its five sections and a "Does N
 more than 12 scenarios or 10 touches is a warning to split it), stories in one wave don't touch the same paths or the same
 critical area, a story touching a critical area declares `integrity` and its invariants, and every
 scenario and invariant of a done story is cited by an active test title; the escape log names the
-check each escaped bug left behind. Status is never stored in a file (INV-005, read through the ledger).
+check each escaped bug left behind; docs/prd.md's ids are well formed, open stories serve only its in-scope ids
+and every In line and journey is served (PRD-1); the quality targets in docs/context/constraints.md are well formed,
+every tested one a done story lists is cited by an active test title (QUAL-1), and a journey whose serving stories are
+all done is too (JRN-1). Status is never stored in a file (INV-005, read through the ledger).
 """
 import sys
 
@@ -240,7 +243,7 @@ SHAPES = {
     # Story front matter (backlog/README.md).
     "backlog/stories/*.md": ({"id": "text", "epic": "text", "title": "text", "wave": "whole", "depends_on": "texts",
                               "touches": "texts", "dimensions": "texts", "invariants": "texts", "origin": "text",
-                              "upkeep": "text"}, {}),
+                              "upkeep": "text", "serves": "texts", "nfrs": "texts"}, {}),
 }
 
 GATES = {
@@ -2216,7 +2219,7 @@ def check_context() -> tuple[int, int]:
     for f in CONTEXT_FILES[:-1]:
         if (text := read(ctx / f)) is None:
             continue
-        low = re.sub(r"(?s)<!--.*?-->", "", text).lower()
+        low = strip_comments(text).lower()
         for phrase in VAGUE:
             if phrase in low:
                 errors.append(f"docs/context/{f}: vague phrase '{phrase}' — replace with a number, name or check")
@@ -2232,7 +2235,7 @@ def check_invariants() -> dict[str, str]:
     found: dict[str, str] = {}
     if not path.exists() or (text := read(path)) is None:
         return found
-    text = re.sub(r"(?s)<!--.*?-->", "", text)
+    text = strip_comments(text)
     for iid, rest in INV_DEF_RE.findall(text):
         m = INV_CLASS_RE.search(rest)
         if iid in found:
@@ -2240,6 +2243,45 @@ def check_invariants() -> dict[str, str]:
         if not m or m.group(1) not in INVARIANT_CLASSES:
             errors.append(f"docs/context/domain.md: {iid} needs 'class: <{'|'.join(sorted(INVARIANT_CLASSES))}>'")
         found[iid] = m.group(1) if m else "?"
+    return found
+
+
+# ── Quality targets (PLAN-002): `- [NFR-001] [MUST] … within 800 ms … — check: test (S1)` in docs/context/constraints.md ──
+CONSTRAINTS_PATH = "docs/context/constraints.md"
+NFR_DEF_RE = re.compile(r"^\s*[-*]\s*\[(NFR-\d{3})\](.*)$")
+NFR_LEVEL_RE = re.compile(r"\s*\[(?:MUST|SHOULD)\]")  # right after the id
+NFR_CHECK_RE = re.compile(r"\bcheck:[ \t]*([A-Za-z]*)")
+NFR_SOURCE_RE = re.compile(r"\(S\d+\)")  # the source note, `(S1)`: no number of the target's
+NFR_CHECKS = ("test", "monitor", "review")
+
+
+def check_quality_targets() -> dict[str, str]:
+    """Quality targets defined in docs/context/constraints.md, comments left out: id → its check (test, monitor or
+    review; "?" when it has none). An id defined twice, or a target without [MUST] or [SHOULD] right after the id, a
+    number in its own text (not in the id, not in the source note) or `check: test|monitor|review`, is an error naming
+    the id."""
+    path = ROOT / CONSTRAINTS_PATH
+    found: dict[str, str] = {}
+    if not path.exists() or (text := read(path)) is None:
+        return found
+    for line in strip_comments(text).splitlines():
+        if not (m := NFR_DEF_RE.match(line)):
+            continue
+        nid, rest = m.groups()
+        if nid in found:
+            errors.append(f"{CONSTRAINTS_PATH}: {nid} is defined twice — an id is unique and never reused")
+            continue
+        level = NFR_LEVEL_RE.match(rest)
+        body = rest[level.end():] if level else rest
+        check = NFR_CHECK_RE.search(body)
+        kind = check.group(1).lower() if check else ""
+        target = NFR_SOURCE_RE.sub("", body[:check.start()] if check else body)
+        missing = [what for what, ok in (("[MUST] or [SHOULD] right after the id", level),
+                                         ("a number (800 ms, 50 at once, 24 h, 99.9%)", re.search(r"\d", target)),
+                                         ("'— check: test', 'monitor' or 'review'", kind in NFR_CHECKS)) if not ok]
+        if missing:
+            errors.append(f"{CONSTRAINTS_PATH}: quality target {nid} needs {', '.join(missing)}")
+        found[nid] = kind if kind in NFR_CHECKS else "?"
     return found
 
 
@@ -2696,7 +2738,249 @@ def upkeep_story(meta: dict, valid: dict[str, str | None]) -> bool:
     return meta.get("upkeep") in UPKEEP and meta.get("risky") is True and valid.get(meta.get("id")) == meta["upkeep"]
 
 
-def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
+# ── PRD-1 (PLAN-001): the PRD's lines have ids, and every story says which ones it serves ──
+PRD_PATH = "docs/prd.md"
+# The sections that define ids; an id anywhere else is a reference (ESC-652). English or Spanish headings.
+PRD_SECTIONS = (("scope", "scope|alcance"), ("journeys", "key journeys|journeys|recorridos"),
+                ("metrics", "success metrics|metrics|métricas|metricas"))
+# The bold run starting a line in Scope names its bucket: `**In (MVP):**`, `**In** (MVP):`, `**Después:**`.
+PRD_BUCKETS = (("In", "in|dentro"), ("Later", "later|después|despues|más adelante|mas adelante"), ("Out", "out|fuera"))
+PRD_BOLD_RE = re.compile(r"\s*\*\*([^*]+)\*\*")  # matched from the start only: linear (ESC-626)
+PRD_BULLET_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")  # a list item, its checkbox left out
+PRD_START_RE = re.compile(r"(?:\*\*)?\[([^\]\n]{0,40})\](?:\*\*)?\s*(.*)")  # `[SC-001] …`, `**[SC-001]** …`
+PRD_LIKE_RE = re.compile(r"(?i)\s*(?:sc|jrn|met)(?![a-z])")  # what reads as an id: `sc-004`, `SC_004`, `MET 002`
+PRD_TOKEN_RE = re.compile(r"\[((?:SC|JRN|MET)-\d+)\]")  # a bracketed id, any digit count
+PRD_SC_RE = re.compile(r"\[(SC-\d{3})\]")
+PRD_ID_RE = re.compile(r"^(?:SC|JRN|MET)-\d{3}$")
+PRD_SHOWN = 20  # malformed ids named one by one; past it, a count
+
+
+def strip_comments(text: str) -> str:
+    """The text without `<!-- … -->` comments, in one pass (a lazy regex backtracks on many unclosed openers,
+    ESC-626). An opener never closed is no comment: what follows it is read."""
+    kept, i = [], 0
+    while (start := text.find("<!--", i)) != -1:
+        end = text.find("-->", start + 4)
+        if end == -1:
+            break
+        kept.append(text[i:start])
+        i = end + 3
+    kept.append(text[i:])
+    return "".join(kept)
+
+
+def read_prd() -> dict | None:
+    """docs/prd.md's ids, comments and fenced code blocks left out (ESC-624); None when there is no PRD.
+    An id is defined only in its own section (ESC-652): SC in Scope, JRN in Key journeys, MET in the metrics table.
+    There, every list item under a bucket heading starts with [SC-nnn], every journey bullet with [JRN-nnn] and every
+    metrics row with MET-nnn (bracketed or not), or it is a problem: "without an id", or "malformed" when it starts
+    with something that reads as one (ESC-622, ESC-650). In Scope any other line carrying [SC-nnn] defines it too.
+    `scope`: SC id → (bucket or None, priority or None); `journeys`: JRN id → (the SC ids its last parentheses name,
+    the malformed names there); `metrics`: MET id → (target, by, how); `twice`: ids defined again; `malformed`: token
+    → (its section, message); `unnamed`: lines without an id; `text`: the PRD read. Every pattern is anchored or
+    linear, every seen-check a dict or set (ESC-626, ESC-654)."""
+    path = ROOT / PRD_PATH
+    if not path.exists() or (text := read(path)) is None:
+        return None
+    prd: dict = {"scope": {}, "journeys": {}, "metrics": {}, "twice": [], "malformed": {}, "unnamed": []}
+    seen: set[str] = set()
+    read_lines: list[str] = []
+    section, bucket, fence, header = None, None, "", False
+
+    def malformed(token: str, what: str) -> None:
+        prd["malformed"].setdefault(token, (section, f"{token} is a malformed id: {what} (PRD-1)"))
+
+    for line in strip_comments(text).splitlines():
+        line = line.rstrip()
+        mark = line.lstrip()[:3]
+        if fence:  # inside a fenced code block: an example, not the PRD
+            fence = "" if mark == fence else fence
+            continue
+        if mark in ("```", "~~~"):
+            fence = mark
+            continue
+        read_lines.append(line)
+        for token in PRD_TOKEN_RE.findall(line):
+            if not PRD_ID_RE.match(token):
+                malformed(token, "three digits, e.g. " + token.split("-")[0] + "-001")
+        is_row = line.lstrip().startswith("|")
+        row_header, header = is_row and not header, is_row  # a table's first row is its header
+        if line.startswith("#"):
+            title = line.lstrip("#").strip()
+            section = next((name for name, words in PRD_SECTIONS if re.match(rf"(?i)(?:{words})\b", title)), None)
+            bucket = None
+            continue
+        line_id, rest = None, ""
+        bullet = PRD_BULLET_RE.match(line)
+        start = PRD_START_RE.match(bullet.group(1)) if bullet else None
+        if section == "scope":
+            if (m := PRD_BOLD_RE.match(line)) and not bullet:  # a bold run naming no bucket keeps it (ESC-623)
+                label = m.group(1).strip()
+                bucket = next((name for name, words in PRD_BUCKETS if re.match(rf"(?i)(?:{words})\b", label)), bucket)
+            elif bullet and bucket and not (start and re.fullmatch(r"SC-\d{3}", start.group(1))):
+                if start and PRD_LIKE_RE.match(start.group(1)):
+                    malformed(f"[{start.group(1)}]", "a scope line starts with [SC-nnn], three digits")
+                else:
+                    prd["unnamed"].append(f"scope line without an id under {bucket}: '{one_line(line.strip(), 60)}' "
+                                          "— start it with [SC-nnn]")
+            elif start and re.fullmatch(r"SC-\d{3}", start.group(1)):
+                line_id, rest = start.group(1), start.group(2)
+            elif m := PRD_SC_RE.search(line):  # any other line of Scope carrying an SC id (ESC-622)
+                line_id, rest = m.group(1), line[m.end():].strip()
+        elif section == "journeys" and bullet:
+            if start and re.fullmatch(r"JRN-\d{3}", start.group(1)):
+                line_id, rest = start.group(1), start.group(2)
+            elif start and PRD_LIKE_RE.match(start.group(1)):
+                malformed(f"[{start.group(1)}]", "a journey starts with [JRN-nnn], three digits")
+            else:
+                prd["unnamed"].append(f"journey without an id: '{one_line(line.strip(), 60)}' — start it with [JRN-nnn]")
+        elif section == "metrics" and is_row and not row_header and not DELIMITER.match(line):
+            cell = cells_of(line)[0]
+            cell = cell[1:-1] if cell.startswith("[") and cell.endswith("]") else cell  # `[MET-002]` too (ESC-653)
+            if re.fullmatch(r"MET-\d{3}", cell):
+                line_id = cell
+            elif PRD_LIKE_RE.match(cell):
+                malformed(cell, "a metric's Id is MET-nnn, three digits")
+            else:
+                prd["unnamed"].append(f"metric row without an id: '{one_line(line.strip(), 60)}' — its Id is MET-nnn")
+        if line_id is None:
+            continue
+        if line_id in seen:
+            prd["twice"].append(line_id)
+            continue
+        seen.add(line_id)
+        if line_id.startswith("SC-"):
+            priority = re.match(r"\((must|should|could)\)", rest)
+            prd["scope"][line_id] = (bucket, priority and priority.group(1))
+        elif line_id.startswith("JRN-"):
+            last = re.search(r"\(([^()]*)\)$", rest.rstrip(" \t.,;:!"))  # `(SC-001, SC-002).` too (ESC-625)
+            names = [n.strip(" []") for n in last.group(1).split(",")] if last else []
+            prd["journeys"][line_id] = ([n for n in names if re.fullmatch(r"SC-\d{3}", n)],
+                                        [n for n in names if PRD_LIKE_RE.match(n) and not re.fullmatch(r"SC-\d{3}", n)])
+        else:
+            cells = cells_of(line) + ["", "", "", "", ""]  # Id | Metric | Target | By | How it is measured
+            prd["metrics"][line_id] = (cells[2], cells[3], cells[4])
+    prd["text"] = "\n".join(read_lines)
+    return prd
+
+
+def check_prd(stories: dict, done: set[str], valid: dict[str, str | None], gap: str | None,
+              trunk_done: dict[str, dict], checked: set[str], corpus: str) -> None:
+    """PRD-1: docs/prd.md's ids are well formed, every open story serves ids the PRD defines in scope, and every In
+    line and journey is served by a story (a metric: a warning). Off, with one warning, while the PRD has no SC id;
+    silent with no PRD. A done story was planned before: what it serves is at most a warning (PLAN-001, S4), and while
+    one has no serves an unserved In line or journey is a warning too: it may be that story's work (ESC-620). In a pull
+    request a done story serves what the trunk's copy says too (`trunk_done`, HARN-029): stripping its serves there
+    takes nothing away (ESC-651). Vague phrases are checked only once PRD-1 is on, on purpose: a PRD written before the
+    ids never turns red.
+    JRN-1 (PLAN-002): a journey whose serving stories are all done (one at least, and one of them `checked`: not
+    reconstructed) is cited by an active test title in `corpus`. An unknown done state leaves `done` empty: no JRN-1."""
+    prd = read_prd()
+    if prd is None:
+        return
+    scope, journeys, metrics = prd["scope"], prd["journeys"], prd["metrics"]
+    if not scope and not any(where == "scope" or t.upper().startswith(("SC", "[SC"))
+                             for t, (where, _) in prd["malformed"].items()):
+        warnings.append(f"rule PRD-1 is off: {PRD_PATH} has no scope ids ([SC-001]) yet; run /keelokit:plan-backlog "
+                        "to re-plan, it adds the ids and each open story's serves (CHANGELOG: Upgrading from 0.17.x)")
+        return
+    low = prd["text"].lower()
+    for phrase in VAGUE:
+        if phrase in low:
+            errors.append(f"{PRD_PATH}: vague phrase '{phrase}' — replace with a number, name or check")
+    bad = [message for _, message in prd["malformed"].values()]
+    errors.extend(f"{PRD_PATH}: {message}" for message in bad[:PRD_SHOWN])
+    if len(bad) > PRD_SHOWN:
+        errors.append(f"{PRD_PATH}: {len(bad) - PRD_SHOWN} more malformed ids (PRD-1)")
+    errors.extend(f"{PRD_PATH}: {problem} (PRD-1)" for problem in prd["unnamed"])
+    for iid in prd["twice"]:
+        errors.append(f"{PRD_PATH}: {iid} is defined twice — an id is unique and never reused (PRD-1)")
+    for iid, (bucket, priority) in scope.items():
+        if bucket is None:
+            errors.append(f"{PRD_PATH}: {iid} is under no **In**, **Later** or **Out** heading (PRD-1)")
+        elif bucket == "In" and priority is None:
+            errors.append(f"{PRD_PATH}: In line {iid} needs (must), (should) or (could) right after the id (PRD-1)")
+    for iid, (names, misnamed) in journeys.items():
+        if not names and not misnamed:
+            errors.append(f"{PRD_PATH}: journey {iid} names no in-scope line; end it with the ones it walks, "
+                          "e.g. (SC-001, SC-002) (PRD-1)")
+        for name in misnamed:  # ESC-653
+            errors.append(f"{PRD_PATH}: journey {iid} names {name}, a malformed id: SC-nnn, three digits (PRD-1)")
+        for sc in names:
+            if sc not in scope:
+                errors.append(f"{PRD_PATH}: journey {iid} names {sc}, which the PRD doesn't define (PRD-1)")
+            elif scope[sc][0] in ("Later", "Out"):
+                errors.append(f"{PRD_PATH}: journey {iid} names {sc}, a {scope[sc][0]} line: a journey walks In lines "
+                              "only (PRD-1)")
+    for iid, (target, by, how) in metrics.items():
+        missing = [what for what, ok in (("a number in Target", re.search(r"\d", target)),
+                                         ("a date in By", re.search(r"\d", by)), ("how it is measured", how)) if not ok]
+        if missing:
+            errors.append(f"{PRD_PATH}: metric {iid} needs {', '.join(missing)} (PRD-1)")
+    defined = {**{i: b for i, (b, _) in scope.items()}, **dict.fromkeys(journeys, "journey"),
+               **dict.fromkeys(metrics, "metric")}
+
+    def serves_of(meta: dict) -> list[str]:
+        serves = meta.get("serves")
+        return [i for i in serves if isinstance(i, str)] if isinstance(serves, list) else []
+
+    planned = [sid for sid, meta in stories.items() if not upkeep_story(meta, valid)]  # upkeep stories serve nothing
+    serving = {sid: serves_of(stories[sid]) for sid in planned}
+    for sid, meta in trunk_done.items():  # in a pull request: the trunk's copy of a done story counts too
+        if sid in serving or sid not in stories:
+            serving[sid] = serving.get(sid, []) + serves_of(meta)
+    for sid in planned:
+        ids = serves_of(stories[sid])
+        problems = [] if ids or sid in done else [
+            'no serves: list the PRD ids it delivers, e.g. serves = ["SC-001", "JRN-001"]']
+        for i in ids:
+            if not PRD_ID_RE.match(i):
+                problems.append(f"serves '{i}', which is no PRD id (SC-nnn, JRN-nnn or MET-nnn)")
+            elif i not in defined:
+                problems.append(f"serves {i}, which {PRD_PATH} doesn't define")
+            elif defined[i] in ("Later", "Out"):
+                problems.append(f"serves {i}, which {PRD_PATH} puts in {defined[i]}: no story builds what the PRD "
+                                "leaves for later or out")
+        for problem in problems:
+            if sid in done:  # planned before the line moved or the ids existed: visible, never red
+                warnings.append(f"story {sid} is done but {problem} (PRD-1)")
+            elif gap:  # it may be done: no red CI for lack of history
+                warnings.append(f"story {sid}: {problem} (PRD-1; done state unknown, an error if it is not done)")
+            else:
+                errors.append(f"story {sid}: {problem} (PRD-1)")
+    if not planned:  # nothing planned yet: nothing to cover the PRD with
+        return
+    served = {i for ids in serving.values() for i in ids}
+    # A done story built before the ids has no serves and is never edited: what only it delivers reads as unserved.
+    # While one exists (or any story without serves may be done), an unserved line is a warning (ESC-620).
+    unsaid = [sid for sid, ids in serving.items() if not ids and (sid in done or sid in trunk_done or gap)]
+    unserved = warnings if unsaid else errors
+    who = "stories that may be done" if gap else "done stories"
+    may = (f"; {who} without serves ({', '.join(unsaid[:3])}{', …' if len(unsaid) > 3 else ''}) may serve it"
+           if unsaid else "")
+    for iid, (bucket, priority) in scope.items():
+        if bucket == "In" and iid not in served:
+            unserved.append(f"{PRD_PATH}: {iid} ({priority or 'no priority'}) is served by no story — plan one, or "
+                            f"move the line to Later{may} (PRD-1)")
+    for iid in journeys:
+        if iid not in served:
+            unserved.append(f"{PRD_PATH}: journey {iid} is served by no story{may} (PRD-1)")
+    walkers: dict[str, list[str]] = {}  # journey → the stories that serve it
+    for sid, ids in serving.items():
+        for i in set(ids) & journeys.keys():
+            walkers.setdefault(i, []).append(sid)
+    for iid, sids in walkers.items():
+        if (all(s in done or s in trunk_done for s in sids) and any(s in checked for s in sids)
+                and not re.search(rf"\b{re.escape(iid)}\b", corpus)):
+            errors.append(f"journey {iid}: every story that serves it is done ({', '.join(sorted(sids))}) but no active "
+                          f"test title cites {iid}: the story that finished it adds the end-to-end test (JRN-1)")
+    for iid in metrics:
+        if iid not in served:
+            warnings.append(f"{PRD_PATH}: metric {iid} is served by no story — plan one that instruments it (an event, "
+                            "a query or a report)")
+
+
+def check_backlog(invariants: dict[str, str], areas: list[dict], targets: dict[str, str]) -> dict:
     stories = {}
     for path in sorted((ROOT / "backlog/stories").glob("*.md")):
         meta = read_story(path)
@@ -2773,6 +3057,11 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             errors.append(f"story {sid}: declares 'integrity' — list the invariants it must keep (invariants = [\"INV-001\"])")
         if invs and "integrity" not in (dims or []):
             errors.append(f"story {sid}: lists invariants — declare the 'integrity' dimension too")
+        nfrs = meta.get("nfrs", [])
+        if unknown := [i for i in nfrs if i not in targets]:
+            errors.append(f"story {sid}: nfrs {', '.join(unknown)} are not defined in {CONSTRAINTS_PATH}")
+        if nfrs and "nfr" not in (dims or []):
+            errors.append(f"story {sid}: lists nfrs — declare the 'nfr' dimension too")
         if (hit := areas_hit(meta.get("touches", []), areas)) and "integrity" not in (dims or []):
             if sid not in done and gap:  # it may be done: no red CI for lack of history
                 warnings.append(f"story {sid}: touches critical area {', '.join(hit)} without 'integrity'; its done state is unknown "
@@ -2786,6 +3075,10 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     if stories:
         for iid in sorted(set(invariants) - kept):
             warnings.append(f"invariant {iid} ({invariants[iid]}) is kept by no story yet")
+        listed = {i for m in stories.values() for i in m.get("nfrs", [])}
+        for nid in sorted(i for i, check in targets.items() if check == "test" and i not in listed):
+            warnings.append(f"quality target {nid} (check: test) is listed by no story yet — the stories that can "
+                            "break it list it in nfrs (/keelokit:plan-backlog)")
     # Upkeep stories (HARN-024) all share wave 0 and their touches, and wait for a person, not a builder: two open at
     # once are no wave clash, and none is offered as the next story to build (breaker round 2)
     pending = [s for s in stories if s not in done and not upkeep_story(stories[s], valid)]
@@ -2807,16 +3100,18 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
     # HARN-029 (ESC-815): in a pull request, a story done on the trunk is judged with the trunk's scenarios and
     # invariants too, the pull request's on top: deleting, stripping or renaming its file, or dropping a scenario or an
     # invariant from it, takes nothing out of TRACE-1 and INV-1
-    judged = {sid: (list(stories[sid]["_scenarios"]), list(stories[sid].get("invariants", []))) for sid in checked}
+    judged = {sid: (list(stories[sid]["_scenarios"]), list(stories[sid].get("invariants", [])),
+                    list(stories[sid].get("nfrs", []))) for sid in checked}
     for sid, meta in trunk.items():
         r = by_path.get(meta["_path"]) or records.get(sid)
         if not r or r.get("state") not in ON_TRUNK or r.get("reconstructed") is True:
             continue
         if sid in stories and sid not in checked and sid in done:
             continue  # the tree's copy is an upkeep story the ledger holds valid
-        scenarios, invs = judged.get(sid, ([], []))
+        scenarios, invs, nfrs = judged.get(sid, ([], [], []))
         judged[sid] = (scenarios + [s for s in meta["_scenarios"] if s not in scenarios],
-                       invs + [i for i in meta.get("invariants", []) if isinstance(i, str) and i not in invs])
+                       invs + [i for i in meta.get("invariants", []) if isinstance(i, str) and i not in invs],
+                       nfrs + [i for i in meta.get("nfrs", []) if isinstance(i, str) and i not in nfrs])
     checked = set(judged)
     corpus = cited_titles() if checked else ""
     # One pass over the titles, not one search per done story (NFR-1): every `<text>.S<n>` citation
@@ -2835,6 +3130,14 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
         unproven = [i for i in judged[sid][1] if not proven[i]]
         if unproven:
             errors.append(f"story {sid} is done but no active test title cites invariant {', '.join(unproven)} (INV-1)")
+        # QUAL-1 (PLAN-002): as INV-1, for the quality targets it lists whose check is a test (monitor, review: none)
+        for i in judged[sid][2]:
+            if i not in proven and targets.get(i) == "test":
+                proven[i] = bool(re.search(rf"\b{re.escape(i)}\b", corpus))
+        unproven = [i for i in judged[sid][2] if targets.get(i) == "test" and not proven[i]]
+        if unproven:
+            errors.append(f"story {sid} is done but no active test title cites quality target {', '.join(unproven)} "
+                          "(QUAL-1)")
     waves = {sid: m.get("wave", 99) for sid, m in stories.items()}
     ready = [] if gap else [
         sid for sid, m in stories.items()
@@ -2846,6 +3149,10 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
             ready.append(i)
             waves[i] = r["wave"] if isinstance(r.get("wave"), int) and not isinstance(r.get("wave"), bool) else 99
     ready.sort(key=lambda s: (waves[s], s))
+    # HARN-029: in a pull request, the trunk's copy of a done story says what it serves too (ESC-651)
+    trunk_done = {sid: m for sid, m in trunk.items()
+                  if (r := by_path.get(m["_path"]) or records.get(sid)) and r.get("state") in ON_TRUNK}
+    check_prd(stories, done, valid, gap, trunk_done, checked, corpus)
     return {"total": total, "done": done, "done_count": done_count, "ready": ready, "stories": stories,
             "unknown": gap, "reconstructed": reconstructed}
 
@@ -2970,10 +3277,11 @@ def main() -> int:
     ledger_line = check_ledger(rules, excepted)
     gaps, blocking = check_context()
     invariants = check_invariants()
+    targets = check_quality_targets()
     areas, _ = load_critical()
     areas = with_trunk_areas(areas)
     escapes = check_escapes()
-    backlog = check_backlog(invariants, areas)
+    backlog = check_backlog(invariants, areas, targets)
     gates = gate_state()
     answers = ROOT / ".keelokit/answers.yml"
     layout = "harness" if answers.exists() and re.search(r"(?m)^mode: harness$", read(answers) or "") else "project"

@@ -60,3 +60,8 @@ Scenario: [S4] The router offers the path
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, `## Unreleased` has the
 user-facing line, a reviewer's pass, `Story: PLAN-005` trailer on the completing commit.
+
+## Review
+- Pass 1 at aecf72d: changes (a removal story had no line it could serve; the router's precondition; moves back to In and open stories on moved lines). Fixed in 306d9b8 (tests), 0ca2b24.
+- Pass 2 at 0ca2b24: changes (nothing wrote `approved` on the PRD's Status line). Fixed in 3b6207a.
+- Pass 3 at 3b6207a: approved. Follow-up outside this story: project-new's gate 2 could write the Status line too (feature mode reads the gate 2 date meanwhile).

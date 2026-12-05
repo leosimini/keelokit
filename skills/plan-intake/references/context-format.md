@@ -2,7 +2,8 @@
 
 Five files. Short sentences, facts with sources, gaps inline as `[GAP-nnn]`.
 `python3 .keelokit/bin/doctor.py` checks: all five exist, no vague phrases, every inline gap is in `gaps.md`, every
-invariant has an `INV-nnn` id and a known class.
+invariant has an `INV-nnn` id and a known class, every quality target has an `NFR-nnn` id, a level, a number and a
+check.
 
 ## product.md
 
@@ -93,6 +94,17 @@ Each one is binding and has a named consequence if broken.
 ## Data residency
 ## Must stay manual
 ## Platform requirements
+
+## Quality targets
+How big, how fast and how safe it must be (question bank, block Q). One line each: an id that never
+changes or gets reused, [MUST] or [SHOULD], the target with its number, its check and its source.
+check: test — a test titled with the id proves it, on seeded volume; check: monitor — an alert or a
+dashboard watches it in production (ship-setup sets it up); check: review — a person or an agent
+judges it. A story that can break a target lists it: `nfrs = ["NFR-001"]`.
+
+- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 with 50 people using it at once — check: test (S1)
+- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h — check: monitor (S1)
+- [NFR-003] [SHOULD] Every screen meets WCAG 2.1 AA — check: review (S2)
 ```
 
 ## environments.md
