@@ -1394,30 +1394,38 @@ class PrdDoctorTest(unittest.TestCase):
         label but has a bucket-like word (won't, wont, nice to have, later, future, out, not, excluded, excluido, fuera,
         después, futuro, no; whole words, any case) is one error: unknown bucket label "…": use In, Later or Out
         (Dentro, Después, Fuera). It closes the region: its id lines get no In or priority error. Any other bold line
-        is a group line (test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above, ESC-628)."""
+        is a group line (test_PLAN_001_S1_r7_a_bold_line_naming_no_bucket_keeps_the_bucket_above, ESC-628).
+        Replaced by Leo's fail-safe decision (round 19, ESC-932): the label stays one warning, and the ids under it are
+        loose, so the unserved SC-020 (or SC-010) is the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
-        for old, label, name in (("**Out (explicitly):**", "**Won't do:**", "Won't do"),
-                                 ("**Out (explicitly):**", "**Not now:**", "Not now"),
-                                 ("**Later:**", "**Nice to have (later):**", "Nice to have (later)")):
+        for old, label, name, iid in (("**Out (explicitly):**", "**Won't do:**", "Won't do", "SC-020"),
+                                      ("**Out (explicitly):**", "**Not now:**", "Not now", "SC-020"),
+                                      ("**Later:**", "**Nice to have (later):**", "Nice to have (later)", "SC-010")):
             with self.subTest(label):
                 self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
                 out = self.doctor()
-                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
-                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")
+                                      and "under no bucket label" not in w]), 1, out)  # the loose id's own: ESC-932
+                self.warning_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
+                self.assert_loose(out, unserved=[iid])
 
     def test_PLAN_001_S1_r7_a_bold_group_line_is_an_unknown_bucket_label(self):
         """Breaker round 7 (ESC-824), then rounds 8 (ESC-628) and 9 (ESC-837): a bold line alone inside Scope that is
         no recognised label (`**For the owner:**`, `**Booking:**`) is no group line. It is one unknown bucket label error
         that says to group lines with a ### subheading, and it closes the region: the lines under it get no In or
-        priority error. A ### subheading keeps the bucket (ESC-659)."""
+        priority error. A ### subheading keeps the bucket (ESC-659).
+        Replaced by Leo's fail-safe decision (round 19, ESC-932): the label stays one warning, and the ids under it are
+        loose, so the unserved SC-010 (or SC-020) is the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
-        for old, label, name in (("**Later:**", "**For the owner:**", "For the owner"),
-                                 ("**Out (explicitly):**", "**Booking:**", "Booking")):
+        for old, label, name, iid in (("**Later:**", "**For the owner:**", "For the owner", "SC-010"),
+                                      ("**Out (explicitly):**", "**Booking:**", "Booking", "SC-020")):
             with self.subTest(label):
                 self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
                 out = self.doctor()
-                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
-                self.format_warning(out, f'unknown bucket label "{name}', "use a ### subheading")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")
+                                      and "under no bucket label" not in w]), 1, out)  # the loose id's own: ESC-932
+                self.warning_naming(out, f'unknown bucket label "{name}', "use a ### subheading")
+                self.assert_loose(out, unserved=[iid])
         with self.subTest("guard: ### For the owner inside In keeps In"):
             self.prd(PRD.replace("**Later:**", "### For the owner"))
             out = self.doctor()
@@ -1583,7 +1591,9 @@ class PrdDoctorTest(unittest.TestCase):
         """Breaker round 8 (ESC-628): a group under `**Later:**` or `**Out (explicitly):**` was an unknown bucket label;
         a group kept the region only in In. Since round 9 (ESC-837) a group is a ### subheading, and it keeps the region
         in any bucket: the lines under it are Later or Out lines, and a story serving one is told so. A bold group line
-        (`**For the client:**`) is one unknown bucket label error, and so is `**Won't do:**` (ESC-824)."""
+        (`**For the client:**`) is one unknown bucket label error, and so is `**Won't do:**` (ESC-824).
+        Replaced by Leo's fail-safe decision (round 19, ESC-932) for the bold group line: it stays one warning, and
+        SC-020 under it is loose: unserved, the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
         later = "- [SC-010] Online payment — after the first 100 bookings\n"
         for case, text, iid, bucket in (
@@ -1606,8 +1616,10 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(PRD.replace("**Out (explicitly):**", label))
                 self.backlog()
                 out = self.doctor()
-                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
-                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")
+                                      and "under no bucket label" not in w]), 1, out)  # the loose id's own: ESC-932
+                self.warning_naming(out, f'unknown bucket label "{name}', "use In, Later or Out")
+                self.assert_loose(out, unserved=["SC-020"])
 
     def test_PLAN_001_S2_r8_a_plain_bucket_label_alone_on_its_line_is_read(self):
         """Breaker round 8 (ESC-629): `Later:` or `Out (explicitly):` written as plain text alone on its line named no
@@ -1699,7 +1711,9 @@ class PrdDoctorTest(unittest.TestCase):
         items under it) kept the region, so a line meant for another bucket was read in the one above. Group lines are
         dropped: inside Scope such a line is a recognised bucket label or one error, unknown bucket label "…": use In,
         Later or Out (Dentro, Después, Fuera); for groups inside a bucket use a ### subheading. It closes the region: the
-        lines under it get no In or priority error. A ### subheading keeps the bucket (ESC-659)."""
+        lines under it get no In or priority error. A ### subheading keeps the bucket (ESC-659).
+        Replaced by Leo's fail-safe decision (round 19, ESC-932): the label stays one warning, and SC-004 (or SC-011)
+        under it is loose: unserved, the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
         later = "- [SC-010] Online payment — after the first 100 bookings\n"
         for case, text, name in (
@@ -1715,9 +1729,11 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
-                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)",
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")
+                                      and "under no bucket label" not in w]), 1, out)  # the loose id's own: ESC-932
+                self.warning_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)",
                                     "for groups inside a bucket use a ### subheading")
+                self.assert_loose(out, unserved=["SC-004" if "SC-004" in text else "SC-011"])
         with self.subTest("guard: a ### subheading keeps In"):
             self.prd(old="\n**Later:**", new="\n### For the owner\n- [SC-004] Owner sees today's bookings\n\n**Later:**")
             out = self.doctor()
@@ -1915,7 +1931,9 @@ class PrdDoctorTest(unittest.TestCase):
         nothing but a colon follows the bold run or the line ends with a colon: if the bold text, a trailing colon
         stripped, is a bucket word, the line is that label and the text after is ignored; a note word is a note area;
         anything else is the unknown bucket label error with its ### hint. A bold lead-in followed by prose
-        (`**Out of hours:** the page shows closed.`) is a paragraph in its region."""
+        (`**Out of hours:** the page shows closed.`) is a paragraph in its region.
+        Replaced by Leo's fail-safe decision (round 19, ESC-932) for the unknown labels: each stays one warning, and
+        SC-010 (or SC-020) under it is loose: unserved, the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
         for old, label, iid, bucket in (("**Later:**", "**Later** releases:", "SC-010", "Later"),
                                         ("**Later:**", "**Phase 2** features:", "SC-010", "Later"),
@@ -1926,15 +1944,17 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(self.doctor())
                 self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
                 self.error_naming(self.doctor(), iid, f"puts in {bucket}")
-        for old, label, name in (("**Later:**", "**Not now** (v2):", "Not now"),
-                                 ("**Later:**", "**Nice to have** (v2):", "Nice to have"),
-                                 ("**Out (explicitly):**", "**Won't have** (this time):", "Won't have")):
+        for old, label, name, iid in (("**Later:**", "**Not now** (v2):", "Not now", "SC-010"),
+                                      ("**Later:**", "**Nice to have** (v2):", "Nice to have", "SC-010"),
+                                      ("**Out (explicitly):**", "**Won't have** (this time):", "Won't have", "SC-020")):
             with self.subTest(label):
                 self.prd(old=old, new=label)
                 self.backlog()
                 out = self.doctor()
-                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
-                self.format_warning(out, f'unknown bucket label "{name}', "### subheading")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")
+                                      and "under no bucket label" not in w]), 1, out)  # the loose id's own: ESC-932
+                self.warning_naming(out, f'unknown bucket label "{name}', "### subheading")
+                self.assert_loose(out, unserved=[iid])
         with self.subTest("guard: a bold lead-in with prose is a paragraph; alone on its line it is a label line"):
             self.prd(old="- [SC-003] (could)", new="**Out of hours:** the page shows closed.\n"
                                                    "- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
@@ -2230,7 +2250,9 @@ class PrdDoctorTest(unittest.TestCase):
         so its lines stayed in the bucket above: a Later line read as In, an Out line as Later. A non-list line that is
         only emphasized text (any emphasis), or whose whole text (colon stripped) is a bucket word, is a label line: a
         bucket, a note area for a note word, or the unknown-label error. Prose (`Later we may add payments.`) is no
-        label."""
+        label.
+        Replaced by Leo's fail-safe decision (round 19, ESC-932) for `*For the owner:*`: it stays a warning, and SC-010
+        under it is loose: unserved, the ERROR "sits under no bucket label and no story serves it"."""
         self.base()
         for label in ("*Later:*", "_Later:_", "*Later*", "_Later_", "***Later:***", "Later"):
             with self.subTest(label):
@@ -2247,7 +2269,9 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("*For the owner:* is an unknown bucket label"):
             self.prd(old="**Later:**", new="*For the owner:*")
             self.backlog()
-            self.format_warning(self.doctor(), 'unknown bucket label "For the owner')
+            out = self.doctor()
+            self.warning_naming(out, 'unknown bucket label "For the owner')
+            self.assert_loose(out, unserved=["SC-010"])
         with self.subTest("*Notes:* is a note area"):
             self.prd(old="\n**Later:**", new="\n*Notes:*\n- reminders go out by SMS\n\n**Later:**")
             self.backlog()
@@ -2441,7 +2465,9 @@ class PrdDoctorTest(unittest.TestCase):
         undefined id stay errors (the other r14 cases).
         Updated by Leo's cut-back decision (2026-12-05, ESC-906): "an id under no bucket label" that no story serves is
         no longer a format mistake but the ERROR "sits under no bucket label and no story serves it", alone and in
-        "every mistake at once"; every other mistake is still a warning that exits 0."""
+        "every mistake at once"; every other mistake is still a warning that exits 0.
+        Replaced by Leo's fail-safe decision (round 19, ESC-932) for the unknown bucket label: it stays a warning, and
+        SC-030 under it is loose: unserved, the ERROR "sits under no bucket label and no story serves it" (exit 1)."""
         full = self.filled_template()
         self.assertNotIn("<capability>", full, "fixture: every scope placeholder filled")
         row = "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |\n"
@@ -2501,6 +2527,10 @@ class PrdDoctorTest(unittest.TestCase):
                 if kind == loose:
                     self.assert_loose(run.stdout, unserved=["SC-008"])
                     self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
+                elif kind == "unknown bucket label":  # Leo's fail-safe decision: SC-030 is loose (ESC-932)
+                    self.warning_naming(run.stdout, *words)
+                    self.assert_loose(run.stdout, unserved=["SC-030"])
+                    self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
                 else:
                     self.format_warning(run.stdout, *words)
                     self.assertEqual(run.returncode, 0, f"INV-006: warnings alone exit 0\n{run.stdout}")
@@ -2513,7 +2543,7 @@ class PrdDoctorTest(unittest.TestCase):
             for kind, _, _, words in mistakes:
                 if kind != loose:
                     self.warning_naming(run.stdout, *words)
-            self.assert_loose(run.stdout, unserved=["SC-008"])  # the one error: SC-008 (ESC-906)
+            self.assert_loose(run.stdout, unserved=["SC-008", "SC-030"])  # the errors: SC-008, SC-030 (ESC-906, 932)
             self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
 
     def test_PLAN_001_S3_r14_an_in_line_with_no_priority_and_no_story_is_an_error(self):
@@ -2561,7 +2591,10 @@ class PrdDoctorTest(unittest.TestCase):
     def test_PLAN_001_S2_r14_an_open_story_serving_a_line_under_an_unknown_label_is_an_error(self):
         """Leo's decision of 2026-12-05, error (b): an open story that serves a Later or Out line, or a line under an
         unknown bucket label. The unknown label itself is a warning: with nothing serving its lines the doctor stays
-        healthy; once an open story serves one, that story's line is an error and `--ci` exits 1."""
+        healthy; once an open story serves one, that story's line is an error and `--ci` exits 1.
+        Replaced by Leo's fail-safe decision (round 19, ESC-932): the label stays a warning, but the id under it is loose:
+        with nothing serving it, the ERROR "sits under no bucket label and no story serves it" and `--ci` exits 1; once
+        BOOK-003 serves it, BOOK-003 gets the loose story error and the id no other."""
         self.base()
         for old, label, name, iid in (("**Later:**", "**Nice to have:**", "Nice to have", "SC-010"),
                                       ("**Out (explicitly):**", "**Won't do:**", "Won't do", "SC-020"),
@@ -2570,17 +2603,22 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(old=old, new=label)
                 self.backlog()
                 run = self.ci()
-                self.format_warning(run.stdout, f'unknown bucket label "{name}')
-                self.assertEqual(run.returncode, 0, run.stdout)
+                self.warning_naming(run.stdout, f'unknown bucket label "{name}')
+                self.assert_loose(run.stdout, unserved=[iid])
+                self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
                 self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
                 run = self.ci()
                 self.warning_naming(run.stdout, f'unknown bucket label "{name}')
                 self.error_naming(run.stdout, "BOOK-003", iid)
+                self.assert_loose(run.stdout, served=[("BOOK-003", iid)])
                 self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
 
     def test_PLAN_001_S4_r14_INV_006_holds_on_a_mix_of_errors_and_warnings(self):
         """INV-006 under Leo's decision of 2026-12-05: format warnings alone leave `doctor --ci` at 0, and any one of
-        the three errors next to them makes it exit 1, with the warnings still printed."""
+        the three errors next to them makes it exit 1, with the warnings still printed.
+        Replaced by Leo's fail-safe decision (round 19, ESC-932) for the line under `**Won't do:**`: the label stays a
+        warning, but SC-020, served by no one, is loose: the ERROR "sits under no bucket label and no story serves it",
+        so the sloppy PRD exits 1 with its warnings printed (the filled template r14 test keeps warnings alone at 0)."""
         self.base()
         sloppy = (PRD.replace("- [SC-002] (should) Reminder", "- [SC-002] Reminder")  # no priority, served
                   .replace("**Out (explicitly):**", "**Won't do:**")  # an unknown label, its line served by no one
@@ -2593,8 +2631,8 @@ class PrdDoctorTest(unittest.TestCase):
         run = self.ci()
         for words in warned:
             self.warning_naming(run.stdout, *words)
-        self.healthy(run.stdout)
-        self.assertEqual(run.returncode, 0, f"INV-006: warnings alone exit 0\n{run.stdout}")
+        self.assert_loose(run.stdout, unserved=["SC-020"])  # Leo's fail-safe decision (ESC-932)
+        self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
         for case, overrides, words in (
             ("(a) an In line served by no story", {"BOOK_003": '["SC-001"]'}, ("SC-003", "no story")),
             ("(b) an open story serving a Later line", {"BOOK_003": '["SC-003", "SC-010"]'}, ("BOOK-003", "SC-010")),
@@ -3391,6 +3429,110 @@ class PrdDoctorTest(unittest.TestCase):
         out = self.r17_project(text, A_001='["SC-001"]')
         self.assert_loose(out, served=[("A-001", "SC-001")], unserved=["SC-002"])
         self.no_error_naming(out, self.LOOSE.format("SC-001"))
+
+    # ── Round 21 findings (breaker round 20 on 9332d38), reproduced ──
+    # ESC-930 to ESC-933, within Leo's cut-back and fail-safe decision of round 19. The Scope section is the region of
+    # the OUTERMOST Scope heading: a Scope heading nested in it neither ends nor restarts it, and the section ends only
+    # at a heading of the same or a higher level. A level 1 Scope heading is a title, not the Scope section, only when
+    # its own region holds another Scope heading. Inside a bucket region a line that closes the region without naming
+    # a bucket (a plain colon line, a bold group line, a prose line ending in a colon) leaves the ids under it loose.
+    # With a Scope section, a definition inside it wins over one outside it, which is a reference.
+
+    R21_NESTED = ("# Shop\n## Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n## Scope\n"
+                  "### Scope overview\nOne shop.\n### Client\nIn:\n- [SC-001] (must) Book\n- [SC-002] (must) Remind\n"
+                  "Later:\n- [SC-010] Pay\n")
+
+    def test_PLAN_001_S3_r21_a_scope_heading_nested_in_the_scope_section_does_not_restart_it(self):
+        """Breaker round 20 on 9332d38 (ESC-930, MEDIUM, a regression): `## Scope` holds `### Scope overview` (or
+        `### Scope rules`) with `One shop.`, then `### Client` with plain `In:` (SC-001 and SC-002, both must) and
+        `Later:` (SC-010). The nested heading was read as the Scope section, which ended at `### Client`, so the plain
+        labels under it opened nothing: the In lines were loose. The Scope section is the region of the outermost
+        Scope heading; a Scope heading nested in it neither ends nor restarts it, and the section ends only at a heading
+        of the same or a higher level than the outer one. With both In lines served the PRD is healthy; with SC-002
+        unserved it is the ERROR "SC-002 (must) is served by no story"."""
+        for nested in ("### Scope overview", "### Scope rules"):
+            text = self.R21_NESTED.replace("### Scope overview", nested)
+            with self.subTest(f"{nested}: both In lines served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{nested}: SC-002 unserved, the In-line error"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.error_naming(out, "SC-002 (must) is served by no story")
+                self.assertEqual(len(errors_in(out)), 1, out)
+
+    R21_LEVEL_1 = ("# Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n# Scope\nIn:\n- [SC-001] (must) Book\n"
+                   "- [SC-002] (must) Remind\nLater:\n- [SC-010] Pay\n# Risks\n## Scope creep\n- owners ask for more\n")
+
+    def test_PLAN_001_S3_r21_a_level_1_scope_heading_is_a_title_only_when_its_region_holds_a_scope_heading(self):
+        """Breaker round 20 on 9332d38 (ESC-931, MEDIUM, a regression): in a PRD whose sections are level 1,
+        `# Scope` holds plain `In:` (SC-001 and SC-002, both must) and `Later:` (SC-010), and `# Risks` holds
+        `## Scope creep`. ESC-902's rule kept a level 1 Scope heading only when no deeper Scope heading existed, so
+        `## Scope creep` under Risks made `# Scope` no Scope section: its plain labels opened nothing. Refined: a level 1
+        Scope heading is a title, not the Scope section, only when its own region holds another Scope heading;
+        otherwise it is the Scope section. `## Scope creep` (or `## Scope changes` at the end) lies under `# Risks`, so
+        `# Scope` is the Scope section. The r20 title test (front matter or a tag line before `# Shop — MVP scope`, over
+        `## Key journeys` and `## Scope`) is the guard for the title case."""
+        cases = (("## Scope creep under # Risks", self.R21_LEVEL_1),
+                 ("## Scope changes at the end", self.R21_LEVEL_1 + "## Scope changes\n- owners asked for SMS\n"))
+        for case, text in cases:
+            with self.subTest(f"{case}: both In lines served, healthy"):
+                self.healthy(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'))
+            with self.subTest(f"{case}: SC-002 unserved, the In-line error"):
+                out = self.r17_project(text, A_001='["SC-001", "JRN-001"]')
+                self.error_naming(out, "SC-002 (must) is served by no story")
+                self.assertEqual(len(errors_in(out)), 1, out)
+
+    R21_UNKNOWN = ("For the owner:", "**For the owner:**", "The owner also needs:")
+
+    def test_PLAN_001_S3_r21_ids_under_a_line_naming_no_bucket_are_loose(self):
+        """Breaker round 20 on 9332d38 (ESC-932, MEDIUM): under `## Scope`, `**In (MVP):**` holds
+        `- [SC-001] (must) Book`, then after a blank line `For the owner:` (or `**For the owner:**`, or the prose line
+        `The owner also needs:`) holds `- [SC-002] (must) See the day`. The line closed the region as an unknown bucket
+        label and its ids were defined nowhere: the unserved must line SC-002 got only a warning. Leo's fail-safe
+        decision (round 19): a line that closes a bucket region without naming a bucket leaves the ids under it loose,
+        so SC-002 unserved is the ERROR "SC-002 sits under no bucket label and no story serves it", and a story serving
+        it gets the loose story error. Outside Scope, after a bold label's region, `The owner also needs:` does the
+        same."""
+        journeys = "# Shop\n## Key journeys\n- [JRN-001] Client: book — open → pick (SC-001)\n"
+        for label in self.R21_UNKNOWN:
+            for where, heading in (("in Scope", "## Scope"), ("outside Scope", "## Features")):
+                if where == "outside Scope" and label != "The owner also needs:":
+                    continue
+                text = (f"{journeys}{heading}\n**In (MVP):**\n- [SC-001] (must) Book\n\n{label}\n"
+                        "- [SC-002] (must) See the day\n")
+                with self.subTest(f"{label} {where}: SC-002 unserved, the loose-id error"):
+                    self.assert_loose(self.r17_project(text, A_001='["SC-001", "JRN-001"]'), unserved=["SC-002"])
+                with self.subTest(f"{label} {where}: B-001 serving SC-002 gets the loose story error"):
+                    self.assert_loose(self.r17_project(text, A_001='["SC-001", "JRN-001"]', B_001='["SC-002"]'),
+                                      served=[("B-001", "SC-002")])
+
+    R21_SCOPE = ("## Scope\n**In (MVP):**\n- [SC-001] (must) Book\n- [SC-002] (must) Reminder\n\n**Later:**\n"
+                 "- [SC-010] Online payment\n\n**Out (explicitly):**\n- [SC-020] Several branches\n")
+
+    def test_PLAN_001_S2_r21_a_definition_inside_the_scope_section_wins(self):
+        """Breaker round 20 on 9332d38 (ESC-933, LOW-MEDIUM): `## Overview` holds `**Next:** online payment, after 100
+        bookings.`, a blank line and `- [SC-002] the reminder cuts no-shows.`, then the template Scope defines SC-002
+        (must) under `**In (MVP):**`. The bold `**Next:**` opened a Later region, the Overview line defined SC-002
+        there first, and the Scope line was "defined twice": B-001 serving the In line was told the PRD puts it in
+        Later. With a Scope section, a definition inside it wins; the one outside is a reference, with no "defined twice"
+        warning. Likewise for a `## Release plan` with `**Phase 1:**` / `**Phase 2:**` / `- [SC-002] …` before Scope.
+        Guard: a bracketed id defined nowhere still errors."""
+        cases = (("**Next:** in ## Overview",
+                  "# Shop\n## Overview\n**Next:** online payment, after 100 bookings.\n\n"
+                  "- [SC-002] the reminder cuts no-shows.\n"),
+                 ("**Phase 2:** in ## Release plan",
+                  "# Shop\n## Release plan\n**Phase 1:**\n**Phase 2:**\n- [SC-002] the reminder, in week two\n"))
+        for case, head in cases:
+            text = head + self.R21_SCOPE
+            with self.subTest(f"{case}: B-001 serves SC-002, healthy and never Later"):
+                out = self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]')
+                self.no_complaint_naming(out, "puts in Later")
+                self.no_complaint_naming(out, "twice")
+                self.healthy(out)
+            with self.subTest(f"{case}: SC-002 unserved, the In-line error"):
+                self.error_naming(self.r17_project(text, A_001='["SC-001"]'), "SC-002 (must) is served by no story")
+        with self.subTest("guard: a bracketed id defined nowhere still errors"):
+            text = "# Shop\n## Overview\n- does [SC-099] need SMS credits?\n" + self.R21_SCOPE
+            self.error_naming(self.r17_project(text, A_001='["SC-001"]', B_001='["SC-002"]'), "SC-099", "defined nowhere")
 
     # ── S5: vague words don't pass in the PRD ──
 
