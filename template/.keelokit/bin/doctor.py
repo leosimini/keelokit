@@ -755,8 +755,9 @@ def py_test_titles(text: str) -> list[str]:
     (`not_ready = pytest.mark.skip(…)`) skips what it decorates, and a test that takes a fixture from the same file
     whose top level skips is inactive, autouse or not (ESC-834). A skip reached indirectly in the same file counts too
     (ESC-699): a skipping fixture named by `@pytest.mark.usefixtures(…)` or taken by another fixture the test takes,
-    `pytestmark.append(<skip>)`, and a base class found skipped (decorated, or by its setUp or setUpClass) for its
-    subclasses. A file that doesn't parse (or nests too deep to) has none; a BOM is no code (ESC-833)."""
+    `pytestmark.append(<skip>)`, a base class found skipped (decorated, or by its setUp or setUpClass) for its
+    subclasses, and a skipping fixture applied by a `pytestmark` usefixtures mark (ESC-848). A file that doesn't parse
+    (or nests too deep to) has none; a BOM is no code (ESC-833)."""
     try:
         tree = ast.parse(text.removeprefix("\ufeff"))  # read as utf-8-sig: a BOM is no code (ESC-833)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -797,10 +798,17 @@ def py_test_titles(text: str) -> list[str]:
         return isinstance(node, ast.Name) and imported.get(node.id) in {
             ("unittest", n) for n in ("skip", "skipIf", "skipUnless", "expectedFailure")}
 
-    def marks_off(value: ast.AST | None) -> bool:
-        """A `pytestmark` value: one marker, or a list or tuple of them, any of which skips."""
+    def uses_off(node: ast.AST, fixtures: set[str]) -> bool:
+        """`pytest.mark.usefixtures(…)` naming a fixture that skips (ESC-699)."""
+        return isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "usefixtures" \
+            and from_pytest(node.func.value, "mark") \
+            and any(isinstance(a, ast.Constant) and a.value in fixtures for a in node.args)
+
+    def marks_off(value: ast.AST | None, fixtures: set[str]) -> bool:
+        """A `pytestmark` value: one marker, or a list or tuple of them, any of which skips, or applies a fixture that
+        does (ESC-848)."""
         items = value.elts if isinstance(value, (ast.List, ast.Tuple)) else [value]
-        return any(says_off(v) for v in items if v is not None)
+        return any(says_off(v) or uses_off(v, fixtures) for v in items if v is not None)
 
     def skips(stmt: ast.AST | None) -> bool:
         """`raise SkipTest(…)`, `raise unittest.SkipTest`, `self.skipTest(…)`, `pytest.skip(…)`, `pytest.xfail(…)`, or
@@ -819,17 +827,18 @@ def py_test_titles(text: str) -> list[str]:
         return isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name in names \
             and any(skips(s) for s in stmt.body)
 
-    def pytestmark_off(stmt: ast.stmt) -> bool:
+    def pytestmark_off(stmt: ast.stmt, fixtures: set[str]) -> bool:
         """`pytestmark = …` that skips, annotated or added to too (ESC-916), in a module or a class (ESC-917), or a
         skip added by `pytestmark.append(…)` or `.extend(…)` (ESC-699)."""
         if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
             func = stmt.value.func
             return isinstance(func, ast.Attribute) and func.attr in ("append", "extend") \
-                and is_module(func.value, {"pytestmark"}) and bool(stmt.value.args) and marks_off(stmt.value.args[-1])
+                and is_module(func.value, {"pytestmark"}) and bool(stmt.value.args) \
+                and marks_off(stmt.value.args[-1], fixtures)
         if not isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
             return False
         targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
-        return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value)
+        return any(isinstance(t, ast.Name) and t.id == "pytestmark" for t in targets) and marks_off(stmt.value, fixtures)
 
     def named_marks(body: list[ast.stmt]) -> set[str]:
         """The names a skip marker is saved under in `body`: `not_ready = pytest.mark.skip(…)` (ESC-834)."""
@@ -883,21 +892,15 @@ def py_test_titles(text: str) -> list[str]:
     def decorated_off(node: ast.AST, marks: set[str], fixtures: set[str]) -> bool:
         """A skip decorator, a name a skip marker is saved under (ESC-834), or `@pytest.mark.usefixtures(…)` naming a
         fixture that skips (ESC-699)."""
-        for d in getattr(node, "decorator_list", []):
-            if says_off(d) or (isinstance(d, ast.Name) and d.id in marks):
-                return True
-            if isinstance(d, ast.Call) and isinstance(d.func, ast.Attribute) and d.func.attr == "usefixtures" \
-                    and from_pytest(d.func.value, "mark") \
-                    and any(isinstance(a, ast.Constant) and a.value in fixtures for a in d.args):
-                return True
-        return False
+        return any(says_off(d) or (isinstance(d, ast.Name) and d.id in marks) or uses_off(d, fixtures)
+                   for d in getattr(node, "decorator_list", []))
 
     def module_skip(stmt: ast.stmt) -> bool:
         if isinstance(stmt, ast.Raise):
             return skips(stmt)
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):  # setUpModule, setup_module (ESC-916)
             return hook_skips(stmt, ("setUpModule", "setup_module"))
-        if pytestmark_off(stmt):
+        if pytestmark_off(stmt, module_fixtures):
             return True
         return (skips(stmt) and any(k.arg == "allow_module_level" for k in stmt.value.keywords))
 
@@ -915,7 +918,7 @@ def py_test_titles(text: str) -> list[str]:
                 inner, autouse = skipping_fixtures(node.body, fixtures)
                 if decorated_off(node, marks, fixtures) or autouse \
                         or any(isinstance(b, ast.Name) and b.id in off_classes for b in node.bases) \
-                        or any(pytestmark_off(n) or hook_skips(n, hooks) for n in node.body):
+                        or any(pytestmark_off(n, inner) or hook_skips(n, hooks) for n in node.body):
                     off_classes.add(node.name)
                 else:
                     walk(node.body, marks | named_marks(node.body), inner)
@@ -2402,24 +2405,47 @@ NFR_TOKEN_RE = re.compile(r"(?i)\bNFR[-_ \u2013\u2014]?\d+")
 INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
 # Another id in the target's text is no number (ESC-915): `[GAP-003]`, `NFR-001`, `SC-001`, `INV-001`, `JRN-001`, …
 NFR_ID_TOKEN_RE = re.compile(r"\b(?:GAP|NFR|SC|INV|JRN|MET)-\d+\b")
-# `Check: Test` too (ESC-647); its words run up to the source note, or the next `check:` (ESC-644)
-NFR_CHECK_RE = re.compile(r"(?i)\bcheck:[ \t]*((?:(?!\bcheck:)[^(\n])*)")
+# `Check: Test` too (ESC-647); the last one starts the check list (ESC-644), which runs to the end of the target's text
+# or its source note; any other bracketed group in it is an annotation, skipped (ESC-847)
+NFR_CHECK_RE = re.compile(r"(?i)\bcheck:")
+NFR_GROUP_RE = re.compile(r"\([^()\n]*\)")
 NFR_CHECK_JOIN_RE = re.compile(r"(?i)\s*(?:,|\+|/|&|\band\b|\by\b)\s*")  # `monitor, test`, `review + test` (ESC-639)
 # A check list left open at the end of a line, at `check:` or a joiner: it goes on on the next line (ESC-669)
 NFR_CHECK_OPEN_RE = re.compile(r"(?i)(?:\bcheck:|,|\+|/|&|\band|\by)\s*$")
 # A line that starts with a joiner: it goes on with a check list the line above ends inside (ESC-846)
 NFR_CHECK_LEAD_RE = re.compile(r"(?i)^[ \t]*(?:,|\+|/|&|and\b|y\b)")
-NFR_SOURCE_RE = re.compile(r"\(S\d+(?:[ \t]*,[ \t]*S\d+)*\)")  # the source note, `(S1)`, `(S1, S2)` (ESC-912)
+# The source note, `(S1)`, `(S1, S2)` (ESC-912), `(S1; S2)`, `(Q03)` (ESC-847)
+NFR_SOURCE_RE = re.compile(r"\([A-Z]\d+(?:[ \t]*[,;][ \t]*[A-Z]\d+)*\)")
 NFR_CHECKS = ("test", "monitor", "review")
 
 
-def nfr_ends_inside(line: str, was: bool) -> bool:
-    """Whether a target's text, with `line` its last line, ends inside its check list: no source note or other bracket
-    after the line's last `check:`, or, with none on it, after a list the line above ended inside (`was`) (ESC-846)."""
+def nfr_last_check(text: str) -> re.Match | None:
     last = None
-    for last in NFR_CHECK_RE.finditer(line):
+    for last in NFR_CHECK_RE.finditer(text):
         pass
-    return "(" not in line[last.start():] if last else was and "(" not in line
+    return last
+
+
+def nfr_sourced(line: str, was: bool) -> bool:
+    """Whether a target's check list, with `line` the last line of its text, is ended by a source note: one after the
+    line's last `check:`, or, with none on it, one on the line or above it (`was`) (ESC-847)."""
+    last = nfr_last_check(line)
+    return bool(NFR_SOURCE_RE.search(line, last.end())) if last else was or bool(NFR_SOURCE_RE.search(line))
+
+
+def nfr_check_words(text: str) -> list[str]:
+    """The checks a list names (`text`: what follows its `check:`), up to its source note, other bracketed groups left
+    out (ESC-847), split by the joiners (ESC-639, ESC-669), lowercase."""
+    pieces, at = [], 0
+    for group in NFR_GROUP_RE.finditer(text):
+        pieces.append(text[at:group.start()])
+        at = group.end()
+        if NFR_SOURCE_RE.fullmatch(group.group(0)):
+            break
+    else:
+        pieces.append(text[at:])
+    words = (w.strip(" \t.;:—–-") for w in NFR_CHECK_JOIN_RE.split(" ".join(pieces).lower()))
+    return [w for w in words if w]
 
 
 def check_quality_targets() -> dict[str, str]:
@@ -2431,7 +2457,8 @@ def check_quality_targets() -> dict[str, str]:
     ids left out (ESC-915). The check may name several joined by `,`, `and`, `y`, `+` or `/`, each one known, and
     `test` among them makes the target tested (ESC-639); `&` joins too, and a list left open at a joiner or at
     `check:` goes on on the next line (ESC-669), as does one the next line goes on with a joiner, `and test (S1)`,
-    while the text ends inside the list (ESC-846). A sub-bullet that starts with an NFR id is a target, even
+    until a source note ends the list (ESC-846). A bracketed group in the list that is no source note is an annotation,
+    skipped: `monitor (Grafana) and test (S1)` is monitor and test (ESC-847). A sub-bullet that starts with an NFR id is a target, even
     under another (ESC-698). The level may come first, `- [MUST] [NFR-001] …` (ESC-913). Any other line under
     `## Quality targets` holding an NFR token outside inline code (a table row, no bullet, a task box, a heading) is an
     error naming it: targets are list items (ESC-914, ESC-918). A target's wrapped text is read with it (ESC-831): the
@@ -2494,17 +2521,20 @@ def check_quality_targets() -> dict[str, str]:
         # The target's wrapped text (ESC-831), indented or not (lazy continuation, ESC-835), until it holds its
         # `check:` and the check list is finished, not left open at `check:` or a joiner (ESC-669): the lines after
         # that are a note, never read for checks (ESC-667). Each line is searched once: linear.
-        # A line that starts with a joiner goes on with the list too, while the text ends inside it (ESC-846).
+        # A line that starts with a joiner goes on with the list too, unless a source note ended it (ESC-846, ESC-847).
         j, checked = i + 1, bool(NFR_CHECK_RE.search(rest))
-        reading, inside = not checked or bool(NFR_CHECK_OPEN_RE.search(rest)), nfr_ends_inside(rest, False)
+        sourced = checked and nfr_sourced(rest, False)
+        reading = not checked or (not sourced and bool(NFR_CHECK_OPEN_RE.search(rest)))
         while j < len(lines) and lines[j].strip() and not NFR_BULLET_RE.match(lines[j]) and marks[j] not in closer \
                 and not lines[j].startswith("#") and not lines[j].lstrip().startswith("|") \
                 and not NFR_LEADS_RE.match(lines[j]):
-            if reading or (inside and NFR_CHECK_LEAD_RE.match(lines[j])):
+            if reading or (checked and not sourced and NFR_CHECK_LEAD_RE.match(lines[j])):
                 rest += " " + lines[j].strip()
-                checked = checked or bool(NFR_CHECK_RE.search(lines[j]))
-                reading = not checked or bool(NFR_CHECK_OPEN_RE.search(lines[j]))
-                inside = nfr_ends_inside(lines[j], inside)
+                if NFR_CHECK_RE.search(lines[j]):
+                    checked, sourced = True, nfr_sourced(lines[j], False)
+                elif checked:
+                    sourced = nfr_sourced(lines[j], sourced)
+                reading = not checked or (not sourced and bool(NFR_CHECK_OPEN_RE.search(lines[j])))
             j += 1
         i = j - 1
         if not (opened and closed and re.fullmatch(r"NFR-\d{3}", nid)):
@@ -2518,11 +2548,9 @@ def check_quality_targets() -> dict[str, str]:
         level = NFR_LEVEL_RE.match(rest)
         body = rest[level.end():] if level else rest
         level = level or lead
-        check = None
-        for check in NFR_CHECK_RE.finditer(body):  # the last one: the line's own `— check: <kind>` (ESC-644)
-            pass
+        check = nfr_last_check(body)  # the last one: the line's own `— check: <kind>` (ESC-644)
         # One check or several joined (ESC-639), each word test, monitor or review; with test among them, QUAL-1 holds.
-        kinds = [w for w in NFR_CHECK_JOIN_RE.split(check.group(1).strip(" \t.;:—–-").lower()) if w] if check else []
+        kinds = nfr_check_words(body[check.end():]) if check else []
         known = bool(kinds) and all(w in NFR_CHECKS for w in kinds)
         target = NFR_ID_TOKEN_RE.sub("", NFR_SOURCE_RE.sub("", body[:check.start()] if check else body))
         missing = [what for what, ok in (("[MUST] or [SHOULD] next to the id", level),
