@@ -38,5 +38,5 @@ name = "doctor"
 why = "Decides whether every house rule still has a live check and whether a story's record holds: a missed condition lets a dead rule pass."
 paths = ["template/.keelokit/bin/doctor.py", ".keelokit/bin/doctor.py"]
 mutate = "template/.keelokit/bin/doctor.py"
-tests = ["tests/test_doctor.py"]
+tests = ["tests/test_doctor.py", "tests/test_doctor_story_shape.py"]
 sample = 20

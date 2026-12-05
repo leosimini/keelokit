@@ -201,6 +201,14 @@ why = "Stories were marked done with acceptance criteria no test exercised."
 enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
 
 [[rule]]
+id = "STORY-1"
+level = "MUST"
+rule = "An open story has a Context with a Does NOT do list, a User story, Acceptance criteria, Testable units and a Definition of done."
+why = "A story without its limits or its testable units reached the builder, who then decided its scope alone."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "backlog/stories"
+
+[[rule]]
 id = "SAST-1"
 level = "MUST NOT"
 rule = "Merge code with a Semgrep error finding (injection, unsafe APIs, hard-coded secrets)."

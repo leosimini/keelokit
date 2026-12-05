@@ -28,7 +28,8 @@ is active; exceptions are complete and not expired; every file it reads is UTF-8
 expects) and every path it looks up from them (enforcers, `when`, critical areas) stays inside the
 repo, or that is an error too, never a crash; docs/context is complete, precise and its gaps are
 tracked; every invariant in domain.md has an id and a class; critical areas point at real paths;
-backlog stories are well-formed, stories in one wave don't touch the same paths or the same
+backlog stories are well-formed, an open one has its five sections and a "Does NOT do" list (STORY-1;
+more than 12 scenarios or 10 touches is a warning to split it), stories in one wave don't touch the same paths or the same
 critical area, a story touching a critical area declares `integrity` and its invariants, and every
 scenario and invariant of a done story is cited by an active test title; the escape log names the
 check each escaped bug left behind. Status is never stored in a file (INV-005, read through the ledger).
@@ -43,9 +44,11 @@ import datetime as dt  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import ast  # noqa: E402
+import bisect  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import tomllib  # noqa: E402
+import unicodedata  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 
@@ -148,7 +151,25 @@ INV_DEF_RE = re.compile(r"(?m)^\s*[-*]\s*\[(INV-\d{3})\](.*)$")
 INV_CLASS_RE = re.compile(r"\bclass:\s*([a-z]+)")
 ESCAPE_ROW_RE = re.compile(r"^\|\s*(ESC-[0-9]{3,})\s*\|")  # ESC-1000 is an id too (ESC-816)
 SOURCE_RE = re.compile(r"\.[cm]?[jt]sx?$")
-SCENARIO_RE = re.compile(r"(?im)^\s*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
+# The blanks before `Scenario` stop at the line end: `\s*` there ran over every blank line after each line start,
+# quadratic on a run of blank lines (ESC-674)
+SCENARIO_RE = re.compile(r"(?im)^[^\S\n]*(?:scenario|escenario)[^:\n]*:\s*\[(S\d+)\]")
+# STORY-1: the five sections of an open story, by heading in English or Spanish (case and accents ignored), and
+# the "Does NOT do" line its Context holds (a bold or list marker allowed before it)
+STORY_SECTIONS = {"Context": ("context", "contexto"), "User story": ("user story", "historia de usuario"),
+                  "Acceptance criteria": ("acceptance criteria", "criterios de aceptacion"),
+                  "Testable units": ("testable units", "unidades testeables"),
+                  "Definition of done": ("definition of done", "definicion de terminado")}
+# Matched on a line without its leading blanks: an optional quote, bullet (-, *, +, 1., 1)) and task box, then
+# emphasis (asterisks or underscores, ESC-675). The phrase is a label: after it and its closing emphasis comes a colon
+# or the line's end, so "No hace falta…" is a sentence, not the list (ESC-676). Emphasis marks between its words are
+# ignored (`Does **NOT** do:`, ESC-615), and a run of spaces, tabs or NBSP there is one space (ESC-665), as at its
+# end (ESC-668); another word is not. Separate, disjoint character classes in a row: linear time on any line (ESC-630).
+NOT_DO_RE = re.compile(r"(?i)(?:>[ \t]*)?(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?(?:\[[ x]\][ \t]+)?[*_]{0,3}"
+                       r"(?:does[*_]{0,3}[ \t\xa0]+[*_]{0,3}not[*_]{0,3}[ \t\xa0]+[*_]{0,3}do"
+                       r"|no[*_]{0,3}[ \t\xa0]+[*_]{0,3}hace)"
+                       r"[*_]{0,3}[ \t\xa0]*(?::|$)")
+STORY_MAX_SCENARIOS, STORY_MAX_TOUCHES = 12, 10  # more is likely more than one session: a warning to split
 TEST_FILE_RE = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(/e2e/.*\.[jt]s$)")
 # Python tests (unittest, pytest): test_*.py or *_test.py, under the folders TITLE_DIRS walks.
 PY_TEST_FILE_RE = re.compile(r"(^|/)(test_[^/]*|[^/]*_test)\.py$")
@@ -2379,7 +2400,189 @@ def read_story(path: Path, text: str | None = None) -> dict | None:
         errs.append(f"{rel(path)}: front matter {'; '.join(bad.values())}")
         return None
     meta["_scenarios"] = SCENARIO_RE.findall(text[m.end():])
+    meta["_body"] = text[m.end():]
+    meta["_line"] = text.count("\n", 0, m.end()) + 1  # the body's first line in the file
     return meta
+
+
+def inline_visible(text: str) -> str:
+    """One paragraph's text as a reader sees it, in one pass over its marks: an HTML comment (`<!--` up to the next
+    `-->`, over the paragraph's lines) is left out; a code span (a backtick run up to the next run as long in the
+    paragraph, ESC-690) is text, so comment marks in it are too (ESC-671); the one that starts first wins, as in
+    CommonMark; a `<!--` with no `-->` after it is text (ESC-632)."""
+    marks = list(re.finditer(r"`+|<!--", text))
+    closer: dict[int, int] = {}  # a backtick run -> the next run as long, which closes its code span
+    later: dict[int, int] = {}  # run length -> the nearest run of that length after this point
+    for i in range(len(marks) - 1, -1, -1):
+        if (mark := marks[i].group())[0] == "`":
+            if len(mark) in later:
+                closer[i] = later[len(mark)]
+            later[len(mark)] = i
+    out, kept, i, unclosed = [], 0, 0, False  # unclosed: no `-->` after some `<!--`, so after any later one either
+    while i < len(marks):
+        if marks[i].group()[0] == "`":
+            i = closer.get(i, i)
+        elif not unclosed:
+            end = text.find("-->", marks[i].end())
+            if end < 0:
+                unclosed = True
+            else:
+                out.append(text[kept:marks[i].start()])
+                kept = end + 3
+                while i + 1 < len(marks) and marks[i + 1].start() < kept:
+                    i += 1
+        i += 1
+    return "".join(out) + text[kept:]
+
+
+QUOTE_RE = re.compile(r"(?: {0,3}>[ \t]?)*")  # a line's blockquote markers
+LIST_RE = re.compile(r"(?: {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+)*")  # then its list markers
+HEADING_RE = re.compile(r"(#{1,6})[ \t]+(.*)")
+
+
+def column(text: str, col: int = 0) -> int:
+    """The column reached after `text`, from column `col`: a tab goes to the next multiple of 4, as in CommonMark
+    (ESC-663). STORY-1 measures every indentation with it."""
+    if "\t" not in text:
+        return col + len(text)
+    for ch in text:
+        col = col + 4 - col % 4 if ch == "\t" else col + 1
+    return col
+
+
+def blanks(text: str) -> str:
+    """A line's leading spaces and tabs."""
+    return text[:len(text) - len(text.lstrip(" \t"))]
+
+
+def blank(text: str) -> bool:
+    """Only spaces and tabs: CommonMark's whitespace for block structure; an NBSP is content (ESC-668)."""
+    return not text.strip(" \t")
+
+
+def story_shape(body: str, first_line: int = 1) -> tuple[list[str], int | None, int]:
+    """STORY-1 on an open story's body, read as CommonMark reads it: blocks first, then inlines inside each paragraph,
+    so a stray backtick or a comment mark in code never reaches across a block (ESC-691, ESC-692). Lines end at \\n
+    only. Linear in the text (ESC-630). Returns:
+    - the missing sections, by a `#` or `##` heading (a deeper one stays in the section above, ESC-635; one indented
+      as code is no heading, ESC-672), and the "Does NOT do" line (or `###` heading) in the Context;
+    - the file line (`first_line` is the body's) of an HTML comment block at the margin never closed: it hides the
+      rest of the story in a renderer, and here too (ESC-677); one in a list item or a quote ends with it (ESC-661);
+    - the scenarios a reader sees, for the size warning: those in code count, those in a comment don't (ESC-673).
+    Blocks: fenced code, opened and closed as CommonMark says, after a list marker or a quote too (ESC-631, ESC-633,
+    ESC-670); an HTML comment block (a line, a quote or a list item's content starting with `<!--`, up to the line
+    holding `-->`, across blank lines, or to the end of its list item or quote, as CommonMark ends it: a line
+    indented less than the item's content, a line without `>`, never a lazy line; ESC-632, ESC-660, ESC-661); indented code (4 columns past the open list item, or the
+    margin; ESC-678, ESC-679), which never interrupts a paragraph; headings; list items; paragraphs. A block at the margin ends an open list (ESC-693), except a paragraph's lazy
+    continuation line. Code is code: nothing in it pairs with anything outside it."""
+    found: dict[str, bool] = {}  # section -> a Does NOT do line in it (only the Context's is asked for)
+    seen: list[str] = []  # the lines a reader sees, for the scenario count
+    current, fence, comment = None, None, None  # fence: (character, length, in a quote, list item's indent)
+    within: tuple[bool, int] | None = None  # the open comment's container: (in a quote, its list item's column)
+    items: list[int] = []  # the content columns of the open list items, outermost first (ascending)
+    para: list[str] = []  # the open paragraph's lines, each with its indentation past its list item (at most 4)
+    in_quote = False  # the open paragraph is a block quote's
+
+    def flush() -> None:
+        if not para:
+            return
+        for text in inline_visible("\n".join(para)).split("\n"):
+            seen.append(text)
+            if current and column(blanks(text)) <= 3 and NOT_DO_RE.match(text.lstrip(" \t")):
+                found[current] = True
+        para.clear()
+
+    for n, line in enumerate(body.split("\n")):
+        line = line.removesuffix("\r")
+        if comment is not None and within and (not QUOTE_RE.match(line).end() if within[0] else
+                                                not blank(line) and column(blanks(line)) < within[1]):
+            comment = within = None  # its container ended, and the comment with it (ESC-661): the line is read
+        if comment is not None:
+            if (end := line.find("-->")) >= 0:  # what follows the comment on its last line shows
+                comment = within = None
+                para.append(line[end + 3:])
+                flush()
+            continue
+        if fence:
+            rest, start = line, 0  # start: the column where rest starts
+            if fence[2]:  # a fence in a quote ends with the quote
+                quote = QUOTE_RE.match(line).end()
+                fence, rest, start = (fence, line[quote:], column(line[:quote])) if quote else (None, line, 0)
+            elif fence[3] and not blank(line) and column(blanks(line)) < fence[3]:
+                fence = None  # a fence in a list item ends with the item
+            if fence:
+                pad = blanks(rest)
+                run = len(rest) - len(pad) - len(rest[len(pad):].lstrip(fence[0]))
+                if column(pad, start) - start <= fence[3] + 3 and run >= fence[1] and blank(rest[len(pad) + run:]):
+                    fence = None
+                else:
+                    seen.append(line)
+                continue
+        content = line.lstrip(" \t")
+        if blank(line):
+            flush()
+            continue
+        col = column(blanks(line))
+        k = bisect.bisect_right(items, col)  # the open items this line is indented into
+        rel = col - (items[k - 1] if k else 0)
+        if rel >= 4:  # a paragraph's continuation, never a label (ESC-678), or indented code (ESC-672)
+            if para:
+                para.append("    " + content)
+            else:
+                del items[k:]
+                seen.append(line)
+            continue
+        quote = QUOTE_RE.match(content).end()
+        marks = LIST_RE.match(content, quote).end()
+        text = content[marks:]
+        inner = column(content[:marks], col)  # the column after the quote and list markers
+        if quote and not marks > quote and column(blanks(text), inner) - inner <= 3:  # `>   ```` (ESC-663)
+            text = text.lstrip(" \t")
+        if text[:1] in ("`", "~") and (run := len(text) - len(text.lstrip(text[0]))) >= 3 and (
+                text[0] == "~" or "`" not in text[run:]):
+            flush()
+            del items[k:]
+            if marks > quote and not quote:
+                items.append(inner)
+            fence = (text[0], run, quote > 0, inner if marks and not quote else items[-1] if items else 0)
+            continue
+        heading = None if quote or marks else HEADING_RE.match(content)
+        starts = quote or marks or heading or text.startswith("<!--")  # a block that interrupts a paragraph
+        if not starts and para:  # the paragraph goes on (a lazy line keeps the list open)
+            para.append(" " * rel + content)
+            continue
+        if not (quote and para and in_quote):
+            flush()
+            del items[k:]
+        if heading:
+            name = unicodedata.normalize("NFKD", inline_visible(heading.group(2)).rstrip(" \t#:"))
+            name = " ".join(name.encode("ascii", "ignore").decode().lower().split())
+            if len(heading.group(1)) <= 2:
+                current = next((s for s, names in STORY_SECTIONS.items() if name in names), None)
+                if current:
+                    found.setdefault(current, False)
+            elif current and NOT_DO_RE.match(name):
+                found[current] = True
+        elif text.startswith("<!--"):  # an HTML comment block, at the margin, in a quote or a list item (ESC-660)
+            if marks > quote and not quote:
+                items.append(inner)
+            if (end := text.find("-->", 4)) >= 0:
+                para.append(text[end + 3:])
+                flush()
+            else:
+                comment = n
+                within = (True, 0) if quote else (False, items[-1]) if items else None
+        else:
+            if marks and not quote:
+                items.append(inner)
+            in_quote = quote > 0
+            para.append(" " * rel + content)
+    flush()
+    missing = [s for s in STORY_SECTIONS if s not in found]
+    if found.get("Context") is False:
+        missing.append('a line starting with "Does NOT do" or "No hace", followed by a colon or the end of the line, '
+                       'in its Context')
+    return missing, None if comment is None or within else first_line + comment, len(SCENARIO_RE.findall("\n".join(seen)))
 
 
 def trunk_stories() -> dict[str, dict]:
@@ -2550,6 +2753,19 @@ def check_backlog(invariants: dict[str, str], areas: list[dict]) -> dict:
                             f"({refused.get(sid) or 'the ledger does not hold its upkeep label valid'})")
         if not meta["_scenarios"] and not upkeep_story(meta, valid):
             errors.append(f"story {sid}: acceptance criteria need scenario ids, e.g. 'Scenario: [S1] …'")
+        if sid not in done and not upkeep_story(meta, valid):  # STORY-1: done stories stay as they were built
+            missing, hidden, scenarios = story_shape(meta["_body"], meta["_line"])  # what a reader sees
+            problems = ([f"missing {', '.join(missing)}"] if missing else []) + (
+                [f"the HTML comment at line {hidden} is never closed, so a reader sees nothing after it"] if hidden else [])
+            if problems:  # it may be done: no red CI for lack of history
+                (warnings if gap else errors).append(
+                    f"story {sid}: {'; '.join(problems)} — an open story needs every section a builder needs "
+                    "(STORY-1)" + (" (done state unknown: shallow clone)" if gap else ""))
+            big = ([f"{scenarios} scenarios"] if scenarios > STORY_MAX_SCENARIOS else []) + (
+                [f"{len(meta.get('touches', []))} touches"] if len(meta.get("touches", [])) > STORY_MAX_TOUCHES else [])
+            if big:
+                warnings.append(f"story {sid}: {' and '.join(big)} (more than {STORY_MAX_SCENARIOS} scenarios or "
+                                f"{STORY_MAX_TOUCHES} touches) is likely more than one session — split it")
         invs = meta.get("invariants", [])
         if unknown := [i for i in invs if i not in invariants]:
             errors.append(f"story {sid}: invariants {', '.join(unknown)} are not defined in docs/context/domain.md")
