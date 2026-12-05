@@ -232,6 +232,11 @@ GIT_NO_HOOKS = [
     # Reading it (--get, --get-all) is no change (ESC-301).
     (rf"(?i){GIT}config\b(?![^\n|;&]*\s--get(?:-all|-regexp)?\b){GIT_ARGS}\bcore\.hookspath\b",
      "QA-2: the hooks path is set by the project's install step; ask a human to change it"),
+    # HARN-041: where the work tree is, and so where the hooks run from; reading it is no change.
+    (rf"(?i){GIT}config\b(?![^\n|;&]*\s(?:--get(?:-all|-regexp|-urlmatch)?|get|--list|-l|list)\b){GIT_ARGS}"
+     r"\bcore\.(?:worktree|bare)\b",
+     "QA-2: core.worktree and core.bare decide where git's work tree is, and so where the project's hooks run from: "
+     "setting them is the person's call (read them with git config --get)"),
     # -f bundled with push's no-value flags (-uf, -vf; -o takes the rest as its value), --force and
     # every --force-… but -with-lease, and --mirror, which force-updates, in any prefix git accepts.
     (rf"{GIT}push\b{GIT_ARGS}\s(-[46dnquv]*f[46dfnquv]*(o\S*)?{BUNDLE_END}|--force(?!-w)(-[\w-]*)?(?![\w-])"
@@ -1528,12 +1533,16 @@ def git_call(words: list[str], k: int, loose: bool = True) -> tuple[bool, str | 
     moved = built = False
     git_dir_here = work_tree_here = None
     i = k + 1
-    while i < len(words) and words[i].startswith("-") and words[i] != "--":
+    while i < len(words) and (words[i].startswith("-") and words[i] != "--" or REDIRECTION.match(words[i])):
         opt = words[i]
+        if m := REDIRECTION.match(opt):  # round 1: `git 2>/dev/null --git-dir=… commit`
+            i += 2 if m.end() == len(opt) else 1
+            continue
         if loose and re.search(r"[$`*?\[{]", opt):
             built = True
         name, eq, value = opt.partition("=")
-        takes = name in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source") and not eq
+        takes = name in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                         "--shallow-file") and not eq
         if takes:
             value = words[i + 1] if i + 1 < len(words) else ""
             if loose and re.search(r"[$`*?\[{]", value):
@@ -1558,11 +1567,28 @@ def git_call(words: list[str], k: int, loose: bool = True) -> tuple[bool, str | 
     return moved, sub, built
 
 
+def braced(text: str) -> str | None:
+    """The text with each brace-expanded word's alternatives added after it (round 1: `export {GIT_DI,X}R=…`), or
+    None past the cap."""
+    extra = []
+    for word in re.findall(r"\S*\{[^{}\s]*[,.][^{}\s]*\}\S*", text):
+        alts = brace_expanded(word)
+        if alts is None:
+            return None
+        extra += alts
+    return text + (" " + " ".join(extra) if extra else "")
+
+
+BUILT_WORD = re.compile(r"\$\(|`|[<>]\(|(?<!\$)\{[^{}\s]*,[^{}\s]*\}|(?:^|/)git[$`*?\[{]")
+
+
 def sets_location(text: str) -> bool:
     """The command may set one of git's location variables: an assignment to one (`NAME=`, `NAME+=`, `${NAME:=…}`),
     a name given to a word that sets or exports (export, declare, read, printf -v, for, env …) or as another
     variable's value (a nameref), a name spelled with a brace, or a name a setter builds ($…, `…`)."""
-    flat = re.sub(r"['\"\\]", "", text)
+    flat = braced(re.sub(r"['\"\\]", "", text))
+    if flat is None:
+        return True
     if LOCATION_ASSIGN.search(flat) or LOCATION_BRACE.search(flat) or re.search(rf"(?i)=(?:{_NAMES})(?!\w)", flat):
         return True
     for segment in segments(flat):
@@ -1571,9 +1597,11 @@ def sets_location(text: str) -> bool:
             continue
         if LOCATION_NAME.search(segment):
             return True
-        if any(w in ("export", "declare", "typeset", "readonly", "local", "env") for w in words) and \
-                any(re.search(r"[$`]", w.partition("=")[0]) for w in words if not w.startswith("-")):
-            return True  # a name the shell builds, set or exported
+        nameref = any(re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", w) for w in words)
+        if any(re.search(r"[$`]", w if nameref else w.partition("=")[0]) for w in words
+               if not w.startswith("-") and w not in LOCATION_SETTERS and not re.fullmatch(r"\$\(.*\)", w, re.S)
+               and not (w.startswith("%") or "printf" in words and "-v" not in words)):
+            return True  # a name the shell builds, set or exported (round 1: every setter, a nameref's value)
     return False
 
 
@@ -1584,11 +1612,50 @@ def location_problem(cmd: str) -> str | None:
     anywhere on it. A line that names another location (an option or a variable, as text) refuses a git whose
     subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
     read further."""
-    if not LOCATION_TEXT.search(re.sub(r"['\"\\]", "", cmd)) and not \
-            re.search(r"(?:export|declare|typeset|readonly|local|env)\b[^\n;&|]*?(?<!\S)[^\s=]*[$`]", cmd):
+    flat = re.sub(r"['\"\\]", "", cmd)
+    if not LOCATION_TEXT.search(flat) and not re.search(r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", flat) and \
+            not re.search(r"(?:export|declare|typeset|readonly|local|env|read|printf|getopts|let|mapfile|readarray)\b"
+                          r"[^\n;&|]*?(?<!\S)[^\s=]*[$`]", cmd) and not re.search(r"\bgit\b[^\n;&|]*(?:\$\(|`)", cmd) and \
+            not re.search(r"(?:declare|typeset|local)\s+(?:-\w+\s+)*-\w*n[^\n;&|]*[$`]", cmd):  # a nameref
         return None
     text = without_heredoc_bodies(cmd)
-    return location_scan(text, bool(LOCATION_TEXT.search(re.sub(r"['\"\\]", "", text))), sets_location(text), 0)
+    flat = braced(re.sub(r"['\"\\]", "", text))
+    named, env = flat is None or bool(LOCATION_TEXT.search(flat)), sets_location(text)
+    if (named or env) and not hooked_somewhere(text, 0):
+        named = env = False  # a mention or a setting alone, with no git that runs hooks: only moved gits are judged
+    return location_scan(text, named, env, 0)
+
+
+def hooked_somewhere(text: str, depth: int) -> bool:
+    """The text may run a git that runs the project's hooks or writes history, or one the guard can't name: a git
+    whose subcommand is off LOCATION_SAFE, built, or added by xargs; git-<name>; a word holding a substitution, a brace
+    list or git glued to an expansion; a program the shell builds. Words holding a blank are read the same way."""
+    for segment in segments(text):
+        try:
+            words = shlex.split(segment, posix=True)
+        except ValueError:
+            words = re.sub(r"['\"\\]", "", segment).split()
+        if any(BUILT_WORD.search(w) for w in words):
+            return True
+        feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in words)
+        for k, w in enumerate(words):
+            if any(c.isspace() for c in w):
+                if depth < 3 and hooked_somewhere(w, depth + 1):
+                    return True
+            elif is_git_name(w):
+                _, sub, built = git_call(words, k)
+                if built or (sub is None and feeds) or (sub is not None and sub not in LOCATION_SAFE):
+                    return True
+            elif Path(OPENERS.sub("", w)).name.startswith("git-"):
+                return True
+        kept = [w for w in words if w and not any(c.isspace() for c in w)]
+        lead = 0
+        while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
+                                    REDIRECTION.match(kept[lead])):
+            lead += 1
+        if lead < len(kept) and re.search(r"[$`*?\[{]", OPENERS.sub("", kept[lead])) and kept[lead] not in ("[", "[["):
+            return True
+    return False
 
 
 def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
@@ -1600,9 +1667,19 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
         except ValueError:
             words = re.sub(r"['\"\\]", "", segment).split()
         kept = [w for w in words if w and not any(c.isspace() for c in w)]
-        for k, w in enumerate(kept):
+        loose = bool(re.search(r"[$`*?\[{]", unquoted(segment)))  # once per segment (round 1: quadratic)
+        if (named or env) and any(BUILT_WORD.search(w) for w in words):
+            # round 1: a substitution, a brace list or git glued to an expansion may be git, its options or its
+            # subcommand
+            return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
+        feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in kept)
+        for k, w in enumerate(words):
             if is_git_name(w):
-                moved, sub, built = git_call(kept, k, bool(re.search(r"[$`*?\[{]", unquoted(segment))))
+                moved, sub, built = git_call(words, k, loose)  # every word: one holding a blank keeps its slot
+                if sub is None and feeds:
+                    built = True  # round 1: xargs adds its options and subcommand
+                if built and any(x in HOOKED_GIT for x in words[k + 1:]):
+                    return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
                 unsafe = sub is not None and sub not in LOCATION_SAFE
                 if moved and (unsafe or built):
                     return LOCATION_OPTION_WHY
@@ -1610,7 +1687,7 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
                     return LOCATION_BUILT_WHY
                 if env and unsafe:
                     return LOCATION_ENV_WHY
-            elif env and Path(OPENERS.sub("", w)).name.startswith("git-"):
+            elif env and not any(c.isspace() for c in w) and Path(OPENERS.sub("", w)).name.startswith("git-"):
                 return LOCATION_ENV_WHY
         if (named or env) and depth < 3:
             for w in words:

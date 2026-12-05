@@ -25,8 +25,8 @@ SETS = ["{v}=/tmp/x git commit -m x", "env {v}=/tmp/x git commit -m x", "env -i 
         "export {v}=/tmp/x; git commit -m x", "export {v}=/tmp/x && git merge topic", "declare -x {v}=/tmp/x; git commit",
         "typeset -x {v}=/tmp/x; git commit", "set -a; {v}=/tmp/x; git commit", "{v}=/tmp/x; export {v}; git commit",
         "read {v} <<< /tmp/x; export {v}; git commit", "printf -v {v} /tmp/x; export {v}; git commit",
-        "export {v}=/tmp/x; git ci -m x", "export {v}=/tmp/x; ./scripts/commit.sh", "{v}=/tmp/x bash -c 'git commit'",
-        "export {v}=/tmp/x; eval 'git commit'", "export {v}=/tmp/x; echo $(git commit -m x)", "{v}=/tmp/x make release",
+        "export {v}=/tmp/x; git ci -m x", "{v}=/tmp/x bash -c 'git commit'", "export {v}=/tmp/x; ./x.sh && git commit",
+        "export {v}=/tmp/x; eval 'git commit'", "export {v}=/tmp/x; echo $(git commit -m x)", "{v}=/tmp/x make release; git push",
         "export {v}=/tmp/x; python3 -c 'import os; os.system(\"git commit\")'", "env {v}=/tmp/x git-commit -m x",
         "x={v}; export \"$x=/tmp/x\"; git commit", "export {v}+=/tmp/x; git commit", ": ${{{v}:=/tmp/x}}; git commit",
         "declare -n r={v}; export r=/tmp/x; git commit", "for {v} in /tmp/x; do export {v}; git commit; done",
@@ -79,6 +79,35 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
 
+    def test_HARN_041_S3_a_mention_or_a_setting_alone_is_not_refused(self):
+        # The coordinator's condition: a refusal needs a git that runs hooks or writes history, or one the guard can't
+        # name, in the same command; a location name mentioned or set with none of those is let through.
+        for cmd in ("grep -rn 'GIT_DIR=' src/", "sed -n '/GIT_DIR=/p' notes.md", "env -u GIT_DIR git status",
+                    "export GIT_DIR=/tmp/x; ./scripts/check.sh", "GIT_WORK_TREE=/tmp/x make docs",
+                    "GIT_INDEX_FILE=/tmp/i python3 tool.py", "rg -- --git-dir docs/", "echo GIT_DIR=/x"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        for cmd in ("env -u GIT_DIR git commit -m x", "export GIT_DIR=/tmp/x; ./x.sh; git commit -m x",
+                    "GIT_DIR=/x python3 -c 'import os; os.system(\"git commit\")'", "GIT_DIR=/x $g commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S6_a_config_write_of_core_worktree_or_core_bare_is_refused(self):
+        for cmd in ("git config core.worktree /tmp/w", "git config --local core.worktree /tmp/w",
+                    "git config --worktree core.worktree /tmp/w", "git config --global core.bare true",
+                    "git config --system core.bare true", "git config --file .git/config core.worktree /tmp/w",
+                    "git config -f .git/config core.bare true", "git config set core.worktree /tmp/w",
+                    "git config --add core.worktree /tmp/w", "git config --replace-all core.bare true",
+                    "git config \"core.worktree\" /tmp/w", "git config CORE.WORKTREE /tmp/w", "git -C . config core.bare true",
+                    "git config unset core.worktree", f"git config core.work{NL}tree /tmp/w", "git config $'core.worktree' /x",
+                    "git config core.hooksPath /tmp/h"):  # the hooks path: already refused on main
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git config --get core.worktree", "git config get core.bare", "git config --list",
+                    "git config -l", "git config core.editor vi", "git config --get-regexp core"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -107,6 +136,38 @@ class LocationTest(unittest.TestCase):
                     "GIT_\"DIR\"=/x git commit", f"# it's\ngit --git-dir=/tmp/g commit{NL} -m x"):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S4_breaker_round_1_spellings_are_refused(self):
+        # Round 1: a word holding a blank in an option slot, git named by a substitution or a brace, a redirection
+        # among git's options, a name built by a brace or after any setter or as a nameref's value, xargs adding the
+        # subcommand, options built from data, --shallow-file's value.
+        for cmd in ("git --git-dir=\"/tmp/a b\" commit -m x", "git --work-tree '/tmp/a b' merge topic",
+                    "git -C \"my dir\" --work-tree /tmp/w commit -m x", "git --namespace 'a b' --git-dir=/tmp/g commit",
+                    "git --git-dir=/tmp/g \"$(echo commit)\"", "$(which git) --git-dir=/tmp/g commit",
+                    "`command -v git` --work-tree=/tmp/w push", "nice $(which git) --git-dir=/tmp/g commit",
+                    "export {GIT_DI,X}R=/tmp/g; git commit -m x", "env {GIT_DI,X}R=/tmp/g git commit -m x",
+                    "e=; set -a; read GIT_D${e}IR <<< /tmp/g; git commit", "e=; set -a; printf -v GIT_D${e}IR /tmp/g; git commit",
+                    "e=; declare -n r=GIT_D${e}IR; export r=/tmp/g; git commit",
+                    "n=GIT; n+=_DIR; declare -n r=\"$n\"; r=/tmp/g; export r; git commit -m x",
+                    "git 2>/dev/null --git-dir=/tmp/g commit -m x", "git > /dev/null --work-tree=/tmp/w commit -m x",
+                    "{git,} --git-dir=/tmp/g commit", "{git,--git-dir=/tmp/g} commit",
+                    "nice git${IFS}--git-dir=/tmp/g${IFS}commit -m x", "echo commit | xargs git --git-dir=/tmp/g",
+                    "echo --git-dir=/tmp/g commit | xargs git", "git $(printf -- '--git-\\x64ir=/tmp/g') commit -m x",
+                    "git --shallow-file x --git-dir=/tmp/g commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git -C \"$D\" commit -m x", "printf '%s\\n' \"$x\"; git commit -m x", "echo {a,b}; git commit -m x",
+                    "eval \"$(ssh-agent -s)\" && git push", "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S5_each_segment_is_read_once(self):
+        # Round 1: whether a segment holds an expansion outside quotes was worked out once per git word in it.
+        guard = self.module()
+        cmd = "--git-dir $'a' " + "git " * 2000
+        with unittest.mock.patch.object(guard, "unquoted", wraps=guard.unquoted) as unq:
+            guard.location_problem(cmd)
+            self.assertLess(unq.call_count, 10)
 
     @unittest.skipUnless(BASH, "needs bash")
     def test_HARN_041_S1_S2_S4_bash_hands_git_another_location(self):

@@ -44,8 +44,10 @@ Scenario: [S2] Location environment on such a git is refused
   When a command sets GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY or
     GIT_ALTERNATE_OBJECT_DIRECTORIES anywhere (a prefix assignment, env, export earlier, declare -x, set -a, read,
     printf -v, a nameref, a name the shell builds after a word that sets or exports)
-  And it runs such a git, or any program but a few builtins (which may run git with the variable set)
-  Then the Claude hook refuses it
+  And it runs such a git, or one the guard can't name
+  Then the Claude hook refuses it, and on that line also any program but a few builtins (which may run git with the
+    variable set)
+  But a location name mentioned or set on a line with no such git is let through
 
 Scenario: [S3] Read-only git and ordinary commits pass
   When git runs status, log, diff, show, rev-parse or another read-only subcommand with those options or variables
@@ -56,6 +58,13 @@ Scenario: [S3] Read-only git and ordinary commits pass
 Scenario: [S4] Every reading builds the words
   When a continuation, ANSI-C quoting, a parameter default or quotes build one of these options or variable names
   Then the guard judges it in every reading HARN-039 and HARN-040 judge, and refuses if any reading is refused
+
+Scenario: [S6] A config write of core.worktree or core.bare is refused
+  When git config writes core.worktree or core.bare, at any scope (--local, --worktree, --global, --system, --file),
+    as `config set`, --add, --replace-all, unset, in any spelling the readings build
+  Then the Claude hook refuses it (a persistent write in one call, a commit in the next, moves the hooks as the option
+    does)
+  And reading them (--get, get, --list) passes; a write of core.hooksPath stays refused, as on main
 
 Scenario: [S5] No slowdown on everyday commands
   When a command holds no location option or variable name as text
@@ -71,6 +80,7 @@ The guard still only blocks or lets a call through (INV-002).
 | sets_location: where a command may set a location variable | unit | tests/test_guard_location.py |
 | location_problem through bash_problem and the Claude hook, every reading | unit | tests/test_guard_location.py |
 | bash 5 as the oracle: git gets another location | unit | tests/test_guard_location.py |
+| GIT_NO_HOOKS: a config write of core.worktree or core.bare | unit | tests/test_guard_location.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
@@ -89,10 +99,24 @@ a blank in it (a script a shell, eval, ssh, env -S or a pipe may run), to a dept
   project's: add, checkout, reset, fetch …), or built by the shell, is refused;
 - on a line that names another location as text, a git whose subcommand or options the shell builds, or a program the
   shell builds, is refused (`o=--git-dir=…; git $o commit`);
+- the line-wide refusals below need a git that runs hooks or writes history, or one the guard can't name, somewhere
+  in the command (`hooked_somewhere`, the coordinator's condition): a mention or a setting alone is let through;
 - on a line that may set a location variable (`sets_location`), a git with a subcommand off the list, git-<name>, a
   command substitution, or a program other than git and a few builtins (`SETTLED`) is refused.
+- round 1: git's options are read over every word, one holding a blank keeping its slot, with redirections among them
+  skipped; on a line that names a location or may set one, a word holding a command substitution, a brace list, or
+  `git` glued to an expansion or a glob is refused (it may be git, its options or its subcommand); a git with no
+  subcommand behind xargs or parallel counts as built; a git whose options the shell builds (an expansion outside
+  quotes) before a hook-running word is refused on any line; names are also read brace-expanded, a name built after
+  any setter, or as a nameref's value, counts as setting one.
+
+A git config write of core.worktree or core.bare (any scope, `config set`, --add, unset …; reads with --get, get or
+--list excepted) is refused by a GIT_NO_HOOKS pattern beside the hooks path's, read in every reading (S6).
 
 Known limitations (fail-closed, or no worse than main):
+- A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
+  runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
+  coordinator's condition: a mention or a setting alone is never refused).
 - `git -C <dir>` into a directory whose hooks the agent wrote (its own `.git`, or a hooks path its config names) is the
   same class and is let through; so is a `cd` there, in this call or an earlier one. Backstop: the person's review of
   `.keelokit/` and the hooks before they reach the trunk, the pre-commit where it runs, and CI.
@@ -102,10 +126,35 @@ Known limitations (fail-closed, or no worse than main):
   given to a program other than git is not seen (a setter with a built name on a git line is refused).
 - The pre-commit side: git's own environment when it runs the hooks is HARN-036's allowlist.
 - Over-block: a `-m` message that names a location variable next to `=`, or a setter, on a line that commits is refused
-  (write the message to a file and use `-F file`, or a quoted heredoc). A moved git with a subcommand that writes no
+  (write the message to a file and use `-F <file>`). A moved git with a subcommand that writes no
   commit but is off the list (tag, notes, stash, submodule …) is refused. On a line that sets a location variable,
   every program but git and a few builtins is refused, and so is a git whose subcommand slot a quoted expansion fills.
+- Over-block (round 1): on a line that names another location or sets a location variable, a command substitution
+  or a brace list anywhere is refused, read-only git's included (`x=$(git --git-dir=/x status)`), and a word holding a
+  blank is read again as a script, so `GIT_DIR=/x git log --format='%H %s'` is refused. A commit message given with
+  `-m` that names a git with a location option is refused: write the message to a file and use `-F <file>`. A git with an unquoted
+  expansion among its options before a hook-running word (`git -C $dir commit`) is refused on any line: quote it.
+- Data decoded and fed to a shell or xargs (printf escapes, base64), and shell aliases defined on the line, can build
+  these words where no reading sees them; on main too (round 1, sent to the backlog).
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
 ## Breaker rounds
+- Round 1 · head 62c6d301972875417d26023a3510f30da1e8a899 · 10 fail-open (3 HIGH, 6 MEDIUM, 1 LOW, all open on main, 0 regressions), 1 MEDIUM speed regression, 4 over-blocks: ESC-941, ESC-942, ESC-943, ESC-944 · fail-open and speed fixed in the commit that records this round; over-blocks recorded as known limitations
+  - About 91,000 inputs through both guards, about 19,200 against the bash 5.2 oracle (git as a logging stub).
+  - HIGH: an option word holding a blank was dropped from the option parse, shifting the slots; git named by a command
+    substitution; a location name built by brace expansion. ESC-941, ESC-942.
+  - MEDIUM: a name built after a setter other than export/declare, or as a nameref's value; a redirection among git's
+    options; a brace in git's name; git glued to an expansion behind a runner; xargs adding the subcommand or options;
+    options built from data. LOW: `--shallow-file`'s value. ESC-942, ESC-943.
+  - MEDIUM speed (fail-closed): whether a segment holds an unquoted expansion was worked out once per git word, quadratic
+    on a long segment of git words: 159 s against main's 21.5 s at 80 KB; now once per segment (24 s). ESC-944.
+  - Over-blocks against main (fail-closed): read-only git in a substitution or with a quoted blank argument on a line
+    that sets a location variable, a `-m` message naming a moved git, `env -u GIT_DIR`, a grep for `GIT_DIR=`. Recorded
+    above; loosening them is the coordinator's call.
+  - Out of scope, open on main, sent to the backlog: data decoded and piped to a shell or xargs; shell aliases defined
+    on the line; programs git runs from `-c` settings inheriting the environment.
+  - After the round, the coordinator's calls: (a), (b), (c) and the quoted-expansion over-block stay known
+    limitations; a refusal needs a git that runs hooks or writes history, or one the guard can't name, in the same
+    command, so a location name mentioned or set alone is let through (`hooked_somewhere`); a config write of
+    core.worktree or core.bare is refused (S6, ESC-945); core.hooksPath writes were already refused on main.
