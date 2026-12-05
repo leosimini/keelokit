@@ -34,7 +34,8 @@ blocking where it matters:
 How it is judged:
 - **Open** is a story with a story file and no live `Story:` commit (none, or only reverted ones). An id with no story
   file is no story: RISKY_NO_STORY already reports its commits. A commit naming a closed and an open story is the open
-  one's work (RISKY_AFTER_CLOSE needs every story it names closed).
+  one's work (RISKY_AFTER_CLOSE needs every story it names closed): the closed story's round or Decision does not
+  clear it, in `check` or at the release gate (ESC-948).
 - **Risky work** is what the commits change, never the front matter: a commit that changes a path of `risky.toml` (or
   an always-risky one), a merge by its own resolution, as `BREAKER_STALE` reads it. So a throwaway story file whose
   front matter says `risky = false` and touches nothing risky is no way out: its risky commits make it RISKY_OPEN,

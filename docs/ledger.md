@@ -387,7 +387,8 @@ and into a release, with no round. So:
 - Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
   `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
-  closed story and an open one is the open one's work.
+  closed story and an open one is the open one's work: the closed story's round or Decision does not clear it, in
+  `check` or at the release gate.
 - The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it. The summary asks the
   risky paths of the open stories' commits only (one `diff-tree --stdin`), so its cost grows with that work, not
   the history; a blob a partial clone lacks makes `risky_open` null (it cannot say), never a failed summary.
@@ -418,7 +419,8 @@ and into a release, with no round. So:
     closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
     the tag have it, over every commit of either); with two `deciders` lists that share no name,
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
-    changes nothing;
+    changes nothing. A commit that names an open story is judged by its open stories' rounds only, so it stays
+    `RISKY_OPEN` when only a closed story's round covers it;
   - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
     `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
     that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).

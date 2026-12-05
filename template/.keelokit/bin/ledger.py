@@ -6942,7 +6942,9 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
       round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
       story's round by its head's ancestry, a closed story's by round_cover (its head reached by a live close,
       ESC-438); a closed upkeep story's decider's Decision alone by decision_cover. So a close or re-close with its
-      rounds since the tag clears it (ESC-439), and a note under the rounds changes nothing (ESC-440).
+      rounds since the tag clears it (ESC-439), and a note under the rounds changes nothing (ESC-440). A commit that
+      names an open story is judged by its open stories only: a closed story's round or Decision does not cover it
+      (ESC-948), as `check` reads it.
     Each line names why: RISKY_NO_STORY (no story), RISKY_OPEN, BREAKER_BAD_ENTRY (several files of the id),
     BREAKER_MISSING, BREAKER_UNRESOLVED (no valid resolved round), BREAKER_STALE or RISKY_AFTER_CLOSE (a round that does
     not reach it, before or after the close); BREAKER_CONFIG when risky.toml cannot be used."""
@@ -7076,9 +7078,11 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
                 continue
             found.setdefault(("RISKY_NO_STORY", c["sha"]), []).append(c["sha"])
             continue
-        if any(c["sha"] in judged_by(sid)[1] for sid in ids):
+        # a commit naming an open story is that story's work: a closed story's round or Decision never covers it
+        judging = [i for i in ids if i not in live] or ids  # (fail-safe, ESC-948)
+        if any(c["sha"] in judged_by(sid)[1] for sid in judging):
             continue
-        sid = next((i for i in ids if i not in live), ids[0])  # an open story's work first
+        sid = judging[0]
         why = judged_by(sid)[0]
         if why == "BREAKER_STALE" and c["sha"] not in reach_until(graph, live[sid], set()):
             why = "RISKY_AFTER_CLOSE"
