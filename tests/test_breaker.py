@@ -1427,6 +1427,125 @@ class Harn027Round16Test(BreakerCase):
             self.assert_passes(repo)
 
 
+class Harn027Round17Test(BreakerCase):
+    """HARN-027 breaker round 17 (ESC-975, a label; the verdicts already agree): the gate refused some commits under
+    another code than `check` gives for them: a parallel delivery no close reaches (ESC-379) read RISKY_AFTER_CLOSE
+    where `check` says BREAKER_STALE (and RISKY_OPEN); a risky change inside a re-close read BREAKER_STALE where `check`
+    says RISKY_AFTER_CLOSE; an invalid round head followed by a Decision read BREAKER_UNRESOLVED where `check` says
+    BREAKER_STALE. Leo's decision (2026-12-05): the gate refuses each commit under the code and story `check` gives for
+    it. Harn027Round13Test to Round16Test stay the guards for ESC-948, ESC-953, ESC-960 and ESC-967."""
+
+    RULE = 'paths = ["scripts/**"]\ndeciders = ["Leo"]\n'
+
+    def parallel(self) -> tuple[GitRepo, str]:
+        """`h1` (Part-of: S-001) changes scripts/a.sh; branch f off h1: `p` changes scripts/p.sh under Part-of: S-001
+        and Part-of: S-002; on main S-001 closes with a clean round on h1, then f merges --no-ff. Published."""
+        repo = self.project({"S-001": story("S-001", touches=("scripts/a.sh", "scripts/p.sh")),
+                             "S-002": story("S-002", touches=("scripts/p.sh",))}, risky=self.RULE)
+        h1 = repo.commit("feat: S-001 step\n\nPart-of: S-001", {"scripts/a.sh": "echo a\n"})
+        repo.git("checkout", "-q", "-b", "f")
+        p = repo.commit("feat: both\n\nPart-of: S-001\nPart-of: S-002", {"scripts/p.sh": "echo p\n"})
+        repo.git("checkout", "-q", "main")
+        self.close(repo, "S-001", rounds=round_line(1, h1), publish=False)
+        repo.merge("f", "Merge branch 'f'")
+        repo.publish()
+        return repo, p
+
+    def reclose(self, follow_up: bool) -> tuple[GitRepo, str]:
+        """`h1` (Part-of: S-001) changes scripts/a.sh; S-001 closes with a clean round on h1 (`h2`); (`follow_up`: a
+        Part-of: S-001 commit off the risky paths); a second Story: S-001 adds scripts/b.sh and records a clean round 2
+        on h2. Published; the re-close is the commit asked about."""
+        repo = self.project({"S-001": story("S-001", touches=("scripts/a.sh", "scripts/b.sh"))}, risky=self.RULE)
+        h1 = repo.commit("feat: S-001 step\n\nPart-of: S-001", {"scripts/a.sh": "echo a\n"})
+        h2 = self.close(repo, "S-001", rounds=round_line(1, h1), publish=False)
+        if follow_up:
+            repo.commit("docs: S-001 follow-up\n\nPart-of: S-001", {"docs/s-001.md": "notes\n"})
+        text = (repo.path / path_of("S-001")).read_text() + round_line(2, h2)
+        again = repo.commit("feat: S-001 again\n\nWhat was decided.\n\nStory: S-001",
+                            {path_of("S-001"): text, "scripts/b.sh": "echo b\n"})
+        repo.publish()
+        return repo, again
+
+    def decided_bad_head(self) -> tuple[GitRepo, str]:
+        """`h1` (Part-of: S-001) changes scripts/a.sh; S-001 closes with round 1 on a head that is no commit here, one
+        finding fixed, then a decider's Decision. Published; h1 is the commit asked about."""
+        repo = self.project({"S-001": story("S-001", touches=("scripts/a.sh",))}, risky=self.RULE)
+        h1 = repo.commit("feat: S-001 step\n\nPart-of: S-001", {"scripts/a.sh": "echo a\n"})
+        rounds = round_line(1, "c" * 40, "1 finding: ESC-1 · fixed") + "- Decision · Leo · 2026-12-05 · land\n"
+        text = (repo.path / path_of("S-001")).read_text() + "\n## Breaker rounds\n" + rounds
+        repo.commit("feat: S-001\n\nWhat was decided.\n\nStory: S-001", {path_of("S-001"): text})
+        repo.publish()
+        return repo, h1
+
+    def check_codes(self, repo: GitRepo, x: str) -> set:
+        """(code, story or short sha) of each RISKY_* or BREAKER_* difference `check` reports naming commit x."""
+        found = set()
+        for d in self.check(repo)[1]:
+            if x[:12] not in d["detail"] or not d["code"].startswith(("RISKY_", "BREAKER_")):
+                continue
+            m = re.match(r"([0-9a-f]{12})\b", d["detail"]) or re.search(r"[A-Z][A-Z0-9]*-[0-9]+", d["detail"])
+            found.add((d["code"], m.group(1) if m.groups() else m.group(0)))
+        return found
+
+    def gate_codes(self, repo: GitRepo, x: str) -> list:
+        """[(gate, exit code, the (code, story or short sha) of each error line naming x, output)] for `--tip`, then a
+        tag at the tip."""
+        found = []
+        for kind in ("--tip", "tag"):
+            if kind == "tag":
+                repo.tag("v9.0.0")
+                repo.git("push", "-q", "origin", "--tags")
+            r = repo.ledger("--release", "v9.0.0", *(["--tip"] if kind == "--tip" else []))
+            self.assertNotIn("Traceback", r.stderr)
+            lines = [ln for ln in r.stdout.splitlines() if ln.startswith("error ") and x[:12] in ln]
+            codes = [tuple(re.match(r"error (\w+) ([A-Za-z0-9-]+)", ln).groups()) for ln in lines]
+            found.append((kind, r.returncode, codes, r.stdout + r.stderr))
+        return found
+
+    def assert_gate_as_check(self, repo: GitRepo, x: str, want: tuple, absent: str = "") -> None:
+        theirs = self.check_codes(repo, x)
+        self.assertIn(want, theirs, "check's code for x (the fixture)")
+        for kind, rc, codes, out in self.gate_codes(repo, x):
+            with self.subTest(gate=kind):
+                self.assertEqual(rc, 1, f"the gate ({kind}) refuses x, as check does: " + out)
+                if absent:
+                    self.assertNotIn(absent, out, f"no {absent} for x ({kind})")
+                self.assertEqual(len(codes), 1, f"one error line names x ({kind}): " + out)
+                self.assertIn(codes[0], theirs, f"the gate ({kind}) refuses x under a code and story check gives "
+                                                f"for it ({sorted(theirs)}): " + out)
+                self.assertEqual(codes[0], want, out)
+
+    def test_HARN_027_S7_breaker17_a_parallel_delivery_no_close_reaches_is_breaker_stale(self):
+        repo, p = self.parallel()
+        self.assertEqual(self.check_codes(repo, p), {("BREAKER_STALE", "S-001"), ("RISKY_OPEN", "S-002")})
+        # p does not come after S-002's close (it never closed): no RISKY_AFTER_CLOSE (ESC-379)
+        self.assert_gate_as_check(repo, p, ("BREAKER_STALE", "S-001"), absent="RISKY_AFTER_CLOSE")
+
+    def test_HARN_027_S7_breaker17_a_risky_change_inside_a_reclose_is_risky_after_close(self):
+        for follow_up in (False, True):
+            with self.subTest(follow_up=follow_up):
+                repo, again = self.reclose(follow_up)
+                self.assert_gate_as_check(repo, again, ("RISKY_AFTER_CLOSE", again[:12]))
+
+    def test_HARN_027_S7_breaker17_an_invalid_round_head_with_a_decision_is_breaker_stale(self):
+        repo, h1 = self.decided_bad_head()
+        self.assertNotIn(("BREAKER_UNRESOLVED", "S-001"), self.check_codes(repo, h1))
+        self.assert_gate_as_check(repo, h1, ("BREAKER_STALE", "S-001"))
+
+    def test_HARN_027_S7_breaker17_the_gates_code_is_one_check_gives_for_the_commit(self):
+        shapes = {"parallel delivery": self.parallel, "re-close": lambda: self.reclose(False),
+                  "re-close after a follow-up": lambda: self.reclose(True),
+                  "invalid head, then a Decision": self.decided_bad_head}
+        for name, build in shapes.items():
+            with self.subTest(shape=name):
+                repo, x = build()
+                theirs = {code for code, _ in self.check_codes(repo, x)}
+                for kind, rc, codes, out in self.gate_codes(repo, x):
+                    self.assertEqual(rc, 1, f"{name} ({kind}): " + out)
+                    self.assertTrue(codes, f"{name} ({kind}): an error line names x: " + out)
+                    self.assertIn(codes[0][0], theirs, f"{name} ({kind}): the gate's code is one check gives: " + out)
+
+
 MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
