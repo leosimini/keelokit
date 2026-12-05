@@ -189,6 +189,54 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_041_S1_round_6_a_git_spelled_with_quotes_or_built_takes_no_built_option(self):
+        for cmd in ("g''it $(printf -- --work-tree=w) commit -m x", "g\\it $(printf -- --work-tree=w) commit -m x",
+                    "g\"i\"t `printf -- --work-tree=w` commit", "/usr/bin/g''it $(printf -- --work-tree=w) commit",
+                    "command g''it $(printf -- --work-tree=w) commit", "G=git; $G $(printf -- --work-tree=w) commit",
+                    "$(echo g''it) $(printf -- --work-tree=w) commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S2_round_6_a_name_built_by_a_runner_s_brace_or_a_substitution_is_refused(self):
+        for cmd in ("/usr/bin/env {G..G}IT_WORK_TRE{E..E}=w git commit -m x",
+                    "/usr/bin/env {G..G}IT_INDEX_FIL{E..E}=/x git commit -m x",
+                    "/usr/bin/env {G,' '}IT_WORK_TRE{E,' '}=w git commit",
+                    "export `printf GIT_WORK_TRE%s=w E`; git commit -m x", "declare -x `printf GIT_WORK_TRE%s=w E`; git commit",
+                    "env `printf GIT_WORK_TRE%s=w E` git commit", "/usr/bin/env `printf GIT_WORK_TRE%s=w E` git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("printf '%s\\n' \"$msg\" > f && git commit -F f", "read -r line <<< \"$x\"; git commit -m x",
+                    "export PATH=\"$PATH:/opt/bin\"; git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_round_6_init_and_clone_option_prefixes_are_refused(self):
+        for cmd in ("git init --sep ../x", "git init --separate-git=../x", "git init --sepa=../x", "git clone --bar src dst",
+                    "git clone --separate-git-di=../g src dst"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git init --quiet new", "git clone --branch main https://example.com/r.git"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S6_round_6_an_alias_that_hides_config_or_init_is_refused(self):
+        for cmd in ("git config alias.s config", "git config --add alias.s config", "git config set alias.s init",
+                    "git config --replace-all alias.s '!sh -c x'", "git config alias.s '-c x=y config'",
+                    "git config alias.s \"$v\"", "git s core.worktree ../w", "git con\"\"fig core.worktree ../w",
+                    "c=config; git $c core.bare true"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git config alias.co checkout", "git config alias.st status", "git config --global alias.lg 'log --oneline'"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S3_round_6_everyday_commands_that_mention_config_and_core_pass(self):
+        for cmd in ("git commit -m \"Update config for bare-metal deploys\"", "git commit -m \"move core config to env\"",
+                    "cat config/bare.yml && git log", "git diff core config", "git add core config && git commit -m x",
+                    "git commit -m \"$(cat <<'EOF'\nfeat: core config bare worktree\nEOF\n)\"", "echo config core.hooksPath x"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -316,7 +364,10 @@ class LocationTest(unittest.TestCase):
                            ("", "export a "), ("", "declare -n r "),
                            # round 5: repeated setters after location text (setter_names was quadratic)
                            ("git --git-dir=x status ", "read "), ("echo core.bare ", "read "),
-                           ("echo --bare ", "export x "), ("echo --bare ", "eval ")):
+                           ("echo --bare ", "export x "), ("echo --bare ", "eval "),
+                           # round 6: brace matches were quadratic; chains of git words in the built-option rule
+                           ("echo {", ","), ("echo GIT_DIR {", ","), ("git config core.bare {", ","),
+                           ("", "git '-x' "), ("", "g''it -x ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

@@ -1562,12 +1562,25 @@ def git_call(words: list[str], k: int, loose: bool = True) -> tuple[bool, str | 
     return moved, sub, built
 
 
+def brace_list(text: str, blanks: bool = True) -> bool:
+    """A brace list or sequence bash expands (`{a,b}`, `{x..y}`; not `${…}`) in the text: each `{…}` with no brace
+    inside, found in linear time, holds a comma or `..` (round 6: one regex backtracked, quadratic). With `blanks`
+    off, a group holding a blank doesn't count (a word's own braces)."""
+    for m in re.finditer(r"\{([^{}]*+)\}", text):
+        body = m.group(1)
+        if (m.start() and text[m.start() - 1] == "$") or (not blanks and re.search(r"\s", body)):
+            continue
+        if "," in body or ".." in body:
+            return True
+    return False
+
+
 def braced(text: str) -> str | None:
     """The text with each brace-expanded word's alternatives added after it (round 1: `export {GIT_DI,X}R=…`), or
     None past the cap."""
     extra = []
     for word in text.split():  # word by word: one regex over the whole text backtracks on a long word (round 4)
-        if "{" not in word or not re.search(r"\{[^{}\s]*[,.][^{}\s]*\}", word):
+        if "{" not in word or not brace_list(word, blanks=False):
             continue
         alts = brace_expanded(word)
         if alts is None:
@@ -1576,7 +1589,18 @@ def braced(text: str) -> str | None:
     return text + (" " + " ".join(extra) if extra else "")
 
 
-BUILT_WORD = re.compile(r"\$\(|`|[<>]\(|(?<!\$)\{[^{}\s]*,[^{}\s]*\}|(?:^|/)git[$`*?\[{]")
+BUILT_PIECE = re.compile(r"\$\(|`|[<>]\(|(?:^|/)git[$`*?\[{]")
+
+
+class _BuiltWord:
+    """A word holding a substitution, a brace list or git glued to an expansion (round 6: the brace part in linear
+    time)."""
+    @staticmethod
+    def search(word: str) -> bool:
+        return bool(BUILT_PIECE.search(word)) or ("{" in word and brace_list(word, blanks=False))
+
+
+BUILT_WORD = _BuiltWord()
 
 
 READ_TAKES = {"-p", "-d", "-t", "-n", "-N", "-u", "-i", "-C", "-c", "-O", "-s"}  # read's and mapfile's valued options
@@ -1587,8 +1611,14 @@ def setter_names(words: list[str]) -> list[str]:
     operands; every operand's name part for the others, and a nameref's value too. One pass (round 5: linear): each
     setter's words run to the next setter."""
     names: list[str] = []
-    mode, skip, operands, nameref, after_v = "", False, 0, False, False
+    mode, skip, operands, nameref, after_v, target = "", False, 0, False, False, False
     for x in words:
+        if target:
+            target = False
+            continue
+        if (m := REDIRECTION.match(x)) and not x.startswith("-"):
+            target = m.end() == len(x)  # round 6: a redirection and its target are no names
+            continue
         if x in LOCATION_SETTERS:
             mode, skip, operands, after_v = x, False, 0, False
             nameref = False
@@ -1640,7 +1670,7 @@ def expands(text: str) -> bool:
         elif c in "*?[":
             return True
         i += 1
-    return bool(re.search(r"(?<!\$)\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}", unquoted(text)))
+    return "{" in text and brace_list(unquoted(text), blanks=False)
 
 
 # A double-quoted variable that is the whole value of git's own -C, --git-dir, --work-tree or --namespace is one word
@@ -1695,14 +1725,20 @@ def built_option_problem(cmd: str) -> str | None:
     shell builds (an option word with an expansion, a backtick, a glob, a brace, a quote or a backslash; a value word
     with one of the first four outside quotes, which can split it into more words), and whose subcommand is off
     LOCATION_SAFE, built, or missing, is refused: the built word may be a location option."""
-    if "git" not in cmd or not re.search(r"[$`*?\[{'\"\\]", cmd):
+    if not re.search(r"[$`*?\[{'\"\\]", cmd):
         return None
     for segment in segments(cmd):
-        if "git" not in segment:
-            continue
         words = raw_words(segment)
-        for k, w in enumerate(words):
-            if not is_git_name(re.sub(r"['\"\\]", "", w)):
+        lead = 0
+        while lead < len(words) and (words[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", words[lead])) or
+                                     REDIRECTION.match(words[lead])):
+            lead += 1
+        k = 0
+        while k < len(words):
+            w = words[k]
+            git = is_git_name(re.sub(r"['\"\\]", "", w)) or (k == lead and bool(re.search(r"[$`*?\[]", w)))
+            if not git:  # round 6: git spelled with quotes, or a program the shell builds, as the lead word
+                k += 1
                 continue
             i, built = k + 1, False
             while i < len(words):
@@ -1726,6 +1762,7 @@ def built_option_problem(cmd: str) -> str | None:
                         built = True  # a value that can split into more words
                     i += 1
                 i += 1
+            k = max(k + 1, i)  # the next git is read from where this one's options ended (round 6: linear)
             if not built:
                 continue
             sub = re.sub(r"['\"\\]", "", words[i]) if i < len(words) else None
@@ -1734,9 +1771,15 @@ def built_option_problem(cmd: str) -> str | None:
     return None
 
 
-SETTER_ANY = re.compile(r"(?<!\S)(?:export|declare|typeset|local|readonly|env|read|printf|set|mapfile|readarray|eval)"
-                        r"(?!\S)|(?<![\w$])[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=")
-BRACE_BUILDS = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+SETTER_ANY = re.compile(r"(?<!\S)(?:\S*/)?(?:export|declare|typeset|local|readonly|env|read|printf|set|mapfile|readarray|"
+                        r"eval)(?!\S)|(?<![\w$])[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=|\}\+?=")
+class _BraceBuilds:
+    @staticmethod
+    def search(text: str) -> bool:
+        return brace_list(text)
+
+
+BRACE_BUILDS = _BraceBuilds()  # sequences and lists, quoted blanks included (round 6: linear)
 NAMEREF_ANY = re.compile(r"(?<!\S)(?:declare|typeset|local)(?:\s+-\w+)*\s+-\w*n")
 
 
@@ -1754,6 +1797,32 @@ def built_name_problem(cmd: str) -> str | None:
     return None
 
 
+def built_setter_problem(cmd: str) -> str | None:
+    """Round 6, the coordinator's rule: on a line with a hook-running git or one the guard can't name, a setter (by
+    its basename: `/usr/bin/env`) whose names, read from the words as written (a substitution kept), hold an expansion
+    or a backtick: the name may be a location variable's. printf's names are its -v operand, read's its name
+    operands; redirections and their targets are no names."""
+    if not ("$" in cmd or "`" in cmd) or not SETTER_WORD.search(cmd):
+        return None
+    found = False
+    for segment in segments(cmd):
+        words, skip = [], False
+        for w in raw_words(segment):
+            plain = re.sub(r"['\"\\]", "", w)
+            if skip:
+                skip = False
+                continue
+            if (m := REDIRECTION.match(plain)) and not plain.startswith("-"):
+                skip = m.end() == len(plain)
+                continue
+            name = Path(re.sub(r"^[({!]+", "", plain)).name  # a substitution's own words are no setter here
+            words.append(name if name in LOCATION_SETTERS and not re.match(r"[`$]", w) else w)
+        if any(re.search(r"[$`]", n) for n in setter_names(words)):
+            found = True
+            break
+    return LOCATION_BUILT_WHY if found and hooked_somewhere(cmd, 0) else None
+
+
 def location_problem(cmd: str) -> str | None:
     """HARN-041: a git command that runs the project's hooks or writes history (any subcommand off LOCATION_SAFE, an
     alias, one the shell builds), pointed at another git directory, work tree or index by its own options; or such a
@@ -1761,11 +1830,12 @@ def location_problem(cmd: str) -> str | None:
     anywhere on it. A line that names another location (an option or a variable, as text) refuses a git whose
     subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
     read further."""
-    if why := built_name_problem(cmd) or built_option_problem(cmd):
+    if why := built_name_problem(cmd) or built_option_problem(cmd) or built_setter_problem(cmd):
         return why
     flat = re.sub(r"['\"\\]", "", cmd)
-    if not LOCATION_TEXT.search(flat) and not re.search(r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", flat) and \
-            not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", cmd)):
+    if not LOCATION_TEXT.search(flat) and not ("{" in flat and BRACE_BUILDS.search(flat)) and \
+            not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", flat)) and \
+            not re.search(r"\b(?:init|clone)\b", flat):
         return None
     text = without_heredoc_bodies(cmd)
     flat = braced(re.sub(r"['\"\\]", "", text))
@@ -1814,6 +1884,13 @@ def hooked_somewhere(text: str, depth: int) -> bool:
     return False
 
 
+def init_moves(word: str) -> bool:
+    """An init or clone option git reads as --bare or --separate-git-dir: any unique prefix of four characters or more
+    (round 6)."""
+    name = word.partition("=")[0]
+    return len(name) >= 4 and ("--separate-git-dir".startswith(name) or "--bare".startswith(name))
+
+
 def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
     """location_problem's reading of each segment; a word holding a blank (a script a shell, eval, ssh or env -S may
     run, a here-string) is read the same way, with the line's findings, to a bounded depth."""
@@ -1840,8 +1917,7 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
                 if built and ahead[k + 1]:
                     return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
                 unsafe = sub is not None and sub not in LOCATION_SAFE
-                if sub in ("init", "clone") and any(x == "--bare" or x.startswith("--separate-git-dir")
-                                                    for x in words[k + 1:]):
+                if sub in ("init", "clone") and any(init_moves(x) for x in words[k + 1:]):
                     return LOCATION_OPTION_WHY  # round 5: a new repository that is bare, or whose git dir is elsewhere
                 if moved and (unsafe or built):
                     return LOCATION_OPTION_WHY
@@ -1890,14 +1966,48 @@ def config_location_problem(cmd: str) -> str | None:
     expansion, a backtick, a glob or a brace that can build it), refuses each segment holding `config` unless that
     segment, as written, is exactly a plain read (CONFIG_PLAIN_READ)."""
     flat = re.sub(r"['\"\\]", "", cmd).lower()
-    if "config" not in flat or not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<!\S)core(?!\S)", flat)):
+    if not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<!\S)core(?!\S)", flat)):
         return None
-    if "git" not in flat and not re.search(r"[$`*?\[{]", cmd):
-        return None  # nothing on the line can run git (main's tests: `echo config core.hooksPath x` passes)
     for segment in segments(cmd):
-        if "config" in re.sub(r"['\"\\]", "", segment).lower() and not CONFIG_PLAIN_READ.fullmatch(segment):
+        if config_call(segment) and not CONFIG_PLAIN_READ.fullmatch(segment):
             return CONFIG_WRITE_WHY
     return None
+
+
+KNOWN_GIT = LOCATION_SAFE | HOOKED_GIT | {
+    "init", "clone", "tag", "stash", "notes", "submodule", "worktree", "bisect", "apply", "format-patch", "send-email",
+    "bundle", "commit-tree", "update-ref", "symbolic-ref", "hash-object", "write-tree", "read-tree", "update-index",
+    "mktree", "mktag", "replace", "filter-branch", "sparse-checkout", "maintenance", "prune", "repack", "pack-refs",
+    "request-pull", "mergetool", "difftool", "rerere", "citool", "gui", "instaweb", "column", "interpret-trailers",
+    "mailinfo", "mailsplit", "cherry-pick", "revert", "am", "fast-export", "fast-import", "pack-objects",
+    "unpack-objects", "index-pack", "verify-pack", "prune-packed", "multi-pack-index", "commit-graph", "credential",
+    "fmt-merge-msg", "merge-file", "merge-tree", "merge-index", "stripspace", "get-tar-commit-id", "upload-pack",
+    "receive-pack", "send-pack", "fetch-pack", "http-push", "daemon", "update-server-info", "imap-send", "p4", "svn",
+    "cvsimport", "archimport", "quiltimport", "range-diff", "backfill", "last-modified", "repo"}
+
+
+def config_call(segment: str) -> bool:
+    """Round 6 (F6): the segment holds a git (spelled with quotes or escapes, or a lead word the shell builds) whose
+    subcommand, after git's own options, is config (in any case), unknown to git (an alias may stand for config), or
+    built by the shell."""
+    try:
+        words = shlex.split(segment, posix=True)
+    except ValueError:
+        words = re.sub(r"['\"\\]", "", segment).split()
+    lead = 0
+    while lead < len(words) and (words[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", words[lead])) or
+                                 REDIRECTION.match(words[lead])):
+        lead += 1
+    for k, w in enumerate(words):
+        built_lead = k == lead and bool(re.search(r"[$`*?\[{]", w))
+        if not (is_git_name(w) or built_lead):
+            continue
+        _, sub, built = git_call(words, k, True)
+        if sub is None:
+            continue
+        if built or sub.lower() == "config" or sub not in KNOWN_GIT or re.search(r"[$`*?\[{]", sub):
+            return True
+    return False
 
 
 def config_write_problem(cmd: str) -> str | None:
@@ -1928,6 +2038,11 @@ def config_write_problem(cmd: str) -> str | None:
                     break
                 rest.append(x)
                 i += 1
+            alias = next((j for j, x in enumerate(rest) if x.lower().startswith("alias.")), None)
+            if alias is not None:  # round 6 (F5): an alias that hides config or init, or runs a script
+                value = rest[alias].partition("=")[2] or " ".join(rest[alias + 1:alias + 2])
+                if re.match(r"\s*(?:!|[$`])", value) or re.search(r"(?i)(?<![\w.-])(?:config|init)(?![\w.-])", value):
+                    return CONFIG_WRITE_WHY
             if rest[:1] == ["edit"] or any(
                     re.fullmatch(r"-[A-Za-z]*e[A-Za-z]*", x) or
                     (x.startswith("--") and len(x.partition("=")[0]) >= 3 and "--edit".startswith(x.partition("=")[0]))

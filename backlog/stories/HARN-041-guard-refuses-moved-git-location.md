@@ -145,6 +145,19 @@ Round 5, the coordinator's simpler conservative rules, all fail-closed, beside t
   nameref with any expansion anywhere, is refused.
 - `setter_names` reads each setter's words in one pass, up to the next setter.
 
+Round 6, the coordinator's fixes, all fail-closed but the first S6 change, which narrows an everyday over-block:
+- S6 (`config_call`): the plain-read rule applies to a segment where a git (spelled with quotes or escapes, or a lead
+  word the shell builds) has, after its own options, the subcommand config, a subcommand unknown to git (an alias
+  may stand for config), or one the shell builds; a commit message, a diff or a cat that mentions config and core
+  passes. A git config write of an alias whose value starts with `!`, or names config or init, or is built, is
+  refused.
+- S1: the built-option rule reads git spelled with quotes or escapes, and takes a lead word the shell builds for git;
+  init and clone refuse every unique prefix (four characters or more) of --bare and --separate-git-dir.
+- S2: setters are read by their basename (a runner at a path), a brace before `=` counts as an assignment, and a
+  setter whose names, read as written, hold a substitution or an expansion is refused on a line with a hook-running
+  git (`built_setter_problem`); a redirection and its target are no names.
+- S5: brace lists are found group by group in linear time; the built-option rule reads each git's options once.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -176,6 +189,14 @@ Known limitations (fail-closed, or no worse than main):
   hook-running git, or a brace list in a program word, are refused (`X=1 git commit -m '{a,b}'`). A git with an
   option the shell builds before an unknown subcommand is refused on any line, `git $(…)` included. The hooks path's
   own rule on main refuses `git config get core.hooksPath` (only `--get` is a read there).
+- Shell-built forms (the coordinator's stopping decision after round 6): a program, an option, a name or a
+  subcommand that the shell or git builds (quotes or escapes inside words, substitutions, brace expansion, globs,
+  aliases defined in an earlier call, scripts) is judged as far as the rules above reach; what still gets through
+  that way is one class, open on main too. Backstop: the hook-side story in the backlog (the commit hook judging the
+  commit object and the reference transaction, CI re-scanning with the base branch's guard).
+- Over-block (round 6): a git config write of an alias whose value names config or init anywhere (an alias for
+  `log --grep=config` included) is refused; a line mentioning a location key word with a git whose subcommand is
+  unknown to the guard (a user alias) is refused unless that segment is a plain read.
 - Over-block (rounds 2 and 5, sent to the backlog): a location name only mentioned, with any expansion or glob on
   the line, is refused even with no hook-running git (reading `$GIT_DIR` next to a commit).
 - Over-block (round 3): a git config read of these keys with any option but one exact read option (a scope, an
@@ -257,3 +278,19 @@ Known limitations (fail-closed, or no worse than main):
   - Sent to the backlog by the coordinator: a mere mention with an expansion refused with no hook-running git; main's
     include rule and a config file named with --file.
   - Rounds past the cap of three are the coordinator's call; the coordinator's next breaker is round 6.
+- Round 6 · head 37d4386fec699f390398b769fe54b987545f010b · 4 HIGH and 1 MEDIUM-HIGH fail-open (all open on main: names, options and subcommands built by the shell or by git aliases, init option prefixes), 2 MEDIUM fail-closed (everyday over-block, quadratic brace match), 0 regressions · fixed in the commit that records this round
+  - The coordinator's cold breaker: about 16,500 inputs, 0 regressions against main.
+  - S1: git spelled with quotes or escapes, or a program the shell builds, before an option built by a substitution;
+    init and clone options git takes by unique prefix. ESC-957, ESC-958.
+  - S2: a runner at a path with brace sequences or lists building a name, and a substitution as a setter's argument.
+    ESC-959.
+  - S6: a persistent alias standing for config or init, or running a script. ESC-960.
+  - Fail-closed: the plain-read rule refused everyday commands that mention config and a location key word; it now
+    keys on the git call's subcommand. Brace matches were quadratic (over 999 s at 80 KB on a location line); now
+    linear, at main's speed. ESC-961.
+  - The coordinator's stopping decision (a note, not a Decision): after this round, the coordinator's round 7 blocks
+    only on a regression against main, a fail-open with a plain spelling (words written out literally, with no
+    quoting tricks, substitutions, brace lists, aliases or built names), an over-block of everyday commands, or speed
+    over budget. Fail-opens that need the shell or git to build the program, an option, a name or a subcommand are
+    recorded as one class under Known limitations, backed by the hook-side story in the backlog. Rounds past the cap
+    of three are the coordinator's call.
