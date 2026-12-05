@@ -61,10 +61,12 @@ Scenario: [S4] Every reading builds the words
 
 Scenario: [S6] A config write of core.worktree or core.bare is refused
   When git config writes core.worktree or core.bare, at any scope (--local, --worktree, --global, --system, --file),
-    as `config set`, --add, --replace-all, unset, in any spelling the readings build
+    as `config set`, --add or --replace-all, in any spelling the readings build
+  Or git config renames or copies a section from or to core (or a subsection of it), or edits the config
   Then the Claude hook refuses it (a persistent write in one call, a commit in the next, moves the hooks as the option
     does)
-  And reading them (--get, get, --list) passes; a write of core.hooksPath stays refused, as on main
+  And reading them (--get, get, --list, a key alone) and unsetting them pass; a write of core.hooksPath stays refused,
+    as on main
 
 Scenario: [S5] No slowdown on everyday commands
   When a command holds no location option or variable name as text
@@ -109,9 +111,19 @@ a blank in it (a script a shell, eval, ssh, env -S or a pipe may run), to a dept
   subcommand behind xargs or parallel counts as built; a git whose options the shell builds (an expansion outside
   quotes) before a hook-running word is refused on any line; names are also read brace-expanded, a name built after
   any setter, or as a nameref's value, counts as setting one.
+- round 2, the coordinator's simpler rule: on a line that names or sets another location, any expansion or backtick
+  outside single quotes (in double quotes too), any glob or brace list outside quotes, or xargs or parallel, is refused
+  (it may build a git the guard can't name, behind any runner); the command is read with its heredoc bodies and
+  without them. One exception, which main's tests use: a double-quoted variable that is the whole value of git's own
+  -C, --git-dir, --work-tree or --namespace (`git --git-dir "$GD" log`) is one word and adds no subcommand. The gate
+  reads the raw command, heredoc bodies included, and a here-string's word without its operator. printf's -v operand
+  and read's name operands are the only words those setters name.
 
-A git config write of core.worktree or core.bare (any scope, `config set`, --add, unset …; reads with --get, get or
---list excepted) is refused by a GIT_NO_HOOKS pattern beside the hooks path's, read in every reading (S6).
+A git config call (`config_write_problem`, round 2: a parser of the call's own words, comments cut, redirections
+skipped, `--` read through) is refused when it writes core.worktree or core.bare (any scope, `set`, --add,
+--replace-all, a key and a value), renames or copies a section from or to core or a subsection of it (which also
+closes that route to the hooks path, which main's rule judges only by its spelled key), or edits the config (S6);
+--get*, --list, get, list, a key alone, and --unset or unset, are reads. Run in every reading.
 
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
@@ -129,9 +141,11 @@ Known limitations (fail-closed, or no worse than main):
   (write the message to a file and use `-F <file>`). A moved git with a subcommand that writes no
   commit but is off the list (tag, notes, stash, submodule …) is refused. On a line that sets a location variable,
   every program but git and a few builtins is refused, and so is a git whose subcommand slot a quoted expansion fills.
-- Over-block (round 1): on a line that names another location or sets a location variable, a command substitution
-  or a brace list anywhere is refused, read-only git's included (`x=$(git --git-dir=/x status)`), and a word holding a
-  blank is read again as a script, so `GIT_DIR=/x git log --format='%H %s'` is refused. A commit message given with
+- Over-block (rounds 1 and 2): on a line that moves git's location (names or sets one), any expansion outside single
+  quotes, a glob, a brace list or xargs is refused, read-only git's included (`x=$(git --git-dir=/x status)`, `echo
+  $GIT_DIR` next to a commit, a commit message heredoc there that holds one): put the value in a literal, or write
+  the message to a file and use `-F <file>`. On a line with a hook-running git, a word holding a blank is read again
+  as a script. A commit message given with
   `-m` that names a git with a location option is refused: write the message to a file and use `-F <file>`. A git with an unquoted
   expansion among its options before a hook-running word (`git -C $dir commit`) is refused on any line: quote it.
 - Data decoded and fed to a shell or xargs (printf escapes, base64), and shell aliases defined on the line, can build
@@ -158,3 +172,20 @@ Known limitations (fail-closed, or no worse than main):
     limitations; a refusal needs a git that runs hooks or writes history, or one the guard can't name, in the same
     command, so a location name mentioned or set alone is let through (`hooked_somewhere`); a config write of
     core.worktree or core.bare is refused (S6, ESC-945); core.hooksPath writes were already refused on main.
+- Round 2 · head e8a4e7f2027517062b464efecea208dc1b12a883 · 6 fail-open (3 HIGH, 3 MEDIUM) and 1 LOW fail-open, all open on main, 0 regressions; 1 LOW speed (fixed: a hook-running word ahead is worked out once per segment); 2 LOW over-blocks: ESC-946, ESC-947, ESC-948 · fixed in the commit that records this round by the coordinator's simpler rule
+  - About 47,100 inputs, about 46,700 against the oracle (bash 5.2 with git stubs; config writes against real git).
+  - HIGH: git named by an expansion or a glob behind a runner (the built-program check, and round 1's gate, read only
+    a segment's first program: the same spot failing open twice); xargs -I with a read-only word as its replace
+    string swapping in the real subcommand. ESC-946.
+  - HIGH and MEDIUM (S6): the config pattern's read exception fooled by a later word (a comment, a redirection target,
+    the value), and a redirection or `--` before the key. Replaced by a parser of the call's words. ESC-947.
+  - MEDIUM: a here-string glued to its operator, and a heredoc fed to a shell after its opener, hid the git from the
+    gate. ESC-948.
+  - The coordinator's call: two rounds in a row with findings, and the same spot twice, so the simpler rule above
+    (any expansion on a location line refused) replaces the program-position parse; S6 also refuses section renames
+    and copies into or out of core and config edits. Over-blocks found (a bare config read, printf -v and read -p with
+    an expansion) fixed by the parser and by reading only those setters' names.
+  - Out of scope, sent to the backlog: git under another name or path.
+  - After the round, main's ESC-279 test caught a speed regression from round 1 that the round missed: the prefilter
+    searched from each git to the line's end for a substitution, about 55 s against 3 s on main at 200 KB of git
+    words; now linear (3 s). ESC-949.

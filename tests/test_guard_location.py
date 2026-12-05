@@ -99,12 +99,21 @@ class LocationTest(unittest.TestCase):
                     "git config -f .git/config core.bare true", "git config set core.worktree /tmp/w",
                     "git config --add core.worktree /tmp/w", "git config --replace-all core.bare true",
                     "git config \"core.worktree\" /tmp/w", "git config CORE.WORKTREE /tmp/w", "git -C . config core.bare true",
-                    "git config unset core.worktree", f"git config core.work{NL}tree /tmp/w", "git config $'core.worktree' /x",
+                    f"git config core.work{NL}tree /tmp/w", "git config $'core.worktree' /x",
+                    # round 2: a later read word, a redirection, `--`; renames and copies into or out of core, edits
+                    "git config core.worktree /tmp/x # get", "git config core.bare true > list",
+                    "git config core.worktree get", "git 2>/dev/null config core.worktree /tmp/x",
+                    "git -C . 2>&1 config core.bare true", "git config -- core.worktree /tmp/x",
+                    "git config --rename-section foo core", "git config rename-section core foo",
+                    "git config --copy-section foo core.x", "git config -e", "git config --edit", "git config edit",
                     "git config core.hooksPath /tmp/h"):  # the hooks path: already refused on main
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
         for cmd in ("git config --get core.worktree", "git config get core.bare", "git config --list",
-                    "git config -l", "git config core.editor vi", "git config --get-regexp core"):
+                    "git config -l", "git config core.editor vi", "git config --get-regexp core",
+                    "git config core.bare", "git config --show-origin core.bare", "git config --type=bool core.bare",
+                    "git config --unset core.worktree", "git config unset core.worktree",
+                    "git config --rename-section foo bar"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
@@ -119,7 +128,7 @@ class LocationTest(unittest.TestCase):
                     "git -C /tmp/w commit -m x", "git -C /tmp/w push", "git commit -m x", "git push origin topic",
                     "git --git-dir=.git commit -m x", "git --git-dir .git --work-tree . commit -m x",
                     "unset GIT_DIR; git commit -m x", "grep -rn GIT_DIR .", "git rev-parse --git-dir",
-                    "git log --grep=--work-tree", "echo $GIT_DIR", "export PATH=$PATH:/opt/bin && git commit -m x",
+                    "git log --grep=--work-tree", "export PATH=$PATH:/opt/bin && git commit -m x",
                     "git commit -F- <<'EOF'\nGIT_DIR=/x and --git-dir=/x are refused\nEOF"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
@@ -158,6 +167,24 @@ class LocationTest(unittest.TestCase):
                 self.assertTrue(self.refused(cmd))
         for cmd in ("git -C \"$D\" commit -m x", "printf '%s\\n' \"$x\"; git commit -m x", "echo {a,b}; git commit -m x",
                     "eval \"$(ssh-agent -s)\" && git push", "git commit -m \"$(cat <<'EOF'\nmsg\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_breaker_round_2_on_a_location_line_an_expansion_is_refused(self):
+        # Round 2, the coordinator's simpler rule: on a line that names or sets another location, an expansion outside
+        # single quotes, a glob or a brace list, or xargs, may build a git the guard can't name, behind any runner.
+        for cmd in ("g=git; GIT_DIR=/tmp/x env $g commit -m x", "g=git; env $g --git-dir=/tmp/x commit -m x",
+                    "GIT_DIR=/tmp/x nice ../bin/g?t commit -m x", "GIT_DIR=/tmp/x nice \"$G\"t commit -m x",
+                    "GIT_DIR=/tmp/x exec -a x ${G}t commit", "echo commit | xargs -Istatus git --git-dir=/tmp/x status -m x",
+                    "echo commit | GIT_DIR=/tmp/x xargs -Ishow git show",
+                    "echo --git-dir=/tmp/x | xargs -I-p git -p commit -m x", "GIT_DIR=/tmp/x bash <<<'git commit -m x'",
+                    "GIT_DIR=/tmp/x source /dev/stdin <<<'git commit -m x'",
+                    "export GIT_DIR=/tmp/x; cat <<EOF | bash\ngit commit -m x\nEOF",
+                    "export GIT_DIR=/tmp/x; cat <<E\nit's\nE\n$g commit", "echo $GIT_DIR; $g commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("printf -v msg 'release %s' \"$v\"; git commit -m \"$msg\"", "read -r -p \"$prompt\" ans; git commit -m x",
+                    "git --git-dir \"$GD\" log --format='%H$'", "GIT_DIR=/tmp/g git log --format='%H %s'"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
@@ -210,7 +237,8 @@ class LocationTest(unittest.TestCase):
                 "guard.bash_problem(pre + piece * (80_000 // len(piece)), [])\n")
         for pre, piece in (("git --git-dir=/x log ", "a "), ("git ", "--git-dir=/x "), ("", "GIT_DIR=/x "),
                            ("export GIT_DIR=/x; ", "git status; "), ("", "git --work-tree=/x status; "),
-                           ("GIT_DIR=/x echo ", "'a b' "), ("", "export \"$x\"; "), ("git --git-dir=/x log ", "\"a b\" ")):
+                           ("GIT_DIR=/x echo ", "'a b' "), ("", "export \"$x\"; "), ("git --git-dir=/x log ", "\"a b\" "),
+                           ("", "git "), ("", "git $(x) ")):  # after round 2: a prefilter scanned from each git
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())
