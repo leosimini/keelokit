@@ -2604,6 +2604,194 @@ class PrdDoctorTest(unittest.TestCase):
             self.error_naming(run.stdout, "SC-012", "defined nowhere")
             self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
 
+    # ── Round 15 findings (breaker round 15 on b5a5737), reproduced ──
+
+    def test_PLAN_001_S1_r15_a_definition_with_a_format_mistake_only_warns(self):
+        """Breaker round 15 (ESC-867): `- JRN-001: Client: book a slot — … (SC-001, SC-002)` or `` - `[JRN-001]` … ``
+        under Key journeys gave the format warning and also the error "JRN-001 is named in 'Key journeys' but defined
+        nowhere"; a code-span scope line `` - `[SC-003]` (could) … `` did the same. A definition-shaped line whose id is
+        malformed, unbracketed or in a code span is no definition: it gets only its format warning, never also "defined
+        nowhere" for that id, in journeys as in scope. A story serving that id still gets the undefined-id error."""
+        self.base()
+        jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the "
+               "reminder (SC-001, SC-002)\n")
+        sc3 = "- [SC-003] (could) Cancel from the reminder — for the client\n"
+        for case, old, new, iid, served in (
+            ("an unbracketed journey id", jrn,
+             "- JRN-001: Client: book a slot — open the link → pick a slot → confirm (SC-001, SC-002)\n", "JRN-001",
+             {"BOOK_001": '["SC-001", "MET-001"]'}),
+            ("a journey id in a code span", jrn,
+             "- `[JRN-001]` Client: book a slot — open the link → pick a slot → confirm (SC-001, SC-002)\n", "JRN-001",
+             {"BOOK_001": '["SC-001", "MET-001"]'}),
+            ("guard: an unbracketed scope id", sc3, "- SC-003: (could) Cancel from the reminder — for the client\n",
+             "SC-003", {"BOOK_003": '["SC-001"]'}),
+            ("a scope id in a code span", sc3, "- `[SC-003]` (could) Cancel from the reminder — for the client\n",
+             "SC-003", {"BOOK_003": '["SC-001"]'}),
+        ):
+            with self.subTest(case):
+                self.prd(old=old, new=new)
+                self.backlog(**served)  # nobody serves the id
+                out = self.doctor()
+                self.format_warning(out, "docs/prd.md", iid)
+                self.assertEqual([m for m in errors_in(out) + warnings_in(out) if iid in m and "defined nowhere" in m],
+                                 [], out)
+            with self.subTest(f"{case}: a story serving {iid} is the undefined-id error"):
+                self.backlog()
+                out = self.doctor()
+                sid = "BOOK-001" if iid == "JRN-001" else "BOOK-003"
+                self.error_naming(out, sid, iid)
+                self.assertEqual([e for e in errors_in(out) if e.startswith("docs/prd.md") and iid in e], [], out)
+
+    def test_PLAN_001_S3_r15_a_bracketed_journey_item_defines_it_under_any_section(self):
+        """Breaker round 15 (ESC-868): `- [JRN-001] Book a slot from the phone, then get the reminder (SC-001, SC-002)`
+        under `## Use cases`, `## User stories` or `## Escenarios principales`, with no `Who:` and no arrow, gave
+        "JRN-001 is named in 'Use cases' but defined nowhere", and a story serving JRN-001 was told the PRD doesn't
+        define it. A canonical bracketed `- [JRN-nnn] …` list item at the start of a line, outside Scope and outside
+        note areas, always defines a journey, whatever its section is called. A journey no story serves is the existing
+        error (guard)."""
+        self.base()
+        jrn = ("## Key journeys\n- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → "
+               "get the reminder (SC-001, SC-002)\n")
+        for heading, line in (
+            ("## Use cases", "- [JRN-001] Book a slot from the phone, then get the reminder (SC-001, SC-002)"),
+            ("## User stories", "- [JRN-001] Book a slot from the phone, then get the reminder (SC-001, SC-002)"),
+            ("## Escenarios principales",
+             "- [JRN-001] El cliente reserva un turno desde el teléfono y recibe el recordatorio (SC-001, SC-002)"),
+        ):
+            self.prd(old=jrn, new=f"{heading}\n{line}\n")
+            with self.subTest(f"{heading}: served, the journey is defined"):
+                self.backlog()
+                out = self.doctor()
+                self.assertNotIn("defined nowhere", out)
+                self.assertNotIn("doesn't define", out)
+                self.healthy(out)
+            with self.subTest(f"guard: {heading}: served by no story, the unserved-journey error"):
+                self.backlog(BOOK_001='["SC-001", "MET-001"]')
+                out = self.doctor()
+                self.error_naming(out, "journey JRN-001", "no story")
+                self.assertNotIn("defined nowhere", out)
+
+    def test_PLAN_001_S1_r15_a_note_starting_with_a_defined_id_is_a_reference(self):
+        """Breaker round 15 (ESC-869): a note paragraph after the Out list, `SC-002: the reminder goes by WhatsApp,
+        not SMS.`, with SC-002 defined, got "starts with SC-002 without brackets — write it [SC-002]"; doing that gave
+        "SC-002 is defined twice". A bare id in definition shape (line start, followed by `:`, a dash or `(`) whose id
+        is defined elsewhere is a reference: no warning, no advice."""
+        self.base()
+        for note, iid in (
+            ("SC-002: the reminder goes by WhatsApp, not SMS.", "SC-002"),
+            ("SC-001 — slots are 30 minutes.", "SC-001"),
+            ("SC-001 (the booking) takes 30 minutes.", "SC-001"),
+            ("JRN-001: the reminder step is optional.", "JRN-001"),
+        ):
+            with self.subTest(note):
+                self.prd(PRD + f"\n{note}\n")
+                out = self.doctor()
+                self.no_complaint_naming(out, iid)
+                self.assertNotIn("write it", out)
+                self.healthy(out)
+
+    def test_PLAN_001_S1_r15_a_bare_token_defined_nowhere_is_a_warning(self):
+        """Breaker round 15 (ESC-870): a product code, `- Prints receipts on the shop's Star SC-700 thermal printer.`,
+        or `(model SC-300)` in prose, gave the error "SC-700 is named in 'Requirements beyond features' but defined
+        nowhere". "Defined nowhere" is an error only for a story serving an id the PRD doesn't define or for a
+        bracketed reference; a bare token defined nowhere is a warning: SC-700 looks like an id but is defined nowhere:
+        if it is one, define it as `- [SC-700] …`; if not, ignore this."""
+        self.base()
+        for case, tail, iid in (
+            ("a model number in a list", "- Prints receipts on the shop's Star SC-700 thermal printer.\n", "SC-700"),
+            ("a model number in prose", "The shop uses a SumUp card reader (model SC-300).\n", "SC-300"),
+        ):
+            with self.subTest(case):
+                self.prd(PRD + "\n## Requirements beyond features\n" + tail)
+                self.format_warning(self.doctor(), iid, "looks like an id", "defined nowhere", f"`- [{iid}] …`",
+                                    "ignore this")
+
+    def test_PLAN_001_S4_r15_only_a_bracketed_id_or_a_metrics_table_turns_prd_1_on(self):
+        """Breaker round 15 (ESC-870, replacing ESC-841's turn-on rule): on an old PRD with no ids,
+        `- SC-300 card reader support` turned PRD-1 on and made it red (open stories without serves, every id-less line
+        a complaint). PRD-1 turns on only when the PRD holds at least one bracketed canonical id ([SC-nnn], [JRN-nnn],
+        [MET-nnn]) or a metrics table whose Id column holds a MET-nnn. A PRD with only bare ids stays off, with the
+        "PRD-1 is off" warning. Guard: an old PRD citing NIST SC-8 stays off."""
+        self.backlog(BOOK_001=None, BOOK_002=None, BOOK_003=None)
+        book, several = "- Book a slot — for the client\n", "- Several branches — one shop only\n"
+        for case, text in (
+            ("a model number as a list item", PRD_OLD + "\n## Requirements beyond features\n"
+                                                        "- SC-300 card reader support (the shop already owns one)\n"),
+            ("a model number in prose", PRD_OLD + "\n## Requirements beyond features\nThe shop owns a SumUp SC-300 card "
+                                                  "reader.\n"),
+            ("scope ids without brackets", PRD_OLD.replace(book, "- SC-001 (must) Book a slot — for the client\n")
+                                                  .replace(several, "- SC-020 Several branches — one shop only\n")),
+            ("guard: NIST SC-8", PRD_OLD + "\n## Requirements beyond features\n- SC-8 transmission confidentiality on "
+                                           "every endpoint\n- Must pass NIST SC-8.\n"),
+        ):
+            with self.subTest(f"off: {case}"):
+                self.prd(text)
+                out = self.doctor()
+                self.assertEqual([e for e in errors_in(out) if "PRD-1" in e or "serves" in e], [], out)
+                self.assertEqual(len([w for w in warnings_in(out) if "PRD-1 is off" in w]), 1, out)
+                self.assertEqual(len([w for w in warnings_in(out) if "PRD-1" in w]), 1, out)  # that one alone
+        metrics = PRD_OLD.replace("| Metric | Target | By | How it is measured |\n|---|---|---|---|\n"
+                                  "| Bookings made through the app |",
+                                  "| Id | Metric | Target | By | How it is measured |\n|---|---|---|---|---|\n"
+                                  "| MET-001 | Bookings made through the app |")
+        self.assertIn("| MET-001 |", metrics, "fixture: the metrics table has an Id column")
+        for case, text in (
+            ("a bracketed scope id", PRD_OLD.replace(book, "- [SC-001] (must) Book a slot — for the client\n")),
+            ("a bracketed journey id", PRD_OLD.replace("## Scope", "## Key journeys\n- [JRN-001] Client: book — open → "
+                                                                  "pick (SC-001)\n\n## Scope")),
+            ("a MET-nnn in the metrics table's Id column", metrics),
+        ):
+            with self.subTest(f"on: {case}"):
+                self.prd(text)
+                out = self.doctor()
+                self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
+                self.error_naming(out, "BOOK-001", "serves")  # an open story with no serves, now PRD-1 is on
+
+    def test_PLAN_001_S3_r15_undefined_ids_a_story_serves_or_a_bracket_names_stay_errors(self):
+        """Breaker round 15, guards for ESC-867 to ESC-870: a bracketed reference to an id defined nowhere stays an
+        error, and so does a story serving an id the PRD doesn't define, even one the PRD names as a bare token."""
+        self.base()
+        for case, tail, iid in (
+            ("an open question", "\n## Open questions\n- does [SC-012] need a second shop?\n", "SC-012"),
+            ("a Risks list item", "\n## Risks\n- [JRN-005] breaks if the SMS provider is down\n", "JRN-005"),
+            ("a Changes table row", "\n## Changes\n| Date | Change |\n|---|---|\n| 2030-01-10 | [MET-004] added |\n",
+             "MET-004"),
+        ):
+            with self.subTest(f"a bracketed reference in {case}"):
+                self.prd(PRD + tail)
+                self.error_naming(self.doctor(), iid, "defined nowhere")
+        self.prd()
+        with self.subTest("a story serving an id the PRD doesn't name"):
+            self.backlog(BOOK_003='["SC-003", "SC-099"]')
+            self.error_naming(self.doctor(), "BOOK-003", "SC-099")
+        with self.subTest("a story serving an id the PRD names only as a bare token"):
+            self.prd(PRD + "\n## Requirements beyond features\n- Prints receipts on the shop's Star SC-700 thermal "
+                           "printer.\n")
+            self.backlog(BOOK_003='["SC-003", "SC-700"]')
+            self.error_naming(self.doctor(), "BOOK-003", "SC-700")
+
+    def test_PLAN_001_S1_r15_the_template_prd_stays_clean_in_english_and_spanish(self):
+        """Breaker round 15, guard: the filled template PRD and the Spanish PRD give no error and no PRD warning
+        under ESC-867 to ESC-870."""
+        full = ((REPO / "skills/project-new/references/prd-template.md").read_text()
+                .replace("<Product>", "Shop")
+                .replace("| MET-001 | <metric> | <number> | <date> | <the event, query or report that counts it> |",
+                         "| MET-001 | Bookings | 30 a week | 2030-03-31 | one event per booking |")
+                .replace("- [JRN-001] <user>: <goal> — <step> → <step> → <step> (SC-001, SC-002)",
+                         "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
+                .replace("<capability> — for <user>", "Book — for the client")
+                .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
+                .replace("<capability> — why not now", "Branches — one shop"))
+        self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
+        self.story("BOOK-002", '["SC-002"]')
+        for case, text in (("the filled template", full), ("the Spanish PRD", PRD_ES)):
+            with self.subTest(case):
+                self.prd(text)
+                self.commit("docs: plan\n\nNo-story: docs")
+                out = self.doctor()
+                self.healthy(out)
+                self.assertEqual([w for w in warnings_in(out) if "docs/prd.md" in w or "PRD-1" in w], [], out)
+
     # ── S5: vague words don't pass in the PRD ──
 
     def test_PLAN_001_S5_a_vague_phrase_in_the_prd_is_an_error(self):
