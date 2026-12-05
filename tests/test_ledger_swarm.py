@@ -636,6 +636,77 @@ class SwarmBreakerRound4Test(LedgerCase):
                          [(TASK, "on-trunk", [landed]), (TASK2, "in-progress", [bo])])
 
 
+class SwarmBreakerRound5Test(LedgerCase):
+    """Breaker round 5 (ESC-956, a gap in ESC-943's fix): one squash commit that names two tasks lands both, yet both
+    swarm/<task> branches stayed in progress in the full history: `landed` took tasks only from single-task pieces.
+    The rule: a trunk commit that belongs to a story lands every valid task its message names on a `Swarm-Task:` line
+    (S5 still holds: a `Swarm-Task:` alone attributes nothing). A multi-task commit is still no delivery of its own,
+    so these tests assert nothing on on-trunk entries."""
+
+    def two_branches(self) -> GitRepo:
+        """AUTH-001's two deliveries, swarm/<TASK> and swarm/<TASK2>, pushed and staying on origin."""
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-001")
+        repo.state("[ledger]\nstale_days = 100000\n")
+        repo.publish()
+        swarm_branch(repo, TASK, "Ana Helper", delivery("AUTH-001", TASK))
+        swarm_branch(repo, TASK2, "Bo Helper", delivery("AUTH-001", TASK2))
+        repo.git("fetch", "-q", "origin")
+        return repo
+
+    def squash_both(self, repo: GitRepo, message: str) -> None:
+        """Both branches squashed into one trunk commit with `message`, pushed; the branches stay on origin."""
+        repo.git("merge", "-q", "--squash", f"origin/swarm/{TASK}")
+        repo.git("merge", "-q", "--squash", f"origin/swarm/{TASK2}")
+        repo.git("commit", "-q", "-m", message, when=repo.next_date())
+        repo.publish()
+        repo.git("fetch", "-q", "origin")
+        remote = repo.git("branch", "-r")
+        self.assertIn(f"origin/swarm/{TASK}", remote, "fixture: the branch stays on origin")
+        self.assertIn(f"origin/swarm/{TASK2}", remote, "fixture: the branch stays on origin")
+
+    def in_progress(self, repo: GitRepo) -> dict[str, list[str]]:
+        """The tasks AUTH-001 lists in progress, by --json, show --json and show's `swarm deliveries:` lines."""
+        data = read_json(self, repo)
+        self.assertEqual(data["history"], "complete")
+        out = show_text(self, repo, "AUTH-001")
+        return {
+            "--json": sorted(e["task"] for e in by_id(data)["AUTH-001"]["swarm"] if e["state"] == "in-progress"),
+            "show --json": sorted(e["task"] for e in show_json(self, repo, "AUTH-001")["swarm"]
+                                  if e["state"] == "in-progress"),
+            "show": sorted(t for t in (TASK, TASK2) for line in delivery_lines(out, t) if " · in-progress" in line)}
+
+    def assert_in_progress(self, repo: GitRepo, tasks: list[str], why: str) -> None:
+        self.assertEqual(self.in_progress(repo), {"--json": tasks, "show --json": tasks, "show": tasks}, why)
+
+    def test_LEDGER_014_S2_breaker5_a_squash_naming_two_tasks_on_swarm_task_lines_lands_both_ESC_956(self):
+        repo = self.two_branches()
+        self.assert_in_progress(repo, [TASK, TASK2], "fixture: both delivered, neither landed")
+        self.squash_both(repo, f"feat: two pieces\n\nPart-of: AUTH-001\nSwarm-Task: {TASK}\nSwarm-Task: {TASK2}")
+        self.assert_in_progress(repo, [], "the story's squash commit names both tasks: both landed, neither in progress")
+
+    def test_LEDGER_014_S2_breaker5_a_github_squash_body_lands_every_squashed_task_ESC_956(self):
+        """GitHub's squash body: each squashed message is a `* ...` paragraph, and git's trailer parser reads only the
+        last one, so `Swarm-Task: <TASK>` sits in a paragraph that is no trailer block."""
+        repo = self.two_branches()
+        self.squash_both(repo, f"feat: two pieces (#7)\n\n* feat: piece one\n\nPart-of: AUTH-001\nSwarm-Task: {TASK}\n\n"
+                               f"* feat: piece two\n\nPart-of: AUTH-001\nSwarm-Task: {TASK2}")
+        self.assert_in_progress(repo, [], "both squashed messages name their task on a Swarm-Task: line")
+
+    def test_LEDGER_014_S1_breaker5_a_task_named_only_in_prose_has_not_landed_ESC_956(self):
+        """Guard: only a line that starts with `Swarm-Task:` names a task; prose that mentions it lands nothing."""
+        repo = self.two_branches()
+        self.squash_both(repo, f"feat: two pieces\n\nsee Swarm-Task {TASK} later, and the old Swarm-Task: {TASK} too\n\n"
+                               f"Part-of: AUTH-001\nSwarm-Task: {TASK2}")
+        self.assert_in_progress(repo, [TASK], "TASK is only in prose: still in progress; TASK2 landed")
+
+    def test_LEDGER_014_S5_breaker5_two_tasks_on_a_commit_of_no_story_land_nothing_ESC_956(self):
+        """Guard (S5): a trunk commit that names both tasks on Swarm-Task: lines but is no story's lands nothing."""
+        repo = self.two_branches()
+        self.squash_both(repo, f"feat: two pieces\n\nSwarm-Task: {TASK}\nSwarm-Task: {TASK2}")
+        self.assert_in_progress(repo, [TASK, TASK2], "no Story:/Part-of: on the commit: it lands no task")
+
+
 class SwarmPhaseGateTest(LedgerCase):
     """S6, the gate of phase 3 (docs/ledger.md, "Plan") for Harbor 0.6.0: convoy 12 carries two swarm deliveries of
     AUTH-008 (Ana's and Bo's) and the session's own closing commit, and sails; convoy 13, open, carries a swarm
