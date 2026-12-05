@@ -197,3 +197,17 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
 - Round 22 · head e39dcf81cd1e6ea9897a371a30794313c37361a6 · 2 findings: ESC-941, ESC-942 · fixed in dd32b15 (tests), c9c0f8e
   - HIGH, a regression from ESC-936: in a tight list, an unknown label right after an item (`Not now:`, `Nice to have:`, `Must have for the owner:`) became a lazy line, so its ids stayed in the bucket above: a story serving an unknown-label line passed and an unserved must under `Later:` read as Later (ESC-941; ESC-936 is reverted, and a hard-wrapped item line ending in a colon is recorded under "Does NOT do"). MEDIUM, a regression from ESC-934: a `## Scope changes` or `## Risks and scope creep` log citing ids made them loose, beating their real buckets in `## Features` or bucket headings (ESC-942; the Scope-wins and loose-id rules apply only to a Scope section that opens a bucket; a Scope-named heading that opens none holds references).
   - Held: PRD-1 identical in both copies on 4000 fuzzed PRDs with no traceback, linear time (120k lines in 2.3 s), the dashboard names and the `prd["scope"]` shape, the filled template blank-lined and tight in English and Spanish, the round 15–20 shapes with the same verdicts.
+- Round 23 · head 186ba6874d340ab668ae2dfea7efda26a8e74686 · 4 findings: ESC-949, ESC-950, ESC-951, ESC-952 · past the cap, run by Leo's call (2026-12-05: one more round on the MEDIUM)
+  - ESC-949 (MEDIUM, older, same at 29b0044 and e39dcf8): a release plan before the scope lines (`## Milestones` with
+    `**Next:**`) still decides an id's bucket when the scope lines sit under bold labels in `## Features`, or under
+    bucket headings after a prose `## Scope`; ESC-933 covered only lines inside a Scope section. To fix: a definition
+    in a release-plan section loses to any other.
+  - ESC-950 (LOW, a regression from e39dcf8): with a Scope section that opens no bucket, an outside `**Next:**` makes
+    its id Later again and ESC-934's fail-safe error is lost. The ESC-949 rule covers it: the Scope line wins and the
+    id is loose again.
+  - ESC-951 (LOW, older): an all-level-1 PRD whose `# Scope` holds a Scope-named subsection that opens no bucket keeps
+    `# Scope` as a title; recorded under Does NOT do.
+  - ESC-952 (LOW, time): the empty-Scope check copied `heads[n + 1:]` per Scope heading, quadratic (80k headings:
+    16.4 s). To fix: scan forward.
+  - Held: both copies alike on 15k fuzzed PRDs, the dashboard names, `read_prd()` with no argument, nested bucket
+    headings, the ESC-941 and ESC-942 shapes, rounds 15–21's verdicts.
