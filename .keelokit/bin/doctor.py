@@ -2704,9 +2704,9 @@ def read_prd() -> dict | None:
     reference (ESC-652): a change row, a `Note: [SC-…]` line, an italic `_[SC-…]_` (ESC-688). SC: a bucket label
     (prd_bucket; bold, a heading, a list item whose nested items it holds, ESC-694, or plain text alone with its
     colon inside Scope, ESC-629, or, in a PRD with no Scope section, in any section but journeys and note areas
-    when the line is only the label and its colon, ESC-872, ESC-894; a plain label never ends a note area) opens
-    a bucket region wherever it is; it ends at the next label or at a heading of the level of the heading the label
-    sits under, or higher (a heading label: its own level). An id on the label's
+    when the line is only the label and its colon, ESC-872, ESC-894; only in Scope a plain label ends a note area,
+    ESC-895) opens a bucket region wherever it is; it ends at the next label or at a heading of the level of the
+    heading the label sits under, or higher (a heading label: its own level). An id on the label's
     own line is an error (ESC-619). In a region a list item or line starting [SC-nnn] defines it; every other list
     item there is "without an id", or "malformed" when it starts with what reads as an id (ESC-622, ESC-650),
     whatever subheading it sits under (ESC-617, ESC-659). The exception is a note area (PRD_NOTE_RE: `### Notes`,
@@ -2889,10 +2889,13 @@ def read_prd() -> dict | None:
         prd["unnamed"].append(f"the code fence opened on line {unclosed + 1} never closes, so everything after it is "
                               "read as code — close it with a line of the same fence marks")
     lines = prd_setext(raw_lines, fenced)
-    # Whether the PRD has a Scope section: a level 1-2 heading outside fences that the scope pattern matches. A plain
-    # label outside Scope opens a bucket region only when there is none (ESC-894).
-    scoped = any(i not in fenced and h.startswith("#") and len(h) - len(h.lstrip("#")) <= 2
-                 and PRD_SECTION_RES[0][1].search(h) for i, h in enumerate(lines))
+    # Whether the PRD has a Scope section: a heading of level 2 or deeper outside fences that the scope pattern
+    # matches and prd_bucket does not read as a bucket heading, so `## Out of scope`, `## Fuera de alcance` and a
+    # `# … scope` title don't count. A plain label outside Scope opens a bucket region only when there is none
+    # (ESC-894, ESC-896).
+    scoped = any(i not in fenced and h.startswith("#") and len(h) - len(h.lstrip("#")) >= 2
+                 and PRD_SECTION_RES[0][1].search(h) and not prd_bucket(h.lstrip("#").strip())
+                 for i, h in enumerate(lines))
     for number, line in enumerate(lines, 1):
         line = line.rstrip()
         if number - 1 in fenced:  # a fenced code block: an example, not the PRD
@@ -3020,8 +3023,8 @@ def read_prd() -> dict | None:
                 and not (item is not None and indent > item)
                 and not any(c in body[:-1] for c in ",:—–") and " - " not in body):
             plain = prd_bucket(body[:-1])  # `In (MVP):` alone, in a PRD with no Scope section (ESC-872, ESC-894)
-        if note is not None:
-            plain = None  # a plain label never ends a note area (ESC-894)
+        if note is not None and not in_scope:
+            plain = None  # outside Scope a plain label never ends a note area (ESC-894); inside it does (ESC-895)
         if emph:
             close_journey()
             item, lazy, note = None, False, None
@@ -3033,8 +3036,8 @@ def read_prd() -> dict | None:
             else:
                 unknown_label(label)
             continue
-        if alone or lead:
-            note = None  # a bold line or a bold label ends a note area
+        if alone or plain or lead:
+            note = None  # a bold line or a label ends a note area (a plain one only inside Scope, ESC-895)
         if plain:
             close_journey()
             bucket, bucket_level, unknown, item, lazy = plain, depth, None, None, False
