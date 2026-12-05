@@ -84,3 +84,9 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
 - Round 3 · head a33642209292a30446aadb229b654c8d078be4c2 · 1 finding: ESC-349 · fixed in 60febc5 (tests), 5f4f295
   The cap (3) is reached with round 3's finding fixed but not re-attacked: a person's Decision is needed (another round,
   or land as it is).
+- Round 4 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 1 finding: ESC-943 · past the cap, run by Leo's call (2026-12-05: fix, one more round)
+  - ESC-943 (MEDIUM): a delivery that lands by squash or cherry-pick while its `swarm/<task>` branch stays on origin
+    is listed twice in the full-history path, `in-progress` and `on-trunk`; the shallow path drops the in-progress
+    entry by ESC-359's rule. To fix: the full path applies the same rule.
+  - Held: ESC-349's fix under re-attack (side-branch reverts, reverts of merges and of reverts, rewound trunks,
+    shallow cuts), linear time to 8k deliveries, the documented SWARM_MERGES cap, stacked branches.
