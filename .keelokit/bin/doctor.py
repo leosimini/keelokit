@@ -2499,6 +2499,16 @@ PRD_OTHER_BULLET_RE = re.compile(r"\s*([•·‣◦–—])\s*(.*)")  # a list m
 PRD_START_RE = re.compile(r"(?:\*\*)?\[([^\]\n]{0,40})\](?:\*\*)?\s*(.*)")  # `[SC-001] …`, `**[SC-001]** …`
 PRD_LIKE_RE = re.compile(r"(?i)\s*(?:sc|jrn|met)(?![a-z])")  # what reads as an id: `sc-004`, `SC_004`, `MET 002`
 PRD_TOKEN_RE = re.compile(r"\[((?:SC|JRN|MET)-\d+)\]")  # a bracketed id, any digit count
+# A bracketed id in any case, with `-`, `_`, a space or no separator (ESC-855): not exactly SC-nnn, JRN-nnn or MET-nnn,
+# it is malformed, on whatever line it stands.
+PRD_ANY_TOKEN_RE = re.compile(r"(?i)\[((sc|jrn|met)[-_ ]?(\d+))\]")
+# A bare id is definition-shaped (ESC-854) when it starts a heading or a list item, is bold, or is followed by one of
+# these: a colon, a dash, a hyphen or `(`. Any other bare id is a reference.
+PRD_DEF_TAIL_RE = re.compile(r" ?(?:[:—–(]|-(?:\s|$))")
+# A line that is only emphasized text, a colon allowed (ESC-857): `*Later:*`, `_Later_`, `***Later:***`. Linear: the
+# text holds neither mark.
+PRD_EMPH_RE = re.compile(r"(?:\*{1,3}|_{1,3})([^*_]+)(?:\*{1,3}|_{1,3}) ?:?")
+PRD_ID_SEARCH_RE = re.compile(r"(?i)(?:sc|jrn|met)[-_ ]?\d")  # an italic line holding an id is a reference (ESC-857)
 # PRD-1 is on (ESC-686) for an SC id in a defining position only (ESC-823): at a line's start after an optional list
 # mark, pipe, `[` or bold, written SC- or SC_ and three digits; or bracketed anywhere. `Charleston, SC 29401` is no id.
 PRD_ANY_SC_RE = re.compile(r"(?i)\s*(?:(?:[-*+•·‣◦–—]|\d+[.)])\s+)?(?:\|\s*)?(?:\*\*|__)?\[?(?:\*\*|__)?"
@@ -2621,6 +2631,11 @@ def read_prd() -> dict | None:
     steps, and the lines under a `### [JRN-nnn]` heading up to the next heading of its level or higher, are its steps:
     every SC id there is named (ESC-852). Every id the PRD names must be defined in it: one named anywhere (a note, a
     change row, a Risks item) but defined nowhere is an error, unless its line has an error of its own (ESC-849).
+    A bare id is an error only in a definition's shape (it starts a heading or a list item, is bold, or a colon, dash
+    or `(` follows it): write it with brackets; any other is a reference (ESC-854). A bracketed id in another case or
+    with another separator is malformed on any line (ESC-855). A journey title line (bold or plain) owns the list after
+    it as its steps, up to the next journey, heading or paragraph (ESC-856). In Scope a line of emphasized text alone,
+    or a bucket word alone, is a label line (ESC-857).
     PRD-1 is on when an SC id stands in a defining position (`sc`, PRD_ANY_SC_RE, ESC-823).
     `scope`: SC id → (bucket, priority or None); `journeys`: JRN id → (the SC ids its last parentheses name, the
     malformed names there); `metrics`: MET id → (target, by, how); `twice`: ids defined again; `malformed`: token →
@@ -2648,6 +2663,7 @@ def read_prd() -> dict | None:
     steps = None  # a `### [JRN-nnn]` heading's journey, open over its steps: [id, names, level] (ESC-852)
     refs: dict[str, str] = {}  # every id the PRD names → where it is first named (ESC-849)
     headed: set[str] = set()  # ids starting a heading: their error says what to write
+    blank = after_blank = False  # the line before was blank
 
     def malformed(token: str, what: str) -> None:
         prd["malformed"].setdefault(token, ("scope" if bucket else section, f"{token} is a malformed id: {what} (PRD-1)"))
@@ -2684,18 +2700,25 @@ def read_prd() -> dict | None:
         elif had == where:
             prd["twice"].append(iid)
 
-    def unread(token: str, kind: str, number: int) -> None:  # the closing check (ESC-842)
+    def unread(token: str, kind: str, number: int) -> None:  # the closing check (ESC-842, ESC-854)
+        what = "written as a definition without brackets"
         if kind == "MET":
-            misplaced(token, number, "not read", f"a metric is a row of the metrics table: | {token} | metric | "
+            misplaced(token, number, what, f"a metric is a row of the metrics table: | {token} | metric | "
                       "target | by | how |")
         elif kind == "JRN":
-            misplaced(token, number, "not read", f"write it as `[{token}] …` (a list item or a ### heading with "
-                      "the id in brackets)")
+            misplaced(token, number, what, f"write it with brackets: [{token}] … (a list item or a ### heading)")
         else:
-            misplaced(token, number, "not read", f"write it as a list item, `- [{token}] …`")
+            misplaced(token, number, what, f"write it with brackets: [{token}] … (a list item, `- [{token}] …`)")
 
-    def token_of(text: str, scope: bool) -> re.Match | None:  # a bracketless id this section must read (ESC-842)
-        return next((m for m in PRD_BARE_TOKEN_RE.finditer(text) if scope or m.group(2) != "SC"), None)
+    def shaped(text: str, listed: bool, scope: bool) -> re.Match | None:
+        """A bare id starting `text` (a heading's title, a list item's or a line's text) in a definition's shape: the
+        line is a heading or a list item, the id is bold, or a colon, a dash or `(` follows it (ESC-854). An SC id
+        counts in Scope only."""
+        bold = text[:2] in ("**", "__")
+        m = PRD_BARE_TOKEN_RE.match(text, 2 if bold else 0)
+        if m is None or (m.group(2) == "SC" and not scope):
+            return None
+        return m if listed or bold or PRD_DEF_TAIL_RE.match(text, m.end()) else None
 
     def unknown_label(label: str) -> None:  # a line in Scope that is no label: it closes the region (ESC-824, ESC-837)
         nonlocal unknown, unknown_level, unknown_said, bucket
@@ -2744,13 +2767,16 @@ def read_prd() -> dict | None:
             close_journey()
             continue
         read_lines.append(line)
+        after_blank, blank = blank, not line.strip()
         prd["sc"] = prd["sc"] or bool(PRD_ANY_SC_RE.match(line) or PRD_BRACKET_SC_RE.search(line))
         for ref in PRD_REF_RE.finditer(line):  # ESC-849
             refs.setdefault(ref.group(1), (f"the note area '{note_name}'" if note is not None else
                                            f"'{place}'" if place else "the PRD") + f" (line {number})")
-        for token in PRD_TOKEN_RE.findall(line):
+        for token, kind, digits in PRD_ANY_TOKEN_RE.findall(line):  # ESC-855
             if not PRD_ID_RE.match(token):
-                malformed(token, "three digits, e.g. " + token.split("-")[0] + "-001")
+                kind = kind.upper()
+                canonical = f"{kind}-{int(digits):03d}" if int(digits) < 1000 else f"{kind}-nnn"
+                malformed(f"[{token}]", f"write it [{canonical}]: {kind}-nnn, upper case, a hyphen, three digits")
         # A table row: one with a leading pipe, or, in a table without outer pipes (its delimiter row seen right
         # after a line with a pipe), any line with a pipe until one without (ESC-657).
         piped, before = "|" in line, last
@@ -2804,7 +2830,7 @@ def read_prd() -> dict | None:
                     prd["unnamed"].append(f"heading '{one_line(line.strip(), 60)}' — write [{hid}] as a list item, "
                                           f"`- [{hid}] …`, not a heading")
             if (not took and note is None and (bucket or section in ("scope", "journeys", "metrics"))
-                    and (tk := token_of(title, bool(bucket or section == "scope")))):
+                    and (tk := shaped(title, True, bool(bucket or section == "scope")))):
                 unread(tk.group(1), tk.group(2), number)
             continue
         if not line.strip():  # a journey list item stays open: an indented step after it is still its own (ESC-852)
@@ -2830,9 +2856,28 @@ def read_prd() -> dict | None:
         # followed by prose (`**Out of hours:** the page shows closed.`) is a paragraph.
         lead = (bold_run is not None and not idlike and bool(bucket or section == "scope")
                 and (alone or body.endswith(":")))
-        colon = (not (bullet or other or is_row or bold_run or idlike) and body.endswith(":")
-                 and (bucket or section == "scope") and not PRD_BARE_SC_RE.match(body))  # ESC-629, ESC-837
+        in_scope = bool(bucket or section == "scope")
+        emph = (PRD_EMPH_RE.fullmatch(body) if in_scope and not (bullet or other or is_row or bold_run or idlike)
+                else None)  # `*Later:*`, `_Notes:_`, `*For the owner:*`: a label line (ESC-857)
+        emph = None if emph is None or PRD_ID_SEARCH_RE.search(emph.group(1)) else emph  # `_[SC-002] moved_`
+        colon = (not (bullet or other or is_row or bold_run or idlike or emph) and body.endswith(":")
+                 and in_scope and not PRD_BARE_SC_RE.match(body))  # ESC-629, ESC-837
         plain = colon and prd_bucket(body)  # `Later:` alone on its line
+        if (in_scope and not (bullet or other or is_row or bold_run or idlike or emph or colon or lazy)
+                and not (item is not None and indent > item)
+                and not any(c in body for c in ",:—–") and " - " not in body):
+            plain = prd_bucket(body)  # `Later` alone: the whole line a bucket word (ESC-857)
+        if emph:
+            close_journey()
+            item, lazy, note = None, False, None
+            label = " ".join(emph.group(1).split()).rstrip(":").rstrip()
+            if named := prd_bucket(label):
+                bucket, bucket_level, unknown = named, depth, None
+            elif PRD_NOTE_RE.fullmatch(label):
+                note, note_name = 99, label
+            else:
+                unknown_label(label)
+            continue
         if alone or plain or lead:
             note = None  # a bold line or a label ends a note area
         if plain:
@@ -2851,8 +2896,8 @@ def read_prd() -> dict | None:
             else:
                 unknown_label(" ".join(body[:-1].split()))
             continue
-        if steps is not None and not is_row:  # a journey heading's steps (ESC-852)
-            if not (valid and valid.startswith("JRN-")):
+        if steps is not None and not is_row:  # a journey heading's or title line's steps (ESC-852, ESC-856)
+            if not (valid and valid.startswith("JRN-")) and (steps[2] < 99 or bullet or indent or not after_blank):
                 steps[1].extend(PRD_JOURNEY_NAME_RE.findall(line))
                 item, lazy = None, False
                 continue
@@ -2928,7 +2973,8 @@ def read_prd() -> dict | None:
             elif unknown and not bucket and (idlike or PRD_BARE_SC_RE.match(body)):
                 token = start.group(1) if idlike else PRD_BARE_SC_RE.match(body).group(1)
                 unplaced(re.sub(r"[-_ ]", "-", token.strip().upper(), count=1))  # one error, no reference (ESC-849)
-            elif (bucket or section == "scope") and (bare := PRD_BARE_SC_RE.match(body)):  # ESC-656
+            elif ((bucket or section == "scope") and (bare := PRD_BARE_SC_RE.match(body))  # ESC-656; prose
+                  and (bullet or body[:2] == "**" or PRD_DEF_TAIL_RE.match(body, bare.end()))):  # is a reference (854)
                 token = bare.group(1)
                 form = f"[{token.upper()}]" if re.fullmatch(r"(?i)sc-\d{3}", token) else "[SC-nnn], three digits"
                 prd["malformed"].setdefault(f"{token}@{number}", ("scope", (
@@ -2979,13 +3025,15 @@ def read_prd() -> dict | None:
             else:
                 taken = False
         if (not taken and note is None and (bucket or section in ("scope", "journeys", "metrics"))
-                and (tk := token_of(line, bool(bucket or section == "scope")))):
-            unread(tk.group(1), tk.group(2), number)  # the closing check (ESC-842)
+                and (tk := shaped(body, bool(bullet), bool(bucket or section == "scope")))):
+            unread(tk.group(1), tk.group(2), number)  # the closing check (ESC-842, ESC-854)
         if line_id is None:
             continue
         lazy = lazy or not is_row  # a defining line's wrapped text follows it
         if line_id.startswith("JRN-"):
             define_journey(line_id, rest)
+            if not bullet and journey is not None:  # a title line: the list after it is its steps (ESC-856)
+                steps, journey = [*journey, 99], None
             continue
         if line_id in seen:
             prd["twice"].append(line_id)
