@@ -233,4 +233,16 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     (`## Features and roadmap`) shares ESC-962's cause.
   - Held: identical copies, 3000 fuzzed PRDs with no traceback, linear time (80k sections in 6.0 s), the filled
     template clean in English and Spanish with Milestones or Hitos and Now/Next roadmaps, ESC-949 at level 2.
+- Round 25 · head 1d108c20fc764b53cde45772a07e4a1fd9f68cbb · 2 findings: ESC-973, ESC-974 · not clean after the last round Leo allowed: a person's Decision is needed
+  - ESC-973 (MEDIUM, a regression from 9a0848d): a level-1 title that names scope (`# Project scope: …`,
+    `# Documento de alcance — …`) with no deeper Scope heading is read as the Scope section over the whole document,
+    so a `## Timeline` or `## Roadmap` under it is "inside Scope", no release plan, and its `**Next:**` decides the
+    bucket again (ESC-949's false pass is back).
+  - ESC-974 (MEDIUM, a false error from 64de52f): a Later line written only in a top-level release plan becomes loose
+    when another section (Dependencies, Acceptance criteria, Analytics) starts a list item with its id, since "a loose
+    line beats the plan": the unserved loose id is an error though the line sits under Later.
+  - Recorded, not counted: a `### Milestones` under `## Overview` (not top-level) still decides the bucket; plan words
+    in the heading that holds the scope lines; bucket headings in bold or with closing hashes are not read.
+  - Held: identical copies on 3000 fuzzed PRDs, linear time, the filled template clean in English and Spanish with
+    Milestones or Hitos, ESC-962's shapes, 18 ordinary group names inside Scope.
 
