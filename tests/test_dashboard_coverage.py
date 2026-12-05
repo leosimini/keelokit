@@ -546,7 +546,8 @@ class CoverageDoctorTest(CoverageProject):
         self.assertEqual(self.d.coverage(PRD, stories, read), self.d.coverage(PRD, stories))
 
     def test_PLAN_006_S2_a_project_whose_doctor_has_no_read_prd_reads_as_before(self):
-        broken = DOCTOR.read_text().replace("def read_prd() -> dict | None:\n", "def read_prd() -> dict | None:\n    raise OSError\n", 1)
+        broken, n = re.subn(r"(?m)^(def read_prd\(.*\) -> dict \| None:\n)", r"\1    raise OSError\n", DOCTOR.read_text(), 1)
+        self.assertEqual(n, 1, "fixture: the doctor's read_prd made to fail")
         for name, source in (("an older doctor", "print('doctor')\n"), ("a read_prd that fails", broken),
                              ("one that exits at import", "import sys\nsys.exit(3)\ndef read_prd(): pass\n")):
             with self.subTest(name):

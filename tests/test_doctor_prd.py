@@ -1936,7 +1936,8 @@ class PrdDoctorTest(unittest.TestCase):
                              "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                     .replace("<capability> — for <user>", "Book — for the client")
                     .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                    .replace("<capability> — why not now", "Branches — one shop"))
+                    .replace("<capability> — why not now", "Branches — one shop")
+                    .replace("Remove <capability>", "Remove the chair booking"))
             self.assertNotIn("<capability>", full, "fixture: every scope placeholder filled")
             self.prd(full)
             self.backlog(BOOK_003='["SC-001"]')  # the template has no SC-003
@@ -2157,7 +2158,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
         self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
         self.story("BOOK-002", '["SC-002"]')
         for case, text in (("the filled template", full), ("the Spanish PRD", PRD_ES)):
@@ -2209,7 +2211,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
         self.backlog(BOOK_003='["SC-001"]')  # neither PRD below has SC-003
         for case, text in (("guard: the filled template", full), ("guard: the Spanish PRD", PRD_ES)):
             with self.subTest(case):
@@ -2338,7 +2341,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
         self.backlog(BOOK_003='["SC-001"]')  # neither PRD below has SC-003
         for case, text in (("guard: the filled template", full), ("guard: the Spanish PRD", PRD_ES)):
             with self.subTest(case):
@@ -2474,7 +2478,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
 
     def test_PLAN_001_S1_r14_the_filled_template_with_each_format_mistake_warns_and_exits_0(self):
         """Leo's decision of 2026-12-05, after thirteen breaker rounds of false errors in the PRD's format reading: a
@@ -2852,7 +2857,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
         self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
         self.story("BOOK-002", '["SC-002"]')
         for case, text in (("the filled template", full), ("the Spanish PRD", PRD_ES)):
@@ -3041,7 +3047,8 @@ class PrdDoctorTest(unittest.TestCase):
                          "- [JRN-001] Client: book — open → pick → confirm (SC-001, SC-002)")
                 .replace("<capability> — for <user>", "Book — for the client")
                 .replace("<capability> — when: <the condition that brings it in>", "Pay — when: 100 bookings")
-                .replace("<capability> — why not now", "Branches — one shop"))
+                .replace("<capability> — why not now", "Branches — one shop")
+                .replace("Remove <capability>", "Remove the chair booking"))
         self.assertNotIn("<capability>", full, "fixture: the template is filled")
         self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
         self.story("BOOK-002", '["SC-002"]')

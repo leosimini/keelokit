@@ -1566,7 +1566,10 @@ class DashboardDocHeadingsTest(unittest.TestCase):
                 text = (REPO / rel).read_text()
                 found = re.findall(r"(?m)^#+ +(.+)$|^\*\*([^*]+)\*\*", text)
                 headings |= {h.strip(" :*").split(" (")[0] for pair in found for h in pair if h}
-                headings |= {w for m in re.findall(r"\b[A-Z]\w+(?:, [A-Z]\w+){2,}", text) for w in m.split(", ")}
+                # A list of capitalised words (`Must, Should, Could`) names labels; one of acronyms (`SC, JRN, MET`,
+                # the PRD's id prefixes) names no heading a language changes.
+                headings |= {w for m in re.findall(r"\b[A-Z]\w+(?:, [A-Z]\w+){2,}", text) for w in m.split(", ")
+                             if not w.isupper()}
         headings = {h for h in headings if h and "<" not in h and "$" not in h}
         self.assertTrue({"Success metrics", "Scope", "In", "Out", "Risks", "Status", "Consequences"} <= headings, headings)
         readers = {"md_section", "md_field", "is_named"}
