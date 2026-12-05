@@ -441,7 +441,7 @@ class LintEnforcer:
         for which in self.each():
             root = self.project(which, None, {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n',
                                               "src/a.js": "export {};\n", "apps/web/.eslintrc.json": '{"root": true}\n',
-                                              "apps/web/b.js": "console.log(1);\n"}, eslint="8.57.1")
+                                              "apps/web/b.js": "console.log(1);\n"}, eslint=self.RC_ESLINT)
             [line] = self.rule_lines(self.doctor(root))
             self.assertIn("is not set for 1 of 2 files ESLint lints, under another config (apps/web/.eslintrc.json): "
                           "apps/web/b.js", line)
@@ -532,7 +532,7 @@ class LintEnforcer:
             root = self.project(which, None, {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n',
                                               "src/a.js": "export {};\n",
                                               "apps/web/package.json": '{"name": "web", "eslintConfig": {"root": true}}\n',
-                                              "apps/web/x.js": "console.log(1);\n"}, eslint="8.57.1")
+                                              "apps/web/x.js": "console.log(1);\n"}, eslint=self.RC_ESLINT)
             [line] = self.rule_lines(self.doctor(root))
             self.assertIn("is not set for 1 of 2 files ESLint lints, under another config (apps/web/package.json): "
                           "apps/web/x.js", line)
@@ -553,7 +553,7 @@ class LintEnforcer:
             root = self.project(which, None, {
                 ".eslintrc.json": '{"root": true, "overrides": [{"files": ["apps/**"], "rules": {"no-console": "error"}}]}\n',
                 "apps/a.js": "export {};\n", "scripts/x.js": "console.log(1);\n",
-                "scripts/.eslintrc.json": '{"env": {"node": true}}\n'}, eslint="8.57.1")
+                "scripts/.eslintrc.json": '{"env": {"node": true}}\n'}, eslint=self.RC_ESLINT)
             out = self.doctor(root)
             self.assertEqual(self.rule_lines(out), [], out)
 
@@ -638,7 +638,7 @@ class LintEnforcer:
         for which in self.each():
             root = self.project(which, None, {
                 ".eslintrc.json": '{"root": true, "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n',
-                "src/a.js": "export {};\n"}, eslint="8.57.1")
+                "src/a.js": "export {};\n"}, eslint=self.RC_ESLINT)
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
             self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet (apps/**/*.ts)", out)
@@ -684,7 +684,7 @@ class LintEnforcer:
             root = self.project(which, None, {
                 ".eslintrc.json": '{"root": true, "extends": ["./config/base.json"]}\n',
                 "config/base.json": '{"overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n',
-                "src/a.js": "export {};\n"}, eslint="8.57.1")
+                "src/a.js": "export {};\n"}, eslint=self.RC_ESLINT)
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
             self.assertIn("enabled for no file in the repository yet (apps/**/*.ts)", out)
@@ -693,7 +693,7 @@ class LintEnforcer:
         rc = ('{\n  /* the house rules */\n  "root": true, // only this one\n  "rules": {"no-console": "error"},\n'
               '  "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-debugger": "error"}}]\n}\n')
         for which in self.each():
-            root = self.project(which, None, {".eslintrc.json": rc, "src/a.js": "export {};\n"}, eslint="8.57.1",
+            root = self.project(which, None, {".eslintrc.json": rc, "src/a.js": "export {};\n"}, eslint=self.RC_ESLINT,
                                 rules=("no-console", "no-debugger"))
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
@@ -713,7 +713,7 @@ class LintEnforcer:
         for which in self.each():
             root = self.project(which, None, {
                 ".eslintrc.json": '{"root": true, "overrides": [{"files": ["*.test.js"], "rules": {"no-console": "error"}}]}\n',
-                "src/.eslintrc.json": '{"root": true}\n', "src/a.test.js": "console.log(1);\n"}, eslint="8.57.1")
+                "src/.eslintrc.json": '{"root": true}\n', "src/a.test.js": "console.log(1);\n"}, eslint=self.RC_ESLINT)
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)  # a warning since round 7: the coordinator's decision (no glob matching)
             self.assertIn("warn  rule R-1: lint rule 'no-console' is enabled for no file in the repository yet", out)
@@ -750,7 +750,7 @@ class LintEnforcer:
             root = self.project(which, None, {
                 ".eslintrc.json": ('{"root": true, "ignorePatterns": ["test/fixtures/**"],'
                                    ' "overrides": [{"files": ["apps/**/*.ts"], "rules": {"no-console": "error"}}]}\n'),
-                "test/fixtures/bad/.eslintrc.json": "{ broken\n", "src/a.js": "export {};\n"}, eslint="8.57.1")
+                "test/fixtures/bad/.eslintrc.json": "{ broken\n", "src/a.js": "export {};\n"}, eslint=self.RC_ESLINT)
             code, out = self.ci(root)
             self.assertEqual(code, 0, out)
             self.assertIn("enabled for no file in the repository yet (apps/**/*.ts)", out)
@@ -957,6 +957,91 @@ class LintEnforcer:
             out = self.doctor(self.project(which, None, files, eslint=self.OLD_ESLINT))
             self.assertNotIn("couldn't resolve", out)
             self.assertEqual(self.rule_lines(out), [], out)
+
+    # --- Breaker round 13 (by Leo's call: ESC-961, eslintrc mode before 8.57) ------------------------------------
+
+    # `ESLint.configType` exists from 8.57 on. Before it, with no loadESLint and no flat config (29da6aa's check), the
+    # doctor reads in eslintrc mode exactly as 8.57 in eslintrc mode does: each check below holds on both versions.
+    RC_ESLINT = "8.57.1"  # the eslintrc-mode tests above run on this; the round 13 check runs them on OLD_ESLINT too
+    RC_TESTS = ("test_HARN_002_B2_5_an_eslintrc_cascade_that_drops_the_rule_is_a_hole",
+                "test_HARN_002_B3_2_a_package_json_eslintconfig_in_the_cascade_governs",
+                "test_HARN_002_B3_4_an_eslintrc_that_is_not_root_governs_nothing_of_its_own",
+                "test_HARN_002_B4_4_an_eslintrc_override_for_files_that_do_not_exist_yet_is_a_warning",
+                "test_HARN_002_B5_3_an_eslintrc_extends_s_overrides_are_read",
+                "test_HARN_002_B5_4_an_eslintrc_json_with_comments_is_read",
+                "test_HARN_002_B6_1_an_eslintrc_override_matches_base_names_as_eslint_does",
+                "test_HARN_002_B6_5_an_eslintrc_eslint_never_loads_is_not_read")
+
+    def test_HARN_002_S2_eslint_before_8_57_passes_every_eslintrc_test_8_57_passes(self):
+        """ESC-961: cascade holes and future scopes were lost on 8.56 (the flat path)."""
+        for name in self.RC_TESTS:
+            with self.subTest(name):
+                self.RC_ESLINT = self.OLD_ESLINT
+                try:
+                    getattr(self, name)()
+                finally:
+                    del self.RC_ESLINT
+
+    def house_plugin(self, root: Path, version: str) -> None:
+        """node_modules: the cached ESLint's packages linked one by one, beside a local eslint-plugin-house (no-x)."""
+        modules = root / "node_modules"
+        modules.mkdir()
+        for entry in eslint_modules(version).iterdir():
+            (modules / entry.name).symlink_to(entry, target_is_directory=entry.is_dir())
+        self.put(root, "node_modules/eslint-plugin-house/package.json",
+                 '{"name": "eslint-plugin-house", "version": "1.0.0", "main": "index.js"}\n')
+        self.put(root, "node_modules/eslint-plugin-house/index.js",
+                 "module.exports = { rules: { 'no-x': { meta: { type: 'problem' }, create: () => ({}) } } };\n")
+
+    def test_HARN_002_S1_eslint_before_8_57_reads_an_eslintrc_beside_a_package_json_naming_eslint(self):
+        """ESC-961 (a): package.json names "eslint ", goes to the probe, whose flat options ESLint 8.56 refuses."""
+        files = {".eslintrc.json": '{"root":true,"rules":{"no-console":"error"}}\n',
+                 "package.json": '{"scripts":{"lint":"eslint ."}}\n', "src/a.js": "console.log(1);\n"}
+        for which in self.each():
+            for version in (self.RC_ESLINT, self.OLD_ESLINT):
+                with self.subTest(version=version):
+                    out = self.doctor(self.project(which, None, files, eslint=version))
+                    self.assertNotIn("couldn't resolve", out)
+                    self.assertEqual(self.rule_lines(out), [], out)
+
+    def test_HARN_002_S2_eslint_before_8_57_counts_only_the_scripts_an_eslintrc_lints(self):
+        """ESC-961 (b): a plugin rule off for every script read as enforced on 8.56, README.md counting as linted."""
+        rc = ('{"root":true,"plugins":["house"],"rules":{"house/no-x":"error"},'
+              '"overrides":[{"files":["*.js"],"rules":{"house/no-x":"off"}}]}\n')
+        files = {".eslintrc.json": rc, "src/a.js": "export {};\n", "src/b.js": "export {};\n", "README.md": "# Doc\n"}
+        for which in self.each():
+            for version in (self.RC_ESLINT, self.OLD_ESLINT):
+                with self.subTest(version=version):
+                    root = self.project(which, None, files, eslint=False, rules=("house/no-x",))
+                    self.house_plugin(root, version)
+                    code, out = self.ci(root)
+                    self.assertEqual(code, 1, out)
+                    self.assertEqual(self.rule_lines(out),
+                                     ["  ERROR rule R-1: lint rule 'house/no-x' is not enabled for any file ESLint lints"])
+
+    def test_HARN_002_S2_eslint_before_8_57_reports_an_eslintrc_cascade_hole(self):
+        """ESC-961 (c): a nested `root: true` .eslintrc that drops the rule read as no hole on 8.56."""
+        files = {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n', "src/a.js": "export {};\n",
+                 "apps/web/.eslintrc.json": '{"root": true}\n', "apps/web/b.js": "console.log(1);\n"}
+        for which in self.each():
+            for version in (self.RC_ESLINT, self.OLD_ESLINT):
+                with self.subTest(version=version):
+                    out = self.doctor(self.project(which, None, files, eslint=version))
+                    self.assertEqual(self.rule_lines(out),
+                                     ["  warn  rule R-1: lint rule 'no-console' is not set for 1 of 2 files ESLint lints, "
+                                      "under another config (apps/web/.eslintrc.json): apps/web/b.js"])
+
+    def test_HARN_002_S2_eslint_before_8_57_reports_a_comment_hole_under_an_eslintrc(self):
+        """ESC-961: a configuration comment names "eslint ", so the file went to the probe and 8.56 refused it."""
+        files = {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n', "src/a.js": "export {};\n",
+                 "src/c.js": "/* eslint no-console: 'off' */\nconsole.log(1);\n"}
+        for which in self.each():
+            for version in (self.RC_ESLINT, self.OLD_ESLINT):
+                with self.subTest(version=version):
+                    out = self.doctor(self.project(which, None, files, eslint=version))
+                    self.assertEqual(self.rule_lines(out),
+                                     ["  warn  rule R-1: lint rule 'no-console' is turned off for 1 of 2 files ESLint "
+                                      "lints: src/c.js (by a comment in the file)"])
 
     # --- HARN-033: a rule counts only on files of a language it runs on ---------------------------------------
 
