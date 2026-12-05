@@ -65,6 +65,11 @@ partial or blobless clones are recorded here, not fixed, since the CI's checks j
   not inherit them (ESC-441, ESC-442, ESC-451, ESC-453). The coordinator holds those for HARN-025.
 - The gate's time grows with the square of the closed risky stories it ships: every close gets a full-history walk
   through round_cover (1000, 2000, 4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (ESC-947).
+- The ledger does not settle work begun before risky.toml arrived the same way in `check` and the gate (ESC-982,
+  ESC-985): `check` judges such a commit by the closing rules (ESC-325) and counts a reverted No-story commit, while
+  the gate judges only after the rule's start and drops reverted commits. Both sides refuse every commit made after
+  the rule that no round covers; the difference is only for history from before the rule. HARN-025 owns `check`'s
+  pre-rule reading.
 - The gate stops a release only where it is asked: Keelokit's `scripts/release.sh`. A generated project's
   ship-release does not call it yet (a follow-up story on the coordinator's list).
 
@@ -261,4 +266,17 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - Held: no verdict disagreement between `check` and the gate over about 1,300 fuzzed histories (no false pass, no
     over-block), the summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`, no crash or exit 2,
     the ESC-948, ESC-953, ESC-960 and ESC-967 shapes, own-resolution merges on a risky path.
+- Round 18 · head 8c13bb973d2e73e772d1f23d3ef885f0b15e8be2 · 4 findings: ESC-982, ESC-983, ESC-984, ESC-985 · ESC-983 and ESC-984 to fix; ESC-982 and ESC-985 recorded as known limitations; then Leo's Decision (2026-12-05, only LOW)
+  - ESC-982 (LOW, a verdict, only for work begun before the rule): a story in flight when risky.toml arrives, closed
+    with a clean round on its branch's commit only; its trunk commit made before the rule is BREAKER_STALE in `check`
+    (ESC-325 judges pre-rule commits by the closing rules) while the gate passes it (only after the rule's start).
+  - ESC-983 (LOW, a label; both refuse): a close made before the rule, with parallel work merged after it, reads
+    BREAKER_MISSING (or BREAKER_STALE with a stale round) at the gate where `check` says RISKY_AFTER_CLOSE.
+  - ESC-984 (LOW, a label; both refuse): an open story with two files reads BREAKER_BAD_ENTRY at the gate where
+    `check` and the summary say RISKY_OPEN (judged_by tests the copies before whether the story is live).
+  - ESC-985 (LOW, older than this story): a reverted No-story commit still counts in `check`'s RISKY_NO_STORY while
+    the gate, following "reverted commits do not count", passes it.
+  - Held: the summary equal to `check`'s RISKY_OPEN in every history, a tag at the tip equal to `--tip`, no false
+    pass or over-block with the rule present from the start, every other gate key one `check` gives, the ESC-948,
+    ESC-953, ESC-960, ESC-967 and ESC-975 shapes, upkeep stories, identical copies, no crash or exit 2.
 
