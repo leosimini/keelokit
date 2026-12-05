@@ -17,8 +17,14 @@
 - **Every line of the PRD has an id, and the doctor checks the backlog covers it (PLAN-001).** The PRD template numbers
   its metrics (`MET-nnn`), key journeys (`JRN-nnn`) and scope lines (`SC-nnn`, under In, Later or Out, each In line
   with must, should or could), and every open story lists the ids it delivers in `serves`. New rule PRD-1: the doctor
-  fails on a malformed id, a story serving a Later, Out or unknown line, and an In line or journey no story serves
-  (a warning while a done story has no `serves`: it may be that story's work).
+  fails on an In line or journey no story serves (a warning while a done story has no `serves`: it may be that
+  story's work), an open story serving a Later, Out or unknown-label line, and an id the PRD names but doesn't
+  define. How the PRD is written (a malformed id, a line without an id, a missing priority or metric column) is a
+  warning that says what to write. A line in a release plan (a top-level `## Milestones`, `## Roadmap`, `## Hoja de
+  ruta`… outside Scope) loses to the same id written under a bucket label or heading, or inside a Scope section; an
+  id only cited in another section (Dependencies, Acceptance criteria) leaves the plan's bucket standing. A plan
+  heading inside Scope is Scope's, and neither a document title that names scope nor a scope log (`## Scope changes`)
+  is a Scope section.
   `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
 - **Quality targets are asked, written with ids and proven; a finished journey is walked by a test (PLAN-002).** The
   intake asks how many people use the product now and in 12 months, how many at once, how fast its main action answers,
@@ -198,10 +204,15 @@
 An open story without one of the five sections, or without its "Does NOT do" line, now fails the doctor (STORY-1).
 In the story files the doctor names, add the missing sections, and a line starting with `Does NOT do` or
 `No hace`, followed by a colon or the end of the line, in the Context; done stories stay as they are.
+
 An existing `docs/prd.md` without ids gets one warning and PRD-1 stays off: nothing turns red. To turn it on, run
 `/keelokit:plan-backlog` to re-plan: it adds the ids to the PRD and `serves` to every open story. Stories already
 done need nothing: while one of them has no `serves`, an In line or journey no story serves is a warning, not an
 error, since it may be that done story's work.
+
+Once the PRD has ids, an `[SC-nnn]` written under no bucket label (a loose line, or a label that names no bucket)
+is read as a must on the safe side: while no story serves it, the doctor fails. Move it under In, Later or Out, or
+add it to a story's `serves`.
 
 A project without quality targets gets nothing new: QUAL-1 has nothing to check. To add them, run
 `/keelokit:plan-intake`: it asks the quality-targets block and writes `## Quality targets` in `constraints.md`; then
