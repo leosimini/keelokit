@@ -520,6 +520,101 @@ class SwarmBreakerRound3Test(LedgerCase):
         self.assertEqual([(e["task"], e["state"], e["commits"]) for e in s["swarm"]], [(TASK, "on-trunk", [piece])])
 
 
+SNAPSHOT_ON = '[ledger]\nstale_days = 100000\nsnapshot = "keelokit/ledger"\n'
+
+
+def delivery_lines(out: str, task: str) -> list[str]:
+    """show's lines under `swarm deliveries:` for that task (the commits' `swarm:` lines are not these)."""
+    return [line for line in out.splitlines() if line.startswith(f"  {task} · ")]
+
+
+class SwarmBreakerRound4Test(LedgerCase):
+    """Breaker round 4 (ESC-943): a delivery that lands by squash or cherry-pick while its swarm/<task> branch stays
+    on origin was listed twice by the full history, in-progress and on-trunk. ESC-359's rule (in_progress_stale): a
+    delivery that landed is on the trunk or reverted, never in progress."""
+
+    def landed(self, how: str, more: bool = False, snapshot_before: bool = False,
+               name: str = "r") -> tuple[GitRepo, str]:
+        """AUTH-001's delivery on swarm/<TASK> lands on the trunk by `how` (squash or pick); the branch stays on origin,
+        with one more delivery commit on it after the landing when `more`. (repo, the landed commit).
+        `snapshot_before`: the CI's snapshot is of the trunk before the landing (as ESC-359's test)."""
+        repo = GitRepo(self.tmp / name)
+        repo.plan("AUTH-001")
+        commit_harness(repo, "chore: snapshot on\n\nNo-story: harness", {".keelokit/state.toml": SNAPSHOT_ON})
+        for i in range(6):
+            repo.commit(f"docs: d{i}\n\nNo-story: docs", {f"docs/{i}.md": "x\n"})
+        repo.publish()
+        piece = swarm_branch(repo, TASK, "Ana Helper", delivery("AUTH-001", TASK))[0]
+        repo.git("fetch", "-q", "origin")
+        if snapshot_before:
+            r = repo.ledger("snapshot", extra_env={"KEELOKIT_SNAPSHOT_AT": "2026-11-20T10:00:00Z"})
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        if how == "squash":
+            repo.git("merge", "-q", "--squash", f"origin/swarm/{TASK}")
+            repo.git("commit", "-q", "-m", f"feat: piece (squash)\n\nPart-of: AUTH-001\nSwarm-Task: {TASK}",
+                     when=repo.next_date())
+        else:
+            repo.git("cherry-pick", piece, when=repo.next_date())
+        landed = repo.sha()
+        if more:
+            repo.git("checkout", "-q", f"swarm/{TASK}")
+            commit_as(repo, "Ana Helper", delivery("AUTH-001", TASK).replace("a piece", "more"))
+            repo.git("push", "-q", "origin", f"swarm/{TASK}")
+            repo.git("checkout", "-q", "main")
+        repo.publish()
+        repo.git("fetch", "-q", "origin")
+        self.assertIn(f"origin/swarm/{TASK}", repo.git("branch", "-r"), "fixture: the branch stays on origin")
+        return repo, landed
+
+    def shallow_swarm(self, repo: GitRepo, depth: int) -> list:
+        shallow = repo.clone(f"shallow-{depth}", depth=depth)
+        shallow.state(SNAPSHOT_ON)
+        shallow.git("fetch", "-q", "--depth=1", "origin", "keelokit/ledger:refs/remotes/origin/keelokit/ledger")
+        data = json.loads(shallow.ledger("--json").stdout)
+        self.assertTrue(data["history"].startswith("snapshot:"), data["history"])
+        return by_id(data)["AUTH-001"]["swarm"]
+
+    def assert_listed_once_on_trunk(self, repo: GitRepo, landed: str, author: str) -> None:
+        data = read_json(self, repo)
+        self.assertEqual(data["history"], "complete")
+        swarm = by_id(data)["AUTH-001"]["swarm"]
+        self.assertEqual([(e["task"], e["state"], e["commits"], e["authors"]) for e in swarm],
+                         [(TASK, "on-trunk", [landed], [author])])
+        self.assertEqual(show_json(self, repo, "AUTH-001")["swarm"], swarm)
+        self.assertEqual(delivery_lines(show_text(self, repo, "AUTH-001"), TASK), [f"  {TASK} · on-trunk · by {author}"])
+
+    def test_LEDGER_014_S2_breaker4_a_squashed_delivery_whose_branch_stays_is_listed_once_on_the_trunk_ESC_943(self):
+        repo, landed = self.landed("squash")
+        self.assert_listed_once_on_trunk(repo, landed, "T")
+
+    def test_LEDGER_014_S2_breaker4_a_cherry_picked_delivery_whose_branch_stays_is_listed_once_on_the_trunk_ESC_943(self):
+        repo, landed = self.landed("pick")
+        self.assert_listed_once_on_trunk(repo, landed, "Ana Helper")
+
+    def test_LEDGER_014_S2_breaker4_more_work_on_the_branch_after_the_landing_reads_as_the_shallow_path_does_ESC_943(self):
+        """The branch got one more delivery commit after its first one landed. The shallow path (a snapshot from
+        before the landing, as ESC-359's test) drops the in-progress entry, since a trunk commit after the snapshot
+        names its task. The full history says the same, and lists the landed piece on the trunk."""
+        for how in ("squash", "pick"):
+            with self.subTest(how=how):
+                repo, landed = self.landed(how, more=True, snapshot_before=True, name=how)
+                shallow = [e for e in self.shallow_swarm(repo, 3) if e["state"] == "in-progress"]
+                self.assertEqual(shallow, [], "the shallow path today (ESC-359's rule)")
+                swarm = by_id(read_json(self, repo))["AUTH-001"]["swarm"]
+                self.assertEqual([e for e in swarm if e["state"] == "in-progress"], shallow)
+                self.assertEqual([(e["task"], e["state"], e["commits"]) for e in swarm], [(TASK, "on-trunk", [landed])])
+
+    def test_LEDGER_014_S2_breaker4_full_and_shallow_give_the_same_single_entry_for_a_squashed_delivery_ESC_943(self):
+        repo, landed = self.landed("squash")
+        r = repo.ledger("snapshot", extra_env={"KEELOKIT_SNAPSHOT_AT": "2026-11-20T10:00:00Z"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        repo.commit("docs: after the snapshot\n\nNo-story: docs", {"docs/after.md": "x\n"})
+        repo.publish()
+        full = by_id(read_json(self, repo))["AUTH-001"]["swarm"]
+        self.assertEqual(self.shallow_swarm(repo, 2), full)
+        self.assertEqual([(e["task"], e["state"], e["commits"]) for e in full], [(TASK, "on-trunk", [landed])])
+
+
 class SwarmPhaseGateTest(LedgerCase):
     """S6, the gate of phase 3 (docs/ledger.md, "Plan") for Harbor 0.6.0: convoy 12 carries two swarm deliveries of
     AUTH-008 (Ana's and Bo's) and the session's own closing commit, and sails; convoy 13, open, carries a swarm
