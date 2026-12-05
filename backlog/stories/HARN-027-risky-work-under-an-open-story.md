@@ -35,9 +35,10 @@ How it is judged:
 - **Open** is a story with a story file and no live `Story:` commit (none, or only reverted ones). An id with no story
   file is no story: RISKY_NO_STORY already reports its commits. A commit naming a closed and an open story is the open
   one's work (RISKY_AFTER_CLOSE needs every story it names closed): the closed story's round or Decision does not
-  clear it, in `check` or at the release gate (ESC-948). A commit risky only by a closed story's closing rules is no
+  clear it, in `check` or at the release gate (ESC-948); before its close the closed story judges it too, as
+  `check`'s BREAKER_* do (ESC-967). A commit risky only by a closed story's closing rules is no
   open story's work (ESC-953): at the gate only the closed stories whose closing rules make it risky judge it, and it
-  is refused as their BREAKER_STALE, as `check` reads it (ESC-960).
+  is refused as BREAKER_STALE of the first that does not cover it, as `check` reads it (ESC-960, ESC-967).
 - **Risky work** is what the commits change, never the front matter: a commit that changes a path of `risky.toml` (or
   an always-risky one), a merge by its own resolution, as `BREAKER_STALE` reads it. So a throwaway story file whose
   front matter says `risky = false` and touches nothing risky is no way out: its risky commits make it RISKY_OPEN,
@@ -67,9 +68,8 @@ partial or blobless clones are recorded here, not fixed, since the CI's checks j
 - The gate stops a release only where it is asked: Keelokit's `scripts/release.sh`. A generated project's
   ship-release does not call it yet (a follow-up story on the coordinator's list).
 
-Does NOT do: change how a closed story's rounds are judged. At the gate, a commit naming only closed stories that
-is risky by the rules in force is cleared by any named story's cover, so a story closed with no round passes there on
-another story's round; `check`'s BREAKER_MISSING refuses it in CI (ESC-954).
+Does NOT do: change how a closed story's rounds are judged. The gate requires every story judging a commit to cover
+it, so no story's round clears another story's commit (ESC-954, ESC-967).
 
 ## User story
 As the person who owns the project, I want risky work that reached the trunk under an open story to be visible and
