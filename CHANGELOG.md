@@ -107,6 +107,10 @@
   diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
   its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
   diff header no longer moves the lines after it to another file.
+- Fixed (LEDGER-014): a swarm delivery landed by squash or cherry-pick while its `swarm/<task>` branch stays on
+  origin was listed twice by a full history, `in-progress` and `on-trunk`. A story's trunk commit with the same
+  `Swarm-Task:` now drops the in-progress entry, as a shallow clone with a snapshot already did, so both list it
+  once, on the trunk. Another task of the same story stays in progress (ESC-943).
 
 ## 0.17.0 — 2026-11-29
 

@@ -2186,10 +2186,12 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                 book: dict, asked: set = frozenset(), known: dict | None = None) -> str | None:
     """Fill each story's `swarm` list (docs/ledger.md, "Harbor and Swarm"): a delivery not yet integrated is an origin
     branch swarm/<task> holding commits off the trunk with `Part-of: <ID>` and `Swarm-Task: <task>` (that task, the
-    branch's), with its head, and the open convoy whose vessel is that branch sealed on that head; an integrated one is
-    the trunk's commits with `Swarm-Task:` that are the story's (their own Story:/Part-of:, else the merges that
-    attribute them), by the convoy that brought them (`reverted` once a revert on the trunk undid them). Merges are no
-    deliveries. Never raises: whatever is wrong, the lists stay empty and the answer is the error."""
+    branch's), with its head, and the open convoy whose vessel is that branch sealed on that head, unless a trunk commit
+    names that task and is some story's (a squash or cherry-pick landed it: ESC-359's rule, as the shallow path;
+    ESC-943); an integrated one is the trunk's commits with `Swarm-Task:` that are the story's (their own
+    Story:/Part-of:, else the merges that attribute them), by the convoy that brought them (`reverted` once a revert on
+    the trunk undid them). Merges are no deliveries. Never raises: whatever is wrong, the lists stay empty and the
+    answer is the error."""
     try:
         for rec in records.values():
             rec["swarm"] = []
@@ -2213,28 +2215,31 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                     run = book["runs"].get(v["head"])
                     if run is not None and run["exit"] == 0:
                         open_heads[(v["branch"], v["head"])] = n
+        arrival_of = placed[0]
+        pieces = [(c, task) for c in log if len(c["parents"]) < 2 and (task := swarm_task(c["trailers"]))]
+        via = attributing_merges(graph, log, arrival_of, [c["sha"] for c, _ in pieces
+                                                           if not (c["story"] or c["part_of"])])
+        stories_of = {c["sha"]: sorted((set(c["story"]) | set(c["part_of"]) or via.get(c["sha"], set()))
+                                       & records.keys()) for c, _ in pieces}
+        # a task some story's trunk commit carries landed (squash, cherry-pick): by task, never by story (ESC-943)
+        landed = {task for c, task in pieces if stories_of[c["sha"]]}
         for sid, entry in sorted(branches.items()):
             if sid not in records:
                 continue
             for c in entry["commits"]:
                 task = swarm_task(c["trailers"])
                 ref = f"{SWARM_BRANCH}{task}"
-                if task is None or ref not in names or not c["mask"] >> names[ref] & 1 or len(graph.get(c["sha"], ())) > 1:
+                if (task is None or task in landed or ref not in names or not c["mask"] >> names[ref] & 1
+                        or len(graph.get(c["sha"], ())) > 1):
                     continue
                 branch, head = f"swarm/{task}", refs[ref]
                 add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
-        arrival_of = placed[0]
         places = convoy_places(book, log, placed)
         reverted = revert_status(log, graph)
-        pieces = [(c, task) for c in log if len(c["parents"]) < 2 and (task := swarm_task(c["trailers"]))]
-        via = attributing_merges(graph, log, arrival_of, [c["sha"] for c, _ in pieces
-                                                           if not (c["story"] or c["part_of"])])
         for c, task in pieces:
-            ids = set(c["story"]) | set(c["part_of"]) or via.get(c["sha"], set())
-            for sid in sorted(ids):
-                if sid in records:
-                    add(sid, task, "reverted" if reverted.get(c["sha"]) else "on-trunk",
-                        convoy_sailed(places, arrival_of[c["sha"]]), None, None, c)
+            for sid in stories_of[c["sha"]]:
+                add(sid, task, "reverted" if reverted.get(c["sha"]) else "on-trunk",
+                    convoy_sailed(places, arrival_of[c["sha"]]), None, None, c)
         wanted = {sha for e in entries.values() for sha in e["commits"]} | set(asked)
         authors = authors_of(sorted(wanted), placed_anchor(placed))
         if known is not None:  # what `show` reuses: the commits asked and their authors (`asked` and `names`)

@@ -614,6 +614,27 @@ class SwarmBreakerRound4Test(LedgerCase):
         self.assertEqual(self.shallow_swarm(repo, 2), full)
         self.assertEqual([(e["task"], e["state"], e["commits"]) for e in full], [(TASK, "on-trunk", [landed])])
 
+    def test_LEDGER_014_S1_breaker4_a_squash_of_one_task_keeps_another_task_of_the_story_in_progress_ESC_943(self):
+        """The rule matches by task, never by story: AUTH-008's TASK lands by squash, its TASK2 is only on its branch."""
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-008")
+        repo.state("[ledger]\nstale_days = 100000\n")
+        repo.publish()
+        swarm_branch(repo, TASK, "Ana Helper", delivery("AUTH-008", TASK))
+        bo = swarm_branch(repo, TASK2, "Bo Helper", delivery("AUTH-008", TASK2))[0]
+        repo.git("fetch", "-q", "origin")
+        repo.git("merge", "-q", "--squash", f"origin/swarm/{TASK}")
+        repo.git("commit", "-q", "-m", f"feat: piece (squash)\n\nPart-of: AUTH-008\nSwarm-Task: {TASK}",
+                 when=repo.next_date())
+        landed = repo.sha()
+        repo.publish()
+        data = read_json(self, repo)
+        self.assertEqual(data["history"], "complete")
+        s = by_id(data)["AUTH-008"]
+        self.assertEqual(s["state"], "in-progress")
+        self.assertEqual([(e["task"], e["state"], e["commits"]) for e in s["swarm"]],
+                         [(TASK, "on-trunk", [landed]), (TASK2, "in-progress", [bo])])
+
 
 class SwarmPhaseGateTest(LedgerCase):
     """S6, the gate of phase 3 (docs/ledger.md, "Plan") for Harbor 0.6.0: convoy 12 carries two swarm deliveries of
