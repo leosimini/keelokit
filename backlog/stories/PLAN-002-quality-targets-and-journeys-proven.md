@@ -187,6 +187,9 @@ the completing commit.
 - Round 26 · head 25d4155d247f734ad4778ae0a7144a78134b1b05 · 4 findings: ESC-937, ESC-938, ESC-939, ESC-940 · fixed in 1571f34 (tests), 9b9a5f2
   - MEDIUM, a regression from ESC-928: any letters-dash-digits token was blanked, so `AES-256`, `RSA-2048`, `N-2 OS versions`, `iOS-15` and `RPO-15` lost a real threshold and plain targets errored (ESC-937; only ids with a Keelokit prefix or a backlog story's epic are blanked). MEDIUM, a regression: a URL ran past a closing struck tag, so a struck old threshold counted again (ESC-938; a link ends at whitespace or `<`). LOW: `<sup>` footnotes and `www.` or `ftp://` links supplied the digit (ESC-939). The message now says ids and links do not count when they held the only digits (ESC-940).
   - Held: `HTTP-2`, `ISO-8601`, `TLS-1.3`, `IPv6`, `p95`, `SLA-99.9%`, `WCAG-2.1`, `5-minute`, `24-hour`, `1-in-1000`, `2-3 s`, `Mon-Fri 9-17` keep their thresholds, bracketed URLs, comments, entities and `[^1]` give "needs a number", matched-pair struck tags hide only struck text, 20,000 fuzzed targets with no crash or copy disagreement, linear to 80k.
+- Round 27 · head ef1259606f216fc9bedf3f8c73141b9f6d979bbb · clean
+  - Held: the round 26 thresholds (AES-256, SHA-256, RSA-2048, N-2, iOS-15, RPO-15, max-3, HTTP-2, SLA-99.9%) pass with no colliding epic; ESC-012, ADR-12 and story ids error with the ESC-940 message; links end at whitespace or `<`; malformed story files never crash; about 45 regression shapes from rounds 19–25 with every verdict change an intended fix; 2,500 fuzzed targets identical in both copies; linear time.
+  - Seen, not findings (round 26's own trade-off, recorded under Known limits): a story epic spelled like a technology token hides that token's number, and an external tracker id outside brackets supplies the digit.
 
 ## Known limits
 - Dash characters other than those of ESC-897 and ESC-925 are not read as separators before `check:`: `―` (U+2015),
@@ -198,3 +201,8 @@ the completing commit.
 - Under ESC-939, only URLs starting with `http://`, `https://`, `ftp://` or `www.` are blanked before the number is
   read. A bare domain with no scheme or `www.` (`example.com/v2`) is plain text and can still supply a digit:
   `Uptime is high, see example.com/v2` passes the number rule.
+- Under ESC-937, a letters-dash-digits token whose prefix is a story epic of the project counts as an id, so its
+  digits are not a threshold: with an epic `IOS`, `runs on iOS-15 and later` has no number. Epics map to PRD features,
+  so such a collision is unusual.
+- Under ESC-937, an external tracker id outside brackets (`JIRA-123`, `LIN-42`, `RFC-3339`) is not a known id and can
+  supply the digit, since it cannot be told apart from `AES-256` or `RPO-15` by shape. Put tracker ids in brackets.
