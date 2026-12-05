@@ -784,8 +784,38 @@ try {
   let { rules, files, shown } = JSON.parse(fs.readFileSync(input, 'utf8'));
   const ESLint = typeof eslintModule.loadESLint === 'function' ? await eslintModule.loadESLint() : eslintModule.ESLint;
   const cwd = process.cwd();
+  if (typeof eslintModule.loadESLint !== 'function') {
+    // ESLint before 8.57: the class above is the eslintrc one, while the CLI (8.23 on) switches to flat config as that
+    // version's own shouldUseFlatConfig says (eslint.config.js only, searched upwards; ESLINT_USE_FLAT_CONFIG where it
+    // reads it). Then the eslintrc reading is not what `eslint .` does: say so, never guess (ESC-955)
+    let flat = false, own;
+    try { const m = await import('eslint/use-at-your-own-risk'); own = (m.default || m).shouldUseFlatConfig; } catch {}
+    if (typeof own === 'function') flat = await own();
+    else {
+      const [cli, flatSource] = await (async () => {  // lib/cli.js decides; 8.21 and 8.22 have flat-eslint.js unused
+        const read = (f) => { try { return fs.readFileSync(f, 'utf8'); } catch { return ''; } };
+        try {
+          const lib = path.dirname((await import('node:module')).createRequire(path.join(cwd, 'package.json')).resolve('eslint'));
+          return [read(path.join(lib, 'cli.js')), read(path.join(lib, 'eslint/flat-eslint.js'))];
+        } catch { return ['', '']; }
+      })();
+      const env = /ESLINT_USE_FLAT_CONFIG/.test(cli + flatSource) ? process.env.ESLINT_USE_FLAT_CONFIG : undefined;
+      const found = (d) => {  // find-up's way: a file (or a link to one) named eslint.config.js, cwd and upwards
+        for (;;) {
+          try { if (fs.statSync(path.join(d, 'eslint.config.js')).isFile()) return true; } catch {}
+          const up = path.dirname(d);
+          if (up === d) return false;
+          d = up;
+        }
+      };
+      flat = /findFlatConfigFile|shouldUseFlatConfig/.test(cli) && (env === 'true' || (env !== 'false' && found(cwd)));
+    }
+    if (flat) done({ error: `ESLint ${ESLint.version || ''} would use the flat config here, and ESLint before 8.57 with a `
+      + 'flat config isn\'t supported; upgrade ESLint to 8.57 or later' });
+  }
   const eslint = new ESLint({ cwd });
-  const legacy = ESLint.configType === 'eslintrc';
+  // eslintrc mode: 8.57's eslintrc class, or before 8.57 (no configType then) a CLI that would not use flat config
+  const legacy = ESLint.configType === 'eslintrc' || typeof eslintModule.loadESLint !== 'function';
   // ESLint 8's eslintrc mode answers for any file; `eslint .` lints scripts there (overrides aside): ask about those
   const listed = files;
   if (legacy) files = files.filter((f) => /\.[cm]?[jt]sx?$/.test(f));
@@ -1070,7 +1100,11 @@ try {
     const results = await prober.lintFiles(pending.map((p) => p.file));
     const fatal = new Set(results.filter((r) => (r.messages || []).some((m) => m.fatal)).map((r) => path.resolve(cwd, r.filePath)));
     const comments = (seen) => {
-      if (seen.configs === null) done({ error: 'this ESLint does not say which configuration comments it applies' });
+      // ESLint 8.0 to 8.49 has no applyInlineConfig: in eslintrc mode, name the version limit (ESC-968)
+      if (seen.configs === null) done({ error: legacy
+        ? `ESLint before 8.50 (here ${ESLint.version || '?'}) can't say which configuration comments it applies; `
+          + 'upgrade ESLint to 8.57 or later'
+        : 'this ESLint does not say which configuration comments it applies' });
       return seen.configs;
     };
     const byPhysical = new Map();  // physical file → its code blocks' reads (a processor's), grouped once
@@ -1186,7 +1220,8 @@ def one_line(text: str, limit: int = 300) -> str:
 
 def lint_files() -> tuple[list[str], int, int, str | None]:
     """Every file git lists: tracked (inside submodules too) and untracked-not-ignored, script extensions first (ESLint
-    decides which it lints); names that are not UTF-8 are counted apart, not asked about.
+    decides which it lints); names that are not UTF-8 are counted apart, not asked about. A listed file that is not on
+    disk (removed or moved without `git rm`, or outside a sparse checkout) is skipped: ESLint can't lint it.
     → (asked, total, not UTF-8, why git could not list them)."""
     raw: list[bytes] = []
     for args in (["--cached", "--recurse-submodules"], ["--others", "--exclude-standard"]):
@@ -1202,9 +1237,12 @@ def lint_files() -> tuple[list[str], int, int, str | None]:
         if not name:
             continue
         try:
-            names.append(name.decode("utf-8"))
+            text = name.decode("utf-8")
         except UnicodeDecodeError:
             bad += 1
+            continue
+        if os.path.isfile(os.path.join(ROOT, text)):
+            names.append(text)
     files = [f for f in names if f.endswith(LINT_EXTS)] + [f for f in names if not f.endswith(LINT_EXTS)]
     return files[:LINT_MAX_FILES], len(files), bad, None
 
@@ -1308,6 +1346,9 @@ def lint_answer() -> tuple[dict | None, str | None]:
             _lint["answer"] = (None, "node is not on PATH")
         elif why:
             _lint["answer"] = (None, why)
+        elif not installed and any((ROOT / n).is_file() for n in (".pnp.cjs", ".pnp.js")):
+            _lint["answer"] = (None, "no node_modules/eslint: Yarn Plug'n'Play isn't supported; set nodeLinker: "
+                                     "node-modules in .yarnrc.yml and reinstall")
         elif not installed:
             _lint["answer"] = (None, "ESLint is not installed in this project: no node_modules/eslint; install the "
                                      "project's dependencies")

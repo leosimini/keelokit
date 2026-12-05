@@ -36,6 +36,8 @@ Known limitations (recorded, not fixed: the coordinator's stopping rule after ro
 - Nested configs with none at the root read as "no ESLint config at the repository root"; files past 20000 are warned
   about, not asked; a child process that leaves the process group can't be stopped; a config written to lie to the
   doctor is the project's own code.
+- ESLint 8.23 to 8.56 with eslint.config.js reads as couldn't resolve, by Leo's call: upgrade to 8.57 (ESC-955).
+- ESLint 8.0 to 8.49 in eslintrc mode reads as couldn't resolve when a file mentions eslint: upgrade to 8.57 (ESC-968).
 
 ## User story
 As someone whose project enables house rules through a shared preset, I want the doctor to see them
@@ -315,14 +317,37 @@ trailer on the completing commit, addendum if the result differs.
   - Held: no project code in the judge, `--root`, `--brief`; scripts/test-template.sh '["site"]' and '["api","web"]'
     healthy (the site with UI-1/UX-4 warnings, api+web with none); 40000 markdown code blocks in 10.8 s; ESLint 8.57
     flat mode; no traceback.
-- Round 11 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 3 findings: ESC-944, ESC-945, ESC-946 · past the cap, run by Leo's call (2026-12-05: fix 1 and 2, one more round)
+- Round 11 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 3 findings: ESC-944, ESC-945, ESC-946 · ESC-944 and ESC-945 fixed in 5b6d6c1 (tests), 86322fc; ESC-946 recorded as a known limitation · past the cap, run by Leo's call (2026-12-05: fix 1 and 2, one more round)
   - ESC-944 (MEDIUM, a false error): a file git still lists but that is gone from disk (a plain `mv` or `rm` before
     staging, or a sparse checkout) and that a processor claims (.md with @eslint/markdown, .vue) makes the probe pass
-    throw NoFilesFound: every rule "couldn't resolve". To fix: paths missing from disk are skipped before the probe.
+    throw NoFilesFound: every rule "couldn't resolve". Fixed: a listed path that is no file on disk is skipped where
+    the paths are gathered.
   - ESC-945 (MEDIUM, a false error): a Yarn Plug'n'Play project has no node_modules/eslint, and the doctor says ESLint
-    is not installed, which installing changes nothing. To fix: a `.pnp.cjs` gets "Yarn Plug'n'Play isn't supported;
-    set nodeLinker: node-modules".
+    is not installed, which installing changes nothing. Fixed: a `.pnp.cjs` or `.pnp.js` gets "Yarn Plug'n'Play isn't
+    supported; set nodeLinker: node-modules in .yarnrc.yml and reinstall".
   - ESC-946 (LOW, recorded as a known limitation): type-aware Vue or Svelte projects pay about 70% of a full lint in
     the probe pass, so a project whose `eslint .` runs past about 85 s hits the 60 s cap.
   - Held: both copies alike, 176 tests green on ESLint 10.16.0, nested git repos, a staged `git mv`, a deleted file
     with no processor, plugin rule ids, symlinked roots, no superlinear pass.
+- Round 12 · head 31710a7f5ec8b8796c2088af5e2cdc998addebb9 · 1 finding: ESC-955 · fixed fail-safe in c06c805 (tests), 29da6aa, by Leo's call (2026-12-05: a clear error, one more round)
+  - ESC-955 (LOW, a false pass and a false error): ESLint 8.23 to 8.56 has no `loadESLint`, so the doctor asks the
+    eslintrc class, while that CLI switches to flat config whenever `eslint.config.js` exists. A flat config with the
+    rule off next to a leftover `.eslintrc.json` with it on reads as enforced; a flat config alone reads as "couldn't
+    resolve". ESLint 8 is end-of-life.
+  - Held: round 11's fixes (files gone from disk, a file replaced by a directory, submodules; `.pnp.cjs` as a file, a
+    directory, or next to node_modules), odd file names in the comment probe, ESLint 9 in eslintrc mode, the trust
+    gate, answer bounds, both copies alike.
+- Round 13 · head c953f1430a2bd2c51ea41fb86220724dc6259e78 · 1 finding: ESC-961 · fixed in fb98326 (tests), 60e6377, by Leo's call (2026-12-05: eslintrc mode before 8.57, one last round; a Decision if it is not clean)
+  - ESC-961 (HIGH, older than 29da6aa): `ESLint.configType` exists only from 8.57, so on every ESLint before 8.57 the
+    doctor takes the flat path for an `.eslintrc` project: a package.json or README naming "eslint " sends a file to the
+    probe, whose flat-style options ESLint 8 refuses ("couldn't resolve"); non-script files count as linted, so a plugin
+    rule off for all code reads as enforced under `--ci`; nested `root: true` holes and the future-scope reading are lost.
+  - Held: 29da6aa's flat check per version, 8.57.1 in eslintrc mode, 86322fc's skips, Plug'n'Play only when ESLint is
+    missing, identical copies, no traceback, hang or unbounded output.
+- Round 14 · head df8c866ba7fa7f51ddb9bd03aac72f39316ae49e · 1 finding: ESC-968 · named unsupported in 0d4cc52 (tests), 90ca47f; Leo's Decision (2026-12-05)
+  - ESC-968 (MEDIUM, a false error, older than 60e6377): ESLint 8.0 to 8.49 has no `SourceCode#applyInlineConfig`, so
+    in eslintrc mode any script holding "eslint " (a lint-staged config, a prose comment, a configuration comment)
+    stops the probe pass: every rule "couldn't resolve" and `--ci` fails, where `eslint .` passes. 8.50 and later read.
+  - Held: eslintrc cascades and comment holes on 8.0, 8.40, 8.52 to 8.57.1; ESLint 9 in eslintrc mode; 29da6aa's flat
+    check on 8.40, 8.48, 8.52; flat configs on 9.0, 9.15, 10.0, 10.1; no traceback, hang or unbounded output.
+
