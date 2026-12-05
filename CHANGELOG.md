@@ -61,6 +61,8 @@
   it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
+  A file git lists but that is gone from disk is skipped, so it no longer makes every rule "couldn't resolve". A Yarn
+  Plug'n'Play project is told PnP isn't supported: set `nodeLinker: node-modules` in `.yarnrc.yml` and reinstall.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in

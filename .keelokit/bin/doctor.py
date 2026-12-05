@@ -1163,7 +1163,8 @@ def one_line(text: str, limit: int = 300) -> str:
 
 def lint_files() -> tuple[list[str], int, int, str | None]:
     """Every file git lists: tracked (inside submodules too) and untracked-not-ignored, script extensions first (ESLint
-    decides which it lints); names that are not UTF-8 are counted apart, not asked about.
+    decides which it lints); names that are not UTF-8 are counted apart, not asked about. A listed file that is not on
+    disk (removed or moved without `git rm`, or outside a sparse checkout) is skipped: ESLint can't lint it.
     → (asked, total, not UTF-8, why git could not list them)."""
     raw: list[bytes] = []
     for args in (["--cached", "--recurse-submodules"], ["--others", "--exclude-standard"]):
@@ -1179,9 +1180,12 @@ def lint_files() -> tuple[list[str], int, int, str | None]:
         if not name:
             continue
         try:
-            names.append(name.decode("utf-8"))
+            text = name.decode("utf-8")
         except UnicodeDecodeError:
             bad += 1
+            continue
+        if os.path.isfile(os.path.join(ROOT, text)):
+            names.append(text)
     files = [f for f in names if f.endswith(LINT_EXTS)] + [f for f in names if not f.endswith(LINT_EXTS)]
     return files[:LINT_MAX_FILES], len(files), bad, None
 
@@ -1285,6 +1289,9 @@ def lint_answer() -> tuple[dict | None, str | None]:
             _lint["answer"] = (None, "node is not on PATH")
         elif why:
             _lint["answer"] = (None, why)
+        elif not installed and any((ROOT / n).is_file() for n in (".pnp.cjs", ".pnp.js")):
+            _lint["answer"] = (None, "no node_modules/eslint: Yarn Plug'n'Play isn't supported; set nodeLinker: "
+                                     "node-modules in .yarnrc.yml and reinstall")
         elif not installed:
             _lint["answer"] = (None, "ESLint is not installed in this project: no node_modules/eslint; install the "
                                      "project's dependencies")
