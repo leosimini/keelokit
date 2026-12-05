@@ -177,7 +177,6 @@ the completing commit.
   - Held: both copies identical, linear to 80k lines, ESC-897 separators with a note, ESC-898 struck check then a new one, ESC-900, brackets wrapping across lines, plain `check:` line ends read from the raw line, `--` and en dashes in prose ranges. Struck-out numbers and dash characters outside ESC-897 are recorded under Known limits.
 
 ## Known limits
-- Numbers inside struck-out text (`~~800 ms~~`) still count for a target's number rule; only its checks are blanked.
 - Dash characters other than those of ESC-897 are not read as separators before `check:`: `&#8212;`, `―` (U+2015),
   `−` (U+2212), `‐` (U+2010), or a dash followed by a narrow no-break space (U+202F). A check after one of them is
   plain text, not a dash-led check.

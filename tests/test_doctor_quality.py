@@ -2687,6 +2687,123 @@ class QualityDoctorTest(unittest.TestCase):
                     self.assertEqual(found, {"NFR-001": "test"}, target)
                     self.assertEqual(errors, [], target)
 
+    # ── Breaker round 23 ──
+    # Within Leo's fail-safe decision (round 22): the number rule reads the whole target text with its bracketed
+    # groups (any depth, source notes too), its `~~…~~` struck text and the text of every check list blanked (ESC-921);
+    # once a target's text holds a plain `check:`, whatever word follows it, a following line joins the target only
+    # if it starts with a dash-led `— check:` (ESC-922).
+
+    R23_FAST = "- [NFR-001] [MUST] Pages load fast"
+    # Targets whose only digits sit in a bracket, in struck text or in a check list (ESC-921): (case, target, check).
+    R23_NO_NUMBER = (("(e2e) after the check", "- [NFR-001] [MUST] Login works offline — check: test (e2e)\n", "test"),
+                     ("(p95) after the check", R23_FAST + " — check: monitor (p95)\n", "monitor"),
+                     ("(k6)", R23_FAST + " — check: test (k6)\n", "test"),
+                     ("(see ADR-7)", R23_FAST + " — check: test (see ADR-7)\n", "test"),
+                     ("(PLAN-002.S1)", R23_FAST + " — check: test (PLAN-002.S1)\n", "test"),
+                     ("(S1, interview 2)", R23_FAST + " — check: test (S1, interview 2)\n", "test"),
+                     ("a nested bracket", R23_FAST + " — check: test (k6 (nightly run 2))\n", "test"),
+                     ("(Stripe webhook retried 3x)",
+                      "- [NFR-001] [MUST] Checkout is idempotent — check: test (Stripe webhook retried 3x)\n", "test"),
+                     ("~~800 ms~~ struck out",
+                      "- [NFR-001] [MUST] Answers within ~~800 ms~~ a time ops will set — check: test (S1)\n", "test"))
+    # Guards: a number in the target's own text, on its first line or wrapped before the check.
+    R23_NUMBERED = (("800 ms at p95 before the check",
+                     "- [NFR-001] [MUST] Answers within 800 ms at p95 — check: test (S1)\n"),
+                    ("800 ms on the wrapped line",
+                     "- [NFR-001] [MUST] The day's bookings list answers\n  within 800 ms at p95 — check: test (S1)\n"))
+    # A plain `check:` with an unknown word, and a note under it holding a dash-led check (ESC-922).
+    R23_PLAIN = (("Check: TBD", "- [NFR-001] [MUST] Pages load in 800 ms. Check: TBD"),
+                 ("; check: tests", "- [NFR-001] [MUST] Pages load in 800 ms; check: tests"))
+    R23_NOTE = "Grafana alert — check: monitor"
+    # Guards: a plain wrap with no `check:` on its first line goes on, whatever starts the next line, and a plain
+    # `Backup check: review` is the check.
+    R23_WRAP = "- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95\n" \
+               "  daily list — check: test (S1)\n"
+    R23_BACKUP = "- [NFR-001] [MUST] Backups run every 6 h, Backup check: review (S2)\n"
+
+    def r23_needs_number(self, out: str) -> None:
+        """The "needs a number" error on NFR-001, and no complaint about its check."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
+        self.assertNotIn("check: test", error)
+
+    def test_PLAN_002_S2_r23_brackets_struck_text_and_check_words_never_supply_the_number(self):
+        """Breaker round 23 (ESC-921, a regression from ESC-904): once the number was read from the target's whole
+        text, a digit in a bracket after the check (`(e2e)`, `(p95)`, `(k6)`, `(see ADR-7)`, `(PLAN-002.S1)`, `(S1,
+        interview 2)`, `(Stripe webhook retried 3x)`) or in struck text (`~~800 ms~~`) stood in for the target's
+        number, so a target with none passed. Bracketed groups at any depth, struck text and every check list are
+        blanked before the number is looked for: each is the "needs a number" error. Guards: a number in the target's
+        own text, on its first line or wrapped before the check, passes."""
+        self.base()
+        for case, new, _ in self.R23_NO_NUMBER:
+            with self.subTest(case, target=new):
+                self.constraints(old=NFR_1, new=new)
+                self.r23_needs_number(self.doctor())
+        for case, new in self.R23_NUMBERED:
+            with self.subTest(f"guard: {case}"):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S2_r23_a_note_never_supplies_the_check_through_a_plain_check(self):
+        """Breaker round 23 (ESC-922): a target whose text holds a plain `check:` with an unknown word, `Pages load in
+        800 ms. Check: TBD` or `; check: tests`, pulled in the note under it, `Grafana alert — check: monitor`, so it
+        read as monitor and a done story with no test passed in silence. Once a target's text holds a plain
+        `check:`, a following line joins it only if it starts with a dash-led `— check:`: these are the needs-check
+        error. Guards: the ESC-889 `Health check: …` with `— check: monitor (S1)` under it, a plain wrap with no
+        `check:` on its first line and `daily list — check: test (S1)` under it, and `Backup check: review (S2)`."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
+        for case, first in self.R23_PLAIN:
+            for indent in ("  ", ""):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=f"{first}\n{indent}{self.R23_NOTE}\n")
+                    self.r20_needs_check(self.doctor())
+        guards = [("the ESC-889 health check", self.r19_health("monitor (S1)", "  ")),
+                  ("a plain wrap, then daily list — check: test (S1)", self.R23_WRAP)]
+        for case, new in guards:
+            with self.subTest(f"guard: {case}"):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
+        with self.subTest("guard: Backup check: review (S2) reads review"):
+            found, errors = self.doctor_targets("# Constraints\n\n## Quality targets\n" + self.R23_BACKUP, DOCTOR)
+            self.assertEqual((found, errors), ({"NFR-001": "review"}, []))
+
+    def test_PLAN_002_S2_r23_both_doctor_copies_blank_brackets_for_the_number_and_join_no_note(self):
+        """Breaker round 23 (ESC-921, ESC-922): both doctor copies read each case alike. A target whose only digits
+        are in a bracket, struck text or a check list is one "needs a number" error with its check read; a plain
+        `check:` with an unknown word and a note under it is one needs-check error. The guards read as given with no
+        error."""
+        head = "# Constraints\n\n## Quality targets\n"
+        plain = [(f"{case}{', lazy' * (not indent)}", f"{first}\n{indent}{self.R23_NOTE}\n")
+                 for case, first in self.R23_PLAIN for indent in ("  ", "")]
+        guards = [(case, new, "test") for case, new in self.R23_NUMBERED]
+        guards += [("the ESC-889 health check", self.r19_health("monitor (S1)", "  "), "monitor"),
+                   ("a plain wrap, then daily list", self.R23_WRAP, "test"),
+                   ("Backup check: review", self.R23_BACKUP, "review")]
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            copy = doctor.relative_to(REPO).as_posix()
+            for case, target, check in self.R23_NO_NUMBER:
+                with self.subTest(f"no number, {case}", doctor=copy):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": check}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("a number", errors[0], target)
+                    self.assertNotIn("check: test", errors[0], target)
+            for case, target in plain:
+                with self.subTest(f"plain check, {case}", doctor=copy):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": "?"}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("needs '— check: test'", errors[0], target)
+                    self.assertNotIn("a number", errors[0], target)
+            for case, target, check in guards:
+                with self.subTest(f"guard: {case}", doctor=copy):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {"NFR-001": check}, target)
+                    self.assertEqual(errors, [], target)
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
