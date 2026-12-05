@@ -213,3 +213,11 @@ Scenario: [S8] scripts/release.sh asks the gate first
     `git log`, the bounded revert walk, revert chains and reverts of merges, commits naming two stories, ids with no
     or several files, trailer case, odd tags, `--tip` spellings, the strict and committed since, the pull request's
     merged view, no crash; the summary 0.28 s before and 0.33 s now on this repo, `check` unchanged.
+- Round 13 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 2 findings: ESC-947, ESC-948 · not fixed, a person's Decision is needed
+  - Past the cap: round 13 run by Leo's call (2026-12-05: one more round on each release blocker).
+  - ESC-947 (LOW, time): the release gate grows with the square of the closed risky stories it ships (1000, 2000,
+    4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (that part predates this story).
+  - ESC-948 (LOW): a commit naming a closed story whose round covers it and an open one is RISKY_OPEN for `check`,
+    the summary and `show`, while the release gate passes it.
+  - Held: two open stories on one commit, deciders added later, a reverted close, 345 fuzzed histories with no crash
+    and no other disagreement.
