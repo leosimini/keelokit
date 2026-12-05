@@ -217,3 +217,16 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     16.4 s). To fix: scan forward.
   - Held: both copies alike on 15k fuzzed PRDs, the dashboard names, `read_prd()` with no argument, nested bucket
     headings, the ESC-941 and ESC-942 shapes, rounds 15–21's verdicts.
+- Round 24 · head 6d2cd1fa523a35321040a07e39104862255c749c · 2 findings: ESC-962, ESC-963 · a person's Decision is needed
+  - ESC-962 (HIGH, a regression from 64de52f): every heading naming a release-plan word counts as a release plan, a
+    group inside Scope too (`### Timeline`, `### Milestones`, `### Releases`, `### Lanzamientos`), and a Scope nested
+    under `## Release plan`: Scope's own lines then lose to any other definition. A roadmap line makes an unserved
+    should Later (a false pass); an acceptance-criteria line makes a served id loose (a false error).
+  - ESC-963 (LOW to MEDIUM, older): in an all-level-1 PRD, `# Roadmap` with `## Phase` subsections is read as a title,
+    so it is no release plan and its `Phase 2` line still decides the bucket.
+  - Recorded, not counted: release-plan headings outside Leo's word list (`Release schedule`, `Rollout plan`, `Next
+    steps`, `Próximos pasos`) still decide the bucket when first; a scope heading that happens to hold a plan word
+    (`## Features and roadmap`) shares ESC-962's cause.
+  - Held: identical copies, 3000 fuzzed PRDs with no traceback, linear time (80k sections in 6.0 s), the filled
+    template clean in English and Spanish with Milestones or Hitos and Now/Next roadmaps, ESC-949 at level 2.
+
