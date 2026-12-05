@@ -121,7 +121,7 @@ session could not read leosimini/enjambre-dev. What differs from the story as wr
     squash with a `Co-authored-by` paragraph last) never lands its tasks: the delivery stays in progress.
   - Held: hostile messages through the indented-line parser, linear time to 80k tasks on one commit, ESC-957 and
     ESC-958, a reverted delivery never back in progress, both paths dropping what the snapshot cannot vouch for.
-- Round 8 · head 1ec02fd45179c9a104fd09dad119b4f456dbede1 · 4 findings: ESC-969, ESC-970, ESC-971, ESC-972 · to fix, by Leo's call (2026-12-05: fix all four, another round)
+- Round 8 · head 1ec02fd45179c9a104fd09dad119b4f456dbede1 · 4 findings: ESC-969, ESC-970, ESC-971, ESC-972 · fixed in 7e0c81a (tests), 777ef89, by Leo's call (2026-12-05: fix all four, another round)
   - ESC-969 (MEDIUM): a landed task's story is taken from its branch while the branch is on origin, else from the
     landing commit's stories; once the branches are deleted (the normal state after a landing) a squash carrying two
     stories' deliveries lists both tasks under the trailer block's story, or under both. A branch naming an id with no
