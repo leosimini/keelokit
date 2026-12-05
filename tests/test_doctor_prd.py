@@ -211,6 +211,27 @@ class PrdDoctorTest(unittest.TestCase):
     def no_error_naming(self, out: str, word: str) -> None:
         self.assertEqual([e for e in errors_in(out) if word in e], [], out)
 
+    def no_complaint_naming(self, out: str, word: str) -> None:
+        """Neither an ERROR nor a warning names the word: a false format complaint is wrong as a warning too."""
+        self.assertEqual([m for m in errors_in(out) + warnings_in(out) if word in m], [], out)
+
+    def warning_naming(self, out: str, *words: str) -> str:
+        """The warn line that names every word, and no ERROR about docs/prd.md that names them all. Leo's decision of
+        2026-12-05: a PRD-1 complaint about how the PRD is written is a warning; only an unserved In line, an open story
+        serving a Later, Out or unknown-label line, and an undefined id are errors. A story's error may repeat the
+        PRD's hint (ESC-821), so only the PRD's own lines are looked at for errors here."""
+        hit = [w for w in warnings_in(out) if all(x in w for x in words)]
+        self.assertTrue(hit, f"no warning naming {', '.join(words)} in:\n{out}")
+        self.assertEqual([e for e in errors_in(out) if e.startswith("docs/prd.md") and all(x in e for x in words)],
+                         [], out)
+        return hit[0]
+
+    def format_warning(self, out: str, *words: str) -> str:
+        """warning_naming, and the doctor stays healthy: the format mistake is all that is wrong (INV-006)."""
+        hit = self.warning_naming(out, *words)
+        self.healthy(out)
+        return hit
+
     def base(self, text: str = PRD) -> str:
         """The healthy project committed (stories open), and the doctor's output on it."""
         self.prd(text)
@@ -221,6 +242,9 @@ class PrdDoctorTest(unittest.TestCase):
         return out
 
     # ── S1: the PRD's ids are well formed ──
+    # Leo's decision of 2026-12-05: a complaint about how the PRD is written is a warning (warning_naming,
+    # format_warning). The tests below and the round tests keep their names and messages; where one said "an
+    # error" for a format complaint, it now expects a warning that leaves the doctor healthy.
 
     def test_PLAN_001_S1_an_id_defined_twice_is_an_error(self):
         self.base()
@@ -235,7 +259,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(iid):
                 self.prd(old=line, new=line + line.replace("Reminder", "Reminder again")
                          .replace("Client:", "Owner:").replace("Bookings", "Bookings again"))
-                self.error_naming(self.doctor(), iid)
+                self.format_warning(self.doctor(), iid)
 
     def test_PLAN_001_S1_an_in_line_needs_must_should_or_could(self):
         self.base()
@@ -243,7 +267,7 @@ class PrdDoctorTest(unittest.TestCase):
                           ("unknown priority", "- [SC-002] (nice) Reminder the day before")):
             with self.subTest(case):
                 self.prd(old="- [SC-002] (should) Reminder the day before", new=new)
-                self.error_naming(self.doctor(), "SC-002")
+                self.format_warning(self.doctor(), "SC-002")
 
     def test_PLAN_001_S1_a_scope_id_under_no_bucket_heading_is_an_error(self):
         self.base()
@@ -252,18 +276,20 @@ class PrdDoctorTest(unittest.TestCase):
         text = PRD.replace("- [SC-003] (could) Cancel from the reminder — for the client\n", "")
         text = text.replace("## Scope\n", "## Scope\n- [SC-003] (could) Cancel from the reminder — for the client\n\n")
         self.prd(text)
-        self.error_naming(self.doctor(), "SC-003")
+        self.format_warning(self.doctor(), "SC-003")
 
     def test_PLAN_001_S1_a_journey_walks_only_known_in_scope_lines(self):
         self.base()
         old = "get the reminder (SC-001, SC-002)"
         for case, new in (("names no line", "get the reminder"),
-                          ("names an unknown line", "get the reminder (SC-001, SC-099)"),
                           ("names a Later line", "get the reminder (SC-001, SC-010)"),
                           ("names an Out line", "get the reminder (SC-001, SC-020)")):
             with self.subTest(case):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), "JRN-001")
+                self.format_warning(self.doctor(), "JRN-001")
+        with self.subTest("names an unknown line: an undefined id stays an error"):
+            self.prd(old=old, new="get the reminder (SC-001, SC-099)")
+            self.error_naming(self.doctor(), "JRN-001")
 
     def test_PLAN_001_S1_a_metric_needs_a_number_a_date_and_how_it_is_measured(self):
         self.base()
@@ -275,7 +301,7 @@ class PrdDoctorTest(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), "MET-001")
+                self.format_warning(self.doctor(), "MET-001")
 
     def test_PLAN_001_S1_bucket_headings_are_read_in_spanish(self):
         """Dentro, Después, Más adelante and Fuera are buckets: the healthy Spanish PRD has no line under no heading,
@@ -286,7 +312,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.commit("docs: plan\n\nNo-story: docs")
         self.healthy(self.doctor())
         self.prd(PRD_ES, "- [SC-002] (should) Recordatorio", "- [SC-002] Recordatorio")
-        self.error_naming(self.doctor(), "SC-002")
+        self.format_warning(self.doctor(), "SC-002")
         self.prd(PRD_ES)
         for iid in ("SC-010", "SC-011", "SC-020"):
             with self.subTest(iid):
@@ -499,7 +525,7 @@ class PrdDoctorTest(unittest.TestCase):
         for bad in ("SC-0004", "SC-04"):
             with self.subTest(bad):
                 self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n- [{bad}] (must) Pay at the door\n")
-                self.error_naming(self.doctor(), bad, "malformed")
+                self.format_warning(self.doctor(), bad, "malformed")
 
     def test_PLAN_001_S1_b1_a_scope_line_counts_whatever_its_bullet(self):
         """Breaker B1 (ESC-622): a numbered, `+` or task-list line carrying [SC-nnn] in the Scope section is a scope
@@ -524,7 +550,9 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "SC-004")
         with self.subTest("a bold group line is an unknown bucket label (ESC-837); a ### subheading groups"):
             self.prd(old="- [SC-003] (could)", new="**For the client:**\n- [SC-003] (could)")
-            self.error_naming(self.doctor(), 'unknown bucket label "For the client', "use a ### subheading")
+            out = self.doctor()
+            self.warning_naming(out, 'unknown bucket label "For the client', "use a ### subheading")
+            self.error_naming(out, "BOOK-003", "SC-003")  # an open story serving a line under an unknown label
             self.prd(old="- [SC-003] (could)", new="### For the client\n- [SC-003] (could)")
             out = self.doctor()
             self.no_error_naming(out, "SC-003")
@@ -578,10 +606,15 @@ class PrdDoctorTest(unittest.TestCase):
         hand) was never read, so a must line passed unplanned."""
         self.base()
         for line in ("- (must) Pay at the door — for the client", "- Pay at the door — for the client",
-                     "- SC-004 (must) Pay at the door", "- (SC-004) (must) Pay at the door"):
+                     "- SC-004 (must) Pay at the door"):
             with self.subTest(line):
                 self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n{line}\n")
-                self.error_naming(self.doctor(), "docs/prd.md", "without an id")
+                self.format_warning(self.doctor(), "docs/prd.md", "without an id")
+        with self.subTest("- (SC-004) (must) Pay at the door: a warning, and SC-004 named but defined nowhere"):
+            self.prd(old="**In (MVP):**\n", new="**In (MVP):**\n- (SC-004) (must) Pay at the door\n")
+            out = self.doctor()
+            self.warning_naming(out, "docs/prd.md", "without an id")
+            self.error_naming(out, "SC-004", "defined nowhere")
 
     def test_PLAN_001_S1_b6_an_id_like_scope_token_is_malformed(self):
         """Breaker round 2 (ESC-650): `[sc-004]`, `[SC_004]`, `[SC 004]`, an en dash, spaces inside the brackets or a
@@ -590,7 +623,7 @@ class PrdDoctorTest(unittest.TestCase):
         for token in ("[sc-004]", "[SC_004]", "[SC 004]", "[SC–004]", "[ SC-004 ]", "[SC-00a]"):
             with self.subTest(token):
                 self.prd(old="**In (MVP):**\n", new=f"**In (MVP):**\n- {token} (must) Pay at the door\n")
-                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+                self.format_warning(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S1_b6_a_journey_bullet_needs_a_valid_jrn_id(self):
         """Breaker round 2 (ESC-650): a Key journeys bullet must start with a valid [JRN-nnn]."""
@@ -598,11 +631,11 @@ class PrdDoctorTest(unittest.TestCase):
         old = "## Key journeys\n"
         with self.subTest("no id"):
             self.prd(old=old, new=old + "- Owner: see the day's bookings — open the app → list (SC-001)\n")
-            self.error_naming(self.doctor(), "docs/prd.md", "without an id")
+            self.format_warning(self.doctor(), "docs/prd.md", "without an id")
         for token in ("[jrn-002]", "[JRN_002]", "[JRN-02a]"):
             with self.subTest(token):
                 self.prd(old=old, new=old + f"- {token} Owner: see the day's bookings — open the app → list (SC-001)\n")
-                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+                self.format_warning(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S1_b6_a_metric_row_whose_id_cell_is_no_met_id_is_malformed(self):
         """Breaker round 2 (ESC-650): a metrics row whose Id cell is not a valid MET id was skipped."""
@@ -611,7 +644,7 @@ class PrdDoctorTest(unittest.TestCase):
         for cell in ("met-002", "MET_002", "MET 002"):
             with self.subTest(cell):
                 self.prd(old=row, new=row + f"| {cell} | Happy clients | 40 a month | 2030-03-31 | a survey |\n")
-                self.error_naming(self.doctor(), "docs/prd.md", "malformed")
+                self.format_warning(self.doctor(), "docs/prd.md", "malformed")
 
     def test_PLAN_001_S4_b7_in_a_pull_request_a_done_storys_serves_includes_the_trunks_copy(self):
         """Breaker round 2 (ESC-651): a pull request that deleted serves from a done story turned every "served by no
@@ -677,7 +710,7 @@ class PrdDoctorTest(unittest.TestCase):
         for token in ("SC-0002", "sc-099"):
             with self.subTest(token):
                 self.prd(old="(SC-001, SC-002)", new=f"(SC-001, SC-002, {token})")
-                self.error_naming(self.doctor(), token)
+                self.format_warning(self.doctor(), token)
 
     def test_PLAN_001_S1_b9_a_bracketed_metric_id_is_read_with_its_checks(self):
         """Breaker round 2 (ESC-653): a metrics row whose Id cell is `[MET-002]` was never read: its vague target and
@@ -685,11 +718,11 @@ class PrdDoctorTest(unittest.TestCase):
         self.base()
         row = "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |\n"
         self.prd(old=row, new=row + "| [MET-002] | Happy clients | lots | soon | |\n")
-        self.error_naming(self.doctor(), "MET-002")
+        self.format_warning(self.doctor(), "MET-002")
         self.prd(old=row, new=row + "| [MET-002] | Clients who book again | 40 a month | 2030-03-31 | a monthly query |\n")
         self.backlog(BOOK_003='["SC-003", "MET-002"]')
         out = self.doctor()
-        self.no_error_naming(out, "MET-002")
+        self.no_complaint_naming(out, "MET-002")
         self.healthy(out)
 
     def test_PLAN_001_S1_b10_many_distinct_malformed_tokens_are_read_in_linear_time(self):
@@ -723,9 +756,13 @@ class PrdDoctorTest(unittest.TestCase):
         bad = (PRD.replace("(SC-001, SC-002)", "(SC-010, SC-099)")
                .replace("| 30 a week | 2030-03-31 | one event per booking, weekly query |", "| more | soon |  |"))
         self.prd(bad)
-        control = errors_in(self.doctor())  # what the exact headings report
-        for words in (("JRN-001", "SC-010"), ("JRN-001", "SC-099"), ("MET-001", "Target"), ("JRN-001", "no story")):
+        exact = self.doctor()  # what the exact headings report
+        control = errors_in(exact)
+        control_warnings = [w for w in warnings_in(exact) if w.startswith("docs/prd.md")]
+        for words in (("JRN-001", "SC-099"), ("JRN-001", "no story")):
             self.assertTrue([e for e in control if all(w in e for w in words)], f"fixture: {words} in {control}")
+        for words in (("JRN-001", "SC-010"), ("MET-001", "Target")):  # format complaints: warnings (Leo, 2026-12-05)
+            self.warning_naming(exact, *words)
         for metrics, journeys in (("## 1. Success metrics", "## 2. Key journeys"),
                                   ("## Goals and success metrics", "## Key user journeys"),
                                   ("## 1. Métricas de éxito", "## 2. Recorridos clave"),
@@ -735,6 +772,8 @@ class PrdDoctorTest(unittest.TestCase):
                 out = self.doctor()
                 for error in control:
                     self.assertIn(error, errors_in(out), out)
+                for warning in control_warnings:
+                    self.assertIn(warning, warnings_in(out), out)
                 self.assertTrue([w for w in warnings_in(out) if "MET-001" in w and "no story" in w], out)
         self.backlog()
         scope_bad = PRD.replace("- [SC-003] (could)", "- [SC-003]").replace("**Later:**\n", "**Later:**\n- [SC-001] again\n")
@@ -743,8 +782,8 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(scope_bad.replace("## Scope", scope))
                 out = self.doctor()
                 self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
-                self.error_naming(out, "SC-001", "twice")
-                self.error_naming(out, "SC-003")
+                self.warning_naming(out, "SC-001", "twice")
+                self.warning_naming(out, "SC-003")
         with self.subTest("a heading with none of the section's words is no section"):
             self.prd(PRD + "\n## Risks\n- Few clients book online at first — a flyer in the shop\n"
                            "| Risk | Likelihood |\n|---|---|\n| no-shows | high |\n"
@@ -766,9 +805,10 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog(BOOK_001='["SC-999", "JRN-001", "MET-001"]')
                 out = self.doctor()
                 self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
-                self.error_naming(out, "SC-003")  # "start it with [SC-nnn]" on its line, or "needs a priority"
-                self.error_naming(out, "SC-999")
-                self.assertTrue([e for e in errors_in(out) if "SC-001" in e], out)
+                # "write it [SC-003]" on its line, or "needs a priority": a format complaint, a warning
+                self.assertTrue([w for w in warnings_in(out) if "SC-003" in w and "PRD-1" in w], out)
+                self.error_naming(out, "SC-999")  # an undefined id stays an error
+                self.assertTrue([m for m in errors_in(out) + warnings_in(out) if "SC-001" in m], out)
         with self.subTest("no SC-like token at all: one warning, no error"):
             self.prd(PRD_OLD)
             self.backlog()
@@ -788,7 +828,7 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("a full row is read: MET-001 is defined"):
             self.prd(old=table, new=bare.format("30 a week", "2030-03-31", "one event per booking, weekly query"))
             out = self.doctor()
-            self.no_error_naming(out, "MET-001")
+            self.no_complaint_naming(out, "MET-001")
             self.healthy(out)
         self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
         for case, row in (("target without a digit", ("many", "2030-03-31", "a weekly query")),
@@ -796,7 +836,7 @@ class PrdDoctorTest(unittest.TestCase):
                           ("how it is measured empty", ("30 a week", "2030-03-31", ""))):
             with self.subTest(case):
                 self.prd(old=table, new=bare.format(*row))
-                self.error_naming(self.doctor(), "MET-001")
+                self.format_warning(self.doctor(), "MET-001", "needs")
 
     def test_PLAN_001_S1_r3_a_scope_line_starting_bold_defines_its_id(self):
         """Breaker round 3 (ESC-658): a Scope line with no bullet starting `**[SC-004]**` was taken for a bold bucket
@@ -861,18 +901,18 @@ class PrdDoctorTest(unittest.TestCase):
                                                     "- [JRN-003] Client: browse\n"))
             self.backlog(BOOK_001='["SC-001", "JRN-001", "JRN-002", "JRN-003", "MET-001"]')
             out = self.doctor()
-            self.error_naming(out, "JRN-002", "SC-020")
-            self.error_naming(out, "JRN-003", "names no")
+            self.warning_naming(out, "JRN-002", "SC-020")
+            self.format_warning(out, "JRN-003", "names no")
         with self.subTest("### Product under Success metrics"):
             self.prd(PRD.replace("## Success metrics\n", "## Success metrics\n### Product\n")
                      .replace("| 30 a week | 2030-03-31 | one event per booking, weekly query |", "| lots | soon |  |"))
-            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
-            self.error_naming(self.doctor(), "MET-001")
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+            self.format_warning(self.doctor(), "MET-001", "needs")
         with self.subTest("guard: ## Risks after a subheading ends Scope"):
             self.prd(PRD.replace(sc3, f"{sc3}\n### Payments at the counter\n- [SC-004] (could) Record a cash payment\n")
                      + "\n## Risks\n- Few clients book online at first — a flyer in the shop\n")
             self.backlog()
-            self.no_error_naming(self.doctor(), "without an id")
+            self.no_complaint_naming(self.doctor(), "without an id")
 
     def test_PLAN_001_S1_r4_a_note_starting_with_a_bucket_word_is_no_bucket(self):
         """Breaker round 4 (ESC-680): `**Out of hours:** bookings after 20:00 are refused.` inside In, or a
@@ -887,7 +927,8 @@ class PrdDoctorTest(unittest.TestCase):
                          new=f"{note}\n- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
                 self.backlog(BOOK_003='["SC-002"]')  # nobody serves SC-003 or SC-004
                 out = self.doctor()
-                self.error_naming(out, "SC-004", "(must), (should) or (could)")
+                self.warning_naming(out, "SC-004", "(must), (should) or (could)")
+                self.error_naming(out, "SC-004", "no story")  # an In line with no priority counts as a must
                 self.error_naming(out, "SC-003", "(could)", "no story")
         out_bucket = "**Out (explicitly):**\n"
         for label in ("**Out (explicitly):**", "**Out:**", "**Fuera:**", "### Out", "## Out of scope"):
@@ -918,7 +959,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog()
                 self.healthy(self.doctor())
                 self.prd(PRD.replace("**In (MVP):**", label).replace("(should) Reminder", "Reminder"))
-                self.error_naming(self.doctor(), "SC-002", "(must), (should) or (could)")
+                self.format_warning(self.doctor(), "SC-002", "(must), (should) or (could)")
         for label in ("**Out of scope:**", "**Fuera del alcance:**", "**Out — not this year:**", "### 5. Out of scope"):
             with self.subTest(label):
                 self.prd(old="**Out (explicitly):**", new=label)
@@ -964,8 +1005,8 @@ class PrdDoctorTest(unittest.TestCase):
                 self.error_naming(self.doctor(), "JRN-002", "no story")
         with self.subTest("## KPIs"):
             self.prd(PRD.replace("## Success metrics\n", "## KPIs\n").replace("| 2030-03-31 |", "| soon |"))
-            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error on it is the row's
-            self.error_naming(self.doctor(), "MET-001")
+            self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+            self.format_warning(self.doctor(), "MET-001", "needs")
         with self.subTest("guard: ids cited mid-line are references"):
             self.prd(PRD + "\n## Changes\n| Date | Change |\n|---|---|\n"
                            "| 2030-01-02 | [SC-003] moved from Later; MET-001 target raised to 30; JRN-001 walks SC-002 |\n"
@@ -996,7 +1037,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(old=old, new=new)
                 out = self.doctor()
-                self.no_error_naming(out, "without an id")
+                self.no_complaint_naming(out, "without an id")
                 self.healthy(out)
 
     # ── Round 6 findings (breaker round 6), reproduced ──
@@ -1038,7 +1079,7 @@ class PrdDoctorTest(unittest.TestCase):
         out = self.doctor()
         self.assertFalse([w for w in warnings_in(out) if "PRD-1 is off" in w], out)
         for iid in ("SC-001", "SC-002", "SC-003"):
-            self.error_naming(out, iid, "under no")
+            self.warning_naming(out, iid, "under no")
 
     def test_PLAN_001_S1_r6_metric_cells_are_read_by_header_name(self):
         """Breaker round 6 (ESC-687): metric cells were read by position, so a Baseline column shifted them: a `—`
@@ -1054,11 +1095,11 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("an empty How with a Baseline column"):
             self.prd(old=table, new=head + "| MET-001 | Bookings made through the app | 4 a week | 30 a week "
                                            "| 2030-03-31 |  |\n")
-            self.error_naming(self.doctor(), "MET-001")
+            self.format_warning(self.doctor(), "MET-001")
         with self.subTest("columns in another order"):
             self.prd(old=table, new="| Id | How it is measured | By | Target | Metric |\n|---|---|---|---|---|\n"
                                     "| MET-001 |  | 2030-03-31 | 30 a week | Bookings made through the app |\n")
-            self.error_naming(self.doctor(), "MET-001")
+            self.format_warning(self.doctor(), "MET-001")
 
     def test_PLAN_001_S1_r6_a_metrics_table_is_known_by_its_met_rows_and_header_synonyms(self):
         """Breaker round 6 (ESC-695): `## KPIs` with `| Id | KPI | Goal | Deadline | How |` was never read: a story
@@ -1077,13 +1118,13 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog()
                 self.healthy(self.doctor())
                 self.prd(old=old, new=head + row.format("more bookings", "soon", ""))
-                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
-                self.error_naming(self.doctor(), "MET-001")
+                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+                self.format_warning(self.doctor(), "MET-001", "needs")
         with self.subTest("no By column"):
             self.prd(old=old, new="## Success metrics\n| Id | Metric | Target | How it is measured |\n|---|---|---|---|\n"
                                   "| MET-001 | Bookings made through the app | 30 a week | a weekly query |\n")
             self.backlog()
-            self.error_naming(self.doctor(), "By", "column")
+            self.format_warning(self.doctor(), "By", "column")
 
     def test_PLAN_001_S1_r6_an_id_cited_in_a_change_row_or_a_note_is_a_reference(self):
         """Breaker round 6 (ESC-688): a Changes table under `### Changes` or `## Scope changes`, a `Note: [SC-002] …`
@@ -1121,10 +1162,10 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("a journey as a heading"):
             self.prd(old=jrn, new="### " + jrn[2:])
             self.error_naming(self.doctor(), "JRN-001")
-        with self.subTest("a scope line as a heading"):
+        with self.subTest("a scope line as a heading: a warning (Leo, 2026-12-05)"):
             self.prd(old="- [SC-003] (could)", new="### [SC-003] (must)")
             self.backlog(BOOK_003='["SC-002"]')
-            self.error_naming(self.doctor(), "SC-003")
+            self.warning_naming(self.doctor(), "SC-003", "not a heading")
 
     def test_PLAN_001_S1_r6_a_bucket_label_as_a_list_item_opens_its_region(self):
         """Breaker round 6 (ESC-694): buckets written as list items (`- **In (MVP):**` with the lines nested under it)
@@ -1140,7 +1181,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.error_naming(self.doctor(), "SC-010", "Later")
         self.backlog()
         self.prd(nested.replace("  - [SC-002] (should)", "  - [SC-002]"))
-        self.error_naming(self.doctor(), "SC-002", "(must), (should) or (could)")
+        self.format_warning(self.doctor(), "SC-002", "(must), (should) or (could)")
 
     def test_PLAN_001_S2_r6_a_later_label_in_natural_words_is_read(self):
         """Breaker round 6 (ESC-696): `**Later: after the first 100 bookings**`, `**Later, once …:**`, `**Más tarde:**`,
@@ -1190,24 +1231,25 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("a table row in the In region"):
             self.prd(old="**Later:**", new="| Id | Priority | Capability |\n|---|---|---|\n"
                                            "| SC-004 | must | Pay at the counter |\n\n**Later:**")
-            self.error_naming(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
+            self.format_warning(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
         for mark in ("•", "·", "‣", "◦", "–", "—"):
             with self.subTest(f"{mark} under In"):
                 self.prd(old=sc3, new=f"{sc3}{mark} [SC-004] (must) Pay at the counter — for the client\n")
-                self.error_naming(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
+                self.format_warning(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
         with self.subTest("• under Key journeys"):
             self.prd(old="- [JRN-001]", new="• [JRN-002] Owner: see the day — open → list (SC-001)\n- [JRN-001]")
-            self.error_naming(self.doctor(), "docs/prd.md", "JRN-002", "write it as a list item", "- [JRN-002]")
+            self.format_warning(self.doctor(), "docs/prd.md", "JRN-002", "write it as a list item", "- [JRN-002]")
         with self.subTest("a journey table under Key journeys"):
             self.prd(PRD.replace("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → "
                                  "confirm → get the reminder (SC-001, SC-002)\n",
                                  "| Id | Journey | Walks |\n|---|---|---|\n"
                                  "| JRN-001 | Client books from the phone | SC-001, SC-002 |\n"
                                  "| JRN-002 | Client cancels | SC-003 |\n"))
-            self.backlog(BOOK_001='["SC-001", "MET-001"]')  # nobody serves JRN-001: the error is the PRD's own
+            self.backlog(BOOK_001='["SC-001", "MET-001"]')  # nobody serves JRN-001: the complaint is the PRD's own
             out = self.doctor()
             for iid in ("JRN-001", "JRN-002"):
-                self.error_naming(out, "docs/prd.md", iid, "write it as a list item", f"- [{iid}]")
+                self.warning_naming(out, "docs/prd.md", iid, "write it as a list item", f"- [{iid}]")
+            self.healthy(out)
 
     def test_PLAN_001_S2_r7_serving_an_id_written_in_a_skipped_shape_says_what_to_write(self):
         """Breaker round 7 (ESC-821): a story serving SC-004, written in the In region as a table row or after a `•`,
@@ -1254,13 +1296,13 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog()
                 self.healthy(self.doctor())
                 self.prd(old=old, new=head + row.format("TBD", "soon", ""))
-                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
-                self.error_naming(self.doctor(), "metric MET-001")
+                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+                self.format_warning(self.doctor(), "metric MET-001", "needs")
         with self.subTest("a MET table with no By column"):
             self.prd(old=old, new="## Goals\n| Id | Goal | Target | Source |\n|---|---|---|---|\n"
                                   "| MET-001 | Bookings made through the app | 30 a week | a weekly query |\n")
             self.backlog()
-            self.error_naming(self.doctor(), "By", "column")
+            self.format_warning(self.doctor(), "By", "column")
 
     def test_PLAN_001_S1_r7_a_spanish_met_table_is_read_whatever_its_heading_and_column_words(self):
         """Breaker round 7 (ESC-822): `## Indicadores de éxito` with `| Id | Indicador | Meta | Para | Cómo se mide |`
@@ -1278,8 +1320,8 @@ class PrdDoctorTest(unittest.TestCase):
                 self.commit("docs: plan\n\nNo-story: docs")
                 self.healthy(self.doctor())
                 self.prd(PRD_ES, old, head + row.format("a definir", "pronto", ""))
-                self.story("BOOK-001", '["SC-001", "JRN-001"]')  # MET-001 unserved: a warning; an error is the row's
-                self.error_naming(self.doctor(), "metric MET-001")
+                self.story("BOOK-001", '["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+                self.format_warning(self.doctor(), "metric MET-001", "needs")
 
     def test_PLAN_001_S4_r7_an_sc_token_in_prose_leaves_an_old_prd_off(self):
         """Breaker round 7 (ESC-823): an old PRD (no ids) naming "Charleston, SC 29401" or "NIST SC-28" in prose turned
@@ -1334,7 +1376,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(old="**Out (explicitly):**", new=label)
                 self.backlog()
                 out = self.doctor()
-                self.no_error_naming(out, "unknown bucket label")
+                self.no_complaint_naming(out, "unknown bucket label")
                 self.healthy(out)
                 self.backlog(BOOK_003='["SC-003", "SC-020"]')
                 self.error_naming(self.doctor(), "SC-020", "Out")
@@ -1353,8 +1395,8 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(label):
                 self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
+                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)")
 
     def test_PLAN_001_S1_r7_a_bold_group_line_is_an_unknown_bucket_label(self):
         """Breaker round 7 (ESC-824), then rounds 8 (ESC-628) and 9 (ESC-837): a bold line alone inside Scope that is
@@ -1367,11 +1409,13 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(label):
                 self.prd(PRD.replace(old, label))  # SC-010 has no priority: read as In, it would be asked for one
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "use a ### subheading")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
+                self.format_warning(out, f'unknown bucket label "{name}', "use a ### subheading")
         with self.subTest("guard: ### For the owner inside In keeps In"):
             self.prd(PRD.replace("**Later:**", "### For the owner"))
-            self.error_naming(self.doctor(), "SC-010", "(must), (should) or (could)")
+            out = self.doctor()
+            self.warning_naming(out, "SC-010", "(must), (should) or (could)")
+            self.error_naming(out, "SC-010", "no story")  # an In line with no priority counts as a must
 
     def test_PLAN_001_S1_r7_bullets_under_a_subheading_with_no_id_are_notes(self):
         """Breaker round 7 (ESC-825): `### Notes` after the Out lines (or under In) with plain bullets read each one as
@@ -1386,13 +1430,13 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.no_error_naming(out, "without an id")
+                self.no_complaint_naming(out, "without an id")
                 self.healthy(out)
         with self.subTest("guard: a subheading with an id line keeps id-less bullets errors"):
             self.prd(old="\n**Later:**", new="\n### Payments at the counter\n- [SC-004] (could) Record a cash payment\n"
                                              "- Cash only at first\n\n**Later:**")
             self.backlog(BOOK_003='["SC-003", "SC-004"]')
-            self.error_naming(self.doctor(), "without an id", "Cash only at first")
+            self.format_warning(self.doctor(), "without an id", "Cash only at first")
 
     def test_PLAN_001_S1_r7_a_list_items_continuation_lines_belong_to_it(self):
         """Breaker round 7 (ESC-826): a journey wrapped onto a second line ending "(SC-001, SC-002)" read as naming no
@@ -1407,7 +1451,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.healthy(self.doctor())
         with self.subTest("a wrapped journey's lines are checked"):
             self.prd(old=jrn, new="confirm →\n  get the reminder (SC-001, SC-020)\n")
-            self.error_naming(self.doctor(), "JRN-001", "SC-020")
+            self.format_warning(self.doctor(), "JRN-001", "SC-020")
         sc2 = "- [SC-002] (should) Reminder the day before — for the client\n"
         for case, new in (("indented", sc2.rstrip("\n") + ", sent at the hour set in\n  SC-001's booking\n"),
                           ("lazy", sc2.rstrip("\n") + ", sent at the hour set in\nSC-001's booking\n")):
@@ -1427,7 +1471,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.healthy(out)
         with self.subTest("guard: two definitions under Key journeys"):
             self.prd(old="- [JRN-001]", new="- [JRN-001] Owner: see the day — open → list (SC-001)\n- [JRN-001]")
-            self.error_naming(self.doctor(), "JRN-001", "twice")
+            self.format_warning(self.doctor(), "JRN-001", "twice")
 
     # ── Round 8 findings (breaker round 8), reproduced ──
 
@@ -1458,18 +1502,18 @@ class PrdDoctorTest(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.prd(text)
-                self.error_naming(self.doctor(), "without an id", line)
+                self.format_warning(self.doctor(), "without an id", line)
         with self.subTest("a bold line after a note area ends it: an unknown bucket label (ESC-837)"):
             self.prd(old="\n**Later:**", new="\n### Notes\n- Reminders go out by SMS.\n\n**For the owner:**\n"
                                              "- See today's bookings\n\n**Later:**")
-            self.error_naming(self.doctor(), 'unknown bucket label "For the owner')
+            self.format_warning(self.doctor(), 'unknown bucket label "For the owner')
         for note in ("### Notes", "### Notas", "### NOTES:", "**Changes:**", "**Cambios:**", "### Comments",
                      "**Comentarios:**", "### Open questions", "**Preguntas abiertas:**", "### Context", "### Contexto",
                      "### Assumptions", "**Supuestos:**"):
             with self.subTest(f"guard: the note area {note}"):
                 self.prd(old="\n**Later:**", new=f"\n{note}\n- Reminders go out by SMS.\n\n**Later:**")
                 out = self.doctor()
-                self.no_error_naming(out, "without an id")
+                self.no_complaint_naming(out, "without an id")
                 self.healthy(out)
 
     def test_PLAN_001_S1_r8_a_table_row_starting_with_a_bracketed_id_is_an_error_saying_what_to_write(self):
@@ -1482,7 +1526,7 @@ class PrdDoctorTest(unittest.TestCase):
                                               "| [SC-004] | (must) | Owner sees bookings |\n")):
             with self.subTest(case):
                 self.prd(old="\n**Later:**", new=f"\n{rows}\n**Later:**")
-                self.error_naming(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
+                self.format_warning(self.doctor(), "docs/prd.md", "SC-004", "write it as a list item", "- [SC-004]")
 
     def test_PLAN_001_S1_r8_a_journey_list_item_defines_its_journey_under_any_heading(self):
         """Breaker round 8 (ESC-618): `- [JRN-002] Owner: see today's bookings — open the app → see the list`, with no
@@ -1495,7 +1539,7 @@ class PrdDoctorTest(unittest.TestCase):
         for heading in ("## Product\n### Key journeys\n", "## Use cases\n"):
             with self.subTest(heading):
                 self.prd(PRD.replace("## Key journeys\n", heading).replace(jrn, jrn2))
-                self.error_naming(self.doctor(), "JRN-002", "names no")
+                self.warning_naming(self.doctor(), "JRN-002", "names no")
         with self.subTest("guard: a journey in a note area is a note"):
             # a defined id: since round 11 (ESC-849) a note naming an id defined nowhere is an error
             self.prd(PRD + "\n## Open questions\n- [JRN-001] does the owner need a weekly view too?\n")
@@ -1512,7 +1556,7 @@ class PrdDoctorTest(unittest.TestCase):
                               ("**Later:**", "**Later:** [SC-011] Gift cards for regulars", "SC-011")):
             with self.subTest(new):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), iid, "put each scope line on its own list item under the label")
+                self.format_warning(self.doctor(), iid, "put each scope line on its own list item under the label")
 
     def test_PLAN_001_S1_r8_an_id_in_a_note_area_inside_scope_is_a_reference(self):
         """Breaker round 8 (ESC-627): `### Changes` after the Out lines with `- [SC-010] moved from In to Later …` read
@@ -1525,7 +1569,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(PRD + f"\n{label}\n{change}")
                 out = self.doctor()
                 self.assertNotIn("twice", out)
-                self.no_error_naming(out, "unknown bucket label")
+                self.no_complaint_naming(out, "unknown bucket label")
                 self.healthy(out)
 
     def test_PLAN_001_S2_r8_a_group_subheading_keeps_the_region_in_every_bucket(self):
@@ -1546,7 +1590,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(text)
                 self.backlog()
                 out = self.doctor()
-                self.no_error_naming(out, "unknown bucket label")
+                self.no_complaint_naming(out, "unknown bucket label")
                 self.healthy(out)
                 self.backlog(BOOK_003=f'["SC-003", "{iid}"]')
                 self.error_naming(self.doctor(), iid, f"puts in {bucket}")
@@ -1555,8 +1599,8 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(PRD.replace("**Out (explicitly):**", label))
                 self.backlog()
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
+                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out")
 
     def test_PLAN_001_S2_r8_a_plain_bucket_label_alone_on_its_line_is_read(self):
         """Breaker round 8 (ESC-629): `Later:` or `Out (explicitly):` written as plain text alone on its line named no
@@ -1576,7 +1620,9 @@ class PrdDoctorTest(unittest.TestCase):
             self.prd(old="- [SC-003] (could)", new="Out of hours: bookings after 20:00 are refused.\n"
                                                    "- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
             self.backlog()
-            self.error_naming(self.doctor(), "SC-004", "(must), (should) or (could)")
+            out = self.doctor()
+            self.warning_naming(out, "SC-004", "(must), (should) or (could)")
+            self.error_naming(out, "SC-004", "no story")  # an In line with no priority counts as a must
 
     def test_PLAN_001_S1_r8_a_placeholder_metric_cell_counts_as_empty(self):
         """Breaker round 8 (ESC-637): a How it is measured cell of `—` or `TBD` passed as filled. A metric cell holding
@@ -1587,14 +1633,14 @@ class PrdDoctorTest(unittest.TestCase):
         for blank in ("—", "–", "-", "TBD", "TBC", "?", "n/a", "N/A", "por definir", "a definir"):
             with self.subTest(blank):
                 self.prd(old=old, new=f"| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | {blank} |")
-                self.error_naming(self.doctor(), "metric MET-001", "how it is measured")
+                self.format_warning(self.doctor(), "metric MET-001", "how it is measured")
         for case, new, what in (
             ("Target TBD", "| MET-001 | Bookings made through the app | TBD | 2030-03-31 | a weekly query |", "Target"),
             ("By —", "| MET-001 | Bookings made through the app | 30 a week | — | a weekly query |", "By"),
         ):
             with self.subTest(f"guard: {case}"):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), "metric MET-001", what)
+                self.format_warning(self.doctor(), "metric MET-001", what)
 
     def test_PLAN_001_S1_r8_line_numbers_count_the_lines_a_comment_covers(self):
         """Breaker round 8 (ESC-638): a six-line comment above the scope made every PRD-1 line number five short, so
@@ -1607,7 +1653,7 @@ class PrdDoctorTest(unittest.TestCase):
                 text = PRD.replace("## Scope\n", comment).replace("\n**Later:**", f"\n{line}\n\n**Later:**")
                 number = text.splitlines().index(line) + 1
                 self.prd(text)
-                self.error_naming(self.doctor(), *words, f"line {number}")
+                self.format_warning(self.doctor(), *words, f"line {number}")
 
     # ── Round 9 findings (breaker round 9), reproduced ──
 
@@ -1639,7 +1685,7 @@ class PrdDoctorTest(unittest.TestCase):
             self.assertNotIn("twice", out)
             self.healthy(out)
             self.prd(old="\n**Later:**", new="\n**[SC-003] Login works**\n\n**Later:**")
-            self.error_naming(self.doctor(), "SC-003", "twice")
+            self.warning_naming(self.doctor(), "SC-003", "twice")
 
     def test_PLAN_001_S1_r9_a_group_line_in_scope_is_an_unknown_bucket_label(self):
         """Breaker round 9 (ESC-837): a bold group line (`**For the owner:**`) or a plain one (`For the owner:` with list
@@ -1662,12 +1708,14 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)",
-                                  "for groups inside a bucket use a ### subheading")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
+                self.format_warning(out, f'unknown bucket label "{name}', "use In, Later or Out (Dentro, Después, Fuera)",
+                                    "for groups inside a bucket use a ### subheading")
         with self.subTest("guard: a ### subheading keeps In"):
             self.prd(old="\n**Later:**", new="\n### For the owner\n- [SC-004] Owner sees today's bookings\n\n**Later:**")
-            self.error_naming(self.doctor(), "SC-004", "(must), (should) or (could)")
+            out = self.doctor()
+            self.warning_naming(out, "SC-004", "(must), (should) or (could)")
+            self.error_naming(out, "SC-004", "no story")  # an In line with no priority counts as a must
 
     def test_PLAN_001_S2_r9_more_later_and_out_labels_are_read(self):
         """Breaker round 9 (ESC-837): `**Next release:**`, `**Deferred:**`, `**V2:**`, `**Backlog:**`, `**Stretch:**`,
@@ -1708,7 +1756,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(PRD + tail)
                 out = self.doctor()
-                self.no_error_naming(out, "list item")
+                self.no_complaint_naming(out, "list item")
                 self.healthy(out)
 
     def test_PLAN_001_S1_r9_a_metric_written_as_a_list_item_is_an_error(self):
@@ -1723,7 +1771,7 @@ class PrdDoctorTest(unittest.TestCase):
                      "- MET-001 Bookings made through the app — lots, soon\n"):
             with self.subTest(item):
                 self.prd(old=table, new=item)
-                self.error_naming(self.doctor(), "docs/prd.md", "MET-001", "a metric is a row of the metrics table")
+                self.format_warning(self.doctor(), "docs/prd.md", "MET-001", "a metric is a row of the metrics table")
 
     def test_PLAN_001_S1_r9_a_metric_id_cell_with_emphasis_or_code_is_read(self):
         """Breaker round 9, part of ESC-839: a metrics row whose id cell is bold, italic or code (`| **MET-001** |`,
@@ -1737,8 +1785,8 @@ class PrdDoctorTest(unittest.TestCase):
                 self.backlog()
                 self.healthy(self.doctor())
                 self.prd(old=row, new=f"| {cell} | Bookings made through the app | lots | soon |  |")
-                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
-                self.error_naming(self.doctor(), "metric MET-001")
+                self.backlog(BOOK_001='["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
+                self.format_warning(self.doctor(), "metric MET-001", "needs")
 
     def test_PLAN_001_S2_r9_serving_a_metric_written_as_a_list_item_says_what_to_write(self):
         """Breaker round 9 (ESC-839): a story serving MET-001, written as a list item instead of a table row, was told
@@ -1763,8 +1811,8 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.error_naming(out, "JRN-001", "journeys go under Key journeys, outside Scope")
-                self.no_error_naming(out, "malformed")
+                self.warning_naming(out, "JRN-001", "journeys go under Key journeys, outside Scope")
+                self.no_complaint_naming(out, "malformed")
 
     def test_PLAN_001_S4_r9_a_short_sc_code_leaves_an_old_prd_off(self):
         """Breaker round 9 (ESC-841): an old PRD listing NIST controls as bullets (`- SC-8 transmission
@@ -1807,11 +1855,11 @@ class PrdDoctorTest(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.prd(text)
-                self.error_naming(self.doctor(), "docs/prd.md", iid, f"[{iid}]")  # the bracketed form to write
+                self.format_warning(self.doctor(), "docs/prd.md", iid, f"[{iid}]")  # the bracketed form to write
         with self.subTest("a plain line in the metrics section"):
             self.prd(old="| one event per booking, weekly query |\n",
                      new="| one event per booking, weekly query |\n\nMET-002: repeat clients, 40% by 2030-06-30\n")
-            self.error_naming(self.doctor(), "docs/prd.md", "MET-002", "a metric is a row of the metrics table")
+            self.format_warning(self.doctor(), "docs/prd.md", "MET-002", "a metric is a row of the metrics table")
 
     def test_PLAN_001_S1_r10_ids_in_brackets_notes_and_comments_stay_fine(self):
         """Breaker round 10 (ESC-842), guards for the closing check: a ### heading with the journey id in brackets
@@ -1822,7 +1870,7 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("a bracketed ### [JRN-002] heading defines JRN-002"):
             self.prd(old=jrn, new=jrn + "\n### [JRN-002] Owner sees the day — open → list (SC-001)\n")
             out = self.doctor()
-            self.no_error_naming(out, "heading")
+            self.no_complaint_naming(out, "heading")
             self.error_naming(out, "journey JRN-002", "no story")
             self.backlog(BOOK_001='["SC-001", "JRN-001", "JRN-002", "MET-001"]')
             self.healthy(self.doctor())
@@ -1877,18 +1925,21 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(old=old, new=label)
                 self.backlog()
                 out = self.doctor()
-                self.assertEqual(len(errors_in(out)), 1, out)
-                self.error_naming(out, f'unknown bucket label "{name}', "### subheading")
+                self.assertEqual(len([w for w in warnings_in(out) if w.startswith("docs/prd.md")]), 1, out)
+                self.format_warning(out, f'unknown bucket label "{name}', "### subheading")
         with self.subTest("guard: a bold lead-in with prose is a paragraph; alone on its line it is a label line"):
             self.prd(old="- [SC-003] (could)", new="**Out of hours:** the page shows closed.\n"
                                                    "- [SC-004] Refund on cancel — for the client\n- [SC-003] (could)")
             self.backlog()
             out = self.doctor()
-            self.no_error_naming(out, "unknown bucket label")
-            self.error_naming(out, "SC-004", "(must), (should) or (could)")  # still In
+            self.assertFalse([w for w in warnings_in(out) if "unknown bucket label" in w], out)
+            self.warning_naming(out, "SC-004", "(must), (should) or (could)")  # still In
+            self.error_naming(out, "SC-004", "no story")  # an In line with no priority counts as a must
             self.prd(old="- [SC-003] (could)", new="**Out of hours:**\n- [SC-004] Refund on cancel — for the client\n"
                                                    "- [SC-003] (could)")
-            self.error_naming(self.doctor(), 'unknown bucket label "Out of hours', "### subheading")
+            out = self.doctor()
+            self.warning_naming(out, 'unknown bucket label "Out of hours', "### subheading")
+            self.error_naming(out, "BOOK-003", "SC-003")  # an open story serving a line under an unknown label
         with self.subTest("guard: a bold note word with text after is a note area"):
             self.prd(PRD + "\n**Changes** since v1:\n- [SC-010] moved from In to Later on 2030-01-10\n")
             self.backlog()
@@ -1905,7 +1956,8 @@ class PrdDoctorTest(unittest.TestCase):
                    .replace("\n- [SC-002]", "\n  - [SC-002]").replace("\n- [SC-003]", "\n  - [SC-003]"))
         with self.subTest("- Client grouping the In lines"):
             self.prd(grouped)
-            self.error_naming(self.doctor(), "without an id", "Client", "if it groups the lines below, use a ### subheading")
+            self.format_warning(self.doctor(), "without an id", "Client",
+                                "if it groups the lines below, use a ### subheading")
         for rule in ("* * *", "- - -", "---", "___"):
             with self.subTest(rule):
                 self.prd(PRD + f"\n{rule}\n")
@@ -1921,11 +1973,11 @@ class PrdDoctorTest(unittest.TestCase):
                                  ("walks, an Out line", "(walks SC-020, SC-001)", ("JRN-001", "SC-020", "Out"))):
             with self.subTest(case):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), *words)
+                self.format_warning(self.doctor(), *words)
         with self.subTest("SC-001 and SC-002"):
             self.prd(old=old, new="(SC-001 and SC-002)")
             out = self.doctor()
-            self.no_error_naming(out, "malformed")
+            self.no_complaint_naming(out, "malformed")
             self.healthy(out)
 
     # ── Round 11 findings (breaker round 11), reproduced ──
@@ -1968,9 +2020,9 @@ class PrdDoctorTest(unittest.TestCase):
         for current in ("Valor actual", "Línea base", "Hoy", "Actual"):
             with self.subTest(f"{current}, Meta por definir"):
                 self.prd(PRD_ES, old, head.format(current) + row.format("5 por semana", "por definir"))
-                self.story("BOOK-001", '["SC-001", "JRN-001"]')  # MET-001 unserved: a warning, so an error is the row's
+                self.story("BOOK-001", '["SC-001", "JRN-001"]')  # MET-001 unserved: a warning too
                 self.commit("docs: plan\n\nNo-story: docs")
-                self.error_naming(self.doctor(), "metric MET-001", "Target")
+                self.format_warning(self.doctor(), "metric MET-001", "Target")
             with self.subTest(f"{current} —, Meta filled"):
                 self.prd(PRD_ES, old, head.format(current) + row.format("— (producto nuevo)", "30 por semana"))
                 self.story("BOOK-001", '["SC-001", "JRN-001", "MET-001"]')
@@ -1981,7 +2033,7 @@ class PrdDoctorTest(unittest.TestCase):
                 "| MET-001 | Bookings made through the app | 30 a week | 2030-03-31 | one event per booking, weekly query |",
                 "| Id | Metric | Current value | Target | By | How it is measured |\n|---|---|---|---|---|---|\n"
                 "| MET-001 | Bookings made through the app | 5 a week | TBD | 2030-03-31 | one event per booking |"))
-            self.error_naming(self.doctor(), "metric MET-001", "Target")
+            self.warning_naming(self.doctor(), "metric MET-001", "Target")  # SC-003 has no story here: an error apart
 
     def test_PLAN_001_S1_r11_a_change_log_heading_in_scope_is_a_note_area(self):
         """Breaker round 11 (ESC-851): change records under `### Change log`, `### Changelog`, `### Revision history`,
@@ -2014,11 +2066,11 @@ class PrdDoctorTest(unittest.TestCase):
         hint = "if this is a note or change record, put it under a Notes or Changes heading"
         with self.subTest("a list item"):
             self.prd(PRD + "\n### Decisions\n- 2026-11-02: SC-010 moved from In to Later.\n")
-            self.error_naming(self.doctor(), "without an id", hint)
+            self.format_warning(self.doctor(), "without an id", hint)
         with self.subTest("a table row"):
             self.prd(PRD + "\n### Decisions\n| Id | Change | Date |\n|---|---|---|\n"
                            "| SC-010 | moved from In to Later | 2026-11-02 |\n")
-            self.error_naming(self.doctor(), "SC-010", "write it as a list item", hint)
+            self.format_warning(self.doctor(), "SC-010", "write it as a list item", hint)
 
     def test_PLAN_001_S1_r11_a_journey_headings_steps_belong_to_it(self):
         """Breaker round 11 (ESC-852): `### [JRN-001] Client: book a slot (SC-001, SC-002)` followed by numbered steps
@@ -2039,12 +2091,12 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(old=jrn, new=new)
                 out = self.doctor()
-                self.no_error_naming(out, "without an id")
+                self.no_complaint_naming(out, "without an id")
                 self.healthy(out)
         with self.subTest("a step naming an Out line"):
             self.prd(old=jrn, new="### [JRN-001] Client: book a slot from the phone\n1. open the link\n"
                                   "2. confirm (SC-001, SC-020)")
-            self.error_naming(self.doctor(), "JRN-001", "SC-020", "Out")
+            self.format_warning(self.doctor(), "JRN-001", "SC-020", "Out")
 
     def test_PLAN_001_S1_r11_the_filled_template_and_the_spanish_prd_stay_clean(self):
         """Breaker round 11, guards: the filled template PRD (English) and the Spanish fixture PRD stay clean."""
@@ -2089,7 +2141,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(old=old, new=new)
                 out = self.doctor()
-                self.no_error_naming(out, "not read")
+                self.no_complaint_naming(out, "not read")
                 self.healthy(out)
         with self.subTest("guard: a mid-line id defined nowhere is the ESC-849 error"):
             self.prd(old="**Later:**\n", new="Everything below waits until SC-004 has run for a month.\n\n**Later:**\n")
@@ -2130,7 +2182,7 @@ class PrdDoctorTest(unittest.TestCase):
         ):
             with self.subTest(case):
                 self.prd(old=old, new=new)
-                self.error_naming(self.doctor(), "malformed", canonical)
+                self.format_warning(self.doctor(), "malformed", canonical)
 
     def test_PLAN_001_S1_r12_a_journey_title_line_owns_the_steps_below_it(self):
         """Breaker round 12 (ESC-856): a bold journey title `**[JRN-001] Client books a slot from the phone**` followed
@@ -2147,17 +2199,17 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(old=jrn, new=f"{title}\n{steps}")
                 out = self.doctor()
-                self.no_error_naming(out, "without an id")
+                self.no_complaint_naming(out, "without an id")
                 self.healthy(out)
         with self.subTest("a step naming an Out line"):
             self.prd(old=jrn, new="**[JRN-001] Client books a slot from the phone**\n1. Open the link\n"
                                   "2. Pick a slot (SC-001, SC-020)\n")
-            self.error_naming(self.doctor(), "JRN-001", "SC-020", "Out")
+            self.format_warning(self.doctor(), "JRN-001", "SC-020", "Out")
         with self.subTest("the steps end at the next journey"):
             self.prd(old=jrn, new=f"**[JRN-001] Client books a slot from the phone**\n{steps}\n"
                                   "**[JRN-002] Owner sees the day**\n1. Open the app (SC-001)\n")
             out = self.doctor()
-            self.no_error_naming(out, "without an id")
+            self.no_complaint_naming(out, "without an id")
             self.error_naming(out, "journey JRN-002", "no story")
 
     def test_PLAN_001_S2_r12_an_italic_or_plain_label_alone_on_its_line_is_read(self):
@@ -2182,7 +2234,7 @@ class PrdDoctorTest(unittest.TestCase):
         with self.subTest("*For the owner:* is an unknown bucket label"):
             self.prd(old="**Later:**", new="*For the owner:*")
             self.backlog()
-            self.error_naming(self.doctor(), 'unknown bucket label "For the owner')
+            self.format_warning(self.doctor(), 'unknown bucket label "For the owner')
         with self.subTest("*Notes:* is a note area"):
             self.prd(old="\n**Later:**", new="\n*Notes:*\n- reminders go out by SMS\n\n**Later:**")
             self.backlog()
@@ -2214,7 +2266,7 @@ class PrdDoctorTest(unittest.TestCase):
                 self.prd(text)
                 out = self.doctor()
                 self.assertNotIn("twice", out)
-                self.no_error_naming(out, "metrics table")
+                self.no_complaint_naming(out, "metrics table")
                 self.healthy(out)
         with self.subTest("an id defined nowhere in a Changes table is the ESC-849 error"):
             self.prd(PRD + "\n## Changes\n| Id | Change | Date |\n|---|---|---|\n| MET-004 | added | 2027-01-10 |\n")
@@ -2251,7 +2303,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.no_error_naming(out, "a metric is a row")
+                self.no_complaint_naming(out, "a metric is a row")
                 self.healthy(out)
         with self.subTest("guard: a metric list item defined nowhere is still an error"):
             self.prd(PRD + "\n## Risks\n- MET-004 depends on clients booking through the link.\n")
@@ -2274,7 +2326,7 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(case):
                 self.prd(text)
                 out = self.doctor()
-                self.no_error_naming(out, "unknown bucket label")
+                self.no_complaint_naming(out, "unknown bucket label")
                 self.healthy(out)  # SC-002 and SC-003 stay In lines, served by their stories
         with self.subTest("guard: *Later:* stays a label"):
             self.prd(old="**Later:**", new="*Later:*")
@@ -2310,8 +2362,8 @@ class PrdDoctorTest(unittest.TestCase):
             self.backlog()
             self.prd(old="**Later:**", new="- [Met Office](https://www.metoffice.gov.uk) forecasts\n\n**Later:**")
             out = self.doctor()
-            self.no_error_naming(out, "malformed")
-            self.error_naming(out, "without an id", "Met Office")
+            self.assertFalse([w for w in warnings_in(out) if "malformed" in w], out)
+            self.format_warning(out, "without an id", "Met Office")
 
     def test_PLAN_001_S1_r13_setext_headings_are_headings(self):
         """Breaker round 13 (ESC-864): setext headings (`Risks` over `-----`, the title over `=====`) were not read as
@@ -2326,7 +2378,7 @@ class PrdDoctorTest(unittest.TestCase):
         self.assertNotIn("\n#", setext, "fixture: every heading is setext")
         self.prd(setext)
         out = self.doctor()
-        self.no_error_naming(out, "without an id")
+        self.no_complaint_naming(out, "without an id")
         self.healthy(out)
         with self.subTest("an unserved In line is still caught"):
             self.backlog(BOOK_003='["SC-002"]')
@@ -2341,7 +2393,9 @@ class PrdDoctorTest(unittest.TestCase):
             with self.subTest(label):
                 self.prd(PRD.replace("**Later:**", label).replace("- [SC-010] Online", "- [SC-010] (should) Online"))
                 self.backlog(BOOK_003='["SC-003", "SC-010"]')
-                self.error_naming(self.doctor(), "unknown bucket label", "choose In or Later")
+                out = self.doctor()
+                self.warning_naming(out, "unknown bucket label", "choose In or Later")
+                self.error_naming(out, "BOOK-003", "SC-010")  # an open story serving a line under an unknown label
 
     # ── S5: vague words don't pass in the PRD ──
 
