@@ -1112,6 +1112,163 @@ class SwarmBreakerRound8Test(LedgerCase):
         self.assertEqual(c.get("swarm_tasks"), [TASK, TASK2])
 
 
+class SwarmBreakerRound9Test(LedgerCase):
+    """Breaker round 9 (ESC-976, ESC-977, ESC-978), Leo's call of 2026-12-05 (fix all three, then his Decision). The rules:
+    - ESC-976: the landing-line reader (and its paragraph's `Story:`/`Part-of:` reader) reads a key as git's trailer
+      parser does: spaces or tabs before the colon too (`Swarm-Task : t1`), any letter case, spaces after optional, and
+      a value folded onto the next lines that start with more whitespace, joined as git joins them. Still whole lines
+      only: a mention mid-line names nothing.
+    - ESC-977: when SWARM_ENTRIES cuts the list, `show` says so (a plain note), `show --json` carries the same text as
+      `--json`'s `swarm.error` (`swarm_error`), and a shallow clone's `--json` carries the error the snapshot stored.
+    - ESC-978: a snapshot too deep for Python's JSON reader (RecursionError) is unreadable, as parse_review reads a deep
+      review: no crash, no exit 2."""
+
+    listed = SwarmBreakerRound7Test.listed
+    in_progress = SwarmBreakerRound5Test.in_progress
+
+    LINES = (f"Swarm-Task : {TASK}", f"Swarm-Task:\n  {TASK}", f"swarm-task :\t\n\t{TASK}")
+
+    def two_deliveries(self, name: str, first: str, stories: tuple = ("AUTH-001", "AUTH-001")) -> GitRepo:
+        """swarm/<TASK> whose piece's trailer paragraph is `first`, by Ana; swarm/<TASK2>'s normal delivery for
+        stories[1], by Bo; both pushed and on origin."""
+        repo = GitRepo(self.tmp / name)
+        repo.plan(*sorted(set(stories)))
+        repo.state("[ledger]\nstale_days = 100000\n")
+        repo.publish()
+        swarm_branch(repo, TASK, "Ana Helper", f"feat: piece one\n\n{first}")
+        swarm_branch(repo, TASK2, "Bo Helper", delivery(stories[1], TASK2))
+        repo.git("fetch", "-q", "origin")
+        return repo
+
+    def github_squash(self, repo: GitRepo, first: str, story2: str = "AUTH-001") -> str:
+        """Both branches squashed into one trunk commit with GitHub's squash body, TASK2's paragraph last (the trailer
+        block); the branches stay on origin. The landing commit."""
+        repo.git("merge", "-q", "--squash", f"origin/swarm/{TASK}", f"origin/swarm/{TASK2}")
+        path = repo.tmp / "landing-message"
+        path.write_text(f"feat: two pieces (#7)\n\n* feat: piece one\n\n{first}\n\n"
+                        f"* feat: piece two\n\nPart-of: {story2}\nSwarm-Task: {TASK2}\n")
+        repo.git("commit", "-q", "-F", str(path), when=repo.next_date())
+        repo.publish()
+        repo.git("fetch", "-q", "origin")
+        return repo.sha()
+
+    def delete_branches(self, repo: GitRepo) -> None:
+        repo.git("push", "-q", "origin", "--delete", f"swarm/{TASK}", f"swarm/{TASK2}")
+        repo.git("fetch", "-q", "--prune", "origin")
+        self.assertNotIn("origin/swarm/", repo.git("branch", "-r"), "fixture: both branches deleted on origin")
+
+    def test_LEDGER_014_S2_breaker9_a_task_line_with_a_space_before_the_colon_or_a_folded_value_lands_ESC_976(self):
+        """ESC-976: swarm/<TASK>'s line is `Swarm-Task : <TASK>`, or its value folded onto the next line; git reads both
+        as the trailer (the branch side lists TASK in progress). A GitHub squash of both branches, TASK2's paragraph
+        last, lands TASK: on-trunk under AUTH-001 with the branches on origin, and still once they are deleted. It
+        stayed in progress, then was listed nowhere."""
+        for n, line in enumerate(self.LINES):
+            with self.subTest(line=line):
+                first = f"Part-of: AUTH-001\n{line}"
+                repo = self.two_deliveries(f"k{n}", first)
+                self.assertEqual(repo.git("log", "-1", "--format=%(trailers:key=Swarm-Task,valueonly,unfold)",
+                                          f"origin/swarm/{TASK}").strip(), TASK, "fixture: git reads the line as the trailer")
+                both = [TASK, TASK2]
+                self.assertEqual(self.in_progress(repo), {"--json": both, "show --json": both, "show": both},
+                                 "fixture: the branch side reads the key as git does")
+                landed = self.github_squash(repo, first)
+                expected = [(TASK, "on-trunk", [landed]), (TASK2, "on-trunk", [landed])]
+                self.assertEqual(self.listed(repo, "AUTH-001"), expected,
+                                 f"AUTH-001's squash names TASK on a line git reads as Swarm-Task ({line!r})")
+                self.delete_branches(repo)
+                self.assertEqual(self.listed(repo, "AUTH-001"), expected, "deleting the branches moves nothing")
+
+    def test_LEDGER_014_S2_breaker9_a_part_of_line_as_git_reads_it_keeps_its_task_under_that_story_ESC_976(self):
+        """ESC-976: TASK is AUTH-001's, its paragraph says `Part-of : AUTH-001` (or the id folded onto the next line);
+        TASK2 is AUTH-002's, its paragraph last (the trailer block). Once the branches are deleted, TASK stays under
+        AUTH-001, as its own paragraph names it; it moved to AUTH-002."""
+        for n, part in enumerate(("Part-of : AUTH-001", "Part-of:\n  AUTH-001")):
+            with self.subTest(part=part):
+                first = f"{part}\nSwarm-Task: {TASK}"
+                repo = self.two_deliveries(f"p{n}", first, ("AUTH-001", "AUTH-002"))
+                landed = self.github_squash(repo, first, "AUTH-002")
+                each = {"AUTH-001": [(TASK, "on-trunk", [landed])], "AUTH-002": [(TASK2, "on-trunk", [landed])]}
+                self.assertEqual({sid: self.listed(repo, sid) for sid in each}, each,
+                                 "fixture: each task under its branch's story while the branches are on origin")
+                self.delete_branches(repo)
+                self.assertEqual({sid: self.listed(repo, sid) for sid in each}, each,
+                                 f"TASK's paragraph names AUTH-001 on a line git reads as Part-of ({part!r})")
+
+    def test_LEDGER_014_S2_breaker9_show_and_a_shallow_json_say_the_swarm_list_was_cut_ESC_977(self):
+        """ESC-977: three landings of AUTH-001 and the cap lowered to 2: `--json`'s swarm.error names the cut, and
+        `show` (text and --json) of AUTH-001, which lost an entry, says the same; a depth-1 clone reading the snapshot
+        written under that cap carries the same error. show said nothing, the shallow `--json` null."""
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-001")
+        commit_harness(repo, "chore: snapshot on\n\nNo-story: harness", {".keelokit/state.toml": SNAPSHOT_ON})
+        for task in (TASK, TASK2, TASK3):
+            repo.commit(f"feat: piece {task}\n\nPart-of: AUTH-001\nSwarm-Task: {task}")
+        repo.publish()
+        cap = {"KEELOKIT_SWARM_ENTRIES": "2"}
+        data = read_json(self, repo)
+        self.assertEqual((len(by_id(data)["AUTH-001"]["swarm"]), data["swarm"]["error"]), (3, None),
+                         "fixture: three landings, three entries, no cut")
+        self.assertNotIn("cut", show_text(self, repo, "AUTH-001"), "fixture: uncut, show says nothing of a cut")
+        data = read_json(self, repo, cap)
+        error = data["swarm"]["error"]
+        self.assertEqual(len(by_id(data)["AUTH-001"]["swarm"]), 2, "fixture: the cap of 2 cuts AUTH-001's list")
+        self.assertIsInstance(error, str, "fixture: --json's swarm.error names the cut")
+        with self.subTest(view="show"):
+            r = repo.ledger("show", "AUTH-001", extra_env=cap)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn(error, r.stdout, "show says the swarm list was cut")
+        with self.subTest(view="show --json"):
+            r = repo.ledger("show", "AUTH-001", "--json", extra_env=cap)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(json.loads(r.stdout).get("swarm_error"), error, "show --json carries swarm.error's text")
+        r = repo.ledger("snapshot", extra_env={**cap, "KEELOKIT_SNAPSHOT_AT": "2026-11-20T10:00:00Z"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        repo.git("fetch", "-q", "origin")
+        self.assertEqual(json.loads(repo.git("show", "origin/keelokit/ledger:ledger.json"))["swarm"]["error"], error,
+                         "fixture: the snapshot stores the cut")
+        shallow = repo.clone("shallow", depth=1)
+        shallow.state(SNAPSHOT_ON)
+        shallow.git("fetch", "-q", "--depth=1", "origin", "keelokit/ledger:refs/remotes/origin/keelokit/ledger")
+        sdata = json.loads(shallow.ledger("--json").stdout)
+        self.assertTrue(sdata["history"].startswith("snapshot:"), sdata["history"])
+        with self.subTest(view="shallow --json"):
+            self.assertEqual(sdata["swarm"]["error"], error, "the shallow --json carries the snapshot's stored error")
+        with self.subTest(view="shallow show --json"):
+            self.assertEqual(show_json(self, shallow, "AUTH-001").get("swarm_error"), error)
+
+    def test_LEDGER_014_S4_breaker9_a_too_deep_snapshot_is_unreadable_never_exit_2_ESC_978(self):
+        """ESC-978: the snapshot's swarm list for AUTH-001 nests 20000 `[`. A depth-1 clone's `--json`, `show` and
+        `check --json` exit 0 or 1 as without a snapshot, the snapshot read as unreadable (history incomplete): they
+        exited 2 (RecursionError, which parse_snapshot did not catch)."""
+        repo = GitRepo(self.tmp)
+        repo.plan("AUTH-001")
+        commit_harness(repo, "chore: snapshot on\n\nNo-story: harness", {".keelokit/state.toml": SNAPSHOT_ON})
+        repo.publish()
+        r = repo.ledger("snapshot", extra_env={"KEELOKIT_SNAPSHOT_AT": "2026-11-20T10:00:00Z"})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        repo.git("fetch", "-q", "origin")
+        snap = json.loads(repo.git("show", "origin/keelokit/ledger:ledger.json"))
+        for s in snap["stories"]:
+            if s["id"] == "AUTH-001":
+                s["swarm"] = "DEEP"
+        deep = json.dumps(snap, indent=1).replace('"DEEP"', "[" * 20000 + "]" * 20000)
+        with self.assertRaises(RecursionError, msg="fixture: too deep for Python's JSON reader"):
+            json.loads(deep)
+        write_snapshot(repo, deep)
+        shallow = repo.clone("shallow", depth=1)
+        shallow.state(SNAPSHOT_ON)
+        shallow.git("fetch", "-q", "--depth=1", "origin", "keelokit/ledger:refs/remotes/origin/keelokit/ledger")
+        self.assertIn("[" * 20000, shallow.git("show", "origin/keelokit/ledger:ledger.json"),
+                      "fixture: the clone holds the deep snapshot")
+        for args in (("--json",), ("show", "AUTH-001"), ("check", "--json")):
+            with self.subTest(args=args):
+                r = shallow.ledger(*args)
+                self.assertNotIn("Traceback", r.stderr)
+                self.assertIn(r.returncode, (0, 1), f"exit {r.returncode}: {r.stdout[-500:]}{r.stderr[-500:]}")
+        data = json.loads(shallow.ledger("--json").stdout)
+        self.assertEqual(data["history"], "incomplete", "the deep snapshot is unreadable: no snapshot answers")
+
+
 class SwarmPhaseGateTest(LedgerCase):
     """S6, the gate of phase 3 (docs/ledger.md, "Plan") for Harbor 0.6.0: convoy 12 carries two swarm deliveries of
     AUTH-008 (Ana's and Bo's) and the session's own closing commit, and sails; convoy 13, open, carries a swarm
