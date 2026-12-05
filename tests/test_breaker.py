@@ -1165,7 +1165,70 @@ class DirectoryTouchTest(BreakerCase):
         self.assertIn("AUTH-001: risky", repo.ledger("risky", "AUTH-001").stdout)
 
 
-MIG = "apps/api/migrations/m.sql"
+class Harn027Round13Test(BreakerCase):
+    """HARN-027 breaker round 13 (ESC-948): a commit naming a closed story and an open one is the open story's work, so
+    `check` gives RISKY_OPEN for it; the release gate let a round, or a Decision, of the closed story cover it. The
+    gate refuses it (fail-safe, Leo's call, 2026-12-05): a closed story's round never covers an open story's work. The
+    other HARN-027 tests are in tests/test_breaker_stories.py (outside this story's touches)."""
+
+    RULE = 'paths = ["scripts/verify.sh"]\ndeciders = ["Leo"]\n'
+    DECISION = "- Decision · Leo · 2026-12-01 · accepted as it stands\n"
+
+    def shared(self, decided: bool, trailer: str = "Part-of: AUTH-001, AUTH-002") -> tuple[GitRepo, str]:
+        """AUTH-001 and AUTH-002 open; `c` changes scripts/verify.sh under `trailer`; AUTH-001 closes, published, with
+        a clean round on `c` or (`decided`) a round with a finding on the commit before `c` and a Decision after it."""
+        repo = self.project({"AUTH-001": story("AUTH-001", touches=("scripts/verify.sh",)),
+                             "AUTH-002": story("AUTH-002", touches=("scripts/verify.sh",))}, risky=self.RULE)
+        before = repo.commit("feat: AUTH-001 step\n\nPart-of: AUTH-001", {"scripts/verify.sh": "echo 1\n"})
+        c = repo.commit(f"feat: both\n\n{trailer}", {"scripts/verify.sh": "echo both\n"})
+        rounds = round_line(1, before, "1 finding: ESC-1") + self.DECISION if decided else round_line(1, c)
+        text = (repo.path / path_of("AUTH-001")).read_text() + "\n## Breaker rounds\n" + rounds
+        repo.commit("feat: AUTH-001\n\nWhat was decided.\n\nStory: AUTH-001", {path_of("AUTH-001"): text})
+        repo.publish()
+        return repo, c
+
+    def gate(self, repo: GitRepo):
+        r = repo.ledger("--release", "v9.0.0", "--tip")
+        self.assertNotIn("Traceback", r.stderr)
+        return r
+
+    def test_HARN_027_S7_breaker13_a_closed_storys_round_does_not_clear_an_open_storys_work(self):
+        for decided in (False, True):
+            with self.subTest(decided=decided):
+                repo, c = self.shared(decided)
+                found = [d for d in self.check(repo)[1] if d["code"] == "RISKY_OPEN"]
+                self.assertEqual(len(found), 1, found)
+                self.assertIn("AUTH-002", found[0]["detail"], "check: the open story's work")
+                self.assertNotIn("AUTH-001", found[0]["detail"])
+                self.assertEqual([w["id"] for w in json.loads(repo.ledger("--json").stdout)["risky_open"]],
+                                 ["AUTH-002"])
+                self.assertIn("RISKY_OPEN", repo.ledger("show", "AUTH-002").stdout)
+                r = self.gate(repo)
+                self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                self.assertRegex(r.stdout, r"error RISKY_OPEN AUTH-002: 1 risky commit\b")
+                self.assertIn(c[:12], r.stdout, "its oldest such commit")
+
+    def test_HARN_027_S7_breaker13_the_open_story_closed_with_its_own_round_clears_the_gate(self):
+        for decided in (False, True):
+            with self.subTest(decided=decided):
+                repo, c = self.shared(decided)
+                text = (repo.path / path_of("AUTH-002")).read_text() + "\n## Breaker rounds\n" + round_line(1, c)
+                repo.commit("feat: AUTH-002\n\nWhat was decided.\n\nStory: AUTH-002", {path_of("AUTH-002"): text})
+                repo.publish()
+                r = self.gate(repo)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn("RISKY_OPEN", r.stdout)
+
+    def test_HARN_027_S7_breaker13_a_commit_naming_only_the_closed_story_still_passes(self):
+        for decided in (False, True):
+            with self.subTest(decided=decided):
+                repo, c = self.shared(decided, trailer="Part-of: AUTH-001")
+                r = self.gate(repo)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+                self.assertNotIn("error", r.stdout)
+
+
+MIG ="apps/api/migrations/m.sql"
 MIG_TOML = 'rounds = 3\ndimensions = ["security"]\npaths = ["**/migrations/**"]\n'
 MIG_BASE = "".join(f"{i}\n" for i in range(1, 31))
 
