@@ -5,8 +5,10 @@
 - **Every line of the PRD has an id, and the doctor checks the backlog covers it (PLAN-001).** The PRD template numbers
   its metrics (`MET-nnn`), key journeys (`JRN-nnn`) and scope lines (`SC-nnn`, under In, Later or Out, each In line
   with must, should or could), and every open story lists the ids it delivers in `serves`. New rule PRD-1: the doctor
-  fails on a malformed id, a story serving a Later, Out or unknown line, and an In line or journey no story serves
-  (a warning while a done story has no `serves`: it may be that story's work).
+  fails on an In line or journey no story serves (a warning while a done story has no `serves`: it may be that
+  story's work), an open story serving a Later, Out or unknown-label line, and an id the PRD names but doesn't
+  define. How the PRD is written (a malformed id, a line without an id, a missing priority or metric column) is a
+  warning that says what to write.
   `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
 - **The guard sees Claude Code's settings replaced, not only edited (HARN-034).** A shell command may no longer remove,
   move, link or copy over the `.claude` directory as a whole, or restore it or its settings from another commit
