@@ -157,6 +157,9 @@ Known limitations (fail-closed, or no worse than main):
   origin or type option, --unset) is refused: read with `git config <key>` or `git config --get <key>`. A config edit
   is refused whatever it edits. A section copied or renamed into a subsection of core (`core.<name>`), which git never
   reads these keys from, is let through.
+- Over-block (round 4): a git config read of these keys with a redirection on the same call (`2>/dev/null`) is no
+  plain read and is refused: a word shaped like a redirection is kept as an operand, since a quoted one is git's.
+  Drop the redirection, or redirect the whole command from a group.
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -206,3 +209,12 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's call: no grammar resolution; a call naming these keys or the core section is refused unless it
     is exactly a plain read (rule above). The section-rename route to the hooks path is now closed. The coordinator's
     cold breaker is round 4.
+- Round 4 · head d2d6740c9b6eb3c069255792f1743aee4598535c · 1 MEDIUM fail-open (S6 misread some quoted operands), 1 LOW speed (quadratic match on location lines), 1 LOW pre-existing (backlog) · fixed in the commit that records this round
+  - The coordinator's cold breaker: about 10,000 differential inputs, 0 regressions against main.
+  - MEDIUM (S6): a quoted operand shaped like a redirection lost its quotes in the word split and was dropped as a
+    redirection, so a write of a location key read as a plain read. Such words now stay operands. ESC-951.
+  - LOW speed: the brace reading matched one pattern over the whole text, backtracking on a long word; it now goes word
+    by word. The same shape was in the setter and nameref prefilters (a line of repeated setters, 15 s against 1 s on
+    main at 80 KB); they now search from the first setter of each piece. All now at main's speed. ESC-952.
+  - Pre-existing, sent to the backlog by the coordinator: a location name spelled with a glob.
+  - Rounds past the cap of three are the coordinator's call; the coordinator's final breaker is round 5.

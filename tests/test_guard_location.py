@@ -122,6 +122,20 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_041_S6_a_quoted_operand_shaped_like_a_redirection_is_an_operand(self):
+        # Round 4: shlex drops the quotes, and a word shaped like a redirection was dropped as one; git gets it as an
+        # operand, so the call writes the key.
+        for key in ("core.worktree", "core.bare", "CORE.Worktree", "Core.BARE"):
+            for form in ("git config {k} '>/tmp/w'", "git config {k} \"2>x\"", "X=1 git config {k} '<x'",
+                         "cd . && git config {k} '>x'", "git config {k} '>x' # a comment",
+                         "git config {k} \"&>x\""):
+                cmd = form.format(k=key)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        # The over-block, a known limitation: a plain read with a redirection on the same call is no plain read.
+        self.assertTrue(self.refused("git config core.bare 2>/dev/null"))
+        self.assertFalse(self.refused("git config core.bare"))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -243,7 +257,10 @@ class LocationTest(unittest.TestCase):
         for pre, piece in (("git --git-dir=/x log ", "a "), ("git ", "--git-dir=/x "), ("", "GIT_DIR=/x "),
                            ("export GIT_DIR=/x; ", "git status; "), ("", "git --work-tree=/x status; "),
                            ("GIT_DIR=/x echo ", "'a b' "), ("", "export \"$x\"; "), ("git --git-dir=/x log ", "\"a b\" "),
-                           ("", "git "), ("", "git $(x) ")):  # after round 2: a prefilter scanned from each git
+                           ("", "git "), ("", "git $(x) "),  # after round 2: a prefilter scanned from each git
+                           # round 4: one long word on a location line, and setters repeated
+                           ("git --git-dir=/x log ", "a" * 80_000), ("GIT_DIR=/x ", "b" * 80_000),
+                           ("", "export a "), ("", "declare -n r ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

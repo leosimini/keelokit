@@ -1566,7 +1566,9 @@ def braced(text: str) -> str | None:
     """The text with each brace-expanded word's alternatives added after it (round 1: `export {GIT_DI,X}R=…`), or
     None past the cap."""
     extra = []
-    for word in re.findall(r"\S*\{[^{}\s]*[,.][^{}\s]*\}\S*", text):
+    for word in text.split():  # word by word: one regex over the whole text backtracks on a long word (round 4)
+        if "{" not in word or not re.search(r"\{[^{}\s]*[,.][^{}\s]*\}", word):
+            continue
         alts = brace_expanded(word)
         if alts is None:
             return None
@@ -1657,6 +1659,24 @@ def sets_location(text: str) -> bool:
     return False
 
 
+SETTER_WORD = re.compile(r"(?:export|declare|typeset|readonly|local|env|read|printf|getopts|let|mapfile|readarray)\b")
+NAMEREF = re.compile(r"(?:declare|typeset|local)\s+(?:-\w+\s+)*-\w*n")
+
+
+def setter_builds(cmd: str) -> bool:
+    """location_problem's prefilter: a piece of the command (between separators) where a setter is followed by a word
+    whose name part holds an expansion, or a nameref by any expansion. Only the first setter of a piece is searched
+    from: what follows a later one follows the first too (round 4: linear, where one regex was quadratic)."""
+    for piece in re.split(r"[\n;&|]", cmd):
+        if "$" not in piece and "`" not in piece:
+            continue
+        if (m := SETTER_WORD.search(piece)) and re.search(r"(?<!\S)[^\s=]*[$`]", piece[m.end():]):
+            return True
+        if (m := NAMEREF.search(piece)) and re.search(r"[$`]", piece[m.end():]):
+            return True
+    return False
+
+
 def location_problem(cmd: str) -> str | None:
     """HARN-041: a git command that runs the project's hooks or writes history (any subcommand off LOCATION_SAFE, an
     alias, one the shell builds), pointed at another git directory, work tree or index by its own options; or such a
@@ -1666,9 +1686,7 @@ def location_problem(cmd: str) -> str | None:
     read further."""
     flat = re.sub(r"['\"\\]", "", cmd)
     if not LOCATION_TEXT.search(flat) and not re.search(r"(?<!\$)\{[^{}\s]*,[^{}\s]*\}", flat) and \
-            not re.search(r"(?:export|declare|typeset|readonly|local|env|read|printf|getopts|let|mapfile|readarray)\b"
-                          r"[^\n;&|]*?(?<!\S)[^\s=]*[$`]", cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", cmd)) and \
-            not re.search(r"(?:declare|typeset|local)\s+(?:-\w+\s+)*-\w*n[^\n;&|]*[$`]", cmd):  # a nameref
+            not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", cmd)):
         return None
     text = without_heredoc_bodies(cmd)
     flat = braced(re.sub(r"['\"\\]", "", text))
@@ -1785,8 +1803,9 @@ def config_write_problem(cmd: str) -> str | None:
     core.bare or core.hooksPath anywhere (a key, a value, after `=`; in any case) or the bare word `core` (a section
     argument) is refused unless its words after `config` are exactly a plain read: one positional and nothing else, or
     one exact read option or subcommand (CONFIG_READS) and the key. Any other option, known or not, makes it a write.
-    A config edit (`edit`, -e or a short cluster holding e, a prefix of --edit) is refused too. Comments are cut and
-    redirections dropped; the rest is read as git would get it."""
+    A config edit (`edit`, -e or a short cluster holding e, a prefix of --edit) is refused too. Comments are cut; a
+    word shaped like a redirection is kept as an operand (round 4: a quoted one is git's), so a read with one is no
+    plain read."""
     if not re.search(r"(?i)config", cmd):
         return None
     for segment in segments(cmd):
@@ -1802,10 +1821,7 @@ def config_write_problem(cmd: str) -> str | None:
                 continue
             rest, i = [], words.index("config", k + 1) + 1
             while i < len(words):
-                x = words[i]
-                if (m := REDIRECTION.match(x)) and not x.startswith("-"):
-                    i += 2 if m.end() == len(x) else 1
-                    continue
+                x = words[i]  # a word shaped like a redirection stays: shlex lost its quotes, git may get it (round 4)
                 if x in ("&&", "||", "|", ";"):
                     break
                 rest.append(x)
