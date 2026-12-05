@@ -2411,6 +2411,161 @@ class QualityDoctorTest(unittest.TestCase):
             self.constraints(old=NFR_1, new=self.r19_health("test (S1)", None))
             self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
+    # ── Breaker round 21 ──
+    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-900): a dash-led check is `check:` after
+    # an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;` or a hyphen with spaces;
+    # bracketed groups (any depth, an unclosed one to the end of the target's text) and `~~…~~` are dropped before
+    # checks are looked for; among the dash-led checks the first one with a known word is the check, and dash-led
+    # checks with no known word are the needs-check error that no plain `check:` or note stands in for; only a
+    # dash-led check list continues on the next line.
+
+    R21_LOGIN = "- [NFR-001] [MUST] Login p95 under 800 ms"
+    R21_NOTE = "Also on the Grafana board; check: monitor"
+    # The new separators before `check:` (ESC-897): `--` with spaces, with none, glued to check, and two HTML entities.
+    R21_SEPARATORS = (("-- with spaces", " -- "), ("-- with no spaces", "--"), ("--check:", " --"),
+                      ("&mdash;", " &mdash; "), ("&ndash;", " &ndash; "))
+    R21_UPTIME_BRACKET = "- [NFR-001] [MUST] Uptime 99.9% — check: monitor (Datadog synthetic - check: every 5 min) (S1)\n"
+    R21_ADR = R21_LOGIN + " (see ADR-7 — check: k6 script) — check: test (S1)\n"
+    R21_STRIKE = R21_LOGIN + " ~~— check: monitor~~ — check: test (S1)\n"
+    R21_PAYMENT = "- [NFR-001] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
+                  "— check: test (S1)\n"
+    R21_TBD = "- [NFR-001] [MUST] Uptime 99.9%, check: (TBD)"
+
+    def r21_wrapped_group(self, indent: str) -> str:
+        """`— check: test` with a wrapped bracket line holding its own hyphen-led `check:` (ESC-898)."""
+        return f"{self.R21_LOGIN} — check: test\n{indent}(k6 nightly - check: results in Grafana)\n"
+
+    def test_PLAN_002_S2_r21_a_check_after_a_double_hyphen_or_a_dash_entity_is_dash_led(self):
+        """Breaker round 21 (ESC-897, ESC-890 still open with `--`): `-- check: tests`, `--check: e2e`, `&mdash; check:
+        tests` and `&ndash; check: tests` were not dash-led, so they read as plain text and a note right under the
+        target, `Also on the Grafana board; check: monitor`, became its check: no error. A `check:` after `--` (spaces
+        or none), `&mdash;` or `&ndash;` is dash-led like one after an em dash: an unknown word is the needs-check
+        error and no note stands in for it."""
+        self.base()
+        for case, sep in self.R21_SEPARATORS:
+            for indent in ("  ", ""):
+                with self.subTest(case, indent=bool(indent)):
+                    self.constraints(old=NFR_1, new=f"{self.R21_LOGIN}{sep}check: tests\n{indent}{self.R21_NOTE}\n")
+                    self.r20_needs_check(self.doctor())
+        for indent in ("  ", ""):
+            with self.subTest("--check: e2e, then Alerting check: monitor", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} --check: e2e\n{indent}Alerting check: monitor\n")
+                self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r21_checks_inside_brackets_or_strikethrough_never_count(self):
+        """Breaker round 21 (ESC-898): a `check:` inside a bracketed group or a `~~…~~` strikethrough counted: `monitor
+        (Datadog synthetic - check: every 5 min) (S1)`, `(see ADR-7 — check: k6 script) — check: test (S1)` and a
+        wrapped note `(k6 nightly - check: results in Grafana)` were false needs-check errors, and `~~— check:
+        monitor~~ — check: test (S1)` too. Groups (any depth) and strikethrough are dropped before checks are looked
+        for; an unclosed group runs to the end of the target's text."""
+        self.base()
+        cases = [("a check inside the check list's bracket", self.R21_UPTIME_BRACKET),
+                 ("a bracketed check before the real one", self.R21_ADR),
+                 ("a struck check before the real one", self.R21_STRIKE),
+                 ("an unclosed group after the check list", f"{self.R21_LOGIN} — check: monitor (see ADR-7 — check: test\n")]
+        cases += [("a wrapped bracket line with its own check", self.r21_wrapped_group(indent)) for indent in ("  ", "")]
+        for case, new in cases:
+            with self.subTest(case, target=new):
+                self.constraints(old=NFR_1, new=new)
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+        with self.subTest("an unclosed group hides the only check: the needs-check error"):
+            self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} (see ADR-7 — check: test\n")
+            self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r21_the_first_dash_led_check_with_a_known_word_is_the_check(self):
+        """Breaker round 21 (ESC-899): `Payment webhooks are idempotent - check: no double charge across 1,000 replays
+        — check: test` took the first dash-led check, an unknown one, so it was a needs-check error and a "needs a
+        number" error (the 1,000 sat after it). Among the dash-led checks the first one with a known word is the
+        check, and the number is read from the text before it. Guard: dash-led checks with no known word are still
+        the needs-check error."""
+        self.base()
+        with self.subTest("- check: no double charge …, then — check: test"):
+            self.constraints(old=NFR_1, new=self.R21_PAYMENT)
+            out = self.doctor()
+            self.no_error_naming(out, "NFR-001")
+            self.healthy(out)
+        with self.subTest("guard: two dash-led checks, neither known"):
+            self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} — check: tests — check: e2e\n")
+            self.r20_needs_check(self.doctor())
+
+    def test_PLAN_002_S2_r21_a_plain_check_with_only_brackets_pulls_in_no_note(self):
+        """Breaker round 21 (ESC-900): `Uptime 99.9%, check: (TBD)` went on on the next line, as the ESC-892 rule lets
+        an empty bracket-only list go on, so `Grafana check: monitor` under it became its check. Only a dash-led check
+        list goes on that way; a plain `check:` never pulls in a following note, so this is the needs-check error.
+        Guard: the dash-led `— check: (TBD)` with `monitor (S1)` on the next line still reads monitor."""
+        self.base()
+        for indent in ("  ", ""):
+            with self.subTest("check: (TBD), then Grafana check: monitor", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R21_TBD}\n{indent}Grafana check: monitor\n")
+                self.r20_needs_check(self.doctor())
+            with self.subTest("guard: — check: (TBD), then monitor (S1)", indent=bool(indent)):
+                self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} — check: (TBD)\n{indent}monitor (S1)\n")
+                out = self.doctor()
+                self.no_error_naming(out, "NFR-001")
+                self.healthy(out)
+
+    def test_PLAN_002_S2_r21_both_doctor_copies_read_dash_separators_groups_and_known_checks(self):
+        """Breaker round 21 (ESC-897 to ESC-900): both doctor copies read each case alike. The first known dash-led
+        check wins (`-- check: test` over a wrapped `— check: monitor`); the coordinator's own cases read as given."""
+        head = "# Constraints\n\n## Quality targets\n"
+        error = "?"  # the needs-check error alone
+        cases = [(f"ESC-897 {case}{', lazy' * (not indent)}",
+                  f"{self.R21_LOGIN}{sep}check: tests\n{indent}{self.R21_NOTE}\n", "NFR-001", error)
+                 for case, sep in self.R21_SEPARATORS for indent in ("  ", "")]
+        cases += [("ESC-897 --check: e2e", f"{self.R21_LOGIN} --check: e2e\n  Alerting check: monitor\n", "NFR-001", error),
+                  ("ESC-897 -- check: test, then — check: monitor",
+                   f"{self.R21_LOGIN} -- check: test\n  — check: monitor\n", "NFR-001", "test"),
+                  ("ESC-897 -- check: test, then — check: monitor, lazy",
+                   f"{self.R21_LOGIN} -- check: test\n— check: monitor\n", "NFR-001", "test"),
+                  ("ESC-898 bracket in the check list", self.R21_UPTIME_BRACKET, "NFR-001", "monitor"),
+                  ("ESC-898 bracketed check first", self.R21_ADR, "NFR-001", "test"),
+                  ("ESC-898 wrapped bracket line", self.r21_wrapped_group("  "), "NFR-001", "test"),
+                  ("ESC-898 wrapped bracket line, lazy", self.r21_wrapped_group(""), "NFR-001", "test"),
+                  ("ESC-898 strikethrough", self.R21_STRIKE, "NFR-001", "test"),
+                  ("ESC-898 unclosed group after the list",
+                   f"{self.R21_LOGIN} — check: monitor (see ADR-7 — check: test\n", "NFR-001", "monitor"),
+                  ("ESC-898 unclosed group hides the only check", f"{self.R21_LOGIN} (see ADR-7 — check: test\n",
+                   "NFR-001", error),
+                  ("ESC-899 Payment", "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge "
+                                      "across 1,000 replays — check: test (S3)\n", "NFR-004", "test"),
+                  ("ESC-899 guard: no known dash-led check", f"{self.R21_LOGIN} — check: tests — check: e2e\n",
+                   "NFR-001", error),
+                  ("ESC-900 check: (TBD)", f"{self.R21_TBD}\n  Grafana check: monitor\n", "NFR-001", error),
+                  ("ESC-900 check: (TBD), lazy", f"{self.R21_TBD}\nGrafana check: monitor\n", "NFR-001", error),
+                  ("guard: the ESC-892 dash-led bracket-only list", f"{self.R21_LOGIN} — check: (TBD)\n  monitor (S1)\n",
+                   "NFR-001", "monitor")]
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target, nid, check in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(head + target, doctor)
+                    self.assertEqual(found, {nid: check}, target)
+                    if check != error:
+                        self.assertEqual(errors, [], target)
+                        continue
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("needs '— check: test'", errors[0], target)
+                    self.assertNotIn("a number", errors[0], target)
+
+    def test_PLAN_002_S4_r21_a_check_read_past_brackets_strikethrough_or_an_unknown_dash_led_check_keeps_qual_1(self):
+        """Breaker round 21 (ESC-897 to ESC-899), end to end: a done story listing NFR-001 with no test citing it.
+        `-- check: test` with `— check: monitor` wrapped under it read as monitor, so QUAL-1 was silent; a test after a
+        bracketed or struck check, after a wrapped bracket line, or after an unknown dash-led check was a false
+        needs-check error instead of QUAL-1. Each reads as test and keeps the QUAL-1 error."""
+        self.base()
+        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
+        cases = [(f"-- check: test, then — check: monitor{', lazy' * (not indent)}",
+                  f"{self.R21_LOGIN} -- check: test\n{indent}— check: monitor\n") for indent in ("  ", "")]
+        cases += [("a bracketed check first", self.R21_ADR), ("strikethrough", self.R21_STRIKE),
+                  ("a wrapped bracket line", self.r21_wrapped_group("  ")),
+                  ("a wrapped bracket line, lazy", self.r21_wrapped_group("")),
+                  ("an unknown dash-led check, then — check: test", self.R21_PAYMENT)]
+        for case, new in cases:
+            with self.subTest(case):
+                self.constraints(old=NFR_1, new=new)
+                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
+
 
 class QualityProcessTextTest(unittest.TestCase):
     """S1 and S6: the intake asks for the targets, and the rules, the build and the bug bash use them."""
