@@ -4,7 +4,7 @@ epic = "HARN"
 title = "CI's unit shards fit the planning stories' tests"
 wave = 46
 depends_on = ["HARN-038"]
-touches = [".github/workflows/ci.yml", "scripts/unit_shard.py", "tests/test_scripts.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_guard.py", "tests/test_guard_trusted.py", ".keelokit/critical.toml", "CHANGELOG.md", "backlog/stories/HARN-042-ci-unit-shards-fit-the-planning-tests.md"]
+touches = [".github/workflows/ci.yml", "scripts/unit_shard.py", "tests/test_scripts.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_guard.py", "tests/test_guard_trusted.py", "docs/escapes.md", ".keelokit/critical.toml", "CHANGELOG.md", "backlog/stories/HARN-042-ci-unit-shards-fit-the-planning-tests.md"]
 dimensions = ["dx"]
 invariants = []
 risky = true
@@ -26,7 +26,7 @@ Does NOT do: change any test's assertions or titles (tests move between files on
 holds skip, only or fixme fixture text out of tests/test_doctor_quality.py (its QA-4 allow names that path), touch the
 template (generated projects don't shard their unit tests), or change branch protection (main has none). No test
 with secret-shaped fixture text leaves tests/test_guard.py (guard-allow.toml's SEC-1 entry names that path).
-Nor does it edit docs/escapes.md: a row stays as logged (HARN-029), so a row that names a moved test by its old
+Nor does it edit a row of docs/escapes.md: a row stays as logged (HARN-029), so a row that names a moved test by its old
 file keeps that file; the test's name finds it.
 
 ## User story
@@ -59,3 +59,8 @@ Scenario: [S2] The unit job runs the shard count that fits
 `Story: HARN-042` trailer on the completing commit.
 
 ## Breaker rounds
+
+- Round 1 · head 5a576e43c7705913dcc66bd189c0662bb94d96a5 · 1 finding: ESC-1046 · fixed in 46cdc8d
+  - ESC-1046 (MEDIUM): the split rewrote the file path in 102 rows of docs/escapes.md, 30 of them already on main, and
+    main's judge refuses an edited row (HARN-029). Recorded at the head before the story took its id HARN-042
+    (it was HARN-039 there, an id main had taken meanwhile); the rewrite dropped the row edits.
