@@ -1339,17 +1339,17 @@ LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "unt
 FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\))")
 
 
-def without_heredoc_bodies(cmd: str, seal: bool = True) -> str:
+def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode: int = 0) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
     lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
-    pieces = heredoc_pieces(cmd, seal)
+    pieces = heredoc_pieces(cmd, seal, mode)
     if len(pieces) == 1:
         return cmd
     # Round 13: a receiver anywhere outside the bodies (a shell on another line, in a group, after a pipe) may read
     # any of them as its script, so every body stays, as scan_text keeps them (stricter, never looser); main's join
     # below still takes the bodies of a line whose first start follows a shell word.
-    keep = body_reader("".join(t for t, op in pieces if op < 0), True)
+    keep = not drop and body_reader("".join(t for t, op in pieces if op < 0), True)
     out: list[str] = []
     line_first: dict[int, int] = {}  # a start line's first heredoc start: the words before it feed every body
     for text, op in pieces:
@@ -1371,6 +1371,28 @@ def without_heredoc_bodies(cmd: str, seal: bool = True) -> str:
 HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
 
 
+def last_command(text: str) -> str:
+    """Round 15: the command the end of the text belongs to: after the last `;`, `&`, `|`, `&&` or `||` outside quotes
+    and parentheses (`sh x.sh && git commit -m "$(cat <<'EOF'` feeds cat, not sh; `eval "$(true; cat <<B` feeds eval)."""
+    start, depth, quote, i = 0, 0, "", 0
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        elif c == "(" and quote != "'":
+            depth += 1
+        elif c == ")" and depth:
+            depth -= 1
+        elif not quote and not depth and c in ";&|" and not (i and text[i - 1] in "<>" or text[i + 1:i + 2] == ">"):
+            start = i + 1  # a redirection's `>&`, `&>`, `>|` separates nothing
+        i += 1
+    return text[start:]
+
+
 def line_heredoc_join(cmd: str) -> str:
     """Round 14: main's join of the heredocs a shell, eval or source reads (a line's `<<` starts, each body ended by its
     delimiter line, as main reads them): only those lines, each with its bodies. env_problem also reads them, so a
@@ -1383,7 +1405,7 @@ def line_heredoc_join(cmd: str) -> str:
         i += 1
         starts = list(HEREDOC_START.finditer(line[0]))
         to_shell = bool(starts) and any(Path(w).name in SHELLS | {"eval", "source", "."}
-                                        for w in line[0][:starts[0].start()].split())
+                                        for w in last_command(line[0][:starts[0].start()]).split())
         for m in starts:
             end = m.group(3)
             while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
@@ -1476,6 +1498,10 @@ def env_problem(cmd: str) -> str | None:
     texts = [without_heredoc_bodies(cmd)]
     if "<<" in cmd:
         texts += [without_heredoc_bodies(cmd, False), line_heredoc_join(cmd)]
+        # Round 15: and with every body dropped (a shell's still joined), as heredoc_span ends them, at the delimiter
+        # line only, and at a line that begins with it: a quote in a body kept, or in lines read as commands, can't
+        # hide a setting on the lines outside them.
+        texts += [without_heredoc_bodies(cmd, seal, True, mode) for seal, mode in ((True, 0), (False, 1), (False, 2))]
     for text in dict.fromkeys(texts):
         if why := env_text_problem(text):
             return why
@@ -2192,7 +2218,8 @@ def body_reader(outside: str, interpreters: bool) -> bool:
     return False
 
 
-_SCAN: dict[tuple[str, bool], str] = {}
+_SCAN: dict[tuple, str] = {}
+_DROP: list = [None]  # round 15: (seal, mode) while both_readings judges a reading with every body dropped
 
 
 def scan_text(cmd: str, shell_only: bool = False) -> str:
@@ -2200,18 +2227,42 @@ def scan_text(cmd: str, shell_only: bool = False) -> str:
     unended body kept as commands) stay, in place, where a receiver is anywhere in the command outside them
     (body_reader); otherwise every body is dropped (a file a cat writes, a message git reads). With `shell_only`, an
     interpreter keeps no body: the shell-only rules don't read Python as shell."""
-    pieces = heredoc_pieces(cmd)
+    pieces = heredoc_pieces(cmd, *_DROP[0]) if _DROP[0] else heredoc_pieces(cmd)
     if len(pieces) == 1:
         return cmd
-    if (hit := _SCAN.get((cmd, shell_only))) is not None:
+    if (hit := _SCAN.get((cmd, shell_only, _DROP[0]))) is not None:
         return hit
     outside = "".join(text for text, op in pieces if op < 0)
-    keep = body_reader(outside, not shell_only)
+    keep = not _DROP[0] and body_reader(outside, not shell_only)
     text = "".join(t for t, op in pieces if keep or op < 0)
     if len(_SCAN) > 4096:
         _SCAN.clear()
-    _SCAN[(cmd, shell_only)] = text
+    _SCAN[(cmd, shell_only, _DROP[0])] = text
     return text
+
+
+def both_readings(rule, cmd: str) -> str | None:
+    """Round 15: a rule that reads scan_text, judged as it reads (bodies kept where a receiver may read them, an unended
+    body's lines read as commands) and again with every body dropped, each distinct reading once: an apostrophe in a
+    kept body, or in lines read as commands, can't hide the commands outside them (stricter, never looser)."""
+    if why := rule(cmd):
+        return why
+    if "<<" not in cmd:
+        return None
+    seen = {(scan_text(cmd), scan_text(cmd, True))}
+    # Every body dropped: as the lexer ends them, then ending one only at its delimiter line, then at a line that
+    # begins with the delimiter (where heredoc_span reads the lines as commands, a quote in them can hide the rest).
+    for reading in ((True, 0), (False, 1), (False, 2)):
+        _DROP[0] = reading
+        try:
+            if (key := (scan_text(cmd), scan_text(cmd, True))) in seen:
+                continue
+            seen.add(key)
+            if why := rule(cmd):
+                return why
+        finally:
+            _DROP[0] = None
+    return None
 
 
 def punct_words(segment: str) -> list[str]:
@@ -3971,7 +4022,7 @@ def join_continuations(cmd: str) -> str:
     return "".join(out)
 
 
-def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool) -> tuple[int, int] | None:
+def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool, mode: int = 0) -> tuple[int, int] | None:
     """HARN-041 round 12: where a heredoc body starting at cmd[i] ends and where its delimiter line ends, found as
     heredoc_body finds the delimiter; None, so the lines stay commands (fail-closed), when no line is the delimiter
     or one before it begins with the delimiter and isn't it (`EOF)`, `EOF\\r`, ` EOF`: a shell may end there)."""
@@ -3989,15 +4040,18 @@ def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool) -> 
         if candidate == delimiter:
             return i, min(j + 1, n)
         if delimiter and candidate.strip().startswith(delimiter):
-            return None
+            if mode == 2:  # round 15: a shell that ends there (`EOF)` in a substitution); the rest of the line is text
+                return i, i + len(line) - len(line.lstrip()) + len(delimiter)
+            if mode == 0:
+                return None
         i = j + 1
     return None
 
 
-_PIECES: dict[tuple[str, bool], list[tuple[str, int]]] = {}
+_PIECES: dict[tuple[str, bool, int], list[tuple[str, int]]] = {}
 
 
-def heredoc_pieces(cmd: str, seal: bool = True) -> list[tuple[str, int]]:
+def heredoc_pieces(cmd: str, seal: bool = True, mode: int = 0) -> list[tuple[str, int]]:
     """HARN-041 round 12, the coordinator's rule: the command cut into its text and its heredoc bodies, each piece
     with the place of its `<<` (-1 for text). A heredoc starts where join_continuations's lexer reads one: `<<` or
     `<<-` outside quotes, comments, `$((…))`, `((…))`, `$[…]`, subscripts and `${…}`, not `<<<`, with a delimiter word
@@ -4006,7 +4060,7 @@ def heredoc_pieces(cmd: str, seal: bool = True) -> list[tuple[str, int]]:
     The text and the bodies, in order, are the command without its delimiter lines."""
     if "<<" not in cmd:
         return [(cmd, -1)]
-    if (hit := _PIECES.get((cmd, seal))) is not None:
+    if (hit := _PIECES.get((cmd, seal, mode))) is not None:
         return hit
     pieces: list[tuple[str, int]] = []
     stack: list[str] = []  # as join_continuations's
@@ -4102,7 +4156,7 @@ def heredoc_pieces(cmd: str, seal: bool = True) -> list[tuple[str, int]]:
         elif c == "\n" and heredocs:
             i += 1
             for delimiter, quoted, tabs, where in heredocs:
-                span = heredoc_span(cmd, i, delimiter, quoted, tabs)
+                span = heredoc_span(cmd, i, delimiter, quoted, tabs, mode)
                 work += (span[1] if span else n) - i
                 if span is None:
                     closed = seal  # round 13: no later `<<` starts a body inside these command lines
@@ -4117,7 +4171,7 @@ def heredoc_pieces(cmd: str, seal: bool = True) -> list[tuple[str, int]]:
     pieces.append((cmd[cut:], -1))
     if len(_PIECES) > 4096:
         _PIECES.clear()
-    _PIECES[(cmd, seal)] = pieces
+    _PIECES[(cmd, seal, mode)] = pieces
     return pieces
 
 
@@ -4704,7 +4758,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return why
     if why := env_problem(cmd):
         return why
-    if why := location_problem(cmd):
+    if why := both_readings(location_problem, cmd):
         return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):
@@ -4768,7 +4822,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
     if secret_in(cmd):
         return f"SEC-1: the command contains a {secret_in(cmd)}"
     # HARN-041 S6, last: a refusal main's rules give keeps main's reason (round 5)
-    return config_location_problem(cmd) or config_write_problem(cmd)
+    return both_readings(config_location_problem, cmd) or both_readings(config_write_problem, cmd)
 
 
 def edit_payload(tool: str, args: dict) -> tuple[str, list[str]]:

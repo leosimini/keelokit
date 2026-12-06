@@ -233,6 +233,13 @@ Round 14, the coordinator's fix:
 - Main's HARN-032 env rule reads the heredocs three ways, and any refusal counts: as the lexer registers them, as it
   would without round 13's seal, and as main's lines join the bodies a shell, eval or source reads.
 
+Round 15, the coordinator's fixes:
+- The location and config rules, and main's HARN-032 env rule, are judged as they read the command and again with
+  every heredoc body dropped, three ways (as the lexer ends a body, at its delimiter line only, and at a line that
+  begins with the delimiter); any refusal counts, so a quote in a kept body, or in lines read as commands, hides
+  nothing outside them.
+- Main's line join takes a heredoc's reader from the command its start belongs to, not from every word before it.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -435,3 +442,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final cold breaker; ESC-1105 to ESC-1107 confirmed, no plain location fail-open. The scratch
     patch was never looser than the head over the corpus, the fuzz hits and the probe lists, with no new everyday
     over-block. ESC-1108.
+- Round 15 · head 23fdc8dc4e23050bc62ba341014291337c410114 · 3 findings (a quote in a heredoc body kept as text, or in an unended body read as commands, hides the lines between bodies from the location and env rules; round 14's shell-line join over-blocks a commit-message heredoc after a shell runs earlier on the line) · fixed in the commit that records this round
+  - The coordinator's final cold breaker; round 14's fix confirmed on the shipped head. The scratch patch was looser
+    than the head only on the everyday over-blocks it fixes and stricter only on the round's repros, over about 18,400
+    inputs, with no new everyday over-block. ESC-1109 to ESC-1112.

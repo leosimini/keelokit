@@ -781,6 +781,39 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    WONT = "cat <<EOF\nwon't\nEOF"
+
+    def test_HARN_041_S1_S2_S6_round_15_a_quote_in_a_kept_body_hides_no_location_command(self):
+        # Round 15: with a receiver in the command every body stays in place, and an apostrophe in one body paired with
+        # one in a later body, hiding the commands between them.
+        for p in ("git config core.bare true", "git config core.hooksPath x", "GIT_INDEX_FILE=tmp_i git commit -qm x"):
+            with self.subTest(p=p):
+                self.assertTrue(self.refused(f"cat <<EOF\ndon't\nEOF\n{p}\nsh -c true\n{self.WONT}"))
+
+    def test_HARN_041_S1_S2_S6_round_15_a_quote_in_an_unended_body_hides_no_location_command(self):
+        # Round 15: a body line that begins with the delimiter leaves the body read as commands, and its quote spilled.
+        self.assertTrue(self.refused(f"cat <<EOF\n EOF\ndon't\nEOF\ngit config core.bare true\n{self.WONT}"))
+
+    def test_HARN_041_S6_round_15_main_s_env_rule_sees_settings_between_quoted_bodies(self):
+        # Round 15: the same quote pairing kept a setting from main's HARN-032 env rule (main refused these).
+        self.assertTrue(self.refused(
+            f"cat <<EOF\ndon't\nEOF\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nsh -c true\n{self.WONT}"))
+        self.assertTrue(self.refused(
+            f"cat <<EOF\n EOF\ndon't\nEOF\nexport GIT_CONFIG_GLOBAL=tmp_g\ngit commit -qm x\n{self.WONT}"))
+
+    def test_HARN_041_S3_round_15_a_commit_message_heredoc_after_a_shell_command_passes(self):
+        # Round 15: round 14's line join took a shell run earlier on the line for the heredoc's reader (main allowed).
+        self.assertFalse(self.refused("sh scripts/test.sh && git commit -m \"$(cat <<'EOF'\nfix: HOME handling\n\n"
+                                      "We now set HOME= only for the child.\nEOF\n)\" && git push"))
+        self.assertFalse(self.refused(
+            "bash scripts/verify.sh && git commit -m \"$(cat <<'EOF'\nfix: keep PATH=/usr/bin in hooks\nEOF\n)\""))
+
+    def test_HARN_041_S6_round_15_a_setting_for_eval_reading_a_heredoc_stays_refused(self):
+        self.assertTrue(self.refused("GIT_CONFIG_GLOBAL=tmp_g eval \"$(cat <<B\ngit commit -qm x\nB\n)\""))
+
+    def test_HARN_041_S3_round_15_a_setting_in_a_body_only_cat_reads_still_passes(self):
+        self.assertFalse(self.refused("cat <<\\EOF\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nEOF"))
+
 
 if __name__ == "__main__":
     unittest.main()
