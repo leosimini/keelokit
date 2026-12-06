@@ -73,6 +73,11 @@ class UpdateFromRowTest(unittest.TestCase):
             "(docs/releasing.md, Cutting a release, step 6)",
         )
 
+    def test_HARN_045_S1_ci_upgrades_from_v0_18_0_or_a_later_release(self):
+        row = self.update_from_rows()
+        self.assertGreaterEqual(tuple(map(int, row[1:].split("."))), (0, 18, 0),
+                                f"{CI.name}: `--update-from {row}` is older than v0.18.0, whose template users install")
+
     def test_DOC_2_unit_job_sees_the_tags(self):
         text = CI.read_text()
         job = re.search(r"\n  unit:\n(.*?)(?=\n  \w[\w-]*:\n)", text, re.S)
