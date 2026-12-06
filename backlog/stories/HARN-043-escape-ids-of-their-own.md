@@ -120,3 +120,7 @@ Scenario: [S2] Only the ids changed
 `scripts/verify.sh` green, both scenarios checked, `Story: HARN-043` trailer on the completing commit.
 
 ## Breaker rounds
+
+- Round 1 · head 61976427240a7943241c43450cf642adc598fa64 · 1 finding: ESC-1093 · fixed in 672bd3a
+  - ESC-1093 (MEDIUM): the renumbering matched only ESC-<n>, so 31 ESC_<n> citations in test names and a test
+    constant kept ids main or HARN-041 hold.
