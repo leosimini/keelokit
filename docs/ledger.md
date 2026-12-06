@@ -419,7 +419,7 @@ and into a release, with no round. So:
     closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
     the tag have it, over every commit of either); with two `deciders` lists that share no name,
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
-    changes nothing. Every story judging a commit must cover it, as `check` reads it (ESC-967): each open story it
+    changes nothing. Every story judging a commit must cover it, as `check` reads it (ESC-1006): each open story it
     names, where it is risky by the rules in force when it landed (a closed story's round never covers that), and
     each closed story it names that it does not come after, where it is risky by the rules in force or by that
     story's closing rules (one risky only by closing rules is no open story's work). It is refused under the first

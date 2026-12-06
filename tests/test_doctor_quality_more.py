@@ -152,7 +152,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
     # ── Breaker round 13 ──
 
     def test_PLAN_002_S2_r13_a_bracket_with_checks_after_it_is_an_annotation(self):
-        """Breaker round 13 (ESC-853): a short uppercase bracket inside a check list (`(P1)`, `(P95)`, `(Q4)`, a
+        """Breaker round 13 (ESC-1050): a short uppercase bracket inside a check list (`(P1)`, `(P95)`, `(Q4)`, a
         per-check `(S1)`) was taken for the source note and ended the list, so the words after it were never checked.
         The source note is the bracketed group or groups at the very end of the target's text; a bracket with more
         check words after it is an annotation, whatever it holds."""
@@ -175,7 +175,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_002_S4_r13_a_bracket_with_checks_after_it_keeps_the_test(self):
-        """Breaker round 13 (ESC-853): `monitor (P1) and test (S1)`, `monitor (P95) and test (S1)`,
+        """Breaker round 13 (ESC-1050): `monitor (P1) and test (S1)`, `monitor (P95) and test (S1)`,
         `review (Q4) + test (S2)` and `monitor (S1), test (S2)` read as their first check only, so QUAL-1 was silent
         with no test. Each list is read in full. `test (k6 in CI) (S1)` stays test, and a line after a list ended by
         its bracket is a note (ESC-846)."""
@@ -195,7 +195,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
     # ── Breaker round 14 ──
 
     def test_PLAN_002_S2_r14_a_check_list_wrapped_at_a_bracket_is_read_whole(self):
-        """Breaker round 14 (ESC-859): a check list hard-wrapped at a bracket lost its rest, and a wrap inside a
+        """Breaker round 14 (ESC-1056): a check list hard-wrapped at a bracket lost its rest, and a wrap inside a
         bracket was a false "needs check" error. A continuation line continues the check list, whatever ended the line
         before, when it starts with `(` or with a joiner and a known check word; a bracket open at a line's end goes
         on until it closes. `check: monitor (S1)` then `and also watched` stays a note (ESC-846)."""
@@ -217,7 +217,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_002_S4_r14_a_check_list_wrapped_at_a_bracket_keeps_its_test(self):
-        """Breaker round 14 (ESC-859): the check lists wrapped at a bracket read as monitor (or review) only, so QUAL-1
+        """Breaker round 14 (ESC-1056): the check lists wrapped at a bracket read as monitor (or review) only, so QUAL-1
         was silent with no test. Each is read in full. The ESC-846 and ESC-667 notes add no check."""
         self.base()
         self.done("BOOK-001", JRN_TEST)
@@ -588,7 +588,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
     def test_PLAN_002_S2_r22_an_unknown_dash_led_check_is_the_error_even_before_a_known_one(self):
         """Breaker round 21 (ESC-899) made the first dash-led check with a known word the check, so `Payment webhooks
         are idempotent - check: no double charge across 1,000 replays — check: test` read as test. Leo's fail-safe
-        decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that rule and this test's old
+        decision (2026-12-05, after breaker round 22, ESC-1061 to ESC-1063) replaced that rule and this test's old
         verdict: every dash-led check must name test, monitor or review, so the unknown `no double charge …` check is
         the needs-check error naming it, and the 1,000 in the target's text means no "needs a number". Guard: dash-led
         checks with no known word are still the needs-check error."""
@@ -602,7 +602,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
             self.r20_needs_check(self.doctor())
 
     def test_PLAN_002_S2_r21_a_plain_check_with_only_brackets_pulls_in_no_note(self):
-        """Breaker round 21 (ESC-900): `Uptime 99.9%, check: (TBD)` went on on the next line, as the ESC-892 rule lets
+        """Breaker round 21 (ESC-1058): `Uptime 99.9%, check: (TBD)` went on on the next line, as the ESC-892 rule lets
         an empty bracket-only list go on, so `Grafana check: monitor` under it became its check. Only a dash-led check
         list goes on that way; a plain `check:` never pulls in a following note, so this is the needs-check error.
         Guard: the dash-led `— check: (TBD)` with `monitor (S1)` on the next line still reads monitor."""
@@ -618,8 +618,8 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_002_S2_r21_both_doctor_copies_read_dash_separators_groups_and_known_checks(self):
-        """Breaker round 21 (ESC-897 to ESC-900): both doctor copies read each case alike; the coordinator's own cases
-        read as given. Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced
+        """Breaker round 21 (ESC-897 to ESC-1058): both doctor copies read each case alike; the coordinator's own cases
+        read as given. Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-1061 to ESC-1063) replaced
         round 21's "the first known dash-led check wins": the ESC-899 Payment case, an unknown dash-led check before
         `— check: test`, is now the needs-check error, and `-- check: test` with a `— check: monitor` line under it
         reads test (the line is a note, or the union of two known checks, which holds test)."""
@@ -647,8 +647,8 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                    "across 1,000 replays — check: test (S3)\n", "NFR-004", error),
                   ("ESC-899 guard: no known dash-led check", f"{self.R21_LOGIN} — check: tests — check: e2e\n",
                    "NFR-001", error),
-                  ("ESC-900 check: (TBD)", f"{self.R21_TBD}\n  Grafana check: monitor\n", "NFR-001", error),
-                  ("ESC-900 check: (TBD), lazy", f"{self.R21_TBD}\nGrafana check: monitor\n", "NFR-001", error),
+                  ("ESC-1058 check: (TBD)", f"{self.R21_TBD}\n  Grafana check: monitor\n", "NFR-001", error),
+                  ("ESC-1058 check: (TBD), lazy", f"{self.R21_TBD}\nGrafana check: monitor\n", "NFR-001", error),
                   ("guard: the ESC-892 dash-led bracket-only list", f"{self.R21_LOGIN} — check: (TBD)\n  monitor (S1)\n",
                    "NFR-001", "monitor")]
         for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
@@ -668,7 +668,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
         `-- check: test` with `— check: monitor` wrapped under it read as monitor, so QUAL-1 was silent; a test after a
         bracketed or struck check, or after a wrapped bracket line, was a false needs-check error instead of QUAL-1.
         Each reads as test and keeps the QUAL-1 error. Round 21 (ESC-899) also read a test after an unknown dash-led
-        check; Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that: the
+        check; Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-1061 to ESC-1063) replaced that: the
         unknown check is the needs-check error, which no later `— check: test` rescues."""
         self.base()
         self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
@@ -688,7 +688,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
     # ── Breaker round 22 ──
 
     def test_PLAN_002_S2_r22_a_note_never_stands_in_for_a_misspelled_or_placeholder_check(self):
-        """Breaker round 22 (ESC-903, a regression from ESC-899): with "the first dash-led check with a known word
+        """Breaker round 22 (ESC-1061, a regression from ESC-899): with "the first dash-led check with a known word
         wins", a placeholder or misspelled check (`(TBD)`, `...`, `-`, `~~test~~`, `TBD (S1)`, `tests (S1)`, `tests
         (see below`, `e2e`) gave way to a `— check: monitor` that a note under the target, or the same line, held: the
         target read as monitor, so a done story with no test passed in silence. Leo's fail-safe rule: every dash-led
@@ -702,7 +702,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.r22_fail_safe(self.doctor(), "NFR-001", *names)
 
     def test_PLAN_002_S2_r22_an_unknown_dash_led_check_names_itself_and_the_number_is_read_from_the_whole_text(self):
-        """Breaker round 22 (ESC-904): ESC-899's prose shape, `Payment webhooks are idempotent - check: no double
+        """Breaker round 22 (ESC-1062): ESC-899's prose shape, `Payment webhooks are idempotent - check: no double
         charge across 1,000 replays — check: test (S3)`, and its wrapped form, `-- check: no double charge within 24 h`
         with `— check: test (S1)` under it, indented or not. The first read as test, the second was the needs-check
         error plus a false "needs a number" (the 24 h sat after the first dash). Under Leo's fail-safe rule both are
@@ -715,7 +715,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.r22_fail_safe(self.doctor(), "NFR-004", "no double charge")
 
     def test_PLAN_002_S4_r22_several_known_dash_led_checks_are_their_union(self):
-        """Breaker round 22 (ESC-905), end to end: a done story listing NFR-001 with no test citing it. Of two known
+        """Breaker round 22 (ESC-1063), end to end: a done story listing NFR-001 with no test citing it. Of two known
         dash-led checks only the first counted, so `— check: monitor — check: test (S1)` read as monitor and QUAL-1
         stayed silent. Several dash-led checks that all name known words are their union: test plus monitor, in
         either order, keeps the QUAL-1 error and no other."""
@@ -729,7 +729,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
 
     def test_PLAN_002_S2_r22_both_doctor_copies_apply_the_fail_safe_rule(self):
-        """Breaker round 22 (ESC-903 to ESC-905): both doctor copies read each case alike. A placeholder or misspelled
+        """Breaker round 22 (ESC-1061 to ESC-1063): both doctor copies read each case alike. A placeholder or misspelled
         dash-led check, with a known one after it on its line or under it, and ESC-899's prose shape, one line or
         wrapped, are one needs-check error naming the check, with the hint and no number complaint; two known
         dash-led checks are their union, which holds test."""
@@ -754,7 +754,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
     # ── Breaker round 23 ──
 
     def test_PLAN_002_S2_r23_brackets_struck_text_and_check_words_never_supply_the_number(self):
-        """Breaker round 23 (ESC-921, a regression from ESC-904): once the number was read from the target's whole
+        """Breaker round 23 (ESC-921, a regression from ESC-1062): once the number was read from the target's whole
         text, a digit in a bracket after the check (`(e2e)`, `(p95)`, `(k6)`, `(see ADR-7)`, `(PLAN-002.S1)`, `(S1,
         interview 2)`, `(Stripe webhook retried 3x)`) or in struck text (`~~800 ms~~`) stood in for the target's
         number, so a target with none passed. Bracketed groups at any depth, struck text and every check list are
@@ -1083,7 +1083,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                                  ({"NFR-001": "monitor"}, []))
 
     def test_PLAN_002_S2_r26_the_error_says_ids_and_links_do_not_count(self):
-        """Breaker round 26 (ESC-940): `see ESC-012`, `as BOOK-004 says`, `as https://status.example.com/slo2 says` and
+        """Breaker round 26 (ESC-1071): `see ESC-012`, `as BOOK-004 says`, `as https://status.example.com/slo2 says` and
         `see www.example.com/sla2` are the "needs a number" error, but the error did not say why, and a digit is in
         plain sight. When the only digits in the target were in blanked known ids or URLs, the error adds that ids and
         links do not count. Guards: a target with no digit at all, and one whose only number is inside brackets (the

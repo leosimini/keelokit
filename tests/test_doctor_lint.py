@@ -865,10 +865,10 @@ class LintEnforcer:
             self.assertLess(max(len(line) for line in out.splitlines()), 5000)
             self.assertLess(len(out), 300_000)
 
-    # --- Breaker round 11 (past the cap, by Leo's call: ESC-944, ESC-945) ---------------------------------------
+    # --- Breaker round 11 (past the cap, by Leo's call: ESC-1075, ESC-1076) ---------------------------------------
 
     def test_HARN_002_S1_a_listed_file_gone_from_disk_that_a_processor_claims_is_no_unresolved_config(self):
-        """ESC-944: git still lists docs/old.md (deleted or moved without `git rm`); the probe pass threw NoFilesFound
+        """ESC-1075: git still lists docs/old.md (deleted or moved without `git rm`); the probe pass threw NoFilesFound
         and every rule read as "couldn't resolve"."""
         config = ("import markdown from '@eslint/markdown';\n"
                   "export default [{ rules: { 'no-console': 'error' } }, ...markdown.configs.processor];\n")
@@ -895,7 +895,7 @@ class LintEnforcer:
            "@eslint/css@0.14.1", "eslint-plugin-yml@1.19.1", "eslint-plugin-jsonc@2.21.1")  # tests/test_doctor_lint_presets.py's ORDINARY
 
     def test_HARN_002_S1_a_listed_vue_file_gone_from_disk_is_no_unresolved_config(self):
-        """ESC-944 with eslint-plugin-vue's processor on .vue files."""
+        """ESC-1075 with eslint-plugin-vue's processor on .vue files."""
         config = ("import vue from 'eslint-plugin-vue';\n"
                   "export default [...vue.configs['flat/recommended'], { rules: { 'no-console': 'error' } }];\n")
         comp = "<template>\n  <p>hi</p>\n</template>\n<script>\nexport default { name: 'Old' };\n</script>\n"
@@ -908,7 +908,7 @@ class LintEnforcer:
             self.assertEqual(self.rule_lines(out), [], out)
 
     def test_HARN_002_S3_yarn_plug_n_play_is_named_as_unsupported(self):
-        """ESC-945: a Yarn PnP project has no node_modules/eslint, and installing the dependencies changes nothing."""
+        """ESC-1076: a Yarn PnP project has no node_modules/eslint, and installing the dependencies changes nothing."""
         files = {"src/a.js": "export const a = 1;\n", ".pnp.cjs": "#!/usr/bin/env node\n/* stub of Yarn's PnP runtime */\n",
                  "package.json": '{"name": "p", "private": true, "packageManager": "yarn@4.5.0"}\n'}
         for which in self.each():
@@ -920,7 +920,7 @@ class LintEnforcer:
             self.assertIn("nodeLinker: node-modules", line)
             self.assertNotIn("install the project's dependencies", line)
 
-    # --- Breaker round 12 (past the cap, by Leo's call: ESC-955, fail-safe) -------------------------------------
+    # --- Breaker round 12 (past the cap, by Leo's call: ESC-1086, fail-safe) -------------------------------------
 
     OLD_ESLINT = "8.56.0"  # 8.23 to 8.56: no loadESLint, yet the CLI uses eslint.config.js when it exists
 
@@ -933,7 +933,7 @@ class LintEnforcer:
         self.assertIn("flat config", line)
 
     def test_HARN_002_S3_eslint_before_8_57_with_a_flat_config_and_a_leftover_eslintrc_is_unsupported(self):
-        """ESC-955 repro A: the doctor asked the eslintrc class (rule on) while that CLI reads eslint.config.js (rule
+        """ESC-1086 repro A: the doctor asked the eslintrc class (rule on) while that CLI reads eslint.config.js (rule
         off): a false pass."""
         files = {"eslint.config.js": "module.exports = [{ rules: { 'no-console': 'off' } }];\n",
                  ".eslintrc.json": '{ "root": true, "rules": { "no-console": "error" } }\n',
@@ -943,7 +943,7 @@ class LintEnforcer:
             self.assert_old_eslint_flat_config_unsupported(out)
 
     def test_HARN_002_S3_eslint_before_8_57_with_only_a_flat_config_is_unsupported(self):
-        """ESC-955 repro B: a flat config alone read as "No ESLint configuration found"."""
+        """ESC-1086 repro B: a flat config alone read as "No ESLint configuration found"."""
         files = {"eslint.config.js": "module.exports = [{ rules: { 'no-console': 'error' } }];\n",
                  "src/a.js": "console.log(1);\n"}
         for which in self.each():
@@ -951,14 +951,14 @@ class LintEnforcer:
             self.assert_old_eslint_flat_config_unsupported(out)
 
     def test_HARN_002_S1_eslint_before_8_57_with_only_an_eslintrc_is_still_read(self):
-        """ESC-955 guard: without a flat config, ESLint 8.56 keeps today's eslintrc reading."""
+        """ESC-1086 guard: without a flat config, ESLint 8.56 keeps today's eslintrc reading."""
         files = {".eslintrc.json": '{ "root": true, "rules": { "no-console": "error" } }\n', "src/a.js": "console.log(1);\n"}
         for which in self.each():
             out = self.doctor(self.project(which, None, files, eslint=self.OLD_ESLINT))
             self.assertNotIn("couldn't resolve", out)
             self.assertEqual(self.rule_lines(out), [], out)
 
-    # --- Breaker round 13 (by Leo's call: ESC-961, eslintrc mode before 8.57) ------------------------------------
+    # --- Breaker round 13 (by Leo's call: ESC-1092, eslintrc mode before 8.57) ------------------------------------
 
     # `ESLint.configType` exists from 8.57 on. Before it, with no loadESLint and no flat config (29da6aa's check), the
     # doctor reads in eslintrc mode exactly as 8.57 in eslintrc mode does: each check below holds on both versions.
@@ -973,7 +973,7 @@ class LintEnforcer:
                 "test_HARN_002_B6_5_an_eslintrc_eslint_never_loads_is_not_read")
 
     def test_HARN_002_S2_eslint_before_8_57_passes_every_eslintrc_test_8_57_passes(self):
-        """ESC-961: cascade holes and future scopes were lost on 8.56 (the flat path)."""
+        """ESC-1092: cascade holes and future scopes were lost on 8.56 (the flat path)."""
         for name in self.RC_TESTS:
             with self.subTest(name):
                 self.RC_ESLINT = self.OLD_ESLINT
@@ -994,7 +994,7 @@ class LintEnforcer:
                  "module.exports = { rules: { 'no-x': { meta: { type: 'problem' }, create: () => ({}) } } };\n")
 
     def test_HARN_002_S1_eslint_before_8_57_reads_an_eslintrc_beside_a_package_json_naming_eslint(self):
-        """ESC-961 (a): package.json names "eslint ", goes to the probe, whose flat options ESLint 8.56 refuses."""
+        """ESC-1092 (a): package.json names "eslint ", goes to the probe, whose flat options ESLint 8.56 refuses."""
         files = {".eslintrc.json": '{"root":true,"rules":{"no-console":"error"}}\n',
                  "package.json": '{"scripts":{"lint":"eslint ."}}\n', "src/a.js": "console.log(1);\n"}
         for which in self.each():
@@ -1005,7 +1005,7 @@ class LintEnforcer:
                     self.assertEqual(self.rule_lines(out), [], out)
 
     def test_HARN_002_S2_eslint_before_8_57_counts_only_the_scripts_an_eslintrc_lints(self):
-        """ESC-961 (b): a plugin rule off for every script read as enforced on 8.56, README.md counting as linted."""
+        """ESC-1092 (b): a plugin rule off for every script read as enforced on 8.56, README.md counting as linted."""
         rc = ('{"root":true,"plugins":["house"],"rules":{"house/no-x":"error"},'
               '"overrides":[{"files":["*.js"],"rules":{"house/no-x":"off"}}]}\n')
         files = {".eslintrc.json": rc, "src/a.js": "export {};\n", "src/b.js": "export {};\n", "README.md": "# Doc\n"}
@@ -1020,7 +1020,7 @@ class LintEnforcer:
                                      ["  ERROR rule R-1: lint rule 'house/no-x' is not enabled for any file ESLint lints"])
 
     def test_HARN_002_S2_eslint_before_8_57_reports_an_eslintrc_cascade_hole(self):
-        """ESC-961 (c): a nested `root: true` .eslintrc that drops the rule read as no hole on 8.56."""
+        """ESC-1092 (c): a nested `root: true` .eslintrc that drops the rule read as no hole on 8.56."""
         files = {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n', "src/a.js": "export {};\n",
                  "apps/web/.eslintrc.json": '{"root": true}\n', "apps/web/b.js": "console.log(1);\n"}
         for which in self.each():
@@ -1032,7 +1032,7 @@ class LintEnforcer:
                                       "under another config (apps/web/.eslintrc.json): apps/web/b.js"])
 
     def test_HARN_002_S2_eslint_before_8_57_reports_a_comment_hole_under_an_eslintrc(self):
-        """ESC-961: a configuration comment names "eslint ", so the file went to the probe and 8.56 refused it."""
+        """ESC-1092: a configuration comment names "eslint ", so the file went to the probe and 8.56 refused it."""
         files = {".eslintrc.json": '{"root": true, "rules": {"no-console": "error"}}\n', "src/a.js": "export {};\n",
                  "src/c.js": "/* eslint no-console: 'off' */\nconsole.log(1);\n"}
         for which in self.each():
@@ -1043,7 +1043,7 @@ class LintEnforcer:
                                      ["  warn  rule R-1: lint rule 'no-console' is turned off for 1 of 2 files ESLint "
                                       "lints: src/c.js (by a comment in the file)"])
 
-    # --- Breaker round 14 (by Leo's call: ESC-968, ESLint before 8.50 in eslintrc mode is named unsupported) ------
+    # --- Breaker round 14 (by Leo's call: ESC-1007, ESLint before 8.50 in eslintrc mode is named unsupported) ------
 
     # ESLint 8.0 to 8.49 has no SourceCode#applyInlineConfig: a script holding "eslint " goes to the probe pass, which
     # can't say which configuration comments apply. The line names the version limit instead of a bare probe error.
@@ -1052,7 +1052,7 @@ class LintEnforcer:
                "lint-staged.config.js": "module.exports = { '*.js': 'eslint --fix' };\n", "src/b.js": "var b = 2;\n"}
 
     def test_HARN_002_S3_eslint_before_8_50_in_eslintrc_mode_with_a_file_naming_eslint_is_unsupported(self):
-        """ESC-968: every rule read "couldn't resolve" with "this ESLint does not say which configuration comments it
+        """ESC-1007: every rule read "couldn't resolve" with "this ESLint does not say which configuration comments it
         applies", where `eslint .` passes."""
         for which in self.each():
             for version in self.NO_INLINE_ESLINT:
@@ -1065,7 +1065,7 @@ class LintEnforcer:
                     self.assertNotIn("does not say which configuration comments", lines[0])
 
     def test_HARN_002_S1_eslint_8_50_in_eslintrc_mode_with_a_file_naming_eslint_is_read(self):
-        """ESC-968 guard: 8.50 has applyInlineConfig, the same project is healthy."""
+        """ESC-1007 guard: 8.50 has applyInlineConfig, the same project is healthy."""
         for which in self.each():
             out = self.doctor(self.project(which, None, self.ESC_968, eslint="8.50.0"))
             self.assertNotIn("couldn't resolve", out)

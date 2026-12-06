@@ -35,10 +35,10 @@ How it is judged:
 - **Open** is a story with a story file and no live `Story:` commit (none, or only reverted ones). An id with no story
   file is no story: RISKY_NO_STORY already reports its commits. A commit naming a closed and an open story is the open
   one's work (RISKY_AFTER_CLOSE needs every story it names closed): the closed story's round or Decision does not
-  clear it, in `check` or at the release gate (ESC-948); before its close the closed story judges it too, as
-  `check`'s BREAKER_* do (ESC-967). A commit risky only by a closed story's closing rules is no
-  open story's work (ESC-953): at the gate only the closed stories whose closing rules make it risky judge it, and it
-  is refused as BREAKER_STALE of the first that does not cover it, as `check` reads it (ESC-960, ESC-967).
+  clear it, in `check` or at the release gate (ESC-1079); before its close the closed story judges it too, as
+  `check`'s BREAKER_* do (ESC-1006). A commit risky only by a closed story's closing rules is no
+  open story's work (ESC-1084): at the gate only the closed stories whose closing rules make it risky judge it, and it
+  is refused as BREAKER_STALE of the first that does not cover it, as `check` reads it (ESC-1091, ESC-1006).
 - **Risky work** is what the commits change, never the front matter: a commit that changes a path of `risky.toml` (or
   an always-risky one), a merge by its own resolution, as `BREAKER_STALE` reads it. So a throwaway story file whose
   front matter says `risky = false` and touches nothing risky is no way out: its risky commits make it RISKY_OPEN,
@@ -64,7 +64,7 @@ partial or blobless clones are recorded here, not fixed, since the CI's checks j
   made where their target never was, and reverts taken on their word in a partial clone; RISKY_OPEN and the gate do
   not inherit them (ESC-441, ESC-442, ESC-451, ESC-453). The coordinator holds those for HARN-025.
 - The gate's time grows with the square of the closed risky stories it ships: every close gets a full-history walk
-  through round_cover (1000, 2000, 4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (ESC-947).
+  through round_cover (1000, 2000, 4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (ESC-1078).
 - The ledger does not settle work begun before risky.toml arrived the same way in `check` and the gate (ESC-982,
   ESC-985): `check` judges such a commit by the closing rules (ESC-325) and counts a reverted No-story commit, while
   the gate judges only after the rule's start and drops reverted commits. Both sides refuse every commit made after
@@ -74,7 +74,7 @@ partial or blobless clones are recorded here, not fixed, since the CI's checks j
   ship-release does not call it yet (a follow-up story on the coordinator's list).
 
 Does NOT do: change how a closed story's rounds are judged. The gate requires every story judging a commit to cover
-it, so no story's round clears another story's commit (ESC-954, ESC-967).
+it, so no story's round clears another story's commit (ESC-1085, ESC-1006).
 
 ## User story
 As the person who owns the project, I want risky work that reached the trunk under an open story to be visible and
@@ -225,47 +225,47 @@ Scenario: [S8] scripts/release.sh asks the gate first
     `git log`, the bounded revert walk, revert chains and reverts of merges, commits naming two stories, ids with no
     or several files, trailer case, odd tags, `--tip` spellings, the strict and committed since, the pull request's
     merged view, no crash; the summary 0.28 s before and 0.33 s now on this repo, `check` unchanged.
-- Round 13 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 2 findings: ESC-947, ESC-948 · ESC-948 fixed in 432bf4f (tests), 36e1657; ESC-947 recorded as a known limitation (Context), by Leo's call (2026-12-05: fix ESC-948 fail-safe, one more round)
+- Round 13 · head f681b9068dccbfd5dd2a1d68908057a4753a785d · 2 findings: ESC-1078, ESC-1079 · ESC-1079 fixed in 432bf4f (tests), 36e1657; ESC-1078 recorded as a known limitation (Context), by Leo's call (2026-12-05: fix ESC-1079 fail-safe, one more round)
   - Past the cap: round 13 run by Leo's call (2026-12-05: one more round on each release blocker).
-  - ESC-947 (LOW, time): the release gate grows with the square of the closed risky stories it ships (1000, 2000,
+  - ESC-1078 (LOW, time): the release gate grows with the square of the closed risky stories it ships (1000, 2000,
     4000 stories: 1.2, 4.0, 17.0 s); `check` the same through breaker_diffs (that part predates this story).
-  - ESC-948 (LOW): a commit naming a closed story whose round covers it and an open one is RISKY_OPEN for `check`,
+  - ESC-1079 (LOW): a commit naming a closed story whose round covers it and an open one is RISKY_OPEN for `check`,
     the summary and `show`, while the release gate passes it.
   - Held: two open stories on one commit, deciders added later, a reverted close, 345 fuzzed histories with no crash
     and no other disagreement.
-- Round 14 · head 69f04ee9ff50a882445e45ba8baf10cba1bffffb · 2 findings: ESC-953, ESC-954 · ESC-953 fixed in 4009bea (tests), a28536e; ESC-954 recorded under Does NOT do
-  - ESC-953 (LOW, a regression from 36e1657, a false error): a commit naming a closed and an open story that is risky
+- Round 14 · head 69f04ee9ff50a882445e45ba8baf10cba1bffffb · 2 findings: ESC-1084, ESC-1085 · ESC-1084 fixed in 4009bea (tests), a28536e; ESC-1085 recorded under Does NOT do
+  - ESC-1084 (LOW, a regression from 36e1657, a false error): a commit naming a closed and an open story that is risky
     only by a risky.toml widened later under the closed story is refused by the gate as RISKY_OPEN of the open story,
     while `check`, the summary and `show` (the rules in force when it landed) call it not risky. Fixed: the open
     stories judge a commit alone only where it is risky by the rules in force, as `check` reads it.
-  - ESC-954 (LOW, older than 36e1657): closing the open story with no round lifts the gate's refusal, since a commit
+  - ESC-1085 (LOW, older than 36e1657): closing the open story with no round lifts the gate's refusal, since a commit
     naming only closed stories is cleared by any named story's cover; `check` fails it BREAKER_MISSING in CI.
-  - Held: the ESC-948 scenario with a round and a Decision, commits naming only the closed story, the open story
+  - Held: the ESC-1079 scenario with a round and a Decision, commits naming only the closed story, the open story
     closed with its own round, identical copies, release.sh runs the gate first, 220 fuzzed histories with no crash.
-- Round 15 · head a25709052edcb9fd95cc18e5359ca5d46334a3e9 · 1 finding: ESC-960 · fixed in ad073ac (tests), 910f4f6, by Leo's call (2026-12-05: fix, one last round; a Decision if it is not clean)
-  - ESC-960 (LOW, older than 36e1657): a commit risky only by a closed story's closing rules (risky.toml widened
+- Round 15 · head a25709052edcb9fd95cc18e5359ca5d46334a3e9 · 1 finding: ESC-1091 · fixed in ad073ac (tests), 910f4f6, by Leo's call (2026-12-05: fix, one last round; a Decision if it is not clean)
+  - ESC-1091 (LOW, older than 36e1657): a commit risky only by a closed story's closing rules (risky.toml widened
     before that close) that also names an open story is refused at the gate as RISKY_OPEN of whichever id the message
     names first, where `check` says BREAKER_STALE of the closed story; and a round on the open story then clears it at
     the gate while `check` still refuses it in CI.
   - Held: identical copies; 208 fuzzed histories comparing `check`, the summary, `show --json` and the gate (no crash,
-    no exit 2, only the settled two-open-stories case differs); 66 comparing a tag at the tip with `--tip`; ESC-948
-    and ESC-953.
-- Round 16 · head 242227f637b9fff22fd5b68966ebe9a1400c0f3d · 1 finding: ESC-967 · fixed fail-safe in 210299a (tests), 725235b, by Leo's call (2026-12-05: every judging story's cover, another round)
-  - ESC-967 (LOW, older than 36e1657): the gate clears a commit when any judging story's round covers it, so a closed
+    no exit 2, only the settled two-open-stories case differs); 66 comparing a tag at the tip with `--tip`; ESC-1079
+    and ESC-1084.
+- Round 16 · head 242227f637b9fff22fd5b68966ebe9a1400c0f3d · 1 finding: ESC-1006 · fixed fail-safe in 210299a (tests), 725235b, by Leo's call (2026-12-05: every judging story's cover, another round)
+  - ESC-1006 (LOW, older than 36e1657): the gate clears a commit when any judging story's round covers it, so a closed
     story whose own round misses the commit, or that closed with no round, passes the gate on another named story's
-    round (an open one's, or in the ESC-960 branch another closed one's); `check` refuses it in CI as BREAKER_STALE or
-    BREAKER_MISSING. ESC-954's note covers only commits naming closed stories alone that are risky by the rules in force.
-  - Held: ESC-948, ESC-953, ESC-960 as fixed; identical copies; 320 fuzzed histories with no crash or exit 2, the
+    round (an open one's, or in the ESC-1091 branch another closed one's); `check` refuses it in CI as BREAKER_STALE or
+    BREAKER_MISSING. ESC-1085's note covers only commits naming closed stories alone that are risky by the rules in force.
+  - Held: ESC-1079, ESC-1084, ESC-1091 as fixed; identical copies; 320 fuzzed histories with no crash or exit 2, the
     summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`; the other differences settled or older.
-- Round 17 · head 2b6603d192b833cf1f0df39ad0c2764dd34c1572 · 1 finding: ESC-975 · fixed in d023446 (tests), ec7075a, by Leo's call (2026-12-05: the gate takes check's codes, another round)
-  - ESC-975 (LOW, a label; the verdict agrees): the gate refuses some commits under another code than `check` gives
+- Round 17 · head 2b6603d192b833cf1f0df39ad0c2764dd34c1572 · 1 finding: ESC-1014 · fixed in d023446 (tests), ec7075a, by Leo's call (2026-12-05: the gate takes check's codes, another round)
+  - ESC-1014 (LOW, a label; the verdict agrees): the gate refuses some commits under another code than `check` gives
     for them: a parallel delivery no close reaches reads RISKY_AFTER_CLOSE at the gate where `check` says
     BREAKER_STALE (ESC-379) and RISKY_OPEN; a risky change inside a re-close reads BREAKER_STALE where `check` says
     RISKY_AFTER_CLOSE; an invalid round head followed by a Decision reads BREAKER_UNRESOLVED where `check` says
     BREAKER_STALE.
   - Held: no verdict disagreement between `check` and the gate over about 1,300 fuzzed histories (no false pass, no
     over-block), the summary equal to `check`'s RISKY_OPEN, a tag at the tip equal to `--tip`, no crash or exit 2,
-    the ESC-948, ESC-953, ESC-960 and ESC-967 shapes, own-resolution merges on a risky path.
+    the ESC-1079, ESC-1084, ESC-1091 and ESC-1006 shapes, own-resolution merges on a risky path.
 - Round 18 · head 8c13bb973d2e73e772d1f23d3ef885f0b15e8be2 · 4 findings: ESC-982, ESC-983, ESC-984, ESC-985 · ESC-983 and ESC-984 fixed in 7079d4a (tests), 1441f24; ESC-982 and ESC-985 recorded as known limitations; then Leo's Decision (2026-12-05, only LOW)
   - ESC-982 (LOW, a verdict, only for work begun before the rule): a story in flight when risky.toml arrives, closed
     with a clean round on its branch's commit only; its trunk commit made before the rule is BREAKER_STALE in `check`
@@ -277,7 +277,7 @@ Scenario: [S8] scripts/release.sh asks the gate first
   - ESC-985 (LOW, older than this story): a reverted No-story commit still counts in `check`'s RISKY_NO_STORY while
     the gate, following "reverted commits do not count", passes it.
   - Held: the summary equal to `check`'s RISKY_OPEN in every history, a tag at the tip equal to `--tip`, no false
-    pass or over-block with the rule present from the start, every other gate key one `check` gives, the ESC-948,
-    ESC-953, ESC-960, ESC-967 and ESC-975 shapes, upkeep stories, identical copies, no crash or exit 2.
+    pass or over-block with the rule present from the start, every other gate key one `check` gives, the ESC-1079,
+    ESC-1084, ESC-1091, ESC-1006 and ESC-1014 shapes, upkeep stories, identical copies, no crash or exit 2.
 - Decision · Leo · 2026-12-05 · HARN-027 lands as round 18's fixes left it: ESC-983 and ESC-984 fixed with tests in 7079d4a and 1441f24; ESC-982 and ESC-985 stay known limitations (history from before risky.toml), as does a commit naming both a story closed before the rule and an open story whose round covers it, which the gate refuses (fail-safe) where check passes; no further round (written by Claude under Leo's explicit delegation in chat, 2026-12-05)
 

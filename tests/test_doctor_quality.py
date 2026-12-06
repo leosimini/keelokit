@@ -528,7 +528,7 @@ class QualityDoctorBase(unittest.TestCase):
         self.assertNotIn("a number", error)
 
     # ── Breaker round 21 ──
-    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-900): a dash-led check is `check:` after
+    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-1058): a dash-led check is `check:` after
     # an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;` or a hyphen with spaces;
     # bracketed groups (any depth, an unclosed one to the end of the target's text) and `~~…~~` are dropped before
     # checks are looked for; among the dash-led checks the first one with a known word is the check, and dash-led
@@ -557,26 +557,26 @@ class QualityDoctorBase(unittest.TestCase):
     # lines read as before, groups and strikethrough blanked (ESC-898); every dash-led check in it must name test,
     # monitor or review, or the target is the needs-check error, which names the check and says to write it once; a
     # note never supplies the check; several known dash-led checks are their union; a plain `check:` is the fallback
-    # only with no dash-led check; the number is read from the whole text (ESC-903 to ESC-905).
+    # only with no dash-led check; the number is read from the whole text (ESC-1061 to ESC-1063).
 
     R22_HINT = "write the check once, as '— check: test|monitor|review'"
     R22_ANSWERS = "- [NFR-001] [MUST] Answers within 800 ms"
     R22_UNTIL = "Until then: uptime alert — check: monitor"
     R22_OPS = "(Ops) until the load test exists — check: monitor"
-    # ESC-899's prose shape, on one line and wrapped (ESC-904): its number sits after the first dash.
+    # ESC-899's prose shape, on one line and wrapped (ESC-1062): its number sits after the first dash.
     R22_PAYMENT = "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
                   "— check: test (S3)\n"
     R22_WRAPPED = "- [NFR-004] [MUST] Payment webhooks are idempotent -- check: no double charge within 24 h\n" \
                   "{indent}— check: test (S1)\n"
     R22_PROSE = (("one line", R22_PAYMENT), ("wrapped", R22_WRAPPED.format(indent="  ")),
                  ("wrapped, lazy", R22_WRAPPED.format(indent="")))
-    # Two known dash-led checks, in both orders (ESC-905): their union, which holds test.
+    # Two known dash-led checks, in both orders (ESC-1063): their union, which holds test.
     R22_UNION = (("test, then monitor", f"{R22_ANSWERS} — check: test — check: monitor (S1)\n"),
                  ("monitor, then test", f"{R22_ANSWERS} — check: monitor — check: test (S1)\n"))
 
     def r22_noted(self) -> list[tuple[str, str, tuple[str, ...]]]:
         """A placeholder or misspelled first check with a known one after it, on its line or on a line under it
-        (ESC-903): (case, target, the words the error must name). An empty, dotted, dashed or struck-out check has no
+        (ESC-1061): (case, target, the words the error must name). An empty, dotted, dashed or struck-out check has no
         words to name."""
         cases = [(f"— check: {check}{', lazy' * (not indent)}",
                   f"{self.R22_ANSWERS} — check: {check}\n{indent}{self.R22_UNTIL}\n", ())
@@ -714,7 +714,7 @@ class QualityDoctorBase(unittest.TestCase):
     # prefix is a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or the epic of a story in backlog/stories
     # (ESC-937). A URL ends at whitespace or `<` (ESC-938). `<sup>…</sup>` as a matched pair and URLs starting with
     # `www.` or `ftp://` are blanked too (ESC-939). When the only digits were in blanked known ids or URLs, the "needs a
-    # number" error says that ids and links do not count (ESC-940).
+    # number" error says that ids and links do not count (ESC-1071).
 
     R26_HEAD = "# Constraints\n\n## Quality targets\n"
     # Targets whose number sits in a letters-dash-digits token that is no known id: (case, target). Each passes.
@@ -1170,7 +1170,7 @@ class QualityDoctorTest(QualityDoctorBase):
         ))
 
     def test_PLAN_002_S4_r3_a_python_test_skipped_by_setup_the_module_or_a_bare_skip_proves_nothing(self):
-        """Breaker round 3 (ESC-910): a test skipped by `setUp` calling `self.skipTest(…)`, by `setUpClass` raising
+        """Breaker round 3 (ESC-1068): a test skipped by `setUp` calling `self.skipTest(…)`, by `setUpClass` raising
         SkipTest, by a module-level `raise unittest.SkipTest(…)` or `pytest.skip(…, allow_module_level=True)`, or by a
         bare `skip(…)` from pytest as its first statement counted as active. A test raising an error class that is not
         SkipTest, or a class whose setUp does other work, still counts."""
@@ -1225,7 +1225,7 @@ class QualityDoctorTest(QualityDoctorBase):
         self.healthy(self.doctor())
 
     def test_PLAN_002_S2_r3_an_unclosed_fence_hides_nothing(self):
-        """Breaker round 3 (ESC-911): a ``` fence never closed made the rest of constraints.md an example, so the targets
+        """Breaker round 3 (ESC-1069): a ``` fence never closed made the rest of constraints.md an example, so the targets
         after it were neither read nor checked."""
         self.base()
         fence = "```\n"
@@ -1242,7 +1242,7 @@ class QualityDoctorTest(QualityDoctorBase):
             self.no_error_naming(self.doctor(), "NFR-005")
 
     def test_PLAN_002_S2_r3_a_source_note_with_several_scenarios_is_no_number(self):
-        """Breaker round 3 (ESC-912): the number rule left out `(S1)` but not `(S1, S2)`, so `Pages load fast (S1, S2)`
+        """Breaker round 3 (ESC-1070): the number rule left out `(S1)` but not `(S1, S2)`, so `Pages load fast (S1, S2)`
         passed as a target with a number."""
         self.base()
         self.constraints(old=NFR_3, new=NFR_3 + "- [NFR-004] [MUST] Pages load fast (S1, S2) — check: test\n")
@@ -1932,7 +1932,7 @@ class QualityDoctorTest(QualityDoctorBase):
     # ── Breaker round 14 ──
 
     def test_PLAN_002_S4_r14_the_reader_drops_a_fixme_failing_or_skipif_js_test(self):
-        """Breaker round 14 (ESC-858): a JS/TS test marked fixme still cited its id: inside `test.describe.fixme(…)`, a
+        """Breaker round 14 (ESC-1055): a JS/TS test marked fixme still cited its id: inside `test.describe.fixme(…)`, a
         `describe.skip(…)` or a Vitest `describe.skipIf(cond)(…)`, or with `test.fixme()`, `test.fail()` or
         `test.skip(…)` among its body's top-level statements. As in the Python reader, a title is inactive when its
         test or an enclosing describe is `.skip`, `.fixme`, `.todo`, `.skipIf(…)(…)`, `xit`, `xtest` or `xdescribe`,
@@ -1979,7 +1979,7 @@ class QualityDoctorTest(QualityDoctorBase):
                 self.assertIn(title, self.doctor_titles(text), text)
 
     def test_PLAN_002_S4_r14_a_fixme_failing_or_skipif_js_test_walks_no_journey_and_proves_no_target(self):
-        """Breaker round 14 (ESC-858), end to end: JRN-1 and QUAL-1 passed on a JS test inside `test.describe.fixme`,
+        """Breaker round 14 (ESC-1055), end to end: JRN-1 and QUAL-1 passed on a JS test inside `test.describe.fixme`,
         with an in-body `test.fixme()` or `test.fail()`, or under Vitest's `skipIf`. They keep their errors; an active
         test, a `test.skip` inside an `if` and a `describe.runIf` still prove the target."""
         jrn = "JRN-001 a client books a slot"

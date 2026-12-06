@@ -47,7 +47,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.healthy(self.doctor())
 
     def test_PLAN_001_S1_r11_a_current_value_column_is_never_the_target(self):
-        """Breaker round 11 (ESC-850): in `| Id | Métrica | Valor actual | Meta | Fecha | Cómo se mide |` the reader took
+        """Breaker round 11 (ESC-1047): in `| Id | Métrica | Valor actual | Meta | Fecha | Cómo se mide |` the reader took
         Valor actual as the Target, so `Meta = por definir` passed. A header naming a current value (current, baseline,
         today, actual, hoy, línea base, valor actual) is never the Target column; the Target is the column named target,
         goal, meta, objetivo or objective, case and accents ignored. An English Current value column stays caught."""
@@ -75,7 +75,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.warning_naming(self.doctor(), "metric MET-001", "Target")  # SC-003 has no story here: an error apart
 
     def test_PLAN_001_S1_r11_a_change_log_heading_in_scope_is_a_note_area(self):
-        """Breaker round 11 (ESC-851): change records under `### Change log`, `### Changelog`, `### Revision history`,
+        """Breaker round 11 (ESC-1048): change records under `### Change log`, `### Changelog`, `### Revision history`,
         `### Historial de cambios` or `### Changes since v1` inside Scope got "scope line without an id" or "write it as
         a list item". A heading or label whose text starts with a note word is a note area; the note words now include
         Change log, Changelog, Revision history, Version history, Historial and Historial de cambios. `### Cambios`
@@ -98,7 +98,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.backlog()
 
     def test_PLAN_001_S1_r11_a_scope_line_or_row_without_an_id_points_to_a_notes_heading(self):
-        """Breaker round 11 (ESC-851): a change record under a heading that is no note area (`### Decisions`) got only
+        """Breaker round 11 (ESC-1048): a change record under a heading that is no note area (`### Decisions`) got only
         "scope line without an id" or "write it as a list item". Both errors add: if this is a note or change record,
         put it under a Notes or Changes heading."""
         self.base()
@@ -112,7 +112,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.format_warning(self.doctor(), "SC-010", "write it as a list item", hint)
 
     def test_PLAN_001_S1_r11_a_journey_headings_steps_belong_to_it(self):
-        """Breaker round 11 (ESC-852): `### [JRN-001] Client: book a slot (SC-001, SC-002)` followed by numbered steps
+        """Breaker round 11 (ESC-1049): `### [JRN-001] Client: book a slot (SC-001, SC-002)` followed by numbered steps
         got "journey without an id" on each step, and with the (SC-…) list on the last step the journey named nothing.
         Lines under a journey heading are its steps until the next heading of its level or higher; every SC id in its
         heading or steps counts as named (ESC-845); so does a nested step under a journey list item."""
@@ -160,7 +160,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 12 findings (breaker round 12), reproduced ──
 
     def test_PLAN_001_S1_r12_a_bare_id_mid_line_is_a_reference(self):
-        """Breaker round 12 (ESC-854, a regression from ESC-842): a prose note naming a defined id mid-line
+        """Breaker round 12 (ESC-1051, a regression from ESC-842): a prose note naming a defined id mid-line
         (`Bookings (MET-001) are counted from the booking event.` under the metrics table, `Everything below waits
         until SC-001 has run for a month.` in Scope) got "not read, write it as …". The closing check flags a bare id
         only in a definition shape: it starts a heading or a list item, it is bold, or it is followed directly by a
@@ -209,7 +209,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.healthy(self.doctor())
 
     def test_PLAN_001_S1_r12_a_malformed_id_is_caught_on_every_path(self):
-        """Breaker round 12 (ESC-855): a malformed id on a nested item (`  - [sc-004] (should) …`), a plain line
+        """Breaker round 12 (ESC-1052): a malformed id on a nested item (`  - [sc-004] (should) …`), a plain line
         (`[SC_004] (should) …` in In, `[jrn-002] Owner: …` under Key journeys) or a heading passed silently, so an
         unserved line passed. Id detection is case-insensitive and accepts `_`, a space or no separator on every path;
         anything not exactly SC-nnn, JRN-nnn or MET-nnn gets the malformed-id error naming the canonical form."""
@@ -229,10 +229,10 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.format_warning(self.doctor(), "malformed", canonical)
 
     def test_PLAN_001_S1_r12_a_journey_title_line_owns_the_steps_below_it(self):
-        """Breaker round 12 (ESC-856): a bold journey title `**[JRN-001] Client books a slot from the phone**` followed
+        """Breaker round 12 (ESC-1053): a bold journey title `**[JRN-001] Client books a slot from the phone**` followed
         by numbered steps got "journey without an id" on each step and named nothing. A journey defined by a line that
         is no list item (bold or plain) owns the list after it as its steps, up to the next journey or heading; every SC
-        id in the steps counts (ESC-852). A `### [JRN-001]` heading with steps still works."""
+        id in the steps counts (ESC-1049). A `### [JRN-001]` heading with steps still works."""
         self.base()
         jrn = ("- [JRN-001] Client: book a slot from the phone — open the link → pick a slot → confirm → get the reminder "
                "(SC-001, SC-002)\n")
@@ -257,7 +257,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.error_naming(out, "journey JRN-002", "no story")
 
     def test_PLAN_001_S2_r12_an_italic_or_plain_label_alone_on_its_line_is_read(self):
-        """Breaker round 12 (ESC-857): in Scope `*Later:*`, `_Later:_`, `***Later:***` or a plain `Later` was no label,
+        """Breaker round 12 (ESC-1054): in Scope `*Later:*`, `_Later:_`, `***Later:***` or a plain `Later` was no label,
         so its lines stayed in the bucket above: a Later line read as In, an Out line as Later. A non-list line that is
         only emphasized text (any emphasis), or whose whole text (colon stripped) is a bucket word, is a label line: a
         bucket, a note area for a note word, or the unknown-label error. Prose (`Later we may add payments.`) is no
@@ -295,7 +295,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 13 findings (breaker round 13), reproduced ──
 
     def test_PLAN_001_S1_r13_a_changes_table_keyed_by_id_is_no_metrics_table(self):
-        """Breaker round 13 (ESC-860): a Changes table keyed by id (`| Id | Change | Date |` with `| MET-001 | target
+        """Breaker round 13 (ESC-1057): a Changes table keyed by id (`| Id | Change | Date |` with `| MET-001 | target
         raised … |`) under `## Changes` or `### Changes` was read as a metrics table: missing Target and How columns,
         MET-001 defined twice, an SC row a malformed metric id. A table in a note area is never a metrics table; its ids
         are references, each defined somewhere (ESC-849)."""
@@ -362,7 +362,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.format_warning(self.doctor(), "MET-004")
 
     def test_PLAN_001_S1_r13_an_emphasized_sentence_in_scope_is_prose(self):
-        """Breaker round 13 (ESC-862, narrowing ESC-857): an italic sentence in Scope (`*Prices include VAT.*`,
+        """Breaker round 13 (ESC-862, narrowing ESC-1054): an italic sentence in Scope (`*Prices include VAT.*`,
         `*Everything below is for the client's phone.*`, `*Note: everything below …*`) was an unknown bucket label that
         closed the region, or a note area that swallowed the lines after it. An emphasis-only line is a label only when
         its text ends with a colon or is a bucket or note word alone; any other emphasized sentence is prose: no error,
@@ -457,7 +457,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         kind prints that mistake's warning, has no error, and `doctor --ci` exits 0; so does the template with every
         mistake at once. Only an unserved In line, an open story serving a Later, Out or unknown-label line, and an
         undefined id stay errors (the other r14 cases).
-        Updated by Leo's cut-back decision (2026-12-05, ESC-906): "an id under no bucket label" that no story serves is
+        Updated by Leo's cut-back decision (2026-12-05, ESC-1064): "an id under no bucket label" that no story serves is
         no longer a format mistake but the ERROR "sits under no bucket label and no story serves it", alone and in
         "every mistake at once"; every other mistake is still a warning that exits 0.
         Replaced by Leo's fail-safe decision (round 19, ESC-932) for the unknown bucket label: it stays a warning, and
@@ -510,7 +510,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         self.healthy(run.stdout)
         self.assertEqual(run.returncode, 0, run.stdout)
         everything = full
-        loose = "an id under no bucket label"  # Leo's cut-back decision: an error, not a format mistake (ESC-906)
+        loose = "an id under no bucket label"  # Leo's cut-back decision: an error, not a format mistake (ESC-1064)
         for kind, old, new, words in mistakes:
             with self.subTest(kind):
                 # the journey naming no line is served: unserved, it would be an error of its own
@@ -537,7 +537,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             for kind, _, _, words in mistakes:
                 if kind != loose:
                     self.warning_naming(run.stdout, *words)
-            self.assert_loose(run.stdout, unserved=["SC-008", "SC-030"])  # the errors: SC-008, SC-030 (ESC-906, 932)
+            self.assert_loose(run.stdout, unserved=["SC-008", "SC-030"])  # the errors: SC-008, SC-030 (ESC-1064, 932)
             self.assertEqual(run.returncode, 1, f"INV-006: an error means a non-zero exit\n{run.stdout}")
 
     def test_PLAN_001_S3_r14_an_in_line_with_no_priority_and_no_story_is_an_error(self):
@@ -912,7 +912,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         `Dentro (MVP):`, `Después:`, `Fuera:`), every id was "under no bucket label" and the journey and stories got
         five "doesn't define" errors. A plain line that is only a known bucket label with its colon is a label in any
         section, and opens its bucket region as under Scope.
-        Replaced by Leo's cut-back decision (2026-12-05, ESC-906): a plain label opens a bucket only inside the Scope
+        Replaced by Leo's cut-back decision (2026-12-05, ESC-1064): a plain label opens a bucket only inside the Scope
         section, and the no-Scope rule is dropped. Under a renamed section the plain labels open nothing: every SC id
         is loose, a story serving one gets "sits under no bucket label", one no story serves gets "sits under no bucket
         label and no story serves it", and nothing is "doesn't define" (the inputs are unchanged)."""
@@ -957,7 +957,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         define" errors for the journey naming them and the stories serving them. An id defined under no bucket label is
         still defined: never "doesn't define" or "defined nowhere". A journey naming it gets a warning; a story serving
         it gets the error "serves SC-001, which sits under no bucket label: put it under In, Later or Out".
-        "served by no story" replaced by Leo's cut-back decision (2026-12-05, ESC-906): a loose id no story serves is
+        "served by no story" replaced by Leo's cut-back decision (2026-12-05, ESC-1064): a loose id no story serves is
         the ERROR "sits under no bucket label and no story serves it", no longer a warning (the inputs are unchanged)."""
         self.base()
         text = PRD.replace("## Scope\n**In (MVP):**\n", "## Features\n")
@@ -1131,7 +1131,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         pre-pass took `## Out of scope` (or a title like `# Shop — MVP scope` over `## Key journeys`) for the Scope
         section, so the plain labels under Features opened nothing: the unserved In line SC-002 passed and a story serving SC-010 was not
         told it is Later. A bucket heading or a level 1 title is not the Scope section.
-        Replaced by Leo's cut-back decision (2026-12-05, ESC-906, ESC-908): plain labels outside the Scope section open
+        Replaced by Leo's cut-back decision (2026-12-05, ESC-1064, ESC-1066): plain labels outside the Scope section open
         nothing, with or without a Scope section elsewhere, so under `## Features` SC-001, SC-002 and SC-010 are loose:
         A-001 gets "sits under no bucket label", SC-002 and SC-010 get "sits under no bucket label and no story serves
         it", and C-001 serving SC-010 gets "sits under no bucket label". For the title `# Shop — MVP scope` (the title
@@ -1172,14 +1172,14 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 19 findings (breaker round 18 on fadc901), reproduced ──
 
     def test_PLAN_001_S3_r19_a_note_journey_or_bucket_heading_naming_scope_is_not_the_scope_section(self):
-        """Breaker round 18 on fadc901 (ESC-901, HIGH): `## Features` holds plain `In:` and `Later:` labels, and
+        """Breaker round 18 on fadc901 (ESC-1059, HIGH): `## Features` holds plain `In:` and `Later:` labels, and
         `## Risks and scope creep` follows. ESC-896's pre-pass counted any heading of level 2 or deeper the scope
         pattern matches, so a note heading naming scope (`## Risks and scope creep`, `## Changes to scope`,
         `## Open questions about scope`), `### Scope of the journeys` under Key journeys, or `### Not in scope` made the
         PRD count as scoped: the plain labels under Features opened nothing and the unserved In line SC-002 passed
         silently. None of them is a Scope heading: with SC-002 unserved the doctor gives the ERROR, and with every In
         line served the PRD is healthy.
-        Replaced by Leo's cut-back decision (2026-12-05, ESC-906, ESC-907): scope now wins over note and journeys words,
+        Replaced by Leo's cut-back decision (2026-12-05, ESC-1064, ESC-1065): scope now wins over note and journeys words,
         and plain labels outside the Scope section open nothing whatever the rest of the PRD holds, so the plain labels
         under `## Features` open nothing: A-001 and B-001 get "sits under no bucket label", SC-010 (and SC-002 when
         unserved) gets "sits under no bucket label and no story serves it", and JRN-001 stays defined (the inputs are
@@ -1193,7 +1193,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                                   served=[("A-001", "SC-001")], unserved=["SC-002", "SC-010"])
 
     def test_PLAN_001_S3_r19_a_nested_scope_heading_is_the_scope_section(self):
-        """Breaker round 18 on fadc901 (ESC-901): a nested `### Scope` under `## Requirements` (or `### Alcance` under
+        """Breaker round 18 on fadc901 (ESC-1059): a nested `### Scope` under `## Requirements` (or `### Alcance` under
         `## Producto`) made the PRD count as scoped, but the main loop changes the section only at a level 1 or 2
         heading, so the plain `In:` and `Later:` labels under it opened nothing: an unserved In line passed and a story
         serving SC-010 was told it sits under no bucket label. With one definition of the Scope section the nested
@@ -1209,7 +1209,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.error_naming(out, "C-001", "SC-010", "puts in Later")
 
     def test_PLAN_001_S3_r19_a_level_1_scope_heading_that_is_not_the_title_is_the_scope_section(self):
-        """Breaker round 18 on fadc901 (ESC-902): in a PRD whose sections are all level 1, `# Overview` holds `Next:`
+        """Breaker round 18 on fadc901 (ESC-1060): in a PRD whose sections are all level 1, `# Overview` holds `Next:`
         and `- [SC-002] reminders`, and `# Scope` (or a setext `Scope` over equals signs) holds `**In:**` with SC-001
         (must) and SC-002 (should). ESC-896's pre-pass skipped every level 1 heading, so the PRD counted as unscoped,
         `Next:` opened a Later region and SC-002 was first defined there: the unserved In line passed silently, and a
@@ -1228,7 +1228,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 20 findings (breaker round 19 on a7fabf1) and Leo's cut-back decision, reproduced ──
 
     def test_PLAN_001_S2_r20_a_scope_heading_with_a_note_word_is_the_scope_section(self):
-        """Breaker round 19 on a7fabf1 (ESC-906, HIGH): `## Key journeys`, then `## Context and scope` over plain
+        """Breaker round 19 on a7fabf1 (ESC-1064, HIGH): `## Key journeys`, then `## Context and scope` over plain
         `In (MVP):` with SC-001 (must) and SC-002 (should) and `Later:` with SC-010. The heading starts with a note word,
         so it was a note area and not the Scope section: the plain labels opened nothing and the healthy PRD got an
         error for every correct story. Scope wins over note words: `## Context and scope`, `## Contexto y alcance` and
@@ -1252,7 +1252,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.error_naming(out, "BOOK-002", "SC-020", "puts in Out")
 
     def test_PLAN_001_S3_r20_a_scope_heading_with_a_journeys_word_is_the_scope_section(self):
-        """Breaker round 19 on a7fabf1 (ESC-907, MEDIUM): the same PRD with SC-002 (must) under `## Scope and user
+        """Breaker round 19 on a7fabf1 (ESC-1065, MEDIUM): the same PRD with SC-002 (must) under `## Scope and user
         flows`, `## Scope & key journeys` or `## Alcance y recorridos`. The journeys word won, so the plain labels
         opened nothing and the two In lines were loose: with one story serving only JRN-001, both unserved must lines
         passed with warnings. Scope wins over journeys words: each unserved must line is the ERROR "(must) is served by
@@ -1269,7 +1269,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.healthy(self.r17_project(text, BOOK_001='["SC-001", "JRN-001"]', BOOK_002='["SC-002"]'))
 
     def test_PLAN_001_S3_r20_a_title_naming_scope_does_not_swallow_key_journeys(self):
-        """Breaker round 19 on a7fabf1 (ESC-908, MEDIUM): YAML front matter (`---` / `status: approved` / `---`) or a
+        """Breaker round 19 on a7fabf1 (ESC-1066, MEDIUM): YAML front matter (`---` / `status: approved` / `---`) or a
         tag line (`#prd #approved`) before the title `# Shop — MVP scope` made the title no longer the first heading, so
         it became a Scope heading whose section ran over the whole PRD: `Later:` under `## Key journeys` opened a Later
         region and the unserved journey JRN-002 under it passed. The title heuristic is dropped; what is pinned here is
@@ -1292,7 +1292,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                                               B_001='["SC-002"]'))
 
     def test_PLAN_001_S3_r20_an_indented_line_inside_a_list_item_is_never_a_label(self):
-        """Breaker round 19 on a7fabf1 (ESC-909, MEDIUM): under `## Scope`, `**In (MVP):**` holds
+        """Breaker round 19 on a7fabf1 (ESC-1067, MEDIUM): under `## Scope`, `**In (MVP):**` holds
         `- [SC-001] (must) Book`, then indented inside that item `  Not in scope:` and `  - recurring bookings`, then
         `- [SC-002] (must) Reminder`. The indented line was read as a label: `Not in scope:` moved SC-002 to Out, and
         `Excluded:` (an unknown label) left it under no bucket, so the unserved must line passed and BOOK-002 serving
@@ -1307,7 +1307,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                                   "SC-002 (must) is served by no story")
 
     def test_PLAN_001_S3_r20_a_loose_id_no_story_serves_is_an_error(self):
-        """Leo's cut-back decision (ESC-906, fail-safe): `## Features` holds plain `In:` with `- [SC-001] Book` and
+        """Leo's cut-back decision (ESC-1064, fail-safe): `## Features` holds plain `In:` with `- [SC-001] Book` and
         `- [SC-002] Reminder`, and the PRD has no Scope section. The plain label opens nothing, so both ids are loose.
         A-001 serving SC-001 gets "sits under no bucket label"; SC-002, served by no story, gets the ERROR "SC-002 sits
         under no bucket label and no story serves it: put it under In, Later or Out"; SC-001 gets no second error."""
@@ -1338,7 +1338,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     def test_PLAN_001_S3_r21_a_level_1_scope_heading_is_a_title_only_when_its_region_holds_a_scope_heading(self):
         """Breaker round 20 on 9332d38 (ESC-931, MEDIUM, a regression): in a PRD whose sections are level 1,
         `# Scope` holds plain `In:` (SC-001 and SC-002, both must) and `Later:` (SC-010), and `# Risks` holds
-        `## Scope creep`. ESC-902's rule kept a level 1 Scope heading only when no deeper Scope heading existed, so
+        `## Scope creep`. ESC-1060's rule kept a level 1 Scope heading only when no deeper Scope heading existed, so
         `## Scope creep` under Risks made `# Scope` no Scope section: its plain labels opened nothing. Refined: a level 1
         Scope heading is a title, not the Scope section, only when its own region holds another Scope heading;
         otherwise it is the Scope section. `## Scope creep` (or `## Scope changes` at the end) lies under `# Risks`, so
@@ -1462,11 +1462,11 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_001_S3_r22_a_lazy_continuation_line_never_closes_a_bucket(self):
-        """Breaker round 21 on 29b0044 (ESC-936, LOW), reverted in round 23 (ESC-941): under `**In (MVP):**`,
+        """Breaker round 21 on 29b0044 (ESC-936, LOW), reverted in round 23 (ESC-1072): under `**In (MVP):**`,
         `- [SC-001] (must) The form fills in` is followed with no blank line by the unindented `the fields below:`, then
         `  - name` and `- [SC-002] (must) Remind`. Round 22 made such a lazy continuation line never close a bucket
         region, but that let a real label naming no bucket (`Not now:`, `Must have for the owner:`) right after an item
-        keep the ids under it in the bucket above (breaker round 22, ESC-941). The coordinator reverted ESC-936: the
+        keep the ids under it in the bucket above (breaker round 22, ESC-1072). The coordinator reverted ESC-936: the
         colon line closes the region again, as at 29b0044, so SC-002 is loose. The correct story serving SC-002 gets the
         clear error "serves SC-002, which sits under no bucket label", and with only SC-001 served it is the loose-id
         error. The name is kept as the escape log cites it; the story's "Does NOT do" records the limit."""
@@ -1491,7 +1491,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 23 findings (breaker round 22 on e39dcf8), reproduced ──
 
     def test_PLAN_001_S3_r23_a_colon_line_naming_no_bucket_right_after_an_item_closes_the_bucket(self):
-        """Breaker round 22 on e39dcf8 (ESC-941, HIGH, a regression from ESC-936): under `## Scope`, plain `In:` holds
+        """Breaker round 22 on e39dcf8 (ESC-1072, HIGH, a regression from ESC-936): under `## Scope`, plain `In:` holds
         `- [SC-001] (must) Book`, then with no blank line `Not now:` (or `Nice to have:`, `Won't do:`, `Deseables:`,
         `*Not now:*`) holds `- [SC-002] Online payment`. ESC-936 read the label as a lazy continuation of the item, so
         it never closed the In region: SC-002 stayed In, and B-001 serving a line the founder put off got no error.
@@ -1504,7 +1504,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                                   served=[("B-001", "SC-002")])
 
     def test_PLAN_001_S3_r23_a_must_line_under_a_colon_line_after_later_is_not_later(self):
-        """Breaker round 22 on e39dcf8 (ESC-941, HIGH): under `## Scope`, `In:` holds `- [SC-001] (must) Book`, `Later:`
+        """Breaker round 22 on e39dcf8 (ESC-1072, HIGH): under `## Scope`, `In:` holds `- [SC-001] (must) Book`, `Later:`
         holds `- [SC-010] Pay`, then with no blank line `Must have for the owner:` holds `- [SC-002] (must) Owner
         dashboard`. ESC-936 kept the Later region open over the colon line, so the must line became Later and, served by
         no story, passed in silence. Reverted: the line closes the Later region, SC-002 is loose, and unserved it is the
@@ -1514,7 +1514,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
         self.assert_loose(self.r17_project(text, A_001='["SC-001", "JRN-001"]'), unserved=["SC-002"])
 
     def test_PLAN_001_S2_r23_a_scope_heading_that_opens_no_bucket_holds_references(self):
-        """Breaker round 22 on e39dcf8 (ESC-942, MEDIUM, a regression from ESC-934): `## Features` holds bold
+        """Breaker round 22 on e39dcf8 (ESC-1073, MEDIUM, a regression from ESC-934): `## Features` holds bold
         `**In (MVP):**` (SC-001 and SC-002, both must) and `**Later:**` (SC-010), and `## Scope changes` after it holds
         `- [SC-010] moved from In to Later on 2026-11-01`. `## Scope changes` names scope, so it was read as the Scope
         section, and its loose SC-010 beat the Later definition: the healthy PRD got the loose-id error. Narrowed: a
@@ -1539,7 +1539,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_001_S2_r24_a_release_plan_loses_to_the_scope_lines_outside_a_scope_section(self):
-        """Breaker round 23 on 186ba68 (ESC-949, MEDIUM): `## Key journeys`, then `## Milestones` with `**Next:**` and
+        """Breaker round 23 on 186ba68 (ESC-1080, MEDIUM): `## Key journeys`, then `## Milestones` with `**Next:**` and
         `- [SC-002] reminders, in week two`, then `## Features` with `**In (MVP):**` (SC-001 and SC-002, both must) and
         `**Later:**` (SC-010); or the same lines under bucket headings `## In scope` / `## Later` after a prose-only
         `## Scope`. The first definition won, so SC-002 read as Later: B-001, which serves the must line SC-002, got
@@ -1562,7 +1562,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.assertEqual(self.prd_buckets().get("SC-002"), "In")
 
     def test_PLAN_001_S3_r24_an_unserved_must_line_is_an_error_whatever_a_release_plan_says(self):
-        """Breaker round 23 on 186ba68 (ESC-949, MEDIUM): the PRDs of
+        """Breaker round 23 on 186ba68 (ESC-1080, MEDIUM): the PRDs of
         test_PLAN_001_S2_r24_a_release_plan_loses_to_the_scope_lines_outside_a_scope_section with no B-001. SC-002 read
         as Later, so the unserved must line passed with only a "defined twice" warning. The release plan loses: the one
         ERROR is "SC-002 (must) is served by no story", and SC-010 under Later gives none."""
@@ -1575,9 +1575,9 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.no_complaint_naming(out, "defined twice")
 
     def test_PLAN_001_S3_r24_a_release_plan_loses_to_a_scope_section_that_opens_no_bucket(self):
-        """Breaker round 23 on 186ba68 (ESC-950, LOW, a regression from e39dcf8): `## Key journeys`, then `## Scope`
+        """Breaker round 23 on 186ba68 (ESC-1081, LOW, a regression from e39dcf8): `## Key journeys`, then `## Scope`
         with `- [SC-001] (must) Book` and `- [SC-002] (must) Remind` under no bucket label, and `## Roadmap` with
-        `**Next:**` and `- [SC-002] reminders in phase 2`, after Scope or before it. Since ESC-942 a Scope section that
+        `**Next:**` and `- [SC-002] reminders in phase 2`, after Scope or before it. Since ESC-1073 a Scope section that
         opens no bucket holds references, so the roadmap made SC-002 Later and ESC-934's fail-safe error was lost. The
         release plan loses: SC-002 is loose again, so unserved it is the ERROR "SC-002 sits under no bucket label and no
         story serves it", next to A-001's loose story error for SC-001, and nothing says "puts in Later"."""
@@ -1592,7 +1592,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.assertNotEqual(self.prd_buckets().get("SC-002"), "Later")
 
     def test_PLAN_001_S2_r24_an_id_only_in_a_release_plan_keeps_its_verdict(self):
-        """Guard for ESC-949: an id defined only in `## Milestones` under `**Next:**` (`- [SC-002] reminders, in week
+        """Guard for ESC-1080: an id defined only in `## Milestones` under `**Next:**` (`- [SC-002] reminders, in week
         two`), with `## Features` holding `**In (MVP):**` and SC-001 only, is Later as at 186ba68: unserved it gives no
         complaint, and B-001 serving it gets "serves SC-002, which docs/prd.md puts in Later"."""
         text = self.R23_JOURNEYS + self.r24_plan() + "## Features\n**In (MVP):**\n- [SC-001] (must) Book\n"
@@ -1607,7 +1607,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.assertEqual(len(errors_in(out)), 1, out)
 
     def test_PLAN_001_S1_r24_many_scope_headings_are_read_in_linear_time(self):
-        """Breaker round 23 on 186ba68 (ESC-952, LOW): the empty-Scope check copied the headings after each Scope
+        """Breaker round 23 on 186ba68 (ESC-1083, LOW): the empty-Scope check copied the headings after each Scope
         heading, so `## Scope` over 80000 `### Scope note i` headings, or 80000 `## Scope i` headings, took about 17 s
         (e39dcf8: about 1 s, a plain run about 0.5 s, measured alone). The padded PRD may take at most 5 s more than the
         plain one, a generous bound as test_PLAN_001_S1_r6_a_long_line_after_a_table_row_is_read_in_linear_time sets
@@ -1636,7 +1636,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 25 findings (breaker round 24 on 6d2cd1f), reproduced ──
 
     def test_PLAN_001_S3_r25_a_plan_word_group_inside_scope_does_not_hide_an_unserved_should_line(self):
-        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH, a regression from 64de52f): `## Roadmap` with `**Phase 2:**` and
+        """Breaker round 24 on 6d2cd1f (ESC-1001, HIGH, a regression from 64de52f): `## Roadmap` with `**Phase 2:**` and
         `- [SC-004] Like a post`, then `## Scope` with `**In (MVP):**`, a `### Profile` group (SC-001, must) and a group
         named by a release-plan word (`### Timeline`, `### Milestones`, `### Releases`, `### Lanzamientos`…) holding
         SC-003 (must) and SC-004 (should). Every heading naming a plan word counted as a release plan, the group inside
@@ -1650,7 +1650,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.assertEqual(len(errors_in(feed)), 1, feed)
 
     def test_PLAN_001_S2_r25_a_plan_word_group_inside_scope_keeps_its_lines_in(self):
-        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH): the Scope of
+        """Breaker round 24 on 6d2cd1f (ESC-1001, HIGH): the Scope of
         test_PLAN_001_S3_r25_a_plan_word_group_inside_scope_does_not_hide_an_unserved_should_line with no roadmap, and
         `## Acceptance criteria` after it with `- [SC-003] posts load in under 2 s`. The group named by a plan word was
         read as a release plan, so its SC-003 lost to the acceptance-criteria line, a loose one, and B-001, which serves
@@ -1663,7 +1663,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
             self.healthy(feed)
 
     def test_PLAN_001_S3_r25_a_scope_nested_under_a_release_plan_stays_scope(self):
-        """Breaker round 24 on 6d2cd1f (ESC-962, HIGH): `## Release plan` holds `### MVP scope` with `**In (MVP):**`
+        """Breaker round 24 on 6d2cd1f (ESC-1001, HIGH): `## Release plan` holds `### MVP scope` with `**In (MVP):**`
         (`- [SC-001] (must) Book`) and `**Later:**` (`- [SC-010] Pay`), and `## Milestones` with `**Next:**` and
         `- [SC-001] in week two` stands before or after it. The Scope section sat inside a release plan, so its lines
         lost to the Milestones line. A Scope section nested under a release-plan heading stays Scope, and Scope wins as
@@ -1688,7 +1688,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 26 findings (breaker round 25 on 1d108c2), reproduced ──
 
     def test_PLAN_001_S3_r26_a_title_naming_scope_does_not_hide_an_unserved_should_line(self):
-        """Breaker round 25 on 1d108c2 (ESC-973, MEDIUM, a regression from 9a0848d): `# Project scope: Shop booking`,
+        """Breaker round 25 on 1d108c2 (ESC-1012, MEDIUM, a regression from 9a0848d): `# Project scope: Shop booking`,
         `## Key journeys`, `## Timeline` with `**Next (Q2):**` and `- [SC-002] Reminder`, then `## In scope` (SC-001
         must, SC-002 should) and `## Out of scope` (SC-020); likewise `## Roadmap` before `## Features` with bold labels,
         and in Spanish `# Documento de alcance — Reservas` with `## Hoja de ruta` and `**Próximamente:**`. With no
@@ -1709,7 +1709,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.assertEqual(errors_in(out), errors_in(control), f"# {scoped}:\n{out}\n# {plain}:\n{control}")
 
     def test_PLAN_001_S2_r26_a_title_naming_scope_keeps_a_served_should_line_in(self):
-        """Breaker round 25 on 1d108c2 (ESC-973, MEDIUM): the PRDs of
+        """Breaker round 25 on 1d108c2 (ESC-1012, MEDIUM): the PRDs of
         test_PLAN_001_S3_r26_a_title_naming_scope_does_not_hide_an_unserved_should_line with B-001 serving SC-002. The
         plan's Later line won, so B-001 got "serves SC-002, which docs/prd.md puts in Later". As with the title `# Shop
         booking`: healthy, SC-002 In in read_prd()["scope"], no "puts in Later", no "defined twice"."""
@@ -1723,7 +1723,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.assertEqual(self.prd_buckets().get("SC-002"), "In")
 
     def test_PLAN_001_S3_r26_an_id_cited_in_another_section_does_not_move_a_plan_line(self):
-        """Breaker round 25 on 1d108c2 (ESC-974, MEDIUM, a false error from 64de52f): `## Scope` with `**In (MVP):**`
+        """Breaker round 25 on 1d108c2 (ESC-1013, MEDIUM, a false error from 64de52f): `## Scope` with `**In (MVP):**`
         (SC-001, must) and `**Out (explicitly):**` (SC-020), `## Roadmap` with `**Later:**` and `- [SC-010] Online
         payment`, and `## Dependencies` with `- [SC-010] needs a Stripe account`; the two last sections swapped;
         `## Acceptance criteria` instead of Dependencies; and with `## Features` and bold labels instead of a Scope
@@ -1739,7 +1739,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                 self.assertEqual(self.prd_buckets().get("SC-010"), "Later")
 
     def test_PLAN_001_S2_r26_a_story_serving_a_plan_line_cited_elsewhere_gets_the_later_error(self):
-        """Breaker round 25 on 1d108c2 (ESC-974, MEDIUM): the PRDs of
+        """Breaker round 25 on 1d108c2 (ESC-1013, MEDIUM): the PRDs of
         test_PLAN_001_S3_r26_an_id_cited_in_another_section_does_not_move_a_plan_line with B-001 serving SC-010. The
         cited line made SC-010 loose, so B-001 got "serves SC-010, which sits under no bucket label". The plan line's
         bucket stands: the one ERROR is "serves SC-010, which docs/prd.md puts in Later", as
@@ -1753,7 +1753,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
     # ── Round 27 findings (breaker round 26 on 75c8c85), reproduced ──
 
     def test_PLAN_001_S3_r27_front_matter_or_a_tag_line_does_not_hide_an_unserved_should_line(self):
-        """Breaker round 26 on 75c8c85 (ESC-979, MEDIUM, ESC-973 again): YAML front matter (`---` / `title: Shop` /
+        """Breaker round 26 on 75c8c85 (ESC-1018, MEDIUM, ESC-1012 again): YAML front matter (`---` / `title: Shop` /
         `---`), a tag line `#prd #draft`, or both, above `# Project scope: Shop booking`, then `## Key journeys`,
         `## Roadmap` with `**Next:**` and `- [SC-002] Reminder`, and `## Features` with `**In (MVP):**` (SC-001 must,
         SC-002 should); and in Spanish above `# Documento de alcance — Reservas` with `## Hoja de ruta`. The closing
@@ -1775,7 +1775,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                     self.assertEqual(errors_in(out), errors_in(control), f"{case}:\n{out}\nnone:\n{control}")
 
     def test_PLAN_001_S2_r27_front_matter_or_a_tag_line_keeps_a_served_should_line_in(self):
-        """Breaker round 26 on 75c8c85 (ESC-979, MEDIUM): the PRDs of
+        """Breaker round 26 on 75c8c85 (ESC-1018, MEDIUM): the PRDs of
         test_PLAN_001_S3_r27_front_matter_or_a_tag_line_does_not_hide_an_unserved_should_line with B-001 serving
         SC-002. The roadmap's Later line won, so B-001 got "serves SC-002, which docs/prd.md puts in Later". As without
         the front matter or the tag line: healthy, SC-002 In in read_prd()["scope"]."""
@@ -1789,12 +1789,12 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                     self.assertEqual(self.prd_buckets().get("SC-002"), "In")
 
     def test_PLAN_001_S3_r27_a_scope_log_citing_a_plan_line_does_not_make_it_loose(self):
-        """Breaker round 26 on 75c8c85 (ESC-980, MEDIUM, ESC-974 again by the rule's letter): `## Scope` with
+        """Breaker round 26 on 75c8c85 (ESC-980, MEDIUM, ESC-1013 again by the rule's letter): `## Scope` with
         `**In (MVP):**` (SC-001, must) and `**Out (explicitly):**` (SC-020), or `## Features` with the same bold
         labels, `## Roadmap` with `**Later:**` and `- [SC-010] Online payment`, and `## Scope changes` (or Scope
         decisions, Scope history, Scope log) with `- [SC-010] moved from In to Later on 2026-11-01`, first or last. The
-        log opens no bucket, so ESC-942 reads it as references, yet its line counted as a loose line inside a Scope
-        section (ESC-950) and beat the plan line: SC-010 was loose and, unserved, an ERROR. Such a log holds no Scope
+        log opens no bucket, so ESC-1073 reads it as references, yet its line counted as a loose line inside a Scope
+        section (ESC-1081) and beat the plan line: SC-010 was loose and, unserved, an ERROR. Such a log holds no Scope
         lines: with BOOK-001 serving SC-001 and JRN-001 the PRD is healthy, nothing names SC-010, and SC-010 is Later."""
         for scope_name, scope in (("## Scope", self.R26_SCOPE), ("## Features", self.R26_FEATURES)):
             for heading in self.R27_LOGS:
@@ -1808,7 +1808,7 @@ class PrdDoctorMoreTest(PrdDoctorBase):
                         self.assertEqual(self.prd_buckets().get("SC-010"), "Later")
 
     def test_PLAN_001_S3_r27_a_real_scope_section_with_loose_lines_still_beats_a_plan_line(self):
-        """Guard for ESC-980 (ESC-950 holds): `## Scope` with `- [SC-001] (must) Book` and `- [SC-002] (must) Remind`
+        """Guard for ESC-980 (ESC-1081 holds): `## Scope` with `- [SC-001] (must) Book` and `- [SC-002] (must) Remind`
         under no bucket label, `## Roadmap` with `**Next:**` and `- [SC-002] reminders in phase 2`, and a `## Scope
         changes` log citing SC-002 before or after them. The real Scope section's loose line still beats the plan:
         SC-002 is loose, so unserved it is the ERROR "SC-002 sits under no bucket label and no story serves it", next

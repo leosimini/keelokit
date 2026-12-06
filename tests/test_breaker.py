@@ -1166,7 +1166,7 @@ class DirectoryTouchTest(BreakerCase):
 
 
 class Harn027Round13Test(BreakerCase):
-    """HARN-027 breaker round 13 (ESC-948): a commit naming a closed story and an open one is the open story's work, so
+    """HARN-027 breaker round 13 (ESC-1079): a commit naming a closed story and an open one is the open story's work, so
     `check` gives RISKY_OPEN for it; the release gate let a round, or a Decision, of the closed story cover it. The
     gate refuses it (fail-safe, Leo's call, 2026-12-05): a closed story's round never covers an open story's work. The
     other HARN-027 tests are in tests/test_breaker_stories.py (outside this story's touches)."""
@@ -1229,10 +1229,10 @@ class Harn027Round13Test(BreakerCase):
 
 
 class Harn027Round14Test(BreakerCase):
-    """HARN-027 breaker round 14 (ESC-953): the round-13 fix (36e1657) judges a commit naming a closed and an open story
+    """HARN-027 breaker round 14 (ESC-1084): the round-13 fix (36e1657) judges a commit naming a closed and an open story
     by the open one alone, even where the commit is risky only by a risky.toml widened later under the closed story.
     `check`, the summary and `show` read it by the rules in force when it landed: not risky. The gate must give the
-    same verdict (Leo's rule: one verdict). Harn027Round13Test stays the guard that the ESC-948 case still refuses."""
+    same verdict (Leo's rule: one verdict). Harn027Round13Test stays the guard that the ESC-1079 case still refuses."""
 
     RULE = 'paths = ["scripts/verify.sh"]\ndeciders = ["Leo"]\n'
     WIDER = 'paths = ["scripts/verify.sh", "apps/api/**"]\ndeciders = ["Leo"]\n'
@@ -1269,12 +1269,12 @@ class Harn027Round14Test(BreakerCase):
 
 
 class Harn027Round15Test(BreakerCase):
-    """HARN-027 breaker round 15 (ESC-960): a commit outside the rules in force, risky only by a closed story's closing
+    """HARN-027 breaker round 15 (ESC-1091): a commit outside the rules in force, risky only by a closed story's closing
     rules (risky.toml widened before that close), that also names an open story. `check` gives BREAKER_STALE of the
     closed story; the gate gave RISKY_OPEN of whichever id the message names first, and a round on the open story then
     cleared it. Leo's decision (2026-12-05): the gate judges such a commit only by the closed stories whose closing
     rules make it risky, and refuses it under the same code and story as `check`; an open story's round does not clear
-    it. Harn027Round13Test and Harn027Round14Test stay the guards for ESC-948 and ESC-953."""
+    it. Harn027Round13Test and Harn027Round14Test stay the guards for ESC-1079 and ESC-1084."""
 
     RULE = 'paths = ["scripts/**", "**/migrations/**"]\n'
     WIDER = 'paths = ["scripts/**", "**/migrations/**", "apps/**"]\n'
@@ -1323,13 +1323,13 @@ class Harn027Round15Test(BreakerCase):
 
 
 class Harn027Round16Test(BreakerCase):
-    """HARN-027 breaker round 16 (ESC-967): the gate cleared a commit when any story judging it covered it, so a closed
+    """HARN-027 breaker round 16 (ESC-1006): the gate cleared a commit when any story judging it covered it, so a closed
     story whose own round misses the commit, or that closed with no round, passed the gate on another named story's
     round (an open one's, or another closed one's), while `check` refuses it in CI as BREAKER_STALE or BREAKER_MISSING.
     Leo's decision (2026-12-05, fail-safe, one verdict with check): the gate clears a commit only when EVERY story
     judging it covers it (each named open story where it is risky by the rules in force, and each closed story whose
     rules make it risky), and refuses it under the code and story `check` gives. Harn027Round13Test, Round14Test and
-    Round15Test stay the guards for ESC-948, ESC-953 and ESC-960."""
+    Round15Test stay the guards for ESC-1079, ESC-1084 and ESC-1091."""
 
     RULE = 'paths = ["scripts/**"]\n'
     WIDER = 'paths = ["scripts/**", "apps/**"]\n'
@@ -1428,12 +1428,12 @@ class Harn027Round16Test(BreakerCase):
 
 
 class Harn027Round17Test(BreakerCase):
-    """HARN-027 breaker round 17 (ESC-975, a label; the verdicts already agree): the gate refused some commits under
+    """HARN-027 breaker round 17 (ESC-1014, a label; the verdicts already agree): the gate refused some commits under
     another code than `check` gives for them: a parallel delivery no close reaches (ESC-379) read RISKY_AFTER_CLOSE
     where `check` says BREAKER_STALE (and RISKY_OPEN); a risky change inside a re-close read BREAKER_STALE where `check`
     says RISKY_AFTER_CLOSE; an invalid round head followed by a Decision read BREAKER_UNRESOLVED where `check` says
     BREAKER_STALE. Leo's decision (2026-12-05): the gate refuses each commit under the code and story `check` gives for
-    it. Harn027Round13Test to Round16Test stay the guards for ESC-948, ESC-953, ESC-960 and ESC-967."""
+    it. Harn027Round13Test to Round16Test stay the guards for ESC-1079, ESC-1084, ESC-1091 and ESC-1006."""
 
     RULE = 'paths = ["scripts/**"]\ndeciders = ["Leo"]\n'
 
@@ -1552,7 +1552,7 @@ class Harn027Round18Test(BreakerCase):
     BREAKER_STALE with a stale round) where `check` says RISKY_AFTER_CLOSE: no breaker code judges a story whose closes
     all predate the rule. An open story with two files read BREAKER_BAD_ENTRY where `check` and the summary say
     RISKY_OPEN (judged_by asked about the copies before whether the story is open). Harn027Round17Test stays the guard
-    for ESC-975."""
+    for ESC-1014."""
 
     RULE = 'paths = ["scripts/**"]\n'
     check_codes = Harn027Round17Test.check_codes

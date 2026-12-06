@@ -1751,7 +1751,7 @@ def read_all(state: dict, rules_sha: str | None = None, show: str | None = None)
         view = snapshot_view(cfg, trunk, trunk_sha, refs, graph, stories, tree)
         if view is not None:  # LEDGER-011: the CI's snapshot answers, as of its trunk commit, and says so
             facts.update(history=f"snapshot:{view['sha']}", stories=view["stories"],
-                         swarm={"error": view["swarm_error"]})  # the cut the snapshot stored (ESC-977)
+                         swarm={"error": view["swarm_error"]})  # the cut the snapshot stored (ESC-1016)
             facts["diffs"].append({"level": level, "code": "HISTORY_INCOMPLETE",
                                    "detail": f"{reason}; read from the snapshot of {short(view['sha'])} ({cfg['snapshot']})"})
             facts["diffs"] += view["diffs"]
@@ -2052,7 +2052,7 @@ SWARM_BRANCH = "refs/remotes/origin/swarm/"
 SWARM_TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")   # a task id that is one: no slash, no control character
 SWARM_AUTHOR = 200             # longest author name kept
 SWARM_MERGES = 2000            # at most this many attributing merges are walked to find a delivery's story
-SWARM_ENTRIES = 10000          # at most this many swarm entries in all stories' lists; past it the list is cut (ESC-972)
+SWARM_ENTRIES = 10000          # at most this many swarm entries in all stories' lists; past it the list is cut (ESC-1011)
 SWARM_BITS = 1024              # wanted commits per pass of attributing_merges: a mask holds at most this many bits
 SWARM_PASSES = 4               # at most this many passes per arrival (SWARM_BITS × SWARM_PASSES pieces found per arrival)
 SWARM_STATES = ("in-progress", "on-trunk", "reverted")
@@ -2061,7 +2061,7 @@ SWARM_KEYS = {"task", "state", "branch", "head", "commits", "authors", "convoy"}
 
 
 class SwarmCut(Exception):
-    """apply_swarm's list reached SWARM_ENTRIES: it stops there (ESC-972)."""
+    """apply_swarm's list reached SWARM_ENTRIES: it stops there (ESC-1011)."""
 
 
 def swarm_task(trailers: list[tuple[str, str]]) -> str | None:
@@ -2079,12 +2079,12 @@ def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
     """task -> the story ids named on `Story:`/`Part-of:` lines of each paragraph (lines between blank lines) that holds
     a `Swarm-Task:` line naming it, one set per paragraph, shared by that paragraph's tasks (memory stays linear in the
     message, whatever its stories × tasks; paragraph_stories joins them). A line names a key as git reads a trailer's
-    (ESC-970, ESC-976): the key in any ASCII letter case, spaces or tabs before and after the colon optional, the value
+    (ESC-1009, ESC-1015): the key in any ASCII letter case, spaces or tabs before and after the colon optional, the value
     folded onto the next lines that start with more spaces or tabs than the key's line (git's continuation lines),
     joined by one space as git unfolds it, then stripped; still a whole line, leading spaces and tabs aside, so a
     mention mid-line names nothing. Anywhere in the message: a squash of several deliveries keeps each one's lines,
-    in its trailer block or not (GitHub's squash body, where each squashed message is a `* ` paragraph, ESC-956),
-    indented or not (git's SQUASH_MSG indents each squashed message, ESC-957). Split on newlines only, so U+2028 and
+    in its trailer block or not (GitHub's squash body, where each squashed message is a `* ` paragraph, ESC-1087),
+    indented or not (git's SQUASH_MSG indents each squashed message, ESC-1088). Split on newlines only, so U+2028 and
     other separators make no new line."""
     if not SWARM_KEY.search(message):
         return {}
@@ -2095,7 +2095,7 @@ def swarm_paragraphs(message: str) -> dict[str, list[frozenset]]:
     for raw in [*message.split("\n"), ""]:
         line = raw.lstrip(" \t")
         blank = not line.rstrip(" \t\r")
-        if key is not None and not blank and len(raw) - len(line) > indent:  # a continuation line (ESC-976)
+        if key is not None and not blank and len(raw) - len(line) > indent:  # a continuation line (ESC-1015)
             pieces.append(line.strip())
             continue
         if key is not None:
@@ -2137,7 +2137,7 @@ def swarm_task_lines(message: str) -> set[str]:
 def landing_tasks(commit: dict) -> dict[str, list[frozenset]]:
     """Every task a trunk commit names, each with the stories its paragraph names: its `Swarm-Task:` lines
     (swarm_paragraphs) and its trailer's one task (the trailer block's stories). If the commit is a story's, it landed
-    each of them (the full history and the snapshot path read it alike, ESC-958)."""
+    each of them (the full history and the snapshot path read it alike, ESC-1089)."""
     tasks = swarm_paragraphs(commit["message"])
     task = swarm_task(commit["trailers"])
     if task and task not in tasks:
@@ -2149,8 +2149,8 @@ def landings(log: list[dict], graph: dict, arrival_of: dict, fixed: dict) -> dic
     """Non-merge trunk commit that names a task (landing_tasks) -> (those tasks, each with its paragraph's stories; the
     stories the commit belongs to): its own Story:/Part-of:, an active ledger-corrections row on it (`fixed`: commit ->
     stories), and, with no trailer of its own, the merges that attribute it (a merge's row counts as its trailer,
-    ESC-971). One rule for every squash format: a commit that belongs to a story lands every task it names (ESC-956,
-    ESC-957, ESC-966). The full history and the snapshot path read it alike."""
+    ESC-1010). One rule for every squash format: a commit that belongs to a story lands every task it names (ESC-1087,
+    ESC-1088, ESC-1005). The full history and the snapshot path read it alike."""
     named = {c["sha"]: (c, tasks) for c in log if len(c["parents"]) < 2 and (tasks := landing_tasks(c))}
     via = attributing_merges(graph, log, arrival_of, [sha for sha, (c, _) in named.items()
                                                        if not (c["story"] or c["part_of"])], fixed)
@@ -2183,7 +2183,7 @@ def placed_anchor(placed: tuple) -> str:
 def attributing_merges(graph: dict, log: list[dict], arrival_of: dict, wanted: list[str],
                        fixed: dict | None = None) -> dict[str, set[str]]:
     """commit -> the story ids of the trunk merges that bring it (their trailers cover it: docs/ledger.md, "Trailers";
-    an active corrections row on a merge, `fixed`: commit -> stories, counts as its trailer, as `check` reads it, ESC-971).
+    an active corrections row on a merge, `fixed`: commit -> stories, counts as its trailer, as `check` reads it, ESC-1010).
     Only the commits of its own arrival can bring a commit, so everything stays inside one arrival's group; at most
     SWARM_MERGES merges are asked. One pass per group (HARN-022): each commit of the group gets the set of wanted
     commits it reaches (a bit mask, parents before children), and a merge brings what its other parents reach and its
@@ -2295,13 +2295,13 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
     landed: a non-merge trunk commit that belongs to a story (its own Story:/Part-of:, an active corrections row on it,
     `fixed`: commit -> stories, else the merges that attribute it) lands every task it names, by its trailer or a
     `Swarm-Task: <task>` line, indented or not, its key and value spelled as git reads one (landings: ESC-359's rule, as
-    the shallow path; ESC-943, ESC-956, ESC-957, ESC-966, ESC-970, ESC-971, ESC-976). Each landed task is listed once, on-trunk
+    the shallow path; ESC-1074, ESC-1087, ESC-1088, ESC-1005, ESC-1009, ESC-1010, ESC-1015). Each landed task is listed once, on-trunk
     (`reverted` once a revert on the trunk undid that commit), by the convoy that brought it, under its own story: the
     one its swarm/<task> branch's deliveries name while that branch is on origin and that story has a file, else the
     stories named in the same paragraph of the landing message as its `Swarm-Task:` line, else the landing's stories
-    (ESC-964, ESC-965, ESC-969). A commit on a swarm branch naming two tasks is no delivery; merges are no deliveries.
+    (ESC-1003, ESC-1004, ESC-1008). A commit on a swarm branch naming two tasks is no delivery; merges are no deliveries.
     At most SWARM_ENTRIES entries in all (KEELOKIT_SWARM_ENTRIES can lower it): past it the list is cut and the answer
-    says so (ESC-972). Never raises: whatever is wrong, the lists stay empty and the answer is the error."""
+    says so (ESC-1011). Never raises: whatever is wrong, the lists stay empty and the answer is the error."""
     try:
         for rec in records.values():
             rec["swarm"] = []
@@ -2312,7 +2312,7 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
         def add(sid: str, task: str, state: str, convoy, branch, head, commit: dict) -> None:
             key = (sid, task, state, -1 if convoy is None else convoy)
             if key not in entries and len(entries) >= cap:
-                raise SwarmCut  # the list stops here, so the work stays bounded too (ESC-972)
+                raise SwarmCut  # the list stops here, so the work stays bounded too (ESC-1011)
             e = entries.setdefault(key, {
                 "task": task, "state": state, "branch": branch, "head": head, "commits": {}, "convoy": convoy})
             e["commits"][commit["sha"]] = commit["ct"]
@@ -2332,14 +2332,14 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                         open_heads[(v["branch"], v["head"])] = n
         arrival_of = placed[0]
         # every non-merge trunk commit that names a task (its trailer, or a `Swarm-Task:` line in its trailer block or
-        # not, ESC-956, indented or not, ESC-957, in git's spelling, ESC-970), each with its paragraph's stories, and
-        # the stories it belongs to (corrections too, on it or on a merge that brings it, ESC-966, ESC-971)
+        # not, ESC-1087, indented or not, ESC-1088, in git's spelling, ESC-1009), each with its paragraph's stories, and
+        # the stories it belongs to (corrections too, on it or on a merge that brings it, ESC-1005, ESC-1010)
         landing = {sha: (tasks, members & records.keys())
                    for sha, (tasks, members) in landings(log, graph, arrival_of, fixed or {}).items()}
-        # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-943)
+        # a task some story's trunk commit names landed (squash, cherry-pick): by task, never by story (ESC-1074)
         landed = {task for tasks, members in landing.values() if members for task in tasks}
         # each task's own story: the stories its swarm/<task> branch's deliveries name, while that branch is on origin
-        # (those with a story file count, ESC-969)
+        # (those with a story file count, ESC-1008)
         own: dict[str, set] = {}
         places = convoy_places(book, log, placed)
         reverted = revert_status(log, graph)
@@ -2359,8 +2359,8 @@ def apply_swarm(records: dict[str, dict], branches: dict, log: list[dict], graph
                         add(sid, task, "in-progress", open_heads.get((branch, head)), branch, head, c)
             # each task a landing names is listed once, under its own story: its branch's (with a file), else the
             # stories of its paragraph (with a file), else the landing's, so deleting the branches moves nothing;
-            # on-trunk or `reverted` once a revert undid that commit, whatever the squash format (ESC-959, ESC-964,
-            # ESC-965, ESC-969)
+            # on-trunk or `reverted` once a revert undid that commit, whatever the squash format (ESC-1090, ESC-1003,
+            # ESC-1004, ESC-1008)
             for sha, (tasks, members) in landing.items():
                 if not members:
                     continue
@@ -6219,7 +6219,7 @@ def apply_moves(records: list[dict], moves: dict[str, dict], graph: dict) -> Non
 
 def parse_snapshot(content: bytes | None) -> dict | None:
     """A snapshot's ledger.json when it is schema 1 of a full trunk sha with well-formed stories; else None (one nested
-    too deep for Python's JSON reader too, as parse_review reads a review, ESC-978)."""
+    too deep for Python's JSON reader too, as parse_review reads a review, ESC-1017)."""
     try:
         data = json.loads(content.decode("utf-8")) if content is not None else None
     except (UnicodeDecodeError, ValueError, RecursionError):
@@ -6390,7 +6390,7 @@ def snapshot_view(cfg: dict, trunk: str, trunk_sha: str, refs: dict, graph: dict
 
 
 def stored_swarm_error(snap: dict) -> str | None:
-    """The snapshot's `swarm.error` (the cut, ESC-977), when it is text with no character SWARM_UNSAFE screens, at most
+    """The snapshot's `swarm.error` (the cut, ESC-1016), when it is text with no character SWARM_UNSAFE screens, at most
     200 characters as apply_swarm writes it; else None."""
     swarm = snap.get("swarm")
     error = swarm.get("error") if isinstance(swarm, dict) else None
@@ -6410,7 +6410,7 @@ def in_progress_stale(records: dict, landed: set | None, log: list[dict] = (), g
     """Leave out a snapshot's in-progress deliveries that may have landed since (HARN-022): one whose head or any commit
     is among the trunk commits after the snapshot's (`landed`), or whose task a trunk commit since (`log`) lands as the
     full history reads it (landings: the commit belongs to a story by its own Story:/Part-of:, a merge that attributes
-    it or a row of the trunk's corrections file, `rows`, and names the task; ESC-958, ESC-966), or whose story such a
+    it or a row of the trunk's corrections file, `rows`, and names the task; ESC-1089, ESC-1005), or whose story such a
     commit names (`Story:`/`Part-of:`, a row) — a squash, rebase or cherry-pick lands new commits (ESC-359) — or whose
     story a row names when the corrections file `changed` since the snapshot (a row may make an older commit a
     landing), or every one when this clone cannot list those (None: the trunk was rewritten, or what landed since is
@@ -6948,7 +6948,7 @@ def card(ctx: dict, sid: str, lang: str, full: bool) -> list[str]:
             if e["authors"]:
                 parts.append(f"{t['by']} {', '.join(e['authors'])}")
             lines.append(f"  {' · '.join(parts)}")
-    if ctx["facts"]["swarm"]["error"]:  # the list was cut, or could not be read: any story may lack entries (ESC-977)
+    if ctx["facts"]["swarm"]["error"]:  # the list was cut, or could not be read: any story may lack entries (ESC-1016)
         lines.append(f"{t['swarm']}: {ctx['facts']['swarm']['error']}")
     lines.append(f"{t['file']}: {rec['path']}")
     if rec.get("as_of"):
@@ -7005,7 +7005,7 @@ def why_of(ctx: dict, sid: str, rec: dict) -> dict:
                                                            if c["sha"] not in {x["sha"] for x in trunk_commits}]
     found_commits.sort(key=lambda x: (sid not in x[0].get("story", []), -x[0]["ct"], x[0]["sha"]))
     commits, findings = [], set()
-    tasks: dict[str, dict] = {}  # commit -> every task of the story's swarm list it holds, in order (ESC-972)
+    tasks: dict[str, dict] = {}  # commit -> every task of the story's swarm list it holds, in order (ESC-1011)
     for e in rec.get("swarm") or []:
         for sha in e["commits"]:
             tasks.setdefault(sha, {})[e["task"]] = None
@@ -7136,11 +7136,11 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
       story's round by its head's ancestry, a closed story's by round_cover (its head reached by a live close,
       ESC-438); a closed upkeep story's decider's Decision alone by decision_cover. So a close or re-close with its
       rounds since the tag clears it (ESC-439), and a note under the rounds changes nothing (ESC-440). The stories
-      judging it, as `check` reads them (fail-safe, ESC-967): each open story it names where it is risky by the rules
-      in force (a closed story's round or Decision never covers that, ESC-948), and each closed story it names that it
+      judging it, as `check` reads them (fail-safe, ESC-1006): each open story it names where it is risky by the rules
+      in force (a closed story's round or Decision never covers that, ESC-1079), and each closed story it names that it
       does not come after, where it is risky by the rules in force or by that story's closing rules (a commit risky
-      only by closing rules is no open story's work, ESC-953, ESC-960). It is refused under the first of them that
-      does not cover it, with the code and story `check` gives for that commit (ESC-975). A commit after the close of
+      only by closing rules is no open story's work, ESC-1084, ESC-1091). It is refused under the first of them that
+      does not cover it, with the code and story `check` gives for that commit (ESC-1014). A commit after the close of
       every story it names is RISKY_AFTER_CLOSE's: any named story's later round clears it, as `check` reads it; so
       is one a story judges whose every live close is before the rule's start, which no breaker code judges (ESC-983).
       An open story with several files is RISKY_OPEN's, as `check` names it (ESC-984).
@@ -7211,7 +7211,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
         files.setdefault(sid, [missing_story(sid)])
     # a closed story's commits count by the rules it closed under too, as check reads them (ESC-325, ESC-712)
     inwork = {c["sha"] for c in work}
-    in_force = set(inwork)  # risky by the rules in force, as check's risky_open reads it (ESC-953)
+    in_force = set(inwork)  # risky by the rules in force, as check's risky_open reads it (ESC-1084)
     naming: dict[str, list[str]] = {}
     for c in shipped:
         for sid in dict.fromkeys(c["story"] + c["part_of"]):
@@ -7219,7 +7219,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
     judges = {sid: story_rules(tl, [x for x in closes if x in ships]) for sid, closes in live.items() if sid in naming}
     risky_under_prefetch([(j, naming[sid]) for sid, j in judges.items() if j is not None], at, graph)
     idx = topo_index(graph)
-    by_close: dict[str, list[str]] = {}  # a commit risky by closed stories' closing rules: those stories (ESC-960)
+    by_close: dict[str, list[str]] = {}  # a commit risky by closed stories' closing rules: those stories (ESC-1091)
     for sid, closes in live.items():
         if sid not in naming:
             continue
@@ -7228,7 +7228,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
         # its own tree (RISKY_AFTER_CLOSE's), never by the rules the story closed under (ESC-714); each walk bounded
         # below the lowest commit it asks about, so the cost is the story's stretch, never the history. Its commits
         # risky by the rules in force are asked too: before its first close the story judges them, as check's
-        # BREAKER_* do (ESC-967)
+        # BREAKER_* do (ESC-1006)
         by_rules = [] if judge is None else [x for x in risky_under(judge, at, naming[sid], graph)
                                              if x not in exempt and not undone.get(x, False)]
         cand = list(dict.fromkeys(by_rules + [x for x in naming[sid] if x in in_force]))
@@ -7273,7 +7273,7 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
                 last = last_entry(record)
                 seen = round_cover(graph, resolve_head(last[2], graph), last[3], live[sid], ever.get(sid, []))
                 # check's code: a decider's Decision after the last round makes it BREAKER_STALE whatever its head;
-                # a clean round whose head is no commit a close reaches is no valid round, BREAKER_UNRESOLVED (ESC-975)
+                # a clean round whose head is no commit a close reaches is no valid round, BREAKER_UNRESOLVED (ESC-1014)
                 last_at = max(i for i, e in enumerate(record["entries"]) if e[0] == "round")
                 decided = any(i > last_at and e[0] == "decision" and is_decider(e[1], rules)
                               for i, e in enumerate(record["entries"]))
@@ -7294,12 +7294,12 @@ def release_gate(ctx: dict, at: str, tip: bool) -> list[str]:
                 continue
             found.setdefault(("RISKY_NO_STORY", c["sha"]), []).append(c["sha"])
             continue
-        # every story judging a commit must cover it (fail-safe, one verdict with check, ESC-967): each open story it
-        # names where it is risky by the rules in force (a closed story's round or Decision never covers that, ESC-948),
+        # every story judging a commit must cover it (fail-safe, one verdict with check, ESC-1006): each open story it
+        # names where it is risky by the rules in force (a closed story's round or Decision never covers that, ESC-1079),
         # and each closed story it names that it does not come after, where it is risky by the rules in force or by
-        # that story's closing rules (one risky only by closing rules is no open story's work, ESC-953, ESC-960). One
+        # that story's closing rules (one risky only by closing rules is no open story's work, ESC-1084, ESC-1091). One
         # that comes after every story it names is RISKY_AFTER_CLOSE's: any named story's later round clears it, as
-        # check reads it. It is refused under the code and story check gives for it (ESC-975): the first judging story
+        # check reads it. It is refused under the code and story check gives for it (ESC-1014): the first judging story
         # that does not cover it, by that story's code (a closed story's commit beside its close, a parallel delivery,
         # is its BREAKER_STALE, ESC-379); RISKY_AFTER_CLOSE only for one after every close, a re-close's own change too.
         # A story whose every live close is before the rule's start is one no breaker code judges: check names its

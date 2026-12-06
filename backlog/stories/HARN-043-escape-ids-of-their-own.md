@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The epic's escape ids that main took meanwhile get ids of their own"
 wave = 47
 depends_on = ["HARN-042"]
-touches = [".keelokit/bin/doctor.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/ledger.py", ".keelokit/guard-allow.toml", "CHANGELOG.md", "docs/escapes.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-027-risky-work-under-an-open-story.md", "backlog/stories/LEDGER-014-ledger-sees-swarm-deliveries.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md", "backlog/stories/PLAN-002-quality-targets-and-journeys-proven.md", "tests/test_breaker.py", "tests/test_doctor_lint.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_ledger_swarm.py", "backlog/stories/HARN-043-escape-ids-of-their-own.md"]
+touches = [".keelokit/bin/doctor.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/ledger.py", "CHANGELOG.md", "docs/escapes.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-027-risky-work-under-an-open-story.md", "backlog/stories/LEDGER-014-ledger-sees-swarm-deliveries.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md", "backlog/stories/PLAN-002-quality-targets-and-journeys-proven.md", "tests/test_breaker.py", "tests/test_doctor_lint.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_ledger_swarm.py", "docs/ledger.md", "backlog/stories/HARN-043-escape-ids-of-their-own.md"]
 dimensions = ["dx", "integrity"]
 invariants = ["INV-006"]
 risky = true
@@ -12,11 +12,11 @@ risky = true
 ## Context
 The PLAN epic and the last rounds of HARN-002, HARN-027 and LEDGER-014 logged escape rows ESC-614 to ESC-942 on a
 branch that has not reached main yet, and their stories cite ESC-943 to ESC-985 for findings. Meanwhile main logged
-ESC-850 to ESC-860 (HARN-039) and ESC-900 to ESC-912 (HARN-040), and HARN-041's branch logs ESC-940 to ESC-961. Both
+ESC-850 to ESC-860 (HARN-039) and ESC-900 to ESC-912 (HARN-040), and HARN-041's branch logs ESC-940 to ESC-961 and holds up to ESC-979 for its last fixes. Both
 sides used the same numbers for different escapes, so "ESC-858" would name two bugs once the branch lands. Main's rows
-stay as logged (HARN-029), so this branch's side moves: every one of those 46 ids, in its rows and wherever this
-branch cites it (doctor and ledger comments and messages, tests, stories, the changelog, guard-allow.toml's QA-4
-reason), takes an id from ESC-1047 up, in order. The other coordinator was told this branch holds ESC-1000 to ESC-1099
+stay as logged (HARN-029), so this branch's side moves: every one of those 64 ids, in its rows and wherever this
+branch cites it (doctor and ledger comments and messages, tests, stories, the changelog), takes an id of its own, in order: the 46 up to ESC-961 from ESC-1047, the citations of ESC-962 to
+ESC-979 from ESC-1001. The other coordinator was told this branch holds ESC-1000 to ESC-1099
 and asked to log from ESC-1100 up.
 
 | Was | Is |
@@ -67,10 +67,30 @@ and asked to log from ESC-1100 up.
 | ESC-959 | ESC-1090 |
 | ESC-960 | ESC-1091 |
 | ESC-961 | ESC-1092 |
+| ESC-962 | ESC-1001 |
+| ESC-963 | ESC-1002 |
+| ESC-964 | ESC-1003 |
+| ESC-965 | ESC-1004 |
+| ESC-966 | ESC-1005 |
+| ESC-967 | ESC-1006 |
+| ESC-968 | ESC-1007 |
+| ESC-969 | ESC-1008 |
+| ESC-970 | ESC-1009 |
+| ESC-971 | ESC-1010 |
+| ESC-972 | ESC-1011 |
+| ESC-973 | ESC-1012 |
+| ESC-974 | ESC-1013 |
+| ESC-975 | ESC-1014 |
+| ESC-976 | ESC-1015 |
+| ESC-977 | ESC-1016 |
+| ESC-978 | ESC-1017 |
+| ESC-979 | ESC-1018 |
 
 Does NOT do: renumber a row or a citation main already holds, change any behaviour (only the id text changes; the
 doctor and ledger copies change alike), rewrite commit messages (history keeps the old ids; this table maps them), or
 add a doctor check for duplicate escape ids (main's log already holds ESC-429 to ESC-454 twice, from before HARN-029).
+Nor does it edit .keelokit/guard-allow.toml: its QA-4 reason still cites ESC-858, which means this branch's
+ESC-1055 (the JS test-title reader's skipped tests). A change there needs Leo (QA-4), so it waits for him.
 
 ## User story
 As the maintainer, I want every escape id to name one bug, so that a citation in code, a test or a story leads to the
@@ -80,8 +100,9 @@ row it means.
 ```gherkin
 Scenario: [S1] No escape id the branch adds is one main or HARN-041 holds
   Given docs/escapes.md on this branch and on main
-  Then no row this branch adds has an id in ESC-850..860, ESC-900..912 or ESC-940..961
-  And no file this branch changes cites one of those ids, except main's own rows and stories
+  Then no row this branch adds has an id in ESC-850..860, ESC-900..912 or ESC-940..979
+  And no file this branch changes cites one of those ids, except main's own rows and stories and
+    .keelokit/guard-allow.toml's QA-4 reason (left for Leo)
 
 Scenario: [S2] Only the ids changed
   Given the diff of this story's renumbering commit

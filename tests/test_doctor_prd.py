@@ -338,7 +338,7 @@ class PrdDoctorBase(unittest.TestCase):
     )
 
     # ── Round 19 findings (breaker round 18 on fadc901), reproduced ──
-    # ESC-901 and ESC-902. The coordinator's decision: one definition of the Scope section, shared by the pre-pass and
+    # ESC-1059 and ESC-1060. The coordinator's decision: one definition of the Scope section, shared by the pre-pass and
     # the main loop. A heading is a Scope heading when, at any level, it matches the scope section pattern, it does not
     # match the note-area pattern (PRD_NOTE_RE: Risks, Changes, Open questions), prd_bucket does not read it as a bucket
     # heading (`## Out of scope`, `### Not in scope`), a journeys heading is never one, and it is not the document
@@ -372,7 +372,7 @@ class PrdDoctorBase(unittest.TestCase):
     )
 
     # ── Round 20 findings (breaker round 19 on a7fabf1) and Leo's cut-back decision, reproduced ──
-    # ESC-906 to ESC-909. Leo's decision of 2026-12-05 cuts the plain-label rules of rounds 15-18 back and makes the
+    # ESC-1064 to ESC-1067. Leo's decision of 2026-12-05 cuts the plain-label rules of rounds 15-18 back and makes the
     # result fail-safe. A plain label (no bold, no heading: `In:`, `Later:`, `In (MVP):`, `Not in scope:`, Spanish forms)
     # opens a bucket only inside the Scope section: a heading, at any level, that names scope or alcance and that
     # prd_bucket does not read as a bucket heading; scope wins over note and journeys words (`## Context and scope`,
@@ -385,7 +385,7 @@ class PrdDoctorBase(unittest.TestCase):
     LOOSE = "{} sits under no bucket label and no story serves it: put it under In, Later or Out"
 
     def assert_loose(self, out: str, served=(), unserved=()) -> None:
-        """Leo's cut-back decision (ESC-906): the errors are exactly one "serves X, which sits under no bucket label"
+        """Leo's cut-back decision (ESC-1064): the errors are exactly one "serves X, which sits under no bucket label"
         per (story, id) in `served` and one loose-id error per id in `unserved`; nothing is "doesn't define"."""
         want = [(f"story {sid}", f"serves {iid}, which sits under no bucket label") for sid, iid in served]
         want += [(self.LOOSE.format(iid),) for iid in unserved]
@@ -445,7 +445,7 @@ class PrdDoctorBase(unittest.TestCase):
                 "- [SC-002] (must) Remind\n")
 
     # ── Round 23 findings (breaker round 22 on e39dcf8), reproduced ──
-    # ESC-941 and ESC-942, both regressions from round 22's fixes. The coordinator's decisions: REVERT ESC-936, so a
+    # ESC-1072 and ESC-1073, both regressions from round 22's fixes. The coordinator's decisions: REVERT ESC-936, so a
     # lazy continuation line that is a colon line naming no bucket closes the bucket region again, as at 29b0044 (a
     # hard-wrapped item line ending in a colon closes the bucket like a label: keep a blank line or indent it). NARROW
     # ESC-934: "an occurrence inside the Scope section beats every occurrence outside it" applies only to a Scope
@@ -469,11 +469,11 @@ class PrdDoctorBase(unittest.TestCase):
     R23_NO_BUCKET = ("## Scope changes", "## Changes to scope", "## Scope decisions", "## Open questions about scope",
                      "## Risks and scope creep")
 
-    # ESC-949 and ESC-950, Leo's decision of 2026-12-05 (ESC-949, covering ESC-950): an id defined in a release-plan
+    # ESC-1080 and ESC-1081, Leo's decision of 2026-12-05 (ESC-1080, covering ESC-1081): an id defined in a release-plan
     # section loses to any other definition of it, and that pair gives no "defined twice" warning. A release-plan
     # section is a heading naming a release plan: Milestones, Roadmap, Timeline, Phases, Releases, Release plan, and in
     # Spanish Hitos, Hoja de ruta, Cronograma, Fases, Lanzamientos. An id defined only in a release-plan section keeps
-    # today's verdict. ESC-951 is recorded under "Does NOT do". ESC-952: the empty-Scope check scans forward.
+    # today's verdict. ESC-1082 is recorded under "Does NOT do". ESC-1083: the empty-Scope check scans forward.
 
     R24_PLANS = ("## Milestones", "## Roadmap", "## Timeline", "## Phases", "## Releases", "## Release plan",
                  "## Hitos", "## Hoja de ruta", "## Cronograma", "## Fases", "## Lanzamientos")
@@ -487,7 +487,7 @@ class PrdDoctorBase(unittest.TestCase):
         return f"{heading}\n**Next:**\n- [SC-002] reminders, in week two\n"
 
     def r24_shapes(self) -> tuple:
-        """ESC-949's PRDs, (what, text): SC-002 (must) under a bucket outside a Scope section, and in a release plan."""
+        """ESC-1080's PRDs, (what, text): SC-002 (must) under a bucket outside a Scope section, and in a release plan."""
         plan = self.r24_plan()
         return (("bold labels in ## Features, the plan before", self.R23_JOURNEYS + plan + self.R24_FEATURES),
                 ("bold labels in ## Features, the plan after", self.R23_JOURNEYS + self.R24_FEATURES + plan),
@@ -497,11 +497,11 @@ class PrdDoctorBase(unittest.TestCase):
                  self.R23_JOURNEYS + self.R24_PROSE + plan + self.R24_HEADED))
 
     # ── Round 25 findings (breaker round 24 on 6d2cd1f), reproduced ──
-    # ESC-962, a regression from 64de52f, and Leo's decision of 2026-12-05 to narrow the release-plan rule: only a
+    # ESC-1001, a regression from 64de52f, and Leo's decision of 2026-12-05 to narrow the release-plan rule: only a
     # top-level section outside every Scope section is a release plan. A heading inside a Scope section, at any depth,
     # is never one (`### Timeline` grouping In lines), and a Scope section nested under a release-plan heading stays
     # Scope: its lines are Scope's, and Scope wins as before. A top-level section is a heading at the PRD's section
-    # level: level 2 normally, level 1 in an all-level-1 PRD where the level-1 heading is not a title. ESC-963 (an
+    # level: level 2 normally, level 1 in an all-level-1 PRD where the level-1 heading is not a title. ESC-1002 (an
     # all-level-1 `# Roadmap` with `## Phase` subsections read as a title) is recorded under "Does NOT do".
 
     R25_WORDS = tuple(heading[len("## "):] for heading in R24_PLANS)
@@ -523,13 +523,13 @@ class PrdDoctorBase(unittest.TestCase):
         return feed
 
     # ── Round 26 findings (breaker round 25 on 1d108c2), reproduced ──
-    # ESC-973 and ESC-974, Leo's decision of 2026-12-05. ESC-973: for the release-plan rule, a level-1 document title is
+    # ESC-1012 and ESC-1013, Leo's decision of 2026-12-05. ESC-1012: for the release-plan rule, a level-1 document title is
     # never the Scope section, even when it names scope (`# Project scope: …`, `# Documento de alcance — …`); only a
     # real Scope heading below the title makes a region "inside Scope". The title's other roles stay as they are.
-    # ESC-974: the release-plan rule is narrowed: a release-plan definition loses only to a definition inside a Scope
+    # ESC-1013: the release-plan rule is narrowed: a release-plan definition loses only to a definition inside a Scope
     # section or under a bucket label or bucket heading. An id merely cited at the start of a list item in another
     # section (Dependencies, Acceptance criteria, Analytics…) does not beat the plan line: the plan line's bucket stands.
-    # ESC-950 (a loose line inside a Scope section that opens no bucket beats the plan) stays as it is.
+    # ESC-1081 (a loose line inside a Scope section that opens no bucket beats the plan) stays as it is.
 
     R26_JOURNEYS = "## Key journeys\n- [JRN-001] C: a → b (SC-001)\n"
     R26_TITLED = (  # (what, the title naming scope, the same title without scope, the body after the journeys)
@@ -551,7 +551,7 @@ class PrdDoctorBase(unittest.TestCase):
     R26_CRITERIA = "## Acceptance criteria\n- [SC-010] a payment is confirmed in under 5 s\n"
 
     def r26_cited(self) -> tuple:
-        """ESC-974's PRDs, (what, text): SC-010 defined only under `**Later:**` in `## Roadmap`, and cited at the start
+        """ESC-1013's PRDs, (what, text): SC-010 defined only under `**Later:**` in `## Roadmap`, and cited at the start
         of a list item in another section."""
         head = self.R23_JOURNEYS
         return (("## Scope, ## Roadmap, then ## Dependencies",
@@ -564,12 +564,12 @@ class PrdDoctorBase(unittest.TestCase):
                  head + self.R26_FEATURES + self.R26_ROADMAP + self.R26_DEPENDENCIES))
 
     # ── Round 27 findings (breaker round 26 on 75c8c85), reproduced ──
-    # ESC-979, ESC-980 and ESC-981, Leo's decision of 2026-12-05: fix all three, then a Decision. ESC-979: prd_title
+    # ESC-1018, ESC-980 and ESC-981, Leo's decision of 2026-12-05: fix all three, then a Decision. ESC-1018: prd_title
     # skips YAML front matter (a leading `---` … `---` block, whose closing `---` is no setext underline) and tag-only
     # lines (`#prd #draft`) before it finds the title, so `# Project scope: …` after them is still the title, never the
-    # Scope section for the release-plan rule. ESC-980: a Scope-named heading that opens no bucket and that ESC-942
+    # Scope section for the release-plan rule. ESC-980: a Scope-named heading that opens no bucket and that ESC-1073
     # reads as references (Scope changes, decisions, history, log) holds no "loose lines inside a Scope section": its
-    # list items do not beat a plan line. ESC-950 holds for a real `## Scope` with loose lines. ESC-981: a line starting
+    # list items do not beat a plan line. ESC-1081 holds for a real `## Scope` with loose lines. ESC-981: a line starting
     # with `#` is an ATX heading only with a space or a tab after the run of `#`, as CommonMark says.
 
     R27_PREAMBLES = (("YAML front matter", "---\ntitle: Shop\n---\n"), ("a tag line", "#prd #draft\n"),
@@ -612,7 +612,7 @@ class PrdDoctorTest(PrdDoctorBase):
                 self.format_warning(self.doctor(), "SC-002")
 
     def test_PLAN_001_S1_a_scope_id_under_no_bucket_heading_is_an_error(self):
-        """Updated by Leo's cut-back decision (2026-12-05, ESC-906): an [SC-nnn] under no bucket label that no story
+        """Updated by Leo's cut-back decision (2026-12-05, ESC-1064): an [SC-nnn] under no bucket label that no story
         serves is an ERROR again, replacing the round 14 rule that made it a warning."""
         self.base()
         self.backlog(BOOK_003=None)
@@ -1414,7 +1414,7 @@ class PrdDoctorTest(PrdDoctorBase):
         off ("no scope ids yet"), so unserved must lines passed. PRD-1 is on whenever the PRD has an SC token; an
         [SC-nnn] starting an item outside any bucket region is a reference when the id is defined in one, else an error
         "under no bucket label" (test_PLAN_001_S1_b8_… keeps the reference case healthy).
-        Updated by Leo's cut-back decision (2026-12-05, ESC-906): SC-002 and SC-003, under no bucket label and served
+        Updated by Leo's cut-back decision (2026-12-05, ESC-1064): SC-002 and SC-003, under no bucket label and served
         by no story, are each the ERROR "sits under no bucket label and no story serves it"; the stories serving SC-001
         get the error that it sits under no bucket label."""
         self.base()
@@ -2202,7 +2202,7 @@ class PrdDoctorTest(PrdDoctorBase):
         without a word, so a journey or must line nobody serves passed. A closing check: every SC, JRN or MET token on a
         line in Scope, Key journeys or the metrics section is read as a definition or a reference, else it is an error
         naming the id and what to write (`[JRN-002] …`, a list item or a ### heading with the id in brackets; for a
-        metric, the table row). Note areas, comments and fences are left out. Round 12 (ESC-854) narrowed the check to
+        metric, the table row). Note areas, comments and fences are left out. Round 12 (ESC-1051) narrowed the check to
         an id that starts its line (the cases here); its message asks for the brackets, in words of its own."""
         self.base()
         jrn = "get the reminder (SC-001, SC-002)\n"
