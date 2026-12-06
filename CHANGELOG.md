@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 — 2026-12-06
 
 - **Keelokit's own CI runs its unit tests in fourteen shards (HARN-042).** The planning stories' tests took nine
   shards past six minutes each. `tests/test_doctor_prd.py`, `tests/test_doctor_quality.py` and `tests/test_guard.py`
