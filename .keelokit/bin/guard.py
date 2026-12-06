@@ -1917,8 +1917,9 @@ INLINE_VARS = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL", "PAGER",
                "GIT_PROXY_COMMAND", "BASH_ENV", "ENV", "LESSOPEN", "LESSCLOSE", "GIT_CONFIG_PARAMETERS"}
 STDIN_SCRIPT = re.compile(r"(?:^|[\s|;&(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|tcsh|csh|busybox|python[\d.]*|"
                           r"perl|ruby|node|php|deno|source|\.|eval|xargs|parallel)(?=$|[\s;&|)<])")
-FED_PIPE = re.compile(r"\|&?\s*(?:\S*/)?(?:sudo\s+)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|tcsh|csh|busybox|"
-                      r"python[\d.]*|perl|ruby|node|php|deno|source|eval|xargs|parallel)(?=$|[\s;&|)])")
+FED_PIPE = re.compile(r"\|&?[\s({]*(?:(?:source|\.)(?=$|[\s;&|)}])|[^|;&\n]*?(?:^|(?<=[\s({]))(?:\S*/)?(?:sh|bash|zsh|dash|"
+                      r"ksh|ash|mksh|fish|tcsh|csh|busybox|python[\d.]*|perl|ruby|node|php|deno|eval|xargs|parallel|su|"
+                      r"script)(?=$|[\s;&|)}]))")  # round 10: behind any wrapper or group; `.` and source lead it
 SCRIPTS_WHY = ("QA-2: this command holds more nested scripts than the guard reads in its budget (HARN-041); write the "
                "script to a file and run that, or split the command")
 
@@ -1940,6 +1941,12 @@ def script_texts(words: list[str]) -> list[str]:
     n = len(words)
     names = [re.sub(r"^[({!]+", "", w).rsplit("/", 1)[-1] for w in words]
     rebase = "rebase" in words
+    seen: set[str] = set()  # round 10: a runner that reads to the end of the words is read at its first word only;
+
+    def first(kind: str) -> bool:  # a later one falls inside that range (no quadratic work on repeats)
+        new = kind not in seen
+        seen.add(kind)
+        return new
     for j, w in enumerate(words):
         name = names[j]
         if name in SCRIPT_SHELLS:
@@ -1948,26 +1955,29 @@ def script_texts(words: list[str]) -> list[str]:
                 has_c = has_c or bool(re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", words[k]))
                 k += 2 if words[k] in SHELL_TAKES else 1
             if has_c:
-                out += words[k:k + 1] + [x for x in words[k + 1:] if re.search(r"\s", x)]
+                out += words[k:k + 1]
+                if first("shell"):
+                    out += [x for x in words[k + 1:] if re.search(r"\s", x)]
         elif name == "eval":
-            out.append(" ".join(words[j + 1:]))
+            if first("eval"):
+                out.append(" ".join(words[j + 1:]))
         elif name == "trap":
             out += [x for x in words[j + 1:] if not x.startswith("-")][:1]
-        elif name in COMMAND_C:
+        elif name in COMMAND_C and first("command_c"):
             for k in range(j + 1, n):
                 x = words[k]
                 if (x in ("-c", "--command", "--session-command") or re.fullmatch(r"-[A-Za-z]*c", x)) and k + 1 < n:
                     out.append(words[k + 1])
                 elif re.match(r"--(?:session-)?command=", x):
                     out.append(x.partition("=")[2])
-        elif name == "env":
+        elif name == "env" and first("env"):
             for k in range(j + 1, n):
                 x = words[k]
-                if x in ("-S", "--split-string") and k + 1 < n:
+                if (x == "--split-string" or re.fullmatch(r"-[a-zA-Z0-9]*S", x)) and k + 1 < n:  # round 10: -iS
                     out.append(words[k + 1])
                 elif m := re.fullmatch(r"--split-string=(.*)|-[a-zA-Z0-9]*S(.+)", x, re.S):
                     out.append(m.group(1) if m.group(1) is not None else m.group(2))
-        elif name == "find":
+        elif name == "find" and first("find"):
             k = j + 1
             while k < n:
                 if words[k] in ("-exec", "-execdir", "-ok", "-okdir"):
@@ -1978,9 +1988,10 @@ def script_texts(words: list[str]) -> list[str]:
                     k = e
                 k += 1
         elif name in WORDS_RUN:
-            out.append(" ".join(words[j + 1:]))
+            if first("words_run"):
+                out.append(" ".join(words[j + 1:]))
         elif INTERPRETERS.fullmatch(name):
-            for k in range(j + 1, n - 1):
+            for k in range(j + 1, n - 1) if first("interpreter") else ():
                 if words[k] in ("-c", "-e", "-E", "--eval", "-p", "--print") or re.fullmatch(r"-[A-Za-z]*[ceE]", words[k]):
                     out.append(interpreter_lines(words[k + 1]))
         if (m := ASSIGNMENT.fullmatch(OPENERS.sub("", w))) and \
@@ -2011,10 +2022,10 @@ def fed_texts(text: str) -> list[str]:
     for segment in segments(text):
         for words in word_lists(segment):
             names = [re.sub(r"^[({!]+", "", w).rsplit("/", 1)[-1] for w in words]
-            if piped:
-                for j, name in enumerate(names):
-                    if name in ("echo", "printf"):
-                        out.append(" ".join(x for x in words[j + 1:] if not x.startswith("-") or " " in x))
+            if piped:  # the first echo or printf: a later one is among its operands (round 10)
+                j = next((j for j, name in enumerate(names) if name in ("echo", "printf")), None)
+                if j is not None:
+                    out.append(" ".join(x for x in words[j + 1:] if not x.startswith("-") or " " in x))
             if any(nm in SCRIPT_SHELLS or nm in ("source", ".", "eval", "xargs", "parallel") or INTERPRETERS.fullmatch(nm)
                    for nm in names):
                 for j, w in enumerate(words):
@@ -2042,9 +2053,15 @@ def text_scripts(text: str) -> list[str] | None:
     if text in _SCRIPT_CACHE:
         return _SCRIPT_CACHE[text]
     found: list[str] = []
+    size = 0
     for segment in segments(text):
         for words in word_lists(segment):
-            found += script_texts(words)
+            more = script_texts(words)
+            found += more
+            size += sum(map(len, more))
+            if _BUDGET[1] and _BUDGET[0] + size > _BUDGET[1]:  # round 10: counted while collected
+                _BUDGET[0] += size
+                return None
     found += fed_texts(text)
     found = list(dict.fromkeys(found))
     _BUDGET[0] += sum(len(t) for t in found)

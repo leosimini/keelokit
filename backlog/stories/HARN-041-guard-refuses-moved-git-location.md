@@ -192,6 +192,14 @@ Round 9, the coordinator's positive list (replacing round 7's and round 8's read
 - Each text's scripts are worked out once, across both readings of its words, and each is read once per depth; the
   scripts read again are bounded at about eight times the command, past which the command is refused (SCRIPTS_WHY).
 
+Round 10, the coordinator's fixes:
+- echo and printf are fed to a shell where the command after the pipe holds a shell or an interpreter word anywhere
+  (behind any wrapper or inside a group), su or script among them, or starts with `.` or source.
+- env -S in an option cluster, or --split-string, takes the next word as the script.
+- A runner that reads to the end of the words (a shell's trailing words, eval, su and the like, env, find, xargs, an
+  interpreter, a piped echo) is read at its first word only, since a later one falls inside its range; the script
+  bytes are counted against the budget while they are collected.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -228,7 +236,12 @@ Known limitations (fail-closed, or no worse than main):
   that way is one class, open on main too. Backstop: the hook-side story in the backlog (the commit hook judging the
   commit object and the reference transaction, CI re-scanning with the base branch's guard).
 - Programs outside the runner list (round 9): a text another program runs (a make target, a task runner, a CI
-  tool, a script file) is not read as a script; the hook-side story in the backlog is its backstop.
+  tool, a script file, a text tool's or an editor's command, a remote or terminal session, a package runner, git's
+  own per-submodule or diff tool commands) is not read as a script; the hook-side story in the backlog is its
+  backstop.
+- Code in languages other than shell (round 10, the coordinator's call) is read only where a -c/-e program holds a
+  shell-like command line; an interpreter can always build its strings, the same class as shell-built forms, with
+  the same backstop.
 - Over-block (round 6): a git config write of an alias whose value names config or init anywhere (an alias for
   `log --grep=config` included) is refused; a line mentioning a location key word with a git whose subcommand is
   unknown to the guard (a user alias) is refused unless that segment is a plain read.
@@ -354,3 +367,9 @@ Known limitations (fail-closed, or no worse than main):
     pull request text, a grep pattern or a message file written with cat was refused (ESC-971). Both are replaced by
     the runner list above. Speed: script texts were read again per reading and per depth, 93 s at 80 KB; they are
     worked out once per text and read once per depth, under a byte budget, at main's speed (ESC-972).
+- Round 10 · head 225e4de051ad2f784776292ed1335653bbded6f0 · 2 plain fail-open (echo piped into a shell behind a wrapper or group; env -S in a cluster with the script as the next word), 1 speed over budget (repeated runner words read to the end each time), 0 regressions · fixed in the commit that records this round
+  - code in languages other than shell is a known limitation (coordinator's call), not a finding
+  - The coordinator's cold breaker: about 60,000 differential inputs, 0 regressions against main; round 9's three
+    fixes confirmed. The fail-opens: the pipe rule took only sudo before the shell (ESC-973); env -S read only glued
+    to its value (ESC-974). Speed: each repeated runner word read the words to the end, 103 s at 40 KB; now linear,
+    at main's speed (ESC-975).

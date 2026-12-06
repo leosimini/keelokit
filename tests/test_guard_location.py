@@ -3,6 +3,7 @@ Run: python3 -m unittest discover -s tests"""
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -359,6 +360,49 @@ class LocationTest(unittest.TestCase):
                     "git commit -F /tmp/msg.txt"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_10_echo_piped_into_a_wrapped_shell_is_read(self):
+        for wrap in ("nice sh", "env sh", "timeout 5 sh", "command sh", "exec sh", "nohup sh", "setsid sh",
+                     "stdbuf -oL sh", "ionice -c3 sh", "taskset -c 0 sh", "flock /tmp/l sh", "sudo -u root sh",
+                     "env -i bash", "(sh)", "{ sh; }", "su", "script -q /dev/null", ". /dev/stdin", "source /dev/stdin"):
+            for script in ("git config core.bare true", "GIT_WORK_TREE=w git commit -m x"):
+                with self.subTest(wrap=wrap, script=script):
+                    self.assertTrue(self.refused(f"echo '{script}' | {wrap}"))
+        for cmd in ("echo 'git status' | nice sh", "echo hello | grep .", "git log | less",
+                    "echo 'git config core.bare true' > notes.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_10_env_split_string_in_a_cluster_is_read(self):
+        for cmd in ("env -iS 'git config core.bare true'", "env -vS 'git --work-tree=w commit -m x'",
+                    "env --split-string 'git config core.bare true'", "env --split-string='git init --bare .git'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S5_round_10_repeated_runner_words_take_linear_work(self):
+        # Round 10: each repeated runner word read the words to the end (103 s at 40 KB). The work, counted in Python
+        # lines run, must about double, not quadruple, when the repeats double; no clock is read.
+        guard = self.module()
+
+        def work(cmd: str) -> int:
+            n = [0]
+
+            def trace(frame, event, arg):
+                if event == "line":
+                    n[0] += 1
+                return trace
+            guard._SCRIPT_CACHE.clear()
+            guard.word_lists.cache_clear()
+            sys.settrace(trace)
+            try:
+                guard.bash_problem(cmd, [])
+            finally:
+                sys.settrace(None)
+            return n[0]
+        for unit in ("su ", "env ", "node ", "bash -c 'a b' "):
+            with self.subTest(unit=unit):
+                small, big = (work("git config user.name x; " + unit * k) for k in (400, 800))
+                self.assertLess(big / small, 2.4)
 
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
