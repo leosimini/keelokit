@@ -521,7 +521,7 @@ def qa4_allowed(entries: list[dict], path: str) -> bool:
 
 
 CORRECTIONS = "backlog/ledger-corrections.toml"
-SHELLS = {"sh", "bash", "zsh", "dash", "ksh"}
+SHELLS = {"sh", "bash", "rbash", "zsh", "dash", "ksh"}
 CORRECTIONS_WHY = (f"QA-4: {CORRECTIONS} holds the ledger's approved corrections and is the human's: propose rows "
                    "with `ledger.py backfill --propose` or `ledger.py correct`; a person accepts them in their terminal")
 ACCEPT_WHY = ("QA-4: `ledger.py backfill --accept` approves ledger corrections and is a person's, in their own "
@@ -1346,6 +1346,10 @@ def without_heredoc_bodies(cmd: str) -> str:
     pieces = heredoc_pieces(cmd)
     if len(pieces) == 1:
         return cmd
+    # Round 13: a receiver anywhere outside the bodies (a shell on another line, in a group, after a pipe) may read
+    # any of them as its script, so every body stays, as scan_text keeps them (stricter, never looser); main's join
+    # below still takes the bodies of a line whose first start follows a shell word.
+    keep = body_reader("".join(t for t, op in pieces if op < 0), True)
     out: list[str] = []
     line_first: dict[int, int] = {}  # a start line's first heredoc start: the words before it feed every body
     for text, op in pieces:
@@ -1359,6 +1363,8 @@ def without_heredoc_bodies(cmd: str) -> str:
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
+        elif keep:
+            out.append(text)
     return "".join(out)
 
 
@@ -3921,7 +3927,7 @@ def join_continuations(cmd: str) -> str:
         else:
             piece = c
         out.append(piece)
-        prev = "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]  # arithmetic is part of a word
+        prev = ")" if piece == "))" and top == "a" else "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]  # `((…))` is a command, $((…)) part of a word
         i += len(piece)
     return "".join(out)
 
@@ -3967,7 +3973,7 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
     stack: list[str] = []  # as join_continuations's
     heredocs: list[tuple[str, bool, bool, int]] = []  # read once the line ends: (delimiter, quoted, tabs, where)
     prev, i, n, cut = "\n", 0, len(cmd), 0
-    work, limit = 0, 4 * n + 4096
+    work, limit, closed = 0, 4 * n + 4096, False
     while i < n:
         top, c, step = stack[-1] if stack else "", cmd[i], 1
         if top in ("'", "$'"):
@@ -4048,8 +4054,10 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
             while j < n and cmd[j] in " \t":
                 j += 1
             end, delimiter, quoted, read = heredoc_word(cmd, j)
-            if read and (delimiter or quoted) and work <= limit:
+            if read and (delimiter or quoted) and work <= limit and not closed:
                 heredocs.append((delimiter, quoted, tabs, i))
+            elif not read:
+                closed = True  # round 13: the lines after are commands, so no later `<<` starts a body
             prev, i = "a", end
             continue
         elif c == "\n" and heredocs:
@@ -4058,13 +4066,14 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
                 span = heredoc_span(cmd, i, delimiter, quoted, tabs)
                 work += (span[1] if span else n) - i
                 if span is None:
+                    closed = True  # round 13: no later `<<` starts a body inside these command lines
                     break  # this body's lines, and any later body's, are read as commands
                 pieces += [(cmd[cut:i], -1), (cmd[i:span[0]], where)]
                 i = cut = span[1]
             heredocs, prev = [], "\n"
             continue
         piece = cmd[i:i + step]
-        prev = "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]
+        prev = ")" if piece == "))" and top == "a" else "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]
         i += step
     pieces.append((cmd[cut:], -1))
     if len(_PIECES) > 4096:

@@ -222,6 +222,13 @@ Round 12, the coordinator's fixes:
 - su, runuser and script take a script glued to their command option; echo and printf operands are also read as
   their escapes decode; a nested script that sets a location variable is read as one.
 
+Round 13, the coordinator's fixes:
+- Once a body stays commands (no delimiter line), or a delimiter word is not read, no later `<<` starts a body.
+- Main's HARN-032 env rule keeps every body where a receiver word is anywhere in the command outside the bodies, as
+  the location scans do; bodies fed only to a reader such as cat or grep are still dropped.
+- A `#` right after an arithmetic command's `))` starts a comment in both lexers; after `$((…))` it is part of the word.
+- rbash is one of the shells.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -280,6 +287,8 @@ Known limitations (fail-closed, or no worse than main):
   a pipe is refused, even where the receiver only reads the output (`… >> f && ps aux | grep bash`).
 - Over-block (round 12, the coordinator's call): a heredoc that holds a location command, in a command that also
   holds a receiver word anywhere (`… | sh` on a later line included), is refused, even where the body is only a file.
+- Over-block (round 13, rare): a heredoc inside backticks, or a body line that begins with the delimiter text and is
+  not the delimiter, leaves the lines after it read as commands, so a location command there is refused.
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -412,3 +421,7 @@ Known limitations (fail-closed, or no worse than main):
     on round 11's head but let through on this one among 4,860 generated fed inputs; round 11's fixes confirmed and
     linear. ESC-1100 to ESC-1103; the glued command option, escaped fed newlines and nested location variables were
     the round's cheap fixes (ESC-1103).
+- Round 13 · head d4f889b6bd7ffc65b07c35fe0ade2f63ab584047 · 4 findings (heredoc closing-line handling, main's env rule bodies, arithmetic comment, missing restricted shell) · fixed in the commit that records this round
+  - The coordinator's final cold breaker; the scratch patch was never looser than the head over 17,419 inputs and
+    stricter on no everyday input. ESC-1104 to ESC-1107. Left for a new story (open on main too): comments holding an
+    apostrophe, and the speed of a heredoc inside a nested command substitution.

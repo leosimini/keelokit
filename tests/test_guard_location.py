@@ -721,6 +721,50 @@ class LocationTest(unittest.TestCase):
                                    capture_output=True, timeout=30, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    ROUND_13 = LINES + ("GIT_CONFIG_GLOBAL=tmp_g git commit -qm x",)
+
+    def test_HARN_041_S1_S2_S6_round_13_a_line_that_only_starts_with_the_delimiter_ends_no_body(self):
+        # Round 13: a body with no delimiter line was read as commands, and a heredoc started inside it hid the lines
+        # the shell runs after the real delimiter. Once a body stays commands, no later start drops a line.
+        for p in self.ROUND_13:
+            for cmd in (f"cat <<EOF\nEOFX\n: <<X\nEOF\n{p}\nX", f"cat <<EOF\n EOF\n: <<X\nEOF\n{p}\nX",
+                        f"cat <<EOF\nEOF \n: <<X\nEOF\n{p}\nX", f"cat <<END\nENDPOINT=1\n: <<X\nEND\n{p}\nX",
+                        f"cat <<-EOF\n\tEOFX\n: <<X\nEOF\n{p}\nX"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_13_quoted_heredoc_bodies_stay_where_a_shell_reads_them(self):
+        # Round 13: a quoted delimiter's body was dropped unless a shell word came before the start on its line.
+        for p in self.ROUND_13:
+            for cmd in (f"(bash) <<\\EOF\n{p}\nEOF", f"{{ bash; }} <<\\EOF\n{p}\nEOF", f"{{\nbash\n}} <<\\EOF\n{p}\nEOF",
+                        f"if true; then\nsh\nfi <<\\EOF\n{p}\nEOF", f"f() {{ sh; }}\nf <<\\EOF\n{p}\nEOF",
+                        f"cat <<\\EOF |\n{p}\nEOF\nsh", f"(sh) <<$'EOF'\n{p}\nEOF", f"(sh) <<'E F'\n{p}\nE F"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        for cmd in ("cat <<\\EOF\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nEOF",
+                    "grep -c x <<'EOF'\ngit config core.bare true\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_13_a_comment_after_an_arithmetic_command_starts_no_heredoc(self):
+        # Round 13: a `#` glued after `((…))` starts a comment; after `$((…))` it stays part of the word.
+        for p in self.ROUND_13:
+            for cmd in (f"((1))#<<EOF\n{p}\nEOF", f"((x=1)) #<<EOF\n{p}\nEOF"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("x=$((1))#a; echo $x"))
+
+    def test_HARN_041_S1_S2_S6_round_13_the_restricted_shell_reads_scripts(self):
+        # Round 13: rbash was missing from the shells; text echoed into a shell is read for the location lines (main
+        # reads no echoed text for its env rule, with any shell).
+        for p in self.ROUND_13:
+            for cmd in (f"rbash -c '{p}'", f"cat <<EOF | rbash\n{p}\nEOF"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        for p in self.LINES:
+            with self.subTest(p=p):
+                self.assertTrue(self.refused(f"echo '{p}' | rbash"))
+
 
 if __name__ == "__main__":
     unittest.main()
