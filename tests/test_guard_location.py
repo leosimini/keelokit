@@ -765,6 +765,22 @@ class LocationTest(unittest.TestCase):
             with self.subTest(p=p):
                 self.assertTrue(self.refused(f"echo '{p}' | rbash"))
 
+    def test_HARN_041_S1_S2_S6_round_14_main_s_env_rule_reads_a_shell_heredoc_after_an_unread_one(self):
+        # Round 14: round 13's seal kept a later heredoc a shell reads from main's HARN-032 env rule, where an earlier
+        # heredoc's end or delimiter word was not found; the env rule also reads the heredocs as main's lines do.
+        body = "git commit -qm x\nB"
+        for cmd in (f"cat <<EOF\n EOF\nEOF\nGIT_CONFIG_GLOBAL=tmp_g sh <<B\n{body}",
+                    f"x=$(cat <<'EOF'\na\nEOF)\nGIT_CONFIG_GLOBAL=tmp_g sh <<B\n{body}",
+                    f'cat <<"$x"\n$x\nGIT_CONFIG_GLOBAL=tmp_g sh <<B\n{body}',
+                    f"cat <<EOF\nEOF)\nEOF\nHOME=tmp_h bash <<B\n{body}",
+                    f"cat <<EOF\nEOF)\nEOF\nGIT_CONFIG_GLOBAL=tmp_g rbash <<B\n{body}"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("cat <<\\EOF\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nEOF",
+                    "msg=$(cat <<'EOF'\nfeat\nEOF)\ngit commit -m \"$msg\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
 
 if __name__ == "__main__":
     unittest.main()

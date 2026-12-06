@@ -229,6 +229,10 @@ Round 13, the coordinator's fixes:
 - A `#` right after an arithmetic command's `))` starts a comment in both lexers; after `$((…))` it is part of the word.
 - rbash is one of the shells.
 
+Round 14, the coordinator's fix:
+- Main's HARN-032 env rule reads the heredocs three ways, and any refusal counts: as the lexer registers them, as it
+  would without round 13's seal, and as main's lines join the bodies a shell, eval or source reads.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -289,6 +293,8 @@ Known limitations (fail-closed, or no worse than main):
   holds a receiver word anywhere (`… | sh` on a later line included), is refused, even where the body is only a file.
 - Over-block (round 13, rare): a heredoc inside backticks, or a body line that begins with the delimiter text and is
   not the delimiter, leaves the lines after it read as commands, so a location command there is refused.
+- Over-block (round 14, rare): after a heredoc whose end the guard can't find, a later commit-message heredoc that
+  names location settings is refused (fails closed).
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -425,3 +431,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final cold breaker; the scratch patch was never looser than the head over 17,419 inputs and
     stricter on no everyday input. ESC-1104 to ESC-1107. Left for a new story (open on main too): comments holding an
     apostrophe, and the speed of a heredoc inside a nested command substitution.
+- Round 14 · head 3ba3e72f05e4d3a0f6bb8623e6cc02f4898b5317 · 1 finding (main's env rule loses a shell-read heredoc after an unread one) · fixed in the commit that records this round
+  - The coordinator's final cold breaker; ESC-1105 to ESC-1107 confirmed, no plain location fail-open. The scratch
+    patch was never looser than the head over the corpus, the fuzz hits and the probe lists, with no new everyday
+    over-block. ESC-1108.

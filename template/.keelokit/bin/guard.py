@@ -1339,11 +1339,11 @@ LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "unt
 FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\))")
 
 
-def without_heredoc_bodies(cmd: str) -> str:
+def without_heredoc_bodies(cmd: str, seal: bool = True) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
     lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
-    pieces = heredoc_pieces(cmd)
+    pieces = heredoc_pieces(cmd, seal)
     if len(pieces) == 1:
         return cmd
     # Round 13: a receiver anywhere outside the bodies (a shell on another line, in a group, after a pipe) may read
@@ -1366,6 +1366,34 @@ def without_heredoc_bodies(cmd: str) -> str:
         elif keep:
             out.append(text)
     return "".join(out)
+
+
+HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
+
+
+def line_heredoc_join(cmd: str) -> str:
+    """Round 14: main's join of the heredocs a shell, eval or source reads (a line's `<<` starts, each body ended by its
+    delimiter line, as main reads them): only those lines, each with its bodies. env_problem also reads them, so a
+    setting for a shell that reads git from a heredoc is never let through where main refused it, even where the lexer
+    left that heredoc unread (round 13's seal, a quote or backtick it read as open)."""
+    out: list[str] = []
+    lines, i = cmd.split("\n"), 0
+    while i < len(lines):
+        line = [lines[i]]
+        i += 1
+        starts = list(HEREDOC_START.finditer(line[0]))
+        to_shell = bool(starts) and any(Path(w).name in SHELLS | {"eval", "source", "."}
+                                        for w in line[0][:starts[0].start()].split())
+        for m in starts:
+            end = m.group(3)
+            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
+                if to_shell:
+                    line.append(lines[i])
+                i += 1
+            i += 1
+        if to_shell:
+            out.append(" ".join(line))
+    return "\n".join(out)
 
 
 REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
@@ -1443,8 +1471,19 @@ def env_problem(cmd: str) -> str | None:
     variable; anything once `set -a` ran) counts for every later segment too, and on a line that defines a function
     any setting counts. A
     word whose NAME= is quoted (a message) is no assignment; a heredoc's body is text unless a shell reads it; a script
-    a shell runs is checked as its own command. Each segment is read once: linear in the command."""
-    cmd = without_heredoc_bodies(cmd)
+    a shell runs is checked as its own command. Each segment is read once: linear in the command. Round 14: the
+    heredocs are read three ways (the lexer's, the lexer's without round 13's seal, main's lines): any refusal counts."""
+    texts = [without_heredoc_bodies(cmd)]
+    if "<<" in cmd:
+        texts += [without_heredoc_bodies(cmd, False), line_heredoc_join(cmd)]
+    for text in dict.fromkeys(texts):
+        if why := env_text_problem(text):
+            return why
+    return None
+
+
+def env_text_problem(cmd: str) -> str | None:
+    """env_problem's reading of one text, its heredoc bodies already dropped or joined."""
     parts = segments(cmd)
     hooked = [runs_hooked_git(seg) for seg in parts]
     later = [False] * (len(parts) + 1)
@@ -3955,10 +3994,10 @@ def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool) -> 
     return None
 
 
-_PIECES: dict[str, list[tuple[str, int]]] = {}
+_PIECES: dict[tuple[str, bool], list[tuple[str, int]]] = {}
 
 
-def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
+def heredoc_pieces(cmd: str, seal: bool = True) -> list[tuple[str, int]]:
     """HARN-041 round 12, the coordinator's rule: the command cut into its text and its heredoc bodies, each piece
     with the place of its `<<` (-1 for text). A heredoc starts where join_continuations's lexer reads one: `<<` or
     `<<-` outside quotes, comments, `$((…))`, `((…))`, `$[…]`, subscripts and `${…}`, not `<<<`, with a delimiter word
@@ -3967,7 +4006,7 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
     The text and the bodies, in order, are the command without its delimiter lines."""
     if "<<" not in cmd:
         return [(cmd, -1)]
-    if (hit := _PIECES.get(cmd)) is not None:
+    if (hit := _PIECES.get((cmd, seal))) is not None:
         return hit
     pieces: list[tuple[str, int]] = []
     stack: list[str] = []  # as join_continuations's
@@ -4057,7 +4096,7 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
             if read and (delimiter or quoted) and work <= limit and not closed:
                 heredocs.append((delimiter, quoted, tabs, i))
             elif not read:
-                closed = True  # round 13: the lines after are commands, so no later `<<` starts a body
+                closed = seal  # round 13: the lines after are commands, so no later `<<` starts a body
             prev, i = "a", end
             continue
         elif c == "\n" and heredocs:
@@ -4066,7 +4105,7 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
                 span = heredoc_span(cmd, i, delimiter, quoted, tabs)
                 work += (span[1] if span else n) - i
                 if span is None:
-                    closed = True  # round 13: no later `<<` starts a body inside these command lines
+                    closed = seal  # round 13: no later `<<` starts a body inside these command lines
                     break  # this body's lines, and any later body's, are read as commands
                 pieces += [(cmd[cut:i], -1), (cmd[i:span[0]], where)]
                 i = cut = span[1]
@@ -4078,7 +4117,7 @@ def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
     pieces.append((cmd[cut:], -1))
     if len(_PIECES) > 4096:
         _PIECES.clear()
-    _PIECES[cmd] = pieces
+    _PIECES[(cmd, seal)] = pieces
     return pieces
 
 
