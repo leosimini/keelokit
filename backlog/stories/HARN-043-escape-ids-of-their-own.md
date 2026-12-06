@@ -124,3 +124,7 @@ Scenario: [S2] Only the ids changed
 - Round 1 · head 61976427240a7943241c43450cf642adc598fa64 · 1 finding: ESC-1093 · fixed in 672bd3a
   - ESC-1093 (MEDIUM): the renumbering matched only ESC-<n>, so 31 ESC_<n> citations in test names and a test
     constant kept ids main or HARN-041 hold.
+- Round 2 · head 968cb849189e2908226ea0fe95328dfada45b21b · 1 finding: ESC-1094 · fixed in 6f804c0
+  - ESC-1094 (LOW): the rename mapped each id alone, so three `ESC-a to ESC-b` ranges kept an end it did not move
+    (one backwards in PLAN-001's Decision, two comments taking in main's and HARN-041's ids); they now list the ids.
+- Decision · Leo · 2026-12-06 · HARN-043 lands as round 2's fix left it: round 2 found only a LOW, fixed in 6f804c0, and Leo's rule for this release (only LOW findings: fix or record them, no further round) closes it. Accepted: .keelokit/guard-allow.toml's QA-4 reason still cites ESC-858, meaning this branch's ESC-1055, until Leo edits it; the stories keep citing ESC-980 to ESC-985, outside both sides' blocks. Written by Claude (the coordinator session) under Leo's explicit delegation in chat on 2026-12-05.
