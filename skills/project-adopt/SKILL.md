@@ -29,8 +29,14 @@ before it is the ledger's old history (corrections, LEDGER-004), never a commit 
 skill makes carry `No-story: harness` as their own last paragraph (`git commit -m "…" -m "No-story: harness"`).
 
 Settle the run decisions once, as project-new's step 0 does, and record them in `[run]`. In
-automatic mode the intake and backlog gates can be approved automatically (`"<date> auto"`), but
-the adopt gate never is: every exception needs the user's own yes.
+automatic mode the intake and backlog gates can be approved automatically (`"<date> auto"`), on
+the same clean latest verdicts as project-new (with no blocking gap open: the context auditor's
+`READY` or `READY WITH GAPS`, the backlog auditor's `READY`), but the adopt gate never is: every
+exception needs the user's own yes. On any other verdict, or on a `READ: partial` line from the
+backlog auditor, automatic mode stops and records the stop in `.keelokit/state.toml`, as
+project-new does. The stop stays open until the person approves: then write the gate's date and
+remove the stop's comment line. Automatic mode never removes a stop: on a resume with an open stop
+the auditor runs again, and automatic mode waits for the person.
 
 ## 1. Survey (read-only)
 
@@ -84,7 +90,10 @@ before creating `.local-dev/` and adding it to `.gitignore`: that is the one thi
 
 Run `/keelokit:plan-intake`. Harvest first: existing briefs, requirement docs, context packs, ADRs and
 the code itself are the sources; facts derived from code are `inferred` until the user confirms.
-Only then ask the delta.
+Only then ask the delta. plan-intake ends with the `context-auditor`: show its latest verdict with
+the context when asking for approval. On `NOT READY`, or findings still open, no bare yes approves
+it: the user says what to change or accepts each finding by name, recorded as project-new records
+it. A blocking gap stays open only if the user accepts it explicitly, by name.
 
 ## 4. Map the house rules
 
@@ -139,6 +148,10 @@ Write `docs/diagnosis.md`: what the code verifiably does today (with `file:line`
 debt behind each exception, drift between docs and code, and risks. Then run `/keelokit:plan-backlog`
 with two kinds of stories: one per exception (to remove it before its expiry) and the product's
 next slice. Stories already delivered (their ids in git history) are never renumbered.
+plan-backlog runs the `backlog-auditor` before it hands back: show its latest verdict, its `READ:`
+line and its open findings with the waves when asking for approval of the order. On `NOT READY`, or
+findings still open, no bare yes approves it: the user says what to change or accepts each finding
+by name, recorded as project-new records it.
 
 ## Close
 

@@ -43,3 +43,10 @@ path = "tests/test_guard.py"
 reason = "the guard's own tests: secret-shaped fixtures written whole on purpose (git_url's f-string, database and git URLs with a literal password, an unclosed ${{ in a github.com URL), no real key (ESC-091)"
 approver = "Leo (approved in chat on 2026-11-24; written by the coordinator session)"
 expires = "permanent"
+
+[[allow]]
+rule = "QA-4"
+path = "tests/test_doctor_quality.py"
+reason = "the JS test-title reader's own tests: fixture text holding skip, only, fixme and skipIf calls on purpose, to check that skipped tests prove no target (ESC-858); no real test is skipped"
+approver = "Leo (approved in chat on 2026-12-05; written by the coordinator session)"
+expires = "permanent"

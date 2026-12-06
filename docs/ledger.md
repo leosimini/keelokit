@@ -387,7 +387,8 @@ and into a release, with no round. So:
 - Risk comes from **what the commits change, never the front matter**: a story file written to carry a change, with
   `risky = false` and touches that are not risky, is `RISKY_OPEN` all the same (and risky once it closes,
   `ledger.py risky`). An id with no story file is no story: `RISKY_NO_STORY` reports its commits. A commit naming a
-  closed story and an open one is the open one's work.
+  closed story and an open one is the open one's work: the closed story's round or Decision does not clear it, in
+  `check` or at the release gate.
 - The summary (`ledger.py`, so `/keelokit`), `show <ID>` and `--json` (`risky_open`) show it. The summary asks the
   risky paths of the open stories' commits only (one `diff-tree --stdin`), so its cost grows with that work, not
   the history; a blob a partial clone lacks makes `risky_open` null (it cannot say), never a failed summary.
@@ -412,13 +413,19 @@ and into a release, with no round. So:
     the reverter's ancestors, is none (a later revert on the trunk changes nothing it ships; a "revert" made where
     its target never was reverts nothing; when this clone had to take any revert message at its word, a partial or
     shallow one, none counts); a `No-story: release` commit of the release files only is none;
-  - **judged**: a story it names (its one story file as the trunk has it now, else as the tag has it) records a last
-    round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
+  - **judged**: each story judging it (below; its one story file as the trunk has it now, else as the tag has it)
+    records a last round, clean or followed by a decider's Decision, that covers it as the breaker codes read a round: an open
     story's by its head's ancestry, a closed story's by its head reached by a live close and what that covers; a
     closed upkeep story's decider's Decision alone by its first close (an upkeep story both as the trunk and as
     the tag have it, over every commit of either); with two `deciders` lists that share no name,
     nobody decides. So a close or re-close with its rounds since the tag clears it, and a note under the rounds
-    changes nothing;
+    changes nothing. Every story judging a commit must cover it, as `check` reads it (ESC-1006): each open story it
+    names, where it is risky by the rules in force when it landed (a closed story's round never covers that), and
+    each closed story it names that it does not come after, where it is risky by the rules in force or by that
+    story's closing rules (one risky only by closing rules is no open story's work). It is refused under the first
+    of them that does not cover it, with the code `check` gives (`RISKY_OPEN`, `BREAKER_STALE`, `BREAKER_MISSING`…).
+    A commit that comes after the close of every story it names is `RISKY_AFTER_CLOSE`'s: a later round of any of
+    them clears it, as `check` reads it;
   - each line says why: `RISKY_NO_STORY`, `RISKY_OPEN`, `BREAKER_BAD_ENTRY` (several files of the id),
     `BREAKER_MISSING`, `BREAKER_UNRESOLVED` (no valid resolved round), `BREAKER_STALE` or `RISKY_AFTER_CLOSE` (a round
     that does not reach it, before or after the close), `BREAKER_CONFIG` (a `risky.toml` it cannot use).
@@ -721,15 +728,37 @@ list, and nothing else: no difference, no attribution (a `Swarm-Task:` alone att
 | Fact | Gives, in the story's `swarm` list |
 |---|---|
 | a non-merge commit off the trunk on `origin/swarm/<task>` with `Part-of: <ID>` and one `Swarm-Task: <task>`, that same task | `{"task", "state": "in-progress", "branch": "swarm/<task>", "head": <the branch's tip>, …}`; `convoy`: the open convoy whose vessel is that branch sealed on that head (as `delivered` reads it), else null |
-| a non-merge trunk commit with one `Swarm-Task: <task>`, the story's by its own `Story:`/`Part-of:`, else by the trunk merges that bring it with one | `{"task", "state": "on-trunk", "branch": null, "head": null, …}`, `"state": "reverted"` once a revert on the trunk undid it (as a `Story:` commit's revert is read); `convoy`: the convoy that brought it, read as an on-trunk story's convoy is |
+| a non-merge trunk commit that belongs to a story (its own `Story:`/`Part-of:`, an active ledger-corrections row, else the trunk merges that bring it with one or with a row) and names `<task>` | `{"task", "state": "on-trunk", "branch": null, "head": null, …}` for each task it names, under that task's own story; `"state": "reverted"` once a revert on the trunk undid it (as a `Story:` commit's revert is read); `convoy`: the convoy that brought it, read as an on-trunk story's convoy is |
+
+A trunk commit that belongs to a story lands every task it names, by its `Swarm-Task:` trailer or a line that is
+`Swarm-Task: <task>` (indented or not, in its trailer block or not), one rule for every squash format. The key on such
+a line is read as git reads a trailer's: any letter case, spaces or tabs after the colon or none, the value stripped.
+Spaces or tabs before the colon count too (`Swarm-Task : <task>`), and a value folded onto the next lines that start
+with more spaces or tabs is joined as git joins it, on `Story:` and `Part-of:` lines as well. It is still a whole
+line: a mention in the middle of a line names nothing. A trailer-less merge with an active ledger-corrections row
+attributes the commits it brings, for the swarm list as for `check`. That task's branch is no longer listed in progress,
+and the task is listed once, `on-trunk` (`reverted` once a revert undoes the commit), under
+its own story. That story is the one its `swarm/<task>` branch's deliveries name, while that branch is on origin and
+that story has a file. Otherwise it is each story named on a `Story:` or `Part-of:` line in the same paragraph of the
+commit message as the task's `Swarm-Task:` line (paragraphs are split on blank lines: a `* ` paragraph of GitHub's
+squash body, or the trailer block). Otherwise it is the commit's own stories. So deleting the branches after a landing
+moves nothing, and a commit that belongs to a story never lists a task under no story. A shallow clone reading a
+snapshot drops the in-progress entries such a commit lands by the same rule, corrections rows included, and every
+in-progress entry of a story a commit since names.
+
+The lists hold at most 10000 entries in all stories together (`SWARM_ENTRIES`; the environment variable
+`KEELOKIT_SWARM_ENTRIES` can lower it, never raise it). Past that the list is cut, and `swarm.error` says it was cut
+at that number. `show` then says so in a note under the deliveries, `show --json` gives the same text as
+`swarm_error`, and a shallow clone's `--json` gives the error the snapshot stored.
 
 Each entry: `{task, state, branch, head, commits (oldest first), authors (sorted), convoy}`, one per story, task,
 state and convoy; `authors` are the commits' author names as recorded (no mailmap),
-cut to 200 characters (control characters, tabs and newlines shown as `?`). A task id is `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`; a commit with none, or with two different
-ones, is no delivery, nor is one on a branch outside `swarm/<task>`. `--json` adds `swarm: {error}` (null, or why
-the lists are empty: whatever goes wrong reading Swarm's trailers is never a crash). `show` lists the deliveries
-under *swarm deliveries* (task · state · branch@head · convoy · authors), and each listed commit's task and author
-under it; `show --json`'s commits add `author` and `swarm_task`. A snapshot carries the lists; an entry of the wrong
+cut to 200 characters (control characters, tabs and newlines shown as `?`). A task id is `[A-Za-z0-9][A-Za-z0-9._-]{0,127}`; a commit on a swarm branch with none, or with two
+different ones, is no delivery, nor is one on a branch outside `swarm/<task>`. `--json` adds `swarm: {error}` (null, or why
+the lists are empty or cut: whatever goes wrong reading Swarm's trailers is never a crash). `show` lists the deliveries
+under *swarm deliveries* (task · state · branch@head · convoy · authors), and under each listed commit every task it
+holds and its author; `show --json`'s commits add `author`, `swarm_tasks` (every task of the story's list the commit
+holds, in order) and `swarm_task` (the first of them, or null). A snapshot carries the lists; an entry of the wrong
 shape (a key missing or extra, a control character, tab or newline in a name) is left out, never the snapshot; a shallow clone
 whose snapshot is behind the trunk leaves out the snapshot's trunk deliveries (on-trunk, reverted) when a revert
 landed since, or may have (a history it cannot read back, a rewritten trunk): it cannot vouch for them now.

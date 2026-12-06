@@ -2,6 +2,94 @@
 
 ## Unreleased
 
+- **Keelokit's own CI runs its unit tests in fourteen shards (HARN-042).** The planning stories' tests took nine
+  shards past six minutes each. `tests/test_doctor_prd.py`, `tests/test_doctor_quality.py` and `tests/test_guard.py`
+  are split along their tests, so each file fits in a shard.
+
+- **An open story needs every section a builder needs (PLAN-003).** The doctor now checks each open story (not done,
+  not an upkeep story) for its five sections by a `#` or `##` heading, in English or Spanish (case and accents
+  ignored): Context, User story, Acceptance criteria, Testable units, Definition of done, and a line in the Context
+  starting with `Does NOT do` or `No hace`, followed by a colon or the end of the line (STORY-1). HTML comments and
+  fenced code count for nothing. One error per story names everything it lacks; with the done state unknown (a shallow
+  clone) it is a warning. A story with more than 12 scenarios or more than 10 touches gets a warning to split it. Done
+  stories are not judged.
+
+- **The dashboard shows what serves each PRD line, journey and metric (PLAN-006).** The backlog stage has a table of
+  every `SC`, `JRN` and `MET` id with its bucket and priority and the stories that serve it, with their state; an In
+  line, a journey or a metric no story serves reads "No story serves it". The product stage counts In, Later and Out
+  lines. The page reads the PRD with the project's own doctor, so both agree on what nothing serves.
+- **Every line of the PRD has an id, and the doctor checks the backlog covers it (PLAN-001).** The PRD template numbers
+  its metrics (`MET-nnn`), key journeys (`JRN-nnn`) and scope lines (`SC-nnn`, under In, Later or Out, each In line
+  with must, should or could), and every open story lists the ids it delivers in `serves`. New rule PRD-1: the doctor
+  fails on an In line or journey no story serves (a warning while a done story has no `serves`: it may be that
+  story's work), an open story serving a Later, Out or unknown-label line, and an id the PRD names but doesn't
+  define. How the PRD is written (a malformed id, a line without an id, a missing priority or metric column) is a
+  warning that says what to write. A line in a release plan (a top-level `## Milestones`, `## Roadmap`, `## Hoja de
+  ruta`… outside Scope) loses to the same id written under a bucket label or heading, or inside a Scope section; an
+  id only cited in another section (Dependencies, Acceptance criteria) leaves the plan's bucket standing. A plan
+  heading inside Scope is Scope's, and neither a document title that names scope nor a scope log (`## Scope changes`)
+  is a Scope section.
+  `plan-backlog` orders waves must, should, could; `plan-intake` sends wishes to Later.
+- **Quality targets are asked, written with ids and proven; a finished journey is walked by a test (PLAN-002).** The
+  intake asks how many people use the product now and in 12 months, how many at once, how fast its main action answers,
+  how long it may be down, how much data may be lost and how soon it is back, how long data is kept, the accessibility
+  level and who is told when it breaks. Each answer becomes a quality target in `docs/context/constraints.md`:
+  `- [NFR-001] [MUST] … 800 ms … — check: test (S1)`, with `check: test`, `monitor` or `review`. A story lists the
+  targets it can break in `nfrs` (with the `nfr` dimension). New rule QUAL-1: the doctor fails on a malformed or
+  duplicated target, `nfrs` naming an unknown one, and a done story whose `check: test` target no active test title
+  cites; a tested target no story lists is a warning. New rule JRN-1: once every story that serves a journey is done,
+  an active test title cites its `JRN-nnn`. `build-story`, the verifier, `plan-backlog` and the bug bash's `nfr` lens
+  use the targets.
+- **A new feature amends the PRD under its ids, and the person approves it before any story (PLAN-005).** On a
+  project with a PRD, `/keelokit` sends a new feature to `plan-intake`'s feature mode: it reads the context, asks only
+  what is new (users, rules, invariants, quality targets, gaps) and adds ids after the highest, never renumbering one.
+  The PRD gets new `SC`, `JRN` and `MET` lines the same way, and a `## Changes` table (date, change, why, approved
+  by): a line that moves between In, Later and Out keeps its id and gets a row with the reason. `plan-backlog` plans
+  the approved lines with `origin = "feature:<date>"`. A done story whose line moved to Out is never edited:
+  `plan-backlog` proposes a new story that removes the capability (it serves an In line the amendment adds for the
+  removal), or moving the line back.
+- **An agent that didn't write the plan audits it before each approval (PLAN-004).** A new read-only `backlog-auditor`
+  agent reads the backlog cold before gate 5. It runs the doctor first, then checks what the doctor can't see: a story
+  that cites an In line its scenarios don't deliver, a story that needs a table, endpoint or screen a later wave
+  creates, touches that miss a path, dimensions the touches, scenarios or context imply, a declared dimension with not
+  one uncomfortable case, and a wave order that puts a could before a must or leaves unknowns late. It judges only the
+  lenses the project's profile gets. A story that introduces anything build-story adds a trait for, such as the first
+  table, screen or API app, declares those lenses. It sizes stories as the doctor's STORY-1 does: 12 scenarios, 10
+  touches. A backlog error is any doctor error that names a story or a `backlog/` path. It answers `READY`,
+  `READY WITH FIXES` or `NOT READY`, with each finding's story id and fix, and a `READ: complete` or `READ: partial`
+  line. With no `docs/prd.md` it skips the checks that need the PRD and says "no PRD: coverage not judged". Before it
+  reads the ledger, it completes the history and fetches every pushed branch. With no `origin`, it reads the local
+  branches and says so. If the fetch fails, or `ledger.py history` then doesn't say the history is complete, the
+  output says `READ: partial`, and automatic mode stops on any `READ: partial` line. On a partial read the verdict is
+  never `READY`, and each doctor warning that a story's done state is unknown is a finding the person accepts by name.
+  The partial read is itself a finding, with its reason, and every backlog gate shows the `READ:` line with the
+  verdict. It judges every story file on disk, drafts included, except those the ledger lists past `ready`. A finding
+  on the content of one of those, or of one still `unknown`, is a note for the person, and `plan-backlog` never edits
+  that story. A started story is never dropped, even when its line moves to Later or Out. A doctor error on it is
+  never a note: it makes the verdict `NOT READY`, and `plan-backlog` shows the ways out: the line back through feature
+  mode, or stopping or re-scoping the story. A line no story delivers still counts toward the verdict when only a
+  started story cites it. A started story's file on disk must be unchanged since the round's base: the commit from
+  `git rev-parse HEAD` when the round starts, after `plan-backlog` fast-forwards the trunk with `git pull --ff-only`.
+  A change or a deletion makes the verdict `NOT READY`. A missing file the base never had means the checkout is behind
+  origin, never a deletion. The auditor never compares with the story's branch. The `context-auditor` is no longer
+  optional: every intake ends with it. It now checks the PRD's ids too: each In line traces to the context, each
+  metric's way of measuring can count it, the journeys cover every user with an In line, and each quality target's
+  check can see it fail. It reads as the planner as well, a reader it skips while there is no PRD yet. `READY` means
+  no findings and no question a reader can't answer, and an open blocking gap is never `READY`. Both auditors leave
+  the shape to the doctor. `plan-intake` and `plan-backlog` fix what their auditor finds and run it once more, never a
+  third time. The count is per round: a round starts at the draft, at a change the person asks for and at a resume.
+  After a requested change, the auditor runs again and the person is asked again. `project-new` and `project-adopt`
+  show the latest verdict at the gate. On `NOT READY` or open findings the person accepts each finding by name,
+  recorded with the approval, never with a bare yes. Automatic mode acts on the latest verdict. It approves the
+  context only with no blocking gap open and on `READY` or `READY WITH GAPS`, and the backlog only on `READY` with no
+  blocking gap open. On any other verdict it stops for the person. `project-new`, `project-adopt` and `plan-backlog`
+  record that stop in `state.toml`, on every automatic run, and a `READ: partial` line is a stop too. The stop stays
+  open until the person approves, which writes the gate's date and removes it. On a resume automatic mode runs the
+  auditor again first. After a recorded stop, a resume is a new round too: the auditor runs again, so the person
+  approves on the fresh verdict. While the stop is open, automatic mode waits for the person. Feature mode audits a
+  PRD not yet approved before asking the person to approve it. It takes no bare yes on `NOT READY`, for that PRD or
+  for an amendment. The amendment and its stories are committed only once the backlog order is approved, after a stop
+  in the same step as the approval.
 - **The guard reads the words bash builds by expansion (HARN-040).** ANSI-C quoting (`$'…'`) is judged decoded, and a
   parameter expansion with a default, an alternative or a pattern replacement is judged with its word and without it,
   so a refused command spelled through an expansion is refused. A heredoc or a here-string fed to a shell is judged as
@@ -73,6 +161,13 @@
   it after installing the dependencies. A rule a config block turns on that is on for no file in the repository yet is a warning listing the block's patterns.
   Reading the config runs it, so the base's judge in CI, the plugin's session-start hook and `--brief` don't: they
   warn that the lint enforcers went unchecked, and the project's own doctor (on main, in `scripts/verify.sh`) checks them.
+  A file git lists but that is gone from disk is skipped, so it no longer makes every rule "couldn't resolve". A Yarn
+  Plug'n'Play project is told PnP isn't supported: set `nodeLinker: node-modules` in `.yarnrc.yml` and reinstall.
+  ESLint 8.23 to 8.56 with a flat config (`eslint.config.js`) is told it isn't supported: upgrade ESLint to 8.57 or
+  later, since those versions can't be asked for the flat config their command line uses.
+  ESLint before 8.57 with an `.eslintrc` reads it as 8.57 does: the same files, cascade holes and comment holes.
+  ESLint 8.0 to 8.49 with an `.eslintrc`, when a file mentions eslint, is told those versions can't say which
+  configuration comments they apply: upgrade ESLint to 8.57 or later.
 - **Merging main into a branch is no longer refused for main's own content (HARN-035).** The git pre-commit judged
   a merge's commit against the branch alone, so a QA-4 pattern, a secret-shaped fixture or a registry change that main
   had already landed read as the branch's own and blocked every branch that merged main. While a merge is in
@@ -109,6 +204,18 @@
   that ships risky work no valid breaker round covers, of an open story or a closed one (a last round left with
   findings, a missing or stale round, work after the close, work naming no story), with one error line each and
   what to do in docs/releasing.md.
+- Fixed (HARN-027): the release gate passed a risky commit that names a closed story and an open one when the
+  closed story's round or Decision covered it, while `check` warned `RISKY_OPEN`. Such a commit is the open
+  story's work, so the gate now refuses it as `RISKY_OPEN` until the open story's own round reaches it. A commit
+  risky only by rules the closed story widened later is no open story's work, as `check` reads it, so the gate does
+  not refuse it as `RISKY_OPEN`: only the closed stories whose closing rules make it risky judge it, so an open
+  story's round no longer clears it, and the gate refuses it as `BREAKER_STALE` of that closed story, as `check` does.
+  The gate now clears a commit only when every story judging it covers it: a closed story whose round misses the
+  commit, or that closed with no round, no longer passes on another named story's round, and the gate refuses it as
+  `BREAKER_STALE` or `BREAKER_MISSING`, as `check` does. Each refused commit is now named with the code `check`
+  gives for it: a parallel delivery no close reaches is `BREAKER_STALE`, a risky change inside a re-close is
+  `RISKY_AFTER_CLOSE`, and an invalid round head followed by a Decision is `BREAKER_STALE`. Parallel work under a
+  story closed before the rule is `RISKY_AFTER_CLOSE`, and an open story with two files is `RISKY_OPEN`.
 - **A registered path can let QA-4's patterns into one file (HARN-003).** A rule's own tests must contain what the
   rule forbids. `.keelokit/guard-allow.toml` now also takes `rule = "QA-4"` with a `path` (one exact file, no glob):
   the guard, in Claude's hook and in the git pre-commit hook, lets a skipped test or a silenced check into that file
@@ -119,6 +226,42 @@
   diff file by file, without rename detection, external diff, textconv or colour, so a file moved elsewhere carries
   its patterns with it (renaming a file that holds one needs `keelokit.allowTamper`) and an added line shaped like a
   diff header no longer moves the lines after it to another file.
+- Fixed (LEDGER-014): a swarm delivery landed by squash or cherry-pick while its `swarm/<task>` branch stays on
+  origin was listed twice by a full history, `in-progress` and `on-trunk`. A story's trunk commit with the same
+  `Swarm-Task:` now drops the in-progress entry, as a shallow clone with a snapshot already did, so both list it
+  once, on the trunk. Another task of the same story stays in progress (ESC-1074). One squash that names several
+  tasks, each on a line that is exactly `Swarm-Task: <task>` (GitHub's squash body too), lands every one (ESC-1087).
+  Such a line may be indented (git's own squash message), a shallow clone reads it as the full history does, and a
+  reverted squash lists each of its tasks `reverted` (ESC-1088, ESC-1089, ESC-1090). Each landed task is now listed once, `on-trunk`
+  then `reverted`, under the story its `swarm/<task>` branch names, in every squash format, also when a
+  ledger-corrections row is what makes the commit a story's (ESC-1003, ESC-1004, ESC-1005). Once the branches are deleted,
+  or when a branch names an id with no story file, a task stays under the stories named in its own paragraph of the
+  landing message, else under the commit's stories, never under no story (ESC-1008). A `Swarm-Task:` line is read as
+  git reads the key, in any letter case and with any spacing after the colon (ESC-1009). A corrections row on a
+  trailer-less merge attributes what it brings for the swarm list too (ESC-1010). The swarm list holds at most 10000
+  entries and `swarm.error` says when it was cut; `show` names every task a commit holds, and `show --json` adds
+  `swarm_tasks` (ESC-1011). Such lines also read a space before the colon and a folded value as git does, `show` and a
+  shallow clone's `--json` say when the list was cut, and a snapshot nested too deep is unreadable, not a crash
+  (ESC-1015, ESC-1016, ESC-1017).
+
+### Upgrading from 0.17.x
+
+An open story without one of the five sections, or without its "Does NOT do" line, now fails the doctor (STORY-1).
+In the story files the doctor names, add the missing sections, and a line starting with `Does NOT do` or
+`No hace`, followed by a colon or the end of the line, in the Context; done stories stay as they are.
+
+An existing `docs/prd.md` without ids gets one warning and PRD-1 stays off: nothing turns red. To turn it on, run
+`/keelokit:plan-backlog` to re-plan: it adds the ids to the PRD and `serves` to every open story. Stories already
+done need nothing: while one of them has no `serves`, an In line or journey no story serves is a warning, not an
+error, since it may be that done story's work.
+
+Once the PRD has ids, an `[SC-nnn]` written under no bucket label (a loose line, or a label that names no bucket)
+is read as a must on the safe side: while no story serves it, the doctor fails. Move it under In, Later or Out, or
+add it to a story's `serves`.
+
+A project without quality targets gets nothing new: QUAL-1 has nothing to check. To add them, run
+`/keelokit:plan-intake`: it asks the quality-targets block and writes `## Quality targets` in `constraints.md`; then
+`/keelokit:plan-backlog` lists each target in `nfrs` on the open stories that can break it.
 
 ## 0.17.0 — 2026-11-29
 

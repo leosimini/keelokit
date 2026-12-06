@@ -116,7 +116,7 @@ jobs:
 
           **[keelokit-plugin.zip](https://github.com/$REPO/releases/download/$TAG/keelokit-plugin.zip)** is this version of the plugin, ready to install: on claude.ai or in the Claude desktop app, *Customize → Plugins → Upload* and pick the file.
 
-          What it contains, at the zip's root: \`.claude-plugin/\` (the manifest), \`skills/\` (the \`/keelokit\` commands), \`agents/\` (verifier, reviewer, breaker, context auditor), \`workflows/\` (when the version has them), \`hooks/\` (the guard and the session check), \`references/\`, and the project template (\`template/\` and \`copier.yml\`) that \`project-new\`, \`project-adopt\` and \`harness-upgrade\` use. It leaves out what only the repository needs: its CI, tests and scripts.
+          What it contains, at the zip's root: \`.claude-plugin/\` (the manifest), \`skills/\` (the \`/keelokit\` commands), \`agents/\` (verifier, reviewer, breaker, context auditor, backlog auditor), \`workflows/\` (when the version has them), \`hooks/\` (the guard and the session check), \`references/\`, and the project template (\`template/\` and \`copier.yml\`) that \`project-new\`, \`project-adopt\` and \`harness-upgrade\` use. It leaves out what only the repository needs: its CI, tests and scripts.
 
           *Source code (zip)* is the whole repository, to read or contribute to; it isn't the file to upload.
           EOF
