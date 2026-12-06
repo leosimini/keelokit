@@ -495,6 +495,80 @@ class LocationTest(unittest.TestCase):
                 small, big = (work("git config user.name x; " + unit * k) for k in (400, 800))
                 self.assertLess(big / small, 2.15)
 
+    LINES = ("git config core.bare true", "git --work-tree=w commit -m x", "GIT_WORK_TREE=w git commit -m x",
+             "git --git-dir=g commit -m x", "GIT_INDEX_FILE=i git commit -m x", "git init --bare b",
+             "git config core.worktree /w")
+
+    def test_HARN_041_S1_S2_S6_round_12_a_false_heredoc_start_hides_no_later_line(self):
+        # Round 12: a raw pattern took a here-string, a shift, a comment or a quote for a heredoc start, and the lines
+        # after it were dropped up to a "delimiter" or to the end. Starts are the lexer's now; an unended body is kept.
+        for p in self.LINES:
+            for cmd in (f"cat <<<x\n{p}", f"((x=1<<3))\n{p}", f"echo $((1<<2))\n{p}", f"ls # <<x\n{p}",
+                        f'echo "<<EOF"\n{p}\nEOF', f"grep -c '<<END' README.md\n{p}", f"x=${{y:-<<E}}\n{p}\nE",
+                        f"cat <<EOF\nb\nEOF)\n{p}\nEOF", f"cat <<EOF\nb\nEOF \n{p}\nEOF", f"cat <<EOF\n{p}"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_12_heredoc_bodies_stay_where_a_receiver_is_anywhere_in_the_command(self):
+        # Round 12, the coordinator's fed rule: a body was kept only when its start line named a receiver.
+        for p in self.LINES:
+            for cmd in (f"{{\nsh\n}} <<EOF\n{p}\nEOF", f"cat <<EOF |\n{p}\nEOF\nsh", f"{{\ncat <<EOF\n{p}\nEOF\n}} | sh",
+                        f"(\ncat <<EOF\n{p}\nEOF\n) | sh", f"if true; then\nsh\nfi <<EOF\n{p}\nEOF",
+                        f"for i in 1; do\nsh\ndone <<EOF\n{p}\nEOF", f"f() {{ sh; }}\nf <<EOF\n{p}\nEOF",
+                        f"{{\nsh\n}} <<-EOF\n\t{p}\n\tEOF", f"{{\nsh\n}} <<'EOF'\n{p}\nEOF", f"{{\nsh\n}} <<A <<B\nx\nA\n{p}\nB",
+                        f"cat <<EOF | sed s/x/y/ |\n{p}\nEOF\nsh", f"cat <<EOF |\n{p}\nEOF\n. /dev/stdin"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_round_12_a_body_written_to_a_file_or_read_by_an_interpreter_is_no_shell_line(self):
+        # Round 12: the built-option rules read every heredoc body as shell; main allowed these.
+        for cmd in ("cat > hooks.sh <<'EOF'\ngit \"$@\"\nEOF", "cat > deploy.sh <<'EOF'\ngit $GIT_OPTS commit -m release\nEOF",
+                    "tee scripts/release.sh <<'EOF' >/dev/null\ngit \"$cmd\" --quiet\nEOF",
+                    "cat > tool.py <<'EOF'\nsubprocess.run([\"git\", \"status\"])\nEOF",
+                    "python3 - <<'EOF'\nimport subprocess\nsubprocess.run([\"git\", \"status\"])\nEOF",
+                    "cat > hooks.sh <<'EOF'\ngit \"$@\"\nEOF\ngit add .\ngit status",
+                    "cat > tool.py <<'EOF'\nsubprocess.run([\"git\", \"status\"])\nEOF\npython3 tool.py",
+                    "echo $((1<<3)); git status", "grep -c '<<END' README.md && git log"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_12_glued_command_values_and_escaped_newlines_in_fed_text_are_read(self):
+        for p in self.LINES:
+            for cmd in (f"su -c'{p}'", f"runuser -c'{p}' me", f"script -qc'{p}' /dev/null",
+                        f"printf 'x\\n{p}\\n' | sh", f"echo -e 'x\\n{p}' | sh", f"echo 'x\\n{p}' | sh",
+                        f"printf 'x\\012{p}' | sh", f"printf 'x\\x0a{p}' | bash", f"sh <<< $'x\\n{p}'"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        for cmd in ("printf 'a\\nb\\n' | sort", "echo -e 'a\\tb' | cut -f1", "su -c 'id' me"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S5_round_12_heredoc_starts_with_no_delimiter_take_linear_work(self):
+        # Round 12: each unended body is looked for to the end of the command; past four times its length, no more
+        # bodies are looked for (they stay commands). Counted in Python lines run, the work must about double.
+        guard = self.module()
+
+        def work(cmd: str) -> int:
+            n = [0]
+
+            def trace(frame, event, arg):
+                if event == "line":
+                    n[0] += 1
+                return trace
+            for cache in (guard._SCRIPT_CACHE, guard._PIECES, guard._SCAN):
+                cache.clear()
+            guard.word_lists.cache_clear()
+            sys.settrace(trace)
+            try:
+                guard.bash_problem(cmd, [])
+            finally:
+                sys.settrace(None)
+            return n[0]
+        for unit in ("cat <<EOF\n", "cat <<A <<B <<C\n", "cat <<EOF\nEOF)\n", "{\nsh\n} <<E\nx\nE\n"):
+            with self.subTest(unit=unit):
+                small, big = (work("git config user.name x\n" + unit * k) for k in (200, 400))
+                self.assertLess(big / small, 2.15)
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):

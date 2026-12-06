@@ -1332,7 +1332,6 @@ def assignment_words(segment: str) -> list[str]:
             for w, b in zip(words, bare)]
 
 
-HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
 # Words before a command that leave its assignments lasting as they are: reserved words, a brace group, and the
 # builtins that run the rest as a command of this shell.
 LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time", "builtin", "command",
@@ -1342,25 +1341,25 @@ FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\
 
 def without_heredoc_bodies(cmd: str) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
-    it as a script: then the body joins the line that feeds it."""
-    out: list[list[str]] = []
-    lines, i = cmd.split("\n"), 0
-    while i < len(lines):
-        line = lines[i]
-        out.append([line])
-        i += 1
-        starts = list(HEREDOC_START.finditer(line))
+    it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
+    lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
+    pieces = heredoc_pieces(cmd)
+    if len(pieces) == 1:
+        return cmd
+    out: list[str] = []
+    line_first: dict[int, int] = {}  # a start line's first heredoc start: the words before it feed every body
+    for text, op in pieces:
+        if op < 0:
+            out.append(text)
+            continue
+        start = cmd.rfind("\n", 0, op) + 1
+        first = line_first.setdefault(start, op)
         # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
-        to_shell = bool(starts) and any(Path(w).name in SHELLS | {"eval", "source", "."}
-                                        for w in line[:starts[0].start()].split())
-        for m in starts:
-            end = m.group(3)
-            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
-                if to_shell:  # the script is that command's: one segment with it (stricter, never looser)
-                    out[-1].append(lines[i])
-                i += 1
-            i += 1
-    return "\n".join(" ".join(parts) for parts in out)
+        if any(Path(w).name in SHELLS | {"eval", "source", "."} for w in cmd[start:first].split()):
+            if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
+                out[-1] = out[-1][:-1]
+            out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
+    return "".join(out)
 
 
 REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
@@ -1832,7 +1831,8 @@ def location_problem(cmd: str) -> str | None:
     subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
     read further."""
     budget_start(cmd)
-    if why := built_name_problem(cmd) or built_option_problem(cmd) or built_setter_problem(cmd):
+    shell = scan_text(cmd, shell_only=True)  # round 12: a body only a file or an interpreter reads is no shell line
+    if why := built_name_problem(shell) or built_option_problem(shell) or built_setter_problem(shell):
         return why
     if re.search(r"(?i)\b(?:init|clone)\b", re.sub(r"['\"\\]", "", cmd)) and (why := init_scan(scan_text(cmd))):
         return why
@@ -1980,6 +1980,8 @@ def script_texts(words: list[str]) -> list[str]:
                 x = words[k]
                 if re.fullmatch(r"-[A-Za-z]*c", x) and k + 1 < n:
                     out.append(words[k + 1])
+                elif m := re.fullmatch(r"-[A-Za-z]*c(.+)", x, re.S):  # round 12: glued, as env -S
+                    out.append(m.group(1))
                 elif (v := long_value(words, k, ("--command", 3), ("--session-command", 4))) is not None:
                     out.append(v)
         elif name == "env" and first("env"):
@@ -2069,7 +2071,25 @@ def fed_texts(text: str) -> list[str]:
                         out.append(words[j + 1])
                     elif w.startswith("<<<") and len(w) > 3:
                         out.append(w[3:])
-    return [t for t in out if t.strip()]
+    return [t for x in out for t in dict.fromkeys((x, unescaped(x))) if t.strip()]
+
+
+FED_ESCAPE = re.compile(r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|0?([0-7]{1,3})|(.))", re.S)
+
+
+def unescaped(text: str) -> str:
+    """Round 12: a fed text as echo -e, printf or a POSIX echo writes it: `\\n` and the codes of a newline end a line;
+    `\\t`, `\\r` and the other control characters are blanks (more words, never fewer)."""
+    if "\\" not in text:
+        return text
+
+    def one(m: re.Match) -> str:
+        if (letter := m.group(5)) is not None:
+            return "\n" if letter == "n" else "\\" if letter == "\\" else " " if letter in "trvfabeEc" else m.group(0)
+        code = int(m.group(4), 8) if m.group(4) else int(m.group(1) or m.group(2) or m.group(3), 16)
+        char = chr(code) if code < 0x110000 else " "
+        return char if char == "\n" or char >= " " else " "
+    return FED_ESCAPE.sub(one, text)
 
 
 _SCRIPT_CACHE: dict[str, list[str]] = {}
@@ -2113,26 +2133,40 @@ def deep_git(text: str) -> bool:
     return scripts is None or any("git" in re.sub(r"['\"\\]", "", t).lower() for t in scripts)
 
 
-def scan_text(cmd: str) -> str:
-    """The command as the scans read it (round 9): a heredoc body is kept, on lines of its own, only where its line
-    holds a shell or an interpreter that may read it; any other body (a file a cat writes, a message git reads) is
-    dropped."""
-    out: list[str] = []
-    lines, i = cmd.split("\n"), 0
-    while i < len(lines):
-        line = lines[i]
-        out.append(line)
-        i += 1
-        starts = list(HEREDOC_START.finditer(line))
-        keep = bool(starts) and any(receiver(w) for w in line_words(line))  # round 11: on the line's words
-        for m in starts:
-            end = m.group(3)
-            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
-                if keep:
-                    out.append(lines[i])
-                i += 1
-            i += 1
-    return "\n".join(out)
+def body_reader(outside: str, interpreters: bool) -> bool:
+    """Round 12, the coordinator's fed rule for heredocs: a receiver word anywhere in the command outside its bodies
+    (an interpreter only with `interpreters`). `.` counts where a command starts, as `git add .` reads no script."""
+    for line in outside.split("\n"):
+        words = line_words(line)
+        for k, w in enumerate(words):
+            if w == ".":
+                if k == 0 or words[k - 1] in LEADING or re.fullmatch(r"[();<>|&]+", words[k - 1]):
+                    return True
+            elif receiver(w) and (interpreters or not INTERPRETERS.fullmatch(w.rsplit("/", 1)[-1])):
+                return True
+    return False
+
+
+_SCAN: dict[tuple[str, bool], str] = {}
+
+
+def scan_text(cmd: str, shell_only: bool = False) -> str:
+    """The command as the scans read it (rounds 9 and 12): its heredoc bodies (heredoc_pieces: real starts only, an
+    unended body kept as commands) stay, in place, where a receiver is anywhere in the command outside them
+    (body_reader); otherwise every body is dropped (a file a cat writes, a message git reads). With `shell_only`, an
+    interpreter keeps no body: the shell-only rules don't read Python as shell."""
+    pieces = heredoc_pieces(cmd)
+    if len(pieces) == 1:
+        return cmd
+    if (hit := _SCAN.get((cmd, shell_only))) is not None:
+        return hit
+    outside = "".join(text for text, op in pieces if op < 0)
+    keep = body_reader(outside, not shell_only)
+    text = "".join(t for t, op in pieces if keep or op < 0)
+    if len(_SCAN) > 4096:
+        _SCAN.clear()
+    _SCAN[(cmd, shell_only)] = text
+    return text
 
 
 def punct_words(segment: str) -> list[str]:
@@ -2194,7 +2228,8 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
             if why := location_words(words, loose, named, env, depth):
                 return why
     if named or env:
-        return script_scan(text, depth, lambda t, d: location_scan(t, named, env, d),
+        # round 12: a script that sets a location variable itself is read as such (`su -c'GIT_DIR=x git commit'`)
+        return script_scan(text, depth, lambda t, d: location_scan(t, named, env or sets_location(t), d),
                            LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY)
     return None
 
@@ -3889,6 +3924,153 @@ def join_continuations(cmd: str) -> str:
         prev = "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]  # arithmetic is part of a word
         i += len(piece)
     return "".join(out)
+
+
+def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool) -> tuple[int, int] | None:
+    """HARN-041 round 12: where a heredoc body starting at cmd[i] ends and where its delimiter line ends, found as
+    heredoc_body finds the delimiter; None, so the lines stay commands (fail-closed), when no line is the delimiter
+    or one before it begins with the delimiter and isn't it (`EOF)`, `EOF\\r`, ` EOF`: a shell may end there)."""
+    n = len(cmd)
+    while i < n:
+        end = cmd.find("\n", i)
+        end = n if end < 0 else end
+        line, j = cmd[i:end], end
+        if not quoted:
+            while line.endswith("\\") and (len(line) - len(line.rstrip("\\"))) % 2 and j < n:
+                nxt = cmd.find("\n", j + 1)
+                nxt = n if nxt < 0 else nxt
+                line, j = line[:-1] + cmd[j + 1:nxt], nxt
+        candidate = line.lstrip("\t") if tabs else line
+        if candidate == delimiter:
+            return i, min(j + 1, n)
+        if delimiter and candidate.strip().startswith(delimiter):
+            return None
+        i = j + 1
+    return None
+
+
+_PIECES: dict[str, list[tuple[str, int]]] = {}
+
+
+def heredoc_pieces(cmd: str) -> list[tuple[str, int]]:
+    """HARN-041 round 12, the coordinator's rule: the command cut into its text and its heredoc bodies, each piece
+    with the place of its `<<` (-1 for text). A heredoc starts where join_continuations's lexer reads one: `<<` or
+    `<<-` outside quotes, comments, `$((…))`, `((…))`, `$[…]`, subscripts and `${…}`, not `<<<`, with a delimiter word
+    the lexer reads (heredoc_word). Delimiter lines are no piece. A body heredoc_span finds no end for stays text, its
+    lines read as commands, and so does every heredoc once the bodies read pass four times the command (fail-closed).
+    The text and the bodies, in order, are the command without its delimiter lines."""
+    if "<<" not in cmd:
+        return [(cmd, -1)]
+    if (hit := _PIECES.get(cmd)) is not None:
+        return hit
+    pieces: list[tuple[str, int]] = []
+    stack: list[str] = []  # as join_continuations's
+    heredocs: list[tuple[str, bool, bool, int]] = []  # read once the line ends: (delimiter, quoted, tabs, where)
+    prev, i, n, cut = "\n", 0, len(cmd), 0
+    work, limit = 0, 4 * n + 4096
+    while i < n:
+        top, c, step = stack[-1] if stack else "", cmd[i], 1
+        if top in ("'", "$'"):
+            if c == "\\" and top == "$'" and i + 1 < n:
+                step = 2
+            elif c == "'":
+                stack.pop()
+        elif c == "\\":
+            if i + 1 < n and cmd[i + 1] == "\n":
+                i += 2
+                continue
+            prev, i = "a", i + 2
+            continue
+        elif top == "`":
+            if c == "`":
+                stack.pop()
+        elif c == "`":
+            stack.append("`")
+        elif cmd.startswith("$$", i):
+            step = 2
+        elif cmd.startswith("$((", i):
+            stack.append("A")
+            step = 3
+        elif cmd.startswith("$[", i):
+            stack.append("B")
+            step = 2
+        elif cmd.startswith("$(", i):
+            stack.append("S")
+            step = 2
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+        elif cmd.startswith("$'", i):
+            stack.append("$'")
+            step = 2
+        elif c in "'\"":
+            stack.append(c)
+        elif cmd.startswith("${", i):
+            stack.append("{")
+            step = 2
+        elif top in ARITHMETIC:
+            if c == "(":
+                stack.append("P")
+            elif c == "[":
+                stack.append("K")
+            elif top in "BK" and c == "]" or top == "P" and c == ")":
+                stack.pop()
+            elif top in "Aa" and cmd.startswith("))", i):
+                stack.pop()
+                step = 2
+            elif top in "Aa" and c == ")":
+                stack[-1] = "S" if top == "A" else "("
+        elif top == "{":
+            if c == "}":
+                stack.pop()
+        elif c == "[":
+            stack.append("K")
+        elif cmd.startswith(("<(", ">("), i):
+            stack.append("S")
+            step = 2
+        elif c == "(":
+            stack.append("a" if cmd.startswith("((", i) else "(")
+            step = 2 if stack[-1] == "a" else 1
+        elif c == ")":
+            if top in ("(", "S") and stack.pop() == "S":
+                prev, i = "a", i + 1
+                continue
+        elif c == "#" and prev in COMMENT_AFTER:
+            end = cmd.find("\n", i)
+            prev, i = "#", n if end < 0 else end
+            continue
+        elif cmd.startswith("<<<", i):
+            step = 3
+        elif cmd.startswith("<<", i):
+            j = i + 2
+            tabs = cmd.startswith("-", j)
+            j += tabs
+            while j < n and cmd[j] in " \t":
+                j += 1
+            end, delimiter, quoted, read = heredoc_word(cmd, j)
+            if read and (delimiter or quoted) and work <= limit:
+                heredocs.append((delimiter, quoted, tabs, i))
+            prev, i = "a", end
+            continue
+        elif c == "\n" and heredocs:
+            i += 1
+            for delimiter, quoted, tabs, where in heredocs:
+                span = heredoc_span(cmd, i, delimiter, quoted, tabs)
+                work += (span[1] if span else n) - i
+                if span is None:
+                    break  # this body's lines, and any later body's, are read as commands
+                pieces += [(cmd[cut:i], -1), (cmd[i:span[0]], where)]
+                i = cut = span[1]
+            heredocs, prev = [], "\n"
+            continue
+        piece = cmd[i:i + step]
+        prev = "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]
+        i += step
+    pieces.append((cmd[cut:], -1))
+    if len(_PIECES) > 4096:
+        _PIECES.clear()
+    _PIECES[cmd] = pieces
+    return pieces
 
 
 BARE_WORDISH = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-=+:,@%^~")

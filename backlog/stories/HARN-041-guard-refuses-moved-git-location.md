@@ -210,6 +210,18 @@ Round 11, the coordinator's fed rule and fixes:
   script's --command) is read in any prefix getopt accepts, glued after `=` or as the next word.
 - A shell's option run is read once (its values are no shells); trap takes its next word without building the rest.
 
+Round 12, the coordinator's fixes:
+- Heredoc starts are the lexer's (the one HARN-039 reads continuations with): `<<` or `<<-` outside quotes,
+  comments, arithmetic, subscripts and `${…}`, not a here-string, with a delimiter word the lexer reads. A body with
+  no delimiter line, or with a line that begins with the delimiter and is not it, stays commands (fail-closed). Main's
+  HARN-032 env rule takes the same starts.
+- The fed rule for heredocs: every body stays where a receiver word is anywhere in the command outside the bodies
+  (`.` where a command starts); otherwise every body is dropped.
+- The built-option, built-name and built-setter rules read that text, so a body only a file or an interpreter reads
+  is no shell line to them; the other location scans still read an interpreter's body.
+- su, runuser and script take a script glued to their command option; echo and printf operands are also read as
+  their escapes decode; a nested script that sets a location variable is read as one.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -266,6 +278,8 @@ Known limitations (fail-closed, or no worse than main):
   Drop the redirection, or redirect the whole command from a group.
 - Over-block (round 11, the coordinator's call): a line that echoes a location command with a receiver word after
   a pipe is refused, even where the receiver only reads the output (`… >> f && ps aux | grep bash`).
+- Over-block (round 12, the coordinator's call): a heredoc that holds a location command, in a command that also
+  holds a receiver word anywhere (`… | sh` on a later line included), is refused, even where the body is only a file.
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -393,3 +407,8 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's cold breaker: about 60,000 differential inputs, 0 regressions against main; round 10's three
     fixes confirmed. ESC-976 to ESC-979. Seen while measuring, pre-existing and outside this story: a pipe followed
     by many opening braces takes about 1.5 s at 16 KB on main and on head alike (one of main's settings rules).
+- Round 12 · head 072209d70a23f232d66b23a0eb249ff3d06b67d1 · 2 plain fail-open (false here-doc starts hid later lines; here-doc bodies kept only when the start line held a receiver), 1 everyday over-block (bodies written to a file read by the built-option rules), 0 regressions · fixed in the commit that records this round
+  - The coordinator's cold breaker: about 60,000 differential inputs, 0 regressions against main, and none refused
+    on round 11's head but let through on this one among 4,860 generated fed inputs; round 11's fixes confirmed and
+    linear. ESC-1100 to ESC-1103; the glued command option, escaped fed newlines and nested location variables were
+    the round's cheap fixes (ESC-1103).
