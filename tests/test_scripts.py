@@ -694,7 +694,7 @@ class Harn043EscapeIdsOfTheirOwn(unittest.TestCase):
     def rows(self):
         return re.findall(r"(?m)^\| ESC-(\d+) \|(.*)$", (ROOT / "docs/escapes.md").read_text())
 
-    def test_HARN_043_S1_no_escape_id_is_logged_twice_and_each_renumbered_row_is_logged_once(self):
+    def test_HARN_043_S1_HARN_044_S1_no_escape_id_is_logged_twice_and_each_renumbered_row_is_logged_once(self):
         from collections import Counter
         count = Counter(int(n) for n, _ in self.rows())
         twice = sorted(n for n, k in count.items() if k > 1 and n not in self.HISTORICAL_REPEATS)
@@ -705,7 +705,7 @@ class Harn043EscapeIdsOfTheirOwn(unittest.TestCase):
                          "the rows HARN-043 renumbered are each logged once under their new id")
         self.assertTrue(set(range(1047, 1074)) <= set(mapped.values()))
 
-    def test_HARN_043_S2_the_renumbering_changed_only_the_ids_and_its_rows_hold_no_markup(self):
+    def test_HARN_043_S2_HARN_044_S2_the_renumbering_changed_only_the_ids_and_its_rows_hold_no_markup(self):
         mapped = self.table()
         for n, text in self.rows():
             if 1047 <= int(n) <= 1073:
