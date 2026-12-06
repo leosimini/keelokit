@@ -17,7 +17,8 @@ sides used the same numbers for different escapes, so "ESC-858" would name two b
 stay as logged (HARN-029), so this branch's side moves: every one of those 64 ids, in its rows and wherever this
 branch cites it (doctor and ledger comments and messages, tests, stories, the changelog), takes an id of its own, in order: the 46 up to ESC-961 from ESC-1047, the citations of ESC-962 to
 ESC-979 from ESC-1001. The other coordinator was told this branch holds ESC-1000 to ESC-1099
-and asked to log from ESC-1100 up.
+and asked to log from ESC-1100 up. Main's judge also refuses a pull request that adds `<`, `>` or `&` to the
+log (ESC-818), and ESC-661's row holds a quoted `>`: its words say "its quote marker" instead.
 
 | Was | Is |
 |---|---|
@@ -107,6 +108,7 @@ Scenario: [S1] No escape id the branch adds is one main or HARN-041 holds
 Scenario: [S2] Only the ids changed
   Given the diff of this story's renumbering commit
   Then every changed line differs from its old self only by the ids of the table above
+  And no row this branch adds to docs/escapes.md holds `<`, `>` or `&`
 ```
 
 ## Testable units
