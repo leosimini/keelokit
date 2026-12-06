@@ -64,3 +64,4 @@ Scenario: [S2] The unit job runs the shard count that fits
   - ESC-1046 (MEDIUM): the split rewrote the file path in 102 rows of docs/escapes.md, 30 of them already on main, and
     main's judge refuses an edited row (HARN-029). Recorded at the head before the story took its id HARN-042
     (it was HARN-039 there, an id main had taken meanwhile); the rewrite dropped the row edits.
+- Round 2 · head 90260b0f4941d15b370667317b6ade0be384222c · clean
