@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Keelokit's own CI runs its unit tests in fourteen shards (HARN-042).** The planning stories' tests took nine
+  shards past six minutes each. `tests/test_doctor_prd.py` and `tests/test_doctor_quality.py` are split along their
+  tests, so each file fits in a shard.
+
 - **An open story needs every section a builder needs (PLAN-003).** The doctor now checks each open story (not done,
   not an upkeep story) for its five sections by a `#` or `##` heading, in English or Spanish (case and accents
   ignored): Context, User story, Acceptance criteria, Testable units, Definition of done, and a line in the Context

@@ -168,7 +168,7 @@ def warnings_in(out: str) -> list[str]:
     return [ln.strip()[len("warn "):].strip() for ln in out.splitlines() if ln.strip().startswith("warn ")]
 
 
-class QualityDoctorTest(unittest.TestCase):
+class QualityDoctorBase(unittest.TestCase):
     """A tiny project as tests/test_doctor_prd.py builds it (PRD-1 on), plus quality targets in constraints.md."""
 
     def setUp(self):
@@ -248,6 +248,534 @@ class QualityDoctorTest(unittest.TestCase):
         out = self.doctor()
         self.healthy(out)
         return out
+
+    # ── Breaker round 1 ──
+
+    def ci(self) -> tuple[int, str]:
+        run = subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
+                             text=True, env=clean_env())
+        self.assertNotIn("Traceback", run.stdout + run.stderr)
+        return run.returncode, run.stdout
+
+    def inactive_citations_keep_the_error(self, iid: str, rule: str,
+                                          cases: list[tuple[str, str, str]] | None = None) -> None:
+        """Each inactive test citing `iid` (`cases`, by default inactive_citations) leaves the `rule` error in place,
+        and `--ci` exits 1."""
+        for case, rel, body in inactive_citations(iid) if cases is None else cases:
+            with self.subTest(case):
+                self.write(rel, body)
+                try:
+                    code, out = self.ci()
+                    self.error_naming(out, iid, rule)
+                    self.assertEqual(code, 1, f"INV-006: an error means a non-zero exit\n{out}")
+                finally:
+                    (self.root / rel).unlink()
+
+    # ── Breaker round 3 ──
+
+    def active_citations_count(self, cases: tuple[tuple[str, str, str], ...]) -> None:
+        """Each file in `cases` holds an active test citing NFR-001 (BOOK-001 done, the journey walked): healthy."""
+        for case, rel, body in cases:
+            with self.subTest(case):
+                self.write(rel, body)
+                try:
+                    out = self.doctor()
+                    self.no_error_naming(out, "QUAL-1")
+                    self.healthy(out)
+                finally:
+                    (self.root / rel).unlink()
+
+    # ── Breaker round 10 ──
+
+    def wrapped_check(self, first: str, rest: str, indent: str) -> str:
+        """NFR_1 with its check list wrapped: `— check: {first}` ends line one, `{rest}` is the next line."""
+        return NFR_1.replace(" — check: test (S1)\n", f" — check:{first}\n{indent}{rest}\n")
+
+    # ── Breaker round 13 ──
+
+    R13_LISTS = ("monitor (P1) and test (S1)", "monitor (P95) and test (S1)", "review (Q4) + test (S2)",
+                 "monitor (S1), test (S2)")
+
+    # ── Breaker round 14 ──
+
+    @staticmethod
+    def doctor_titles(text: str, path: str = "e2e/book.spec.ts", doctor: Path = DOCTOR) -> list[str]:
+        """The doctor's own test-title reader (test_titles), called on `text`; the shipped copy unless `doctor`."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("keelokit_doctor_r14", doctor)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.test_titles(text, path)
+
+    R14_WRAPS = (("a bracket on the next line", " monitor", "(Grafana p95 alert) and test (S1)"),
+                 ("per-check sources", " monitor (S1)", "and test (S2)"),
+                 ("a wrap inside a bracket", " monitor (Grafana", "p95 alert) and test (S1)"),
+                 ("review, then a bracket", " review", "(design QA) + test (S2)"))
+
+    NBSP = " "
+    R15_NBSP = (("after check:", f"check:{NBSP}test (S1)"),
+                ("before the source note", f"check: test{NBSP}(S1)"),
+                ("at the end of the line", f"check: test (S1){NBSP}"),
+                ("around a joiner", f"check: monitor{NBSP}and{NBSP}test,{NBSP}review (S1)"),
+                ("everywhere", f"check:{NBSP}test{NBSP}(S1){NBSP}"))
+
+    # ── Breaker round 16 ──
+
+    @staticmethod
+    def r16_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 16 (ESC-882, ESC-883): JS tests citing `title` that never run (inactive), and guards that do
+        (active), by case."""
+        deep = "!existsSync(join(dir, 'db'))"
+        inactive = {
+            "in-body ctx.skip()": f"test('{title}', (ctx) => {{\n  ctx.skip()\n}})\n",
+            "in-body ctx.skip() after a statement": (f"test('{title}', async (ctx) => {{\n  await seed()\n"
+                                                     "  ctx.skip()\n})\n"),
+            "in-body t.skip(cond, why)": f"test('{title}', async (t) => {{\n  t.skip(!process.env.DB, 'needs a db')\n}})\n",
+            "in-body context.skip() with it": f"it('{title}', (context) => {{\n  context.skip()\n}})\n",
+            "in-body skip() destructured": f"test('{title}', ({{ skip }}) => {{\n  skip()\n}})\n",
+            "in-body skip() destructured among others": (f"test('{title}', async ({{ expect, skip }}) => {{\n"
+                                                         "  skip(!process.env.DB)\n  expect(1).toBe(1)\n})\n"),
+            "Mocha this.skip()": f"it('{title}', function () {{\n  this.skip()\n}})\n",
+            "Mocha this.skip() after a statement": (f"it('{title}', async function () {{\n  await seed()\n"
+                                                    "  this.skip()\n})\n"),
+            "describe.skipIf(deep)(...)": f"describe.skipIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "describe.skipIf(deeper)(...)": (f"describe.skipIf(!ok(load(join(dir, 'db'))))('perf', () => {{\n"
+                                             f"  it('{title}', () => {{}})\n}})\n"),
+            "describe.skipIf(deep) over lines": (f"describe.skipIf(\n  {deep}\n)('perf', () => {{\n"
+                                                 f"  it('{title}', () => {{}})\n}})\n"),
+            "describe.skipIf(30 deep)(...)": (f"describe.skipIf({'f(' * 30}x{')' * 30})('perf', () => {{\n"
+                                              f"  it('{title}', () => {{}})\n}})\n"),
+            "guard: describe.skipIf(!process.env.DB)(...)": (f"describe.skipIf(!process.env.DB)('perf', () => {{\n"
+                                                             f"  it('{title}', () => {{}})\n}})\n"),
+        }
+        active = {
+            "ctx.skip() inside an if": (f"test('{title}', (ctx) => {{\n  if (!process.env.DB) {{\n    ctx.skip()\n"
+                                        "  }\n})\n"),
+            "skip() destructured, inside an if": (f"test('{title}', ({{ skip }}) => {{\n  if (!process.env.DB) {{\n"
+                                                  "    skip()\n  }\n})\n"),
+            "this.skip() inside an if": (f"it('{title}', function () {{\n  if (!process.env.DB) {{\n    this.skip()\n"
+                                         "  }\n})\n"),
+            "ctx.skip() inside another function": (f"test('{title}', async (ctx) => {{\n"
+                                                   "  bus.on('down', () => { ctx.skip() })\n  await seed()\n})\n"),
+            "another object's skip": (f"test('{title}', (ctx) => {{\n  const player = new Player(songs)\n"
+                                      "  player.skip()\n})\n"),
+            "skip() not taken from the first parameter": f"test('{title}', ({{ page }}) => {{\n  skip()\n}})\n",
+            "skip() on a name that is not the first parameter": (f"test('{title}', (ctx) => {{\n"
+                                                                 "  context.skip()\n})\n"),
+            "this.skip() in an arrow body": f"it('{title}', () => {{\n  this.skip()\n}})\n",
+            "after a sibling test that calls ctx.skip()": (f"test('the old flow', (ctx) => {{\n  ctx.skip()\n}})\n\n"
+                                                           f"test('{title}', (ctx) => {{\n  expect(ctx).toBeTruthy()\n}})\n"),
+            "describe.runIf(deep)(...)": f"describe.runIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
+            "after a closed describe.skipIf(deep)": (f"describe.skipIf({deep})('old', () => {{\n"
+                                                     "  it('the old flow', () => {})\n})\n\n"
+                                                     f"describe('perf', () => {{\n  it('{title}', () => {{}})\n}})\n"),
+        }
+        return inactive, active
+
+    # ── Breaker round 17 ──
+
+    @staticmethod
+    def r17_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 17 (ESC-884, ESC-885): JS tests citing `title` that never run (inactive), and ones that do
+        (active), by case. One alias table: describe, context, suite; test, it, specify; their x-prefixed forms; and
+        the modifiers chained in any order."""
+        body = "() => {}"
+        inactive = {
+            "context.skip": f"context.skip('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "xcontext": f"xcontext('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "suite.skip": f"suite.skip('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "xsuite": f"xsuite('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "suite.todo": f"suite.todo('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "context.skipIf(cond)(...)": (f"context.skipIf(!process.env.DB)('perf', () => {{\n"
+                                          f"  it('{title}', {body})\n}})\n"),
+            "a context.skip two levels up": (f"context.skip('perf', () => {{\n  describe('day list', () => {{\n"
+                                             f"    it('{title}', {body})\n  }})\n}})\n"),
+            "specify.skip": f"specify.skip('{title}', {body})\n",
+            "xspecify": f"xspecify('{title}', {body})\n",
+            "test.fails": f"test.fails('{title}', {body})\n",
+            "it.fails": f"it.fails('{title}', {body})\n",
+            "test.concurrent.fails": f"test.concurrent.fails('{title}', async {body})\n",
+            "test.skip.for(...)": f"test.skip.for([1, 2])('{title} %i', (n) => {{}})\n",
+            "test.for(...) under suite.skip": (f"suite.skip('perf', () => {{\n"
+                                               f"  test.for([1, 2])('{title} %i', (n) => {{}})\n}})\n"),
+        }
+        active = {
+            "test.for(...)": f"test.for([1, 2])('{title} %i', (n) => {{}})\n",
+            "it.for(...)": f"it.for([[1, 2]])('{title} %i', ([a, b]) => {{}})\n",
+            "describe.for(...)": (f"describe.for([1, 2])('{title} %i', (n) => {{\n"
+                                  "  it('works', () => {})\n})\n"),
+            "test.concurrent.for(...)": f"test.concurrent.for([1, 2])('{title} %i', async (n) => {{}})\n",
+            "test.sequential": f"test.sequential('{title}', async {body})\n",
+            "describe.sequential": (f"describe.sequential('{title}', () => {{\n"
+                                    "  it('works', () => {})\n})\n"),
+            "specify": f"specify('{title}', {body})\n",
+            "context.only": f"context.only('{title}', () => {{\n  it('works', {body})\n}})\n",
+            "guard: context(...) with an active it": f"context('perf', () => {{\n  it('{title}', {body})\n}})\n",
+            "guard: suite(...) with an active test": f"suite('perf', () => {{\n  test('{title}', {body})\n}})\n",
+            "guard: test.concurrent": f"test.concurrent('{title}', async {body})\n",
+            "guard: test.each(...)": f"test.each([1, 2])('{title} %i', (n) => {{}})\n",
+            "guard: describe.each(...)": (f"describe.each([1, 2])('{title} %i', (n) => {{\n"
+                                          "  it('works', () => {})\n})\n"),
+            "guard: after a closed context.skip": (f"context.skip('old', () => {{\n  it('the old flow', {body})\n}})\n\n"
+                                                   f"context('perf', () => {{\n  it('{title}', {body})\n}})\n"),
+        }
+        return inactive, active
+
+    # ── Breaker round 18 ──
+
+    @staticmethod
+    def r18_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
+        """Breaker round 18 (ESC-886, ESC-887): JS tests citing `title` that never run (inactive), and ones that do
+        (active), by case. A test call with its title and no function is pending (Mocha) or todo (Vitest); an options
+        object after the title that holds `skip`, `todo` or `fails` with any value but the literal `false` turns the
+        test, or every title in the describe, off."""
+        fn = "async () => {}"
+        inactive = {
+            "Mocha pending it('...');": f"describe('bookings', function () {{\n  it('{title}');\n}});\n",
+            "Vitest todo test('...')": f"import {{ test }} from 'vitest'\ntest('{title}')\n",
+            "an options object and no function": f"test('{title}', {{ timeout: 5000 }})\n",
+            "{ skip: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ skip: true }}, {fn})\n",
+            "{ todo: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ todo: true }}, {fn})\n",
+            "{ fails: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ fails: true }}, {fn})\n",
+            "node:test { skip: 'reason' }": (f"import {{ test }} from 'node:test'\n"
+                                             f"test('{title}', {{ skip: 'needs seeded db' }}, {fn})\n"),
+            "it with { skip: cond }": f"it('{title}', {{ skip: !process.env.DB }}, {fn})\n",
+            "{ timeout: 5000, todo: true }": f"test('{title}', {{ timeout: 5000, todo: true }}, {fn})\n",
+            "describe with { skip: cond }": (f"describe('load', {{ skip: !process.env.LOAD }}, () => {{\n"
+                                             f"  it('{title}', {fn})\n}})\n"),
+        }
+        active = {
+            "guard: { skip: false }": f"test('{title}', {{ skip: false }}, {fn})\n",
+            "guard: { timeout: 5000 }": f"test('{title}', {{ timeout: 5000 }}, {fn})\n",
+            "guard: { retry: 2 }": f"test('{title}', {{ retry: 2 }}, () => {{}})\n",
+            "guard: node:test { only: true }": (f"import {{ test }} from 'node:test'\n"
+                                                f"test('{title}', {{ only: true }}, {fn})\n"),
+            "guard: Playwright { tag: '@perf' }": f"test('{title}', {{ tag: '@perf' }}, async ({{ page }}) => {{}})\n",
+            "guard: describe with { timeout: 5000 }": (f"describe('load', {{ timeout: 5000 }}, () => {{\n"
+                                                       f"  it('{title}', {fn})\n}})\n"),
+            "guard: test('...', () => {})": f"test('{title}', () => {{}})\n",
+            "guard: test('...', async function () {})": f"test('{title}', async function () {{}})\n",
+            "guard: Mocha it('...', function () {})": (f"describe('bookings', function () {{\n"
+                                                       f"  it('{title}', function () {{}});\n}});\n"),
+        }
+        return inactive, active
+
+    # ── Breaker round 19 ──
+
+    R19_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 2 s from 3 regions every minute"
+    # Nested brackets in a check list (ESC-888), on one line and wrapped: each is read as its words outside brackets.
+    R19_NESTED = (("one line", "check: monitor (backup alert (daily)) (S1)", "", "monitor"),
+                  ("three deep", "check: monitor (backup alert (daily (at 02:00))) (S1)", "", "monitor"),
+                  ("before a joiner", "check: monitor (Grafana alert (5 min window)) and test (S1)", "", "test"),
+                  ("wrapped, the source on the bracket line", "check: monitor", "(backup alert (daily)) (S1)",
+                   "monitor"),
+                  ("wrapped, a bracket line after the source", "check: monitor (S1)", "(backup alert (daily))",
+                   "monitor"),
+                  ("wrapped, test after the bracket line", "check: monitor", "(backup alert (daily)) and test (S1)",
+                   "test"))
+
+    def r19_nested(self, checks: str, rest: str, indent: str) -> str:
+        """NFR_1 with its check list `checks`, and `rest` on the next line (none when empty)."""
+        return NFR_1.replace("check: test (S1)\n", checks + "\n" + (indent + rest + "\n" if rest else ""))
+
+    def r19_health(self, check: str, indent: str | None) -> str:
+        """The health-check target (`check:` in its own text), its real `— check: {check}` on the next line under
+        `indent`, or on the same line when `indent` is None."""
+        return self.R19_HEALTH + (" " if indent is None else "\n" + indent) + f"— check: {check}\n"
+
+    def doctor_targets(self, text: str, doctor: Path, stories: tuple[str, ...] = ()) -> tuple[dict[str, str], list[str]]:
+        """The doctor's own reader of constraints.md (check_quality_targets) on `text`: its targets and errors. The
+        probe project's backlog/stories holds only the open `stories` named (breaker round 26: story ids are known)."""
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("keelokit_doctor_r19", doctor)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        probe = self.root / "r19-probe"
+        (probe / "docs/context").mkdir(parents=True, exist_ok=True)
+        (probe / CONSTRAINTS_PATH).write_text(text)
+        shutil.rmtree(probe / "backlog", ignore_errors=True)
+        for sid in stories:
+            epic, slug = sid.split("-")[0], sid.lower()
+            path = probe / f"backlog/stories/{sid}-x.md"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(STORY.format(id=sid, epic=epic, slug=slug, dims='["logic"]', serves='["SC-001"]', extra=""))
+        module.ROOT = probe
+        return module.check_quality_targets(), list(module.errors)
+
+    # ── Breaker round 20 ──
+
+    R20_LIST = "- [NFR-001] [MUST] The day's list answers within 800 ms at p95"
+    R20_NOTE = "Also on the Grafana board; check: monitor"
+    # A dash before `check:` (ESC-890): an em dash, an en dash, or a hyphen with spaces around it.
+    R20_DASHES = (("an em dash", " — "), ("an en dash", " – "), ("a hyphen with spaces", " - "))
+    R20_UNKNOWN = ("tests", "monitoring", "unit test", "e2e", "load test")
+    R20_UPTIME = "- [NFR-001] [MUST] Uptime check: monitor pings every 60 s — check: tests\n"
+    R20_SMOKE = "- [NFR-001] [MUST] Smoke check: test suite finishes in 5 min"
+    R20_HEALTH = "- [NFR-002] [MUST] Health check: GET /health answers within 2 s\n  — check: monitor (S1)\n"
+    R20_BACKUP = "- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h. " \
+                 "Backup check: review (S2)\n"
+    R20_BRACKETS = R20_LIST + " — check: (k6 nightly)"
+    # Markdown emphasis around the check keyword or its words (ESC-893).
+    R20_EMPHASIS = (("**test**", "— check: **test** (S1)"), ("`test`", "— check: `test` (S1)"),
+                    ("**check:**", "— **check:** test (S1)"), ("_check: test_", "— _check: test_ (S1)"))
+    # An underscore inside a word is no emphasis (ESC-893): each is still no check.
+    R20_UNDERSCORE = (("check: test_suite", R20_LIST + " — check: test_suite (S1)\n"),
+                      ("run_check: test", R20_LIST + " — run_check: test (S1)\n"))
+
+    def r20_needs_check(self, out: str) -> None:
+        """The "needs '— check: test'…" error on NFR-001, and no complaint about its number."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "check: test")
+        self.assertNotIn("a number", error)
+
+    # ── Breaker round 21 ──
+    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-900): a dash-led check is `check:` after
+    # an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;` or a hyphen with spaces;
+    # bracketed groups (any depth, an unclosed one to the end of the target's text) and `~~…~~` are dropped before
+    # checks are looked for; among the dash-led checks the first one with a known word is the check, and dash-led
+    # checks with no known word are the needs-check error that no plain `check:` or note stands in for; only a
+    # dash-led check list continues on the next line.
+
+    R21_LOGIN = "- [NFR-001] [MUST] Login p95 under 800 ms"
+    R21_NOTE = "Also on the Grafana board; check: monitor"
+    # The new separators before `check:` (ESC-897): `--` with spaces, with none, glued to check, and two HTML entities.
+    R21_SEPARATORS = (("-- with spaces", " -- "), ("-- with no spaces", "--"), ("--check:", " --"),
+                      ("&mdash;", " &mdash; "), ("&ndash;", " &ndash; "))
+    R21_UPTIME_BRACKET = "- [NFR-001] [MUST] Uptime 99.9% — check: monitor (Datadog synthetic - check: every 5 min) (S1)\n"
+    R21_ADR = R21_LOGIN + " (see ADR-7 — check: k6 script) — check: test (S1)\n"
+    R21_STRIKE = R21_LOGIN + " ~~— check: monitor~~ — check: test (S1)\n"
+    R21_PAYMENT = "- [NFR-001] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
+                  "— check: test (S1)\n"
+    R21_TBD = "- [NFR-001] [MUST] Uptime 99.9%, check: (TBD)"
+
+    def r21_wrapped_group(self, indent: str) -> str:
+        """`— check: test` with a wrapped bracket line holding its own hyphen-led `check:` (ESC-898)."""
+        return f"{self.R21_LOGIN} — check: test\n{indent}(k6 nightly - check: results in Grafana)\n"
+
+    # ── Breaker round 22 ──
+    # Leo's fail-safe decision (2026-12-05), which replaces round 21's "the first dash-led check with a known word wins"
+    # (ESC-899): a target passes only when its check is unambiguous. Its text is its first line plus the continuation
+    # lines read as before, groups and strikethrough blanked (ESC-898); every dash-led check in it must name test,
+    # monitor or review, or the target is the needs-check error, which names the check and says to write it once; a
+    # note never supplies the check; several known dash-led checks are their union; a plain `check:` is the fallback
+    # only with no dash-led check; the number is read from the whole text (ESC-903 to ESC-905).
+
+    R22_HINT = "write the check once, as '— check: test|monitor|review'"
+    R22_ANSWERS = "- [NFR-001] [MUST] Answers within 800 ms"
+    R22_UNTIL = "Until then: uptime alert — check: monitor"
+    R22_OPS = "(Ops) until the load test exists — check: monitor"
+    # ESC-899's prose shape, on one line and wrapped (ESC-904): its number sits after the first dash.
+    R22_PAYMENT = "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
+                  "— check: test (S3)\n"
+    R22_WRAPPED = "- [NFR-004] [MUST] Payment webhooks are idempotent -- check: no double charge within 24 h\n" \
+                  "{indent}— check: test (S1)\n"
+    R22_PROSE = (("one line", R22_PAYMENT), ("wrapped", R22_WRAPPED.format(indent="  ")),
+                 ("wrapped, lazy", R22_WRAPPED.format(indent="")))
+    # Two known dash-led checks, in both orders (ESC-905): their union, which holds test.
+    R22_UNION = (("test, then monitor", f"{R22_ANSWERS} — check: test — check: monitor (S1)\n"),
+                 ("monitor, then test", f"{R22_ANSWERS} — check: monitor — check: test (S1)\n"))
+
+    def r22_noted(self) -> list[tuple[str, str, tuple[str, ...]]]:
+        """A placeholder or misspelled first check with a known one after it, on its line or on a line under it
+        (ESC-903): (case, target, the words the error must name). An empty, dotted, dashed or struck-out check has no
+        words to name."""
+        cases = [(f"— check: {check}{', lazy' * (not indent)}",
+                  f"{self.R22_ANSWERS} — check: {check}\n{indent}{self.R22_UNTIL}\n", ())
+                 for check in ("(TBD)", "...", "-", "~~test~~") for indent in ("  ", "")]
+        return cases + [
+            ("— check: TBD (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: TBD (S1)\n  {self.R22_OPS}\n",
+             ("TBD",)),
+            ("— check: tests (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: tests (S1)\n  {self.R22_OPS}\n",
+             ("tests",)),
+            ("— check: tests (see below, closed on the next line",
+             f"{self.R22_ANSWERS} — check: tests (see below\n  for the plan) — check: monitor\n", ("tests",)),
+            ("— check: e2e — fallback - check: monitor",
+             f"{self.R22_ANSWERS} — check: e2e — fallback - check: monitor\n", ("e2e",))]
+
+    def r22_fail_safe(self, out: str, nid: str, *names: str) -> str:
+        """The needs-check error on `nid` that names its unknown check (`names`) and holds the "write the check once"
+        hint, and no complaint about its number."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, nid, "needs", self.R22_HINT)
+        for name in names:
+            self.assertIn(name, error, "the error names the check that has no known word")
+        self.assertEqual([e for e in errors_in(out) if nid in e and "a number" in e], [], out)
+        return error
+
+    # ── Breaker round 23 ──
+    # Within Leo's fail-safe decision (round 22): the number rule reads the whole target text with its bracketed
+    # groups (any depth, source notes too), its `~~…~~` struck text and the text of every check list blanked (ESC-921);
+    # once a target's text holds a plain `check:`, whatever word follows it, a following line joins the target only
+    # if it starts with a dash-led `— check:` (ESC-922).
+
+    R23_FAST = "- [NFR-001] [MUST] Pages load fast"
+    # Targets whose only digits sit in a bracket, in struck text or in a check list (ESC-921): (case, target, check).
+    R23_NO_NUMBER = (("(e2e) after the check", "- [NFR-001] [MUST] Login works offline — check: test (e2e)\n", "test"),
+                     ("(p95) after the check", R23_FAST + " — check: monitor (p95)\n", "monitor"),
+                     ("(k6)", R23_FAST + " — check: test (k6)\n", "test"),
+                     ("(see ADR-7)", R23_FAST + " — check: test (see ADR-7)\n", "test"),
+                     ("(PLAN-002.S1)", R23_FAST + " — check: test (PLAN-002.S1)\n", "test"),
+                     ("(S1, interview 2)", R23_FAST + " — check: test (S1, interview 2)\n", "test"),
+                     ("a nested bracket", R23_FAST + " — check: test (k6 (nightly run 2))\n", "test"),
+                     ("(Stripe webhook retried 3x)",
+                      "- [NFR-001] [MUST] Checkout is idempotent — check: test (Stripe webhook retried 3x)\n", "test"),
+                     ("~~800 ms~~ struck out",
+                      "- [NFR-001] [MUST] Answers within ~~800 ms~~ a time ops will set — check: test (S1)\n", "test"))
+    # Guards: a number in the target's own text, on its first line or wrapped before the check.
+    R23_NUMBERED = (("800 ms at p95 before the check",
+                     "- [NFR-001] [MUST] Answers within 800 ms at p95 — check: test (S1)\n"),
+                    ("800 ms on the wrapped line",
+                     "- [NFR-001] [MUST] The day's bookings list answers\n  within 800 ms at p95 — check: test (S1)\n"))
+    # A plain `check:` with an unknown word, and a note under it holding a dash-led check (ESC-922).
+    R23_PLAIN = (("Check: TBD", "- [NFR-001] [MUST] Pages load in 800 ms. Check: TBD"),
+                 ("; check: tests", "- [NFR-001] [MUST] Pages load in 800 ms; check: tests"))
+    R23_NOTE = "Grafana alert — check: monitor"
+    # Guards: a plain wrap with no `check:` on its first line goes on, whatever starts the next line, and a plain
+    # `Backup check: review` is the check.
+    R23_WRAP = "- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95\n" \
+               "  daily list — check: test (S1)\n"
+    R23_BACKUP = "- [NFR-001] [MUST] Backups run every 6 h, Backup check: review (S2)\n"
+
+    def r23_needs_number(self, out: str) -> None:
+        """The "needs a number" error on NFR-001, and no complaint about its check."""
+        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
+        self.assertNotIn("check: test", error)
+
+    # ── Breaker round 24 ──
+    # Leo's refinement of ESC-922, inside the fail-safe decision: the "only a `— check:` line may join" rule holds only
+    # for a plain `check:` that is not counted (its next word, brackets skipped, is not test, monitor or review, and it
+    # does not end the line). A counted plain check wraps with every continuation rule, as dash-led checks do (ESC-923).
+    # The ambiguous wrap stays the needs-check error, whose message names the plain check and the fix (ESC-924).
+    # Numeric dash entities, `<del>`/`<s>` text and footnote markers never supply the number; numeric dash entities
+    # lead a check; a number inside brackets is named as such in the error (ESC-925).
+
+    R24_PAGES = "- [NFR-001] [MUST] Pages load within 800 ms"
+    # A counted plain check wrapped onto the next line: (case, first line, next line). Each reads test.
+    R24_WRAPPED = (("Check: monitor, / test (S1)", R24_PAGES + ". Check: monitor,", "test (S1)"),
+                   ("; check: monitor and / test (S1)", R24_PAGES + "; check: monitor and", "test (S1)"),
+                   ("check: monitor / and test (S1)", R24_PAGES + "; check: monitor", "and test (S1)"),
+                   ("check: monitor / (Grafana p95 alert) and test (S1)", R24_PAGES + "; check: monitor",
+                    "(Grafana p95 alert) and test (S1)"),
+                   ("check: monitor (Grafana / p95 alert) and test (S1)", R24_PAGES + "; check: monitor (Grafana",
+                    "p95 alert) and test (S1)"),
+                   ("Check: review and / test (S1)", R24_PAGES + ". Check: review and", "test (S1)"),
+                   ("check: at the line end / test (S1)", R24_PAGES + "; check:", "test (S1)"))
+    R24_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 200 ms at p95 for every\n" \
+                 "  region — check: monitor (S1)\n"
+    R24_HINT = ("start the next line with '— check:'", "keep the check on the target's first line")
+    R24_FAST = "- [NFR-001] [MUST] Pages load fast"
+    # Targets whose only digits sit in a numeric dash entity, `<del>`/`<s>` text or a footnote marker: (case, target).
+    R24_NO_NUMBER = (("&#8212;", R24_FAST + " &#8212; check: test (S1)\n"),
+                     ("&#x2014;", R24_FAST + " &#x2014; check: test (S1)\n"),
+                     ("<del>800 ms</del>",
+                      "- [NFR-001] [MUST] Pages load within <del>800 ms</del> a time ops will set — check: test (S1)\n"),
+                     ("<s>800 ms</s>",
+                      "- [NFR-001] [MUST] Pages load within <s>800 ms</s> a time ops will set — check: test (S1)\n"),
+                     ("[^1]", R24_FAST + "[^1] — check: test (S1)\n"))
+    # A numeric dash entity leads a check (ESC-897): with a later dash-led check, the two are their union.
+    R24_ENTITY_DASH = (("&#8212;", R24_PAGES + " &#8212; check: test — check: monitor (S1)\n"),
+                       ("&#x2014;", R24_PAGES + " &#x2014; check: test — check: monitor (S1)\n"))
+    R24_BRACKETED = "- [NFR-001] [MUST] Checkout responds fast (p95 under 800 ms) — check: test (S1)\n"
+
+    def r24_wrapped(self, indent: str) -> list[tuple[str, str]]:
+        return [(f"{case}{', lazy' * (not indent)}", f"{first}\n{indent}{rest}\n")
+                for case, first, rest in self.R24_WRAPPED]
+
+    # ── Breaker round 25 ──
+    # Leo's decisions. The ESC-924 hint shows whenever the target holds an uncounted plain `check:`, read no dash-led
+    # check, and one of its following lines (up to the next list item, heading or blank line) holds a dash-led
+    # `— check:`, however many lines down (ESC-926). Before the number is read, `~~…~~` wrapped across the target's
+    # lines is blanked (ESC-927), and so are id-shaped tokens (letters, a dash, digits: `ESC-012`) and bare URLs
+    # (ESC-928); `<s>` and `<del>` are blanked only as matched pairs, each opening tag with its nearest closing one, so
+    # an unclosed opening tag is plain text (ESC-929).
+
+    R25_HEALTH = ("- [NFR-001] [MUST] The health check: GET /health answers 200 within 1 s from",
+                  "every region, measured each minute by the external uptime",
+                  "probe — check: monitor (S1)")
+    R25_HINT = "start the next line with '— check:'"
+    # Targets whose only digits sit in `~~…~~` wrapped across lines, an id-shaped token or a bare URL: (case, target).
+    R25_NO_NUMBER = (("~~…~~ wrapped across two lines",
+                      "- [NFR-001] [MUST] Pages answer fast ~~within 800 ms at\n  p95~~ — check: test (S1)\n"),
+                     ("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
+                     ("BOOK-004 and PLAN-002",
+                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 and PLAN-002 say — check: test (S1)\n"),
+                     ("a bare URL",
+                      "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says — check: test (S1)\n"))
+    # Guard: `p95` has no dash, so it is no id; the target's 800 ms counts.
+    R25_P95 = "- [NFR-001] [MUST] Pages load at p95 under 800 ms — check: test (S1)\n"
+    # An unclosed `<s>` before the number, and a later `<s>old</s>` pair: the pair hides only `old`.
+    R25_UNCLOSED = "- [NFR-001] [MUST] Pages load <s>fast within 800 ms, unlike the <s>old</s> site — check: test (S1)\n"
+
+    def r25_health(self, indent: str) -> str:
+        first, second, third = self.R25_HEALTH
+        return f"{first}\n{indent}{second}\n{indent}{third}\n"
+
+
+    # ── Breaker round 26 ──
+    # Leo's decisions, narrowing ESC-928. Before the number is read, a letters-dash-digits token is blanked only if its
+    # prefix is a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or the epic of a story in backlog/stories
+    # (ESC-937). A URL ends at whitespace or `<` (ESC-938). `<sup>…</sup>` as a matched pair and URLs starting with
+    # `www.` or `ftp://` are blanked too (ESC-939). When the only digits were in blanked known ids or URLs, the "needs a
+    # number" error says that ids and links do not count (ESC-940).
+
+    R26_HEAD = "# Constraints\n\n## Quality targets\n"
+    # Targets whose number sits in a letters-dash-digits token that is no known id: (case, target). Each passes.
+    R26_NUMBERED = (("AES-256", "- [NFR-001] [MUST] Data at rest is encrypted with AES-256 — check: review (S1)\n"),
+                    ("SHA-256", "- [NFR-001] [MUST] Data at rest is encrypted with SHA-256 — check: review (S1)\n"),
+                    ("RSA-2048", "- [NFR-001] [MUST] Data at rest is encrypted with RSA-2048 — check: review (S1)\n"),
+                    ("N-2", "- [NFR-001] [MUST] The app supports the last N-2 OS versions — check: test (S1)\n"),
+                    ("iOS-15", "- [NFR-001] [MUST] The app runs on iOS-15 and later — check: test (S1)\n"),
+                    ("RPO-15", "- [NFR-001] [MUST] Recovery point at most RPO-15 minutes — check: review (S1)\n"),
+                    ("max-3", "- [NFR-001] [MUST] Retries are capped at max-3 — check: test (S1)\n"),
+                    ("AES-256 on the wrapped line",
+                     "- [NFR-001] [MUST] Data at rest is encrypted with\n  AES-256 — check: review (S1)\n"))
+    # Known ids: a Keelokit id kind, or a story id whose epic has a story in the fixture (BOOK). (case, target).
+    R26_KNOWN_IDS = (("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
+                     ("ADR-12", "- [NFR-001] [MUST] Tokens are stored as ADR-12 says — check: test (S1)\n"),
+                     ("BOOK-004, a story id",
+                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 says — check: test (S1)\n"))
+    # Targets whose only digits sit in struck text holding a URL right before the closing tag: (case, target).
+    R26_URL_IN_TAG = (("<s>…, https://x.io/old</s>",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%, https://x.io/old</s> — check: monitor (S1)\n"),
+                      ("<del>…, https://x.io/old</del>",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <del>99.9%, https://x.io/old</del> — check: monitor "
+                       "(S1)\n"),
+                      ("<s> wrapped across lines",
+                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%,\n  https://x.io/old</s> — check: monitor "
+                       "(S1)\n"))
+    # Guard: a URL ends at whitespace, so the 800 ms after it counts.
+    R26_URL_THEN_NUMBER = "- [NFR-001] [MUST] Pages load, per https://status.example.com/slo, within 800 ms — check: " \
+                          "test (S1)\n"
+    # Targets whose only digits sit in a `<sup>` pair or a `www.` or `ftp://` URL: (case, target).
+    R26_SUP_WWW = (("<sup>1</sup>", "- [NFR-001] [MUST] Uptime is high<sup>1</sup> — check: monitor (S1)\n"),
+                   ("www.example.com/sla2",
+                    "- [NFR-001] [MUST] Uptime is high, see www.example.com/sla2 — check: monitor (S1)\n"),
+                   ("ftp://files.example.com/sla2",
+                    "- [NFR-001] [MUST] Uptime is high, see ftp://files.example.com/sla2 — check: monitor (S1)\n"))
+    # Guard: an unclosed `<sup>` is plain text, so the 99.9% after it counts.
+    R26_UNCLOSED_SUP = "- [NFR-001] [MUST] Uptime is <sup>at least 99.9% — check: monitor (S1)\n"
+    R26_IDS_AND_LINKS = "ids and links"
+    # Targets whose only digits sit in a known id or a URL: (case, target). The error names ids and links.
+    R26_ONLY_IDS_OR_LINKS = (R26_KNOWN_IDS[0], R26_KNOWN_IDS[2],
+                             ("a bare URL", "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says "
+                                            "— check: test (S1)\n"),
+                             R26_SUP_WWW[1])
+
+    def r26_check(self, target: str) -> str:
+        return "test" if "check: test" in target else ("review" if "check: review" in target else "monitor")
+
+    def r26_needs_number_both_copies(self, cases, stories: tuple[str, ...] = ()) -> None:
+        """Each (case, target) is one "needs a number" error in both doctor copies, its check read."""
+        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
+            for case, target in cases:
+                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
+                    found, errors = self.doctor_targets(self.R26_HEAD + target, doctor, stories)
+                    self.assertEqual(found, {"NFR-001": self.r26_check(target)}, target)
+                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
+                    self.assertIn("a number", errors[0], target)
+
+
+class QualityDoctorTest(QualityDoctorBase):
+    """QUAL-1 and JRN-1's tests up to breaker round 8, and every test holding skip, only or fixme fixture text (QA-4's allow
+    names this file only); the rest are in tests/test_doctor_quality_more.py (HARN-042)."""
 
     # ── S2: quality targets are well formed ──
 
@@ -443,26 +971,6 @@ class QualityDoctorTest(unittest.TestCase):
 
     # ── Breaker round 1 ──
 
-    def ci(self) -> tuple[int, str]:
-        run = subprocess.run(["python3", ".keelokit/bin/doctor.py", "--ci"], cwd=self.root, capture_output=True,
-                             text=True, env=clean_env())
-        self.assertNotIn("Traceback", run.stdout + run.stderr)
-        return run.returncode, run.stdout
-
-    def inactive_citations_keep_the_error(self, iid: str, rule: str,
-                                          cases: list[tuple[str, str, str]] | None = None) -> None:
-        """Each inactive test citing `iid` (`cases`, by default inactive_citations) leaves the `rule` error in place,
-        and `--ci` exits 1."""
-        for case, rel, body in inactive_citations(iid) if cases is None else cases:
-            with self.subTest(case):
-                self.write(rel, body)
-                try:
-                    code, out = self.ci()
-                    self.error_naming(out, iid, rule)
-                    self.assertEqual(code, 1, f"INV-006: an error means a non-zero exit\n{out}")
-                finally:
-                    (self.root / rel).unlink()
-
     def test_PLAN_002_S4_r1_a_commented_out_or_raised_skip_test_proves_no_target(self):
         """Breaker round 1 (ESC-640, ESC-641): `// it('NFR-001 …')`, the same inside `/* … */`, and a Python test whose
         body raises SkipTest counted as an active title citing the target, so QUAL-1 passed with no test running."""
@@ -636,18 +1144,6 @@ class QualityDoctorTest(unittest.TestCase):
         self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
 
     # ── Breaker round 3 ──
-
-    def active_citations_count(self, cases: tuple[tuple[str, str, str], ...]) -> None:
-        """Each file in `cases` holds an active test citing NFR-001 (BOOK-001 done, the journey walked): healthy."""
-        for case, rel, body in cases:
-            with self.subTest(case):
-                self.write(rel, body)
-                try:
-                    out = self.doctor()
-                    self.no_error_naming(out, "QUAL-1")
-                    self.healthy(out)
-                finally:
-                    (self.root / rel).unlink()
 
     def test_PLAN_002_S4_r3_an_odd_backtick_in_a_regex_or_a_bom_changes_nothing(self):
         """Breaker round 3 (ESC-648): a regex literal with an odd number of backticks (`/`([^`]+)`/`, `/^```/m`) made
@@ -1346,143 +1842,6 @@ class QualityDoctorTest(unittest.TestCase):
              f"class TestDayList(ApiCase):\n    def {name}(self):\n        pass\n"),
         ))
 
-    # ── Breaker round 9 ──
-
-    def test_PLAN_002_S2_r9_a_note_line_after_the_targets_check_is_no_part_of_it(self):
-        """Breaker round 9 (ESC-667): a note line right under a target (no blank line) was joined to it by
-        continuation and read into its `check:`, so `— check: test` followed by a note was a false "needs check"
-        error. Continuation lines join a target only until its text holds its `check:`; after that a non-bullet line
-        is a note. A target whose check is on its wrapped second line still works (ESC-835)."""
-        no_source = NFR_1.replace(" (S1)", "")
-        source_first = NFR_1.replace(" — check: test (S1)", " (S1) — check: test")
-        self.base()
-        for case, target in (("no source note", no_source), ("the source note before the check", source_first),
-                             ("the source note after the check", NFR_1)):
-            for indent in ("  ", ""):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=target + indent + "Measured with the k6 script on seeded data.\n")
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-        with self.subTest("guard: the check on the wrapped second line, then a note"):
-            self.constraints(old=NFR_1, new="- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 "
-                                            "with 50 people\n  using it at once — check: test (S1)\n"
-                                            "  Measured with the k6 script on seeded data.\n")
-            out = self.doctor()
-            self.no_error_naming(out, "NFR-001")
-            self.healthy(out)
-
-    def test_PLAN_002_S4_r9_a_note_line_naming_another_check_leaves_qual_1_in_place(self):
-        """Breaker round 9 (ESC-667): a note line right under a tested target saying `check: monitor` was read as the
-        target's check, so QUAL-1 went silent on a done story with no test. A line after the target's check is a note,
-        never read for checks; a check on the wrapped second line is still read (ESC-835)."""
-        no_source = NFR_1.replace(" (S1)", "")
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for case, target in (("with the source note", NFR_1), ("no source note", no_source)):
-            for indent in ("  ", ""):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=target + indent + "Production also watches it, check: monitor (S4)\n")
-                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("a plain note keeps the check test"):
-            self.constraints(old=NFR_1, new=no_source + "  Measured with the k6 script on seeded data.\n")
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("guard: the check on the wrapped second line is read"):
-            self.constraints(old=NFR_1, new="- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95 "
-                                            "with 50 people\n  using it at once — check: test (S1)\n")
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-
-    # ── Breaker round 10 ──
-
-    def wrapped_check(self, first: str, rest: str, indent: str) -> str:
-        """NFR_1 with its check list wrapped: `— check: {first}` ends line one, `{rest}` is the next line."""
-        return NFR_1.replace(" — check: test (S1)\n", f" — check:{first}\n{indent}{rest}\n")
-
-    def test_PLAN_002_S2_r10_a_check_list_wrapped_after_a_joiner_or_the_colon_is_read_whole(self):
-        """Breaker round 10 (ESC-669): a check list wrapped onto the next line lost its rest: right after `check:` it
-        was a false "needs check" error. A continuation line joins a target while its text has no `check:` or its check
-        list is unfinished (it ends at `check:` or at a joiner `,`, `and`, `y`, `&`, `/` or `+`); each word joined
-        that way is checked as usual."""
-        self.base()
-        for indent in ("  ", ""):
-            for case, first, rest in (("after check:", "", "test (S1)"), ("after a comma", " monitor,", "test (S1)"),
-                                      ("after and", " monitor and", "test (S1)"), ("after &", " monitor &", "test (S1)"),
-                                      ("after check: with trailing space", " ", "test (S1)")):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-            with self.subTest("an unknown word after the wrap is the usual error", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor,", "hope (S1)", indent))
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-
-    def test_PLAN_002_S4_r10_a_check_list_wrapped_after_a_joiner_keeps_its_test(self):
-        """Breaker round 10 (ESC-669): `— check: monitor,` or `— check: monitor and` with `test (S1)` on the next
-        line read as monitor only, so QUAL-1 passed with no test. The wrapped list is monitor and test; a list
-        finished on its first line still takes no check from a note under it (ESC-667)."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for indent in ("  ", ""):
-            for case, first in (("after a comma", " monitor,"), ("after and", " monitor and"), ("after check:", "")):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(first, "test (S1)", indent))
-                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("guard: a note after check: test names monitor", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("monitor, then review: no test needed", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor,", "review (S1)", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "QUAL-1")
-                self.healthy(out)
-
-    # ── Breaker round 11 ──
-
-    def test_PLAN_002_S2_r11_a_check_list_wrapped_before_its_joiner_is_read_whole(self):
-        """Breaker round 11 (ESC-846): a check list wrapped before its joiner (`— check: monitor`, then `and test (S1)`)
-        lost its rest. A continuation line whose first word is a joiner (`and`, `y`, `&`, `/`, `+`, `,`) continues
-        the check list while the target's text ends inside it (no source note or other text after the last check
-        word); each word is checked as usual. After a finished list such a line is a note (ESC-667)."""
-        self.base()
-        for indent in ("  ", ""):
-            for joiner in ("and", "&", "/", "y"):
-                with self.subTest(joiner, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", f"{joiner} test (S1)", indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-            with self.subTest("an unknown word after the joiner is the usual error", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", "and hope (S1)", indent))
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-            with self.subTest("guard: after a list ended by its source a joiner line is a note", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched on the dashboard",
-                                                                   indent))
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S4_r11_a_check_list_wrapped_before_its_joiner_keeps_its_test(self):
-        """Breaker round 11 (ESC-846): `— check: monitor` with `and test (S1)` (or `&`, `/`, `y`) on the next line read
-        as monitor only, so QUAL-1 passed with no test. The list is monitor and test. A joiner line after a list ended
-        by its source, and a note line after a finished list (ESC-667), add no check."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for indent in ("  ", ""):
-            for joiner in ("and", "&", "/", "y"):
-                with self.subTest(joiner, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", f"{joiner} test (S1)", indent))
-                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            for note in ("and also watched on the dashboard", "and test it by hand before a release"):
-                with self.subTest("guard: monitor (S1), then " + note, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", note, indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "QUAL-1")
-                    self.healthy(out)
-            with self.subTest("guard: the ESC-667 note line is a note", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-
     # ── Breaker round 12 ──
 
     def test_PLAN_002_S2_r12_a_bracketed_annotation_in_a_check_list_is_skipped(self):
@@ -1570,62 +1929,7 @@ class QualityDoctorTest(unittest.TestCase):
              f"import pytest\n\npytestmark = pytest.mark.usefixtures('gpu')\n\n\ndef {name}():\n    pass\n"),
         ))
 
-    # ── Breaker round 13 ──
-
-    R13_LISTS = ("monitor (P1) and test (S1)", "monitor (P95) and test (S1)", "review (Q4) + test (S2)",
-                 "monitor (S1), test (S2)")
-
-    def test_PLAN_002_S2_r13_a_bracket_with_checks_after_it_is_an_annotation(self):
-        """Breaker round 13 (ESC-853): a short uppercase bracket inside a check list (`(P1)`, `(P95)`, `(Q4)`, a
-        per-check `(S1)`) was taken for the source note and ended the list, so the words after it were never checked.
-        The source note is the bracketed group or groups at the very end of the target's text; a bracket with more
-        check words after it is an annotation, whatever it holds."""
-        self.base()
-        for checks in self.R13_LISTS + ("test (k6 in CI) (S1)",):
-            with self.subTest(checks):
-                self.constraints(old="check: test (S1)", new=f"check: {checks}")
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        for checks in ("monitor (P1) and hope (S1)", "review (Q4) + hope (S2)", "monitor (S1), hope (S2)"):
-            with self.subTest(checks):
-                self.constraints(old="check: test (S1)", new=f"check: {checks}")
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-        for indent in ("  ", ""):
-            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S4_r13_a_bracket_with_checks_after_it_keeps_the_test(self):
-        """Breaker round 13 (ESC-853): `monitor (P1) and test (S1)`, `monitor (P95) and test (S1)`,
-        `review (Q4) + test (S2)` and `monitor (S1), test (S2)` read as their first check only, so QUAL-1 was silent
-        with no test. Each list is read in full. `test (k6 in CI) (S1)` stays test, and a line after a list ended by
-        its bracket is a note (ESC-846)."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for checks in self.R13_LISTS + ("test (k6 in CI) (S1)",):
-            with self.subTest(checks):
-                self.constraints(old="check: test (S1)", new=f"check: {checks}")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        for indent in ("  ", ""):
-            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "QUAL-1")
-                self.healthy(out)
-
     # ── Breaker round 14 ──
-
-    @staticmethod
-    def doctor_titles(text: str, path: str = "e2e/book.spec.ts", doctor: Path = DOCTOR) -> list[str]:
-        """The doctor's own test-title reader (test_titles), called on `text`; the shipped copy unless `doctor`."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("keelokit_doctor_r14", doctor)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module.test_titles(text, path)
 
     def test_PLAN_002_S4_r14_the_reader_drops_a_fixme_failing_or_skipif_js_test(self):
         """Breaker round 14 (ESC-858): a JS/TS test marked fixme still cited its id: inside `test.describe.fixme(…)`, a
@@ -1704,52 +2008,6 @@ class QualityDoctorTest(unittest.TestCase):
              f"describe.runIf(process.env.CI)('perf', () => {{\n  it('{nfr}', () => {{}})\n}})\n"),
         ))
 
-    R14_WRAPS = (("a bracket on the next line", " monitor", "(Grafana p95 alert) and test (S1)"),
-                 ("per-check sources", " monitor (S1)", "and test (S2)"),
-                 ("a wrap inside a bracket", " monitor (Grafana", "p95 alert) and test (S1)"),
-                 ("review, then a bracket", " review", "(design QA) + test (S2)"))
-
-    def test_PLAN_002_S2_r14_a_check_list_wrapped_at_a_bracket_is_read_whole(self):
-        """Breaker round 14 (ESC-859): a check list hard-wrapped at a bracket lost its rest, and a wrap inside a
-        bracket was a false "needs check" error. A continuation line continues the check list, whatever ended the line
-        before, when it starts with `(` or with a joiner and a known check word; a bracket open at a line's end goes
-        on until it closes. `check: monitor (S1)` then `and also watched` stays a note (ESC-846)."""
-        self.base()
-        for indent in ("  ", ""):
-            for case, first, rest in self.R14_WRAPS:
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-            with self.subTest("an unknown check after a bracket line is the usual error", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor", "(Grafana) and hope (S1)", indent))
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S4_r14_a_check_list_wrapped_at_a_bracket_keeps_its_test(self):
-        """Breaker round 14 (ESC-859): the check lists wrapped at a bracket read as monitor (or review) only, so QUAL-1
-        was silent with no test. Each is read in full. The ESC-846 and ESC-667 notes add no check."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for indent in ("  ", ""):
-            for case, first, rest in self.R14_WRAPS:
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.wrapped_check(first, rest, indent))
-                    self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("guard: monitor (S1), then and also watched", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.wrapped_check(" monitor (S1)", "and also watched", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "QUAL-1")
-                self.healthy(out)
-            with self.subTest("guard: the ESC-667 note line", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-
     # ── Breaker round 15 ──
 
     def test_PLAN_002_S4_r15_a_skipping_pytest_asyncio_fixture_proves_nothing(self):
@@ -1801,99 +2059,7 @@ class QualityDoctorTest(unittest.TestCase):
              f"async def {name}():\n    assert True\n"),
         ))
 
-    NBSP = " "
-    R15_NBSP = (("after check:", f"check:{NBSP}test (S1)"),
-                ("before the source note", f"check: test{NBSP}(S1)"),
-                ("at the end of the line", f"check: test (S1){NBSP}"),
-                ("around a joiner", f"check: monitor{NBSP}and{NBSP}test,{NBSP}review (S1)"),
-                ("everywhere", f"check:{NBSP}test{NBSP}(S1){NBSP}"))
-
-    def test_PLAN_002_S2_r15_a_no_break_space_in_a_check_list_is_a_space(self):
-        """Breaker round 15 (ESC-881): a no-break space (U+00A0) after `check:`, before the source note or at the very
-        end of the line gave a false "needs check" error, because the check words were trimmed of plain spaces and
-        tabs only. In a target line a no-break space counts as a space everywhere in the check list and around it. An
-        unknown check next to one is still the usual error."""
-        self.base()
-        for case, checks in self.R15_NBSP:
-            with self.subTest(case):
-                self.constraints(old="check: test (S1)", new=checks)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        for case, checks in (("guard: an unknown check after check:", f"check:{self.NBSP}hope (S1)"),
-                             ("guard: an unknown check before the source note", f"check: hope{self.NBSP}(S1)")):
-            with self.subTest(case):
-                self.constraints(old="check: test (S1)", new=checks)
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-
-    def test_PLAN_002_S4_r15_a_check_list_with_a_no_break_space_keeps_its_test(self):
-        """Breaker round 15 (ESC-881): a check list with a no-break space still reads its checks, so a done story's
-        tested target with no test is a QUAL-1 error, and a test citing it proves it."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)
-        for case, checks in self.R15_NBSP:
-            with self.subTest(case):
-                self.constraints(old="check: test (S1)", new=checks)
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("a test citing it proves it"):
-            self.constraints(old="check: test (S1)", new=f"check:{self.NBSP}test (S1){self.NBSP}")
-            self.write("apps/api/book-001.test.ts", "it('BOOK-001.S1 works', () => {})\n" + JRN_TEST + QUAL_TEST)
-            out = self.doctor()
-            self.no_error_naming(out, "QUAL-1")
-            self.healthy(out)
-
     # ── Breaker round 16 ──
-
-    @staticmethod
-    def r16_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
-        """Breaker round 16 (ESC-882, ESC-883): JS tests citing `title` that never run (inactive), and guards that do
-        (active), by case."""
-        deep = "!existsSync(join(dir, 'db'))"
-        inactive = {
-            "in-body ctx.skip()": f"test('{title}', (ctx) => {{\n  ctx.skip()\n}})\n",
-            "in-body ctx.skip() after a statement": (f"test('{title}', async (ctx) => {{\n  await seed()\n"
-                                                     "  ctx.skip()\n})\n"),
-            "in-body t.skip(cond, why)": f"test('{title}', async (t) => {{\n  t.skip(!process.env.DB, 'needs a db')\n}})\n",
-            "in-body context.skip() with it": f"it('{title}', (context) => {{\n  context.skip()\n}})\n",
-            "in-body skip() destructured": f"test('{title}', ({{ skip }}) => {{\n  skip()\n}})\n",
-            "in-body skip() destructured among others": (f"test('{title}', async ({{ expect, skip }}) => {{\n"
-                                                         "  skip(!process.env.DB)\n  expect(1).toBe(1)\n})\n"),
-            "Mocha this.skip()": f"it('{title}', function () {{\n  this.skip()\n}})\n",
-            "Mocha this.skip() after a statement": (f"it('{title}', async function () {{\n  await seed()\n"
-                                                    "  this.skip()\n})\n"),
-            "describe.skipIf(deep)(...)": f"describe.skipIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
-            "describe.skipIf(deeper)(...)": (f"describe.skipIf(!ok(load(join(dir, 'db'))))('perf', () => {{\n"
-                                             f"  it('{title}', () => {{}})\n}})\n"),
-            "describe.skipIf(deep) over lines": (f"describe.skipIf(\n  {deep}\n)('perf', () => {{\n"
-                                                 f"  it('{title}', () => {{}})\n}})\n"),
-            "describe.skipIf(30 deep)(...)": (f"describe.skipIf({'f(' * 30}x{')' * 30})('perf', () => {{\n"
-                                              f"  it('{title}', () => {{}})\n}})\n"),
-            "guard: describe.skipIf(!process.env.DB)(...)": (f"describe.skipIf(!process.env.DB)('perf', () => {{\n"
-                                                             f"  it('{title}', () => {{}})\n}})\n"),
-        }
-        active = {
-            "ctx.skip() inside an if": (f"test('{title}', (ctx) => {{\n  if (!process.env.DB) {{\n    ctx.skip()\n"
-                                        "  }\n})\n"),
-            "skip() destructured, inside an if": (f"test('{title}', ({{ skip }}) => {{\n  if (!process.env.DB) {{\n"
-                                                  "    skip()\n  }\n})\n"),
-            "this.skip() inside an if": (f"it('{title}', function () {{\n  if (!process.env.DB) {{\n    this.skip()\n"
-                                         "  }\n})\n"),
-            "ctx.skip() inside another function": (f"test('{title}', async (ctx) => {{\n"
-                                                   "  bus.on('down', () => { ctx.skip() })\n  await seed()\n})\n"),
-            "another object's skip": (f"test('{title}', (ctx) => {{\n  const player = new Player(songs)\n"
-                                      "  player.skip()\n})\n"),
-            "skip() not taken from the first parameter": f"test('{title}', ({{ page }}) => {{\n  skip()\n}})\n",
-            "skip() on a name that is not the first parameter": (f"test('{title}', (ctx) => {{\n"
-                                                                 "  context.skip()\n})\n"),
-            "this.skip() in an arrow body": f"it('{title}', () => {{\n  this.skip()\n}})\n",
-            "after a sibling test that calls ctx.skip()": (f"test('the old flow', (ctx) => {{\n  ctx.skip()\n}})\n\n"
-                                                           f"test('{title}', (ctx) => {{\n  expect(ctx).toBeTruthy()\n}})\n"),
-            "describe.runIf(deep)(...)": f"describe.runIf({deep})('perf', () => {{\n  it('{title}', () => {{}})\n}})\n",
-            "after a closed describe.skipIf(deep)": (f"describe.skipIf({deep})('old', () => {{\n"
-                                                     "  it('the old flow', () => {})\n})\n\n"
-                                                     f"describe('perf', () => {{\n  it('{title}', () => {{}})\n}})\n"),
-        }
-        return inactive, active
 
     def test_PLAN_002_S4_r16_the_reader_drops_a_js_test_that_skips_through_its_context_or_a_deep_skipif(self):
         """Breaker round 16 (ESC-882, ESC-883): a Vitest test whose body calls its context's skip (`(ctx) => {
@@ -1930,53 +2096,6 @@ class QualityDoctorTest(unittest.TestCase):
                 "ctx.skip() inside an if", "skip() not taken from the first parameter", "describe.runIf(deep)(...)")))
 
     # ── Breaker round 17 ──
-
-    @staticmethod
-    def r17_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
-        """Breaker round 17 (ESC-884, ESC-885): JS tests citing `title` that never run (inactive), and ones that do
-        (active), by case. One alias table: describe, context, suite; test, it, specify; their x-prefixed forms; and
-        the modifiers chained in any order."""
-        body = "() => {}"
-        inactive = {
-            "context.skip": f"context.skip('perf', () => {{\n  it('{title}', {body})\n}})\n",
-            "xcontext": f"xcontext('perf', () => {{\n  it('{title}', {body})\n}})\n",
-            "suite.skip": f"suite.skip('perf', () => {{\n  test('{title}', {body})\n}})\n",
-            "xsuite": f"xsuite('perf', () => {{\n  test('{title}', {body})\n}})\n",
-            "suite.todo": f"suite.todo('perf', () => {{\n  test('{title}', {body})\n}})\n",
-            "context.skipIf(cond)(...)": (f"context.skipIf(!process.env.DB)('perf', () => {{\n"
-                                          f"  it('{title}', {body})\n}})\n"),
-            "a context.skip two levels up": (f"context.skip('perf', () => {{\n  describe('day list', () => {{\n"
-                                             f"    it('{title}', {body})\n  }})\n}})\n"),
-            "specify.skip": f"specify.skip('{title}', {body})\n",
-            "xspecify": f"xspecify('{title}', {body})\n",
-            "test.fails": f"test.fails('{title}', {body})\n",
-            "it.fails": f"it.fails('{title}', {body})\n",
-            "test.concurrent.fails": f"test.concurrent.fails('{title}', async {body})\n",
-            "test.skip.for(...)": f"test.skip.for([1, 2])('{title} %i', (n) => {{}})\n",
-            "test.for(...) under suite.skip": (f"suite.skip('perf', () => {{\n"
-                                               f"  test.for([1, 2])('{title} %i', (n) => {{}})\n}})\n"),
-        }
-        active = {
-            "test.for(...)": f"test.for([1, 2])('{title} %i', (n) => {{}})\n",
-            "it.for(...)": f"it.for([[1, 2]])('{title} %i', ([a, b]) => {{}})\n",
-            "describe.for(...)": (f"describe.for([1, 2])('{title} %i', (n) => {{\n"
-                                  "  it('works', () => {})\n})\n"),
-            "test.concurrent.for(...)": f"test.concurrent.for([1, 2])('{title} %i', async (n) => {{}})\n",
-            "test.sequential": f"test.sequential('{title}', async {body})\n",
-            "describe.sequential": (f"describe.sequential('{title}', () => {{\n"
-                                    "  it('works', () => {})\n})\n"),
-            "specify": f"specify('{title}', {body})\n",
-            "context.only": f"context.only('{title}', () => {{\n  it('works', {body})\n}})\n",
-            "guard: context(...) with an active it": f"context('perf', () => {{\n  it('{title}', {body})\n}})\n",
-            "guard: suite(...) with an active test": f"suite('perf', () => {{\n  test('{title}', {body})\n}})\n",
-            "guard: test.concurrent": f"test.concurrent('{title}', async {body})\n",
-            "guard: test.each(...)": f"test.each([1, 2])('{title} %i', (n) => {{}})\n",
-            "guard: describe.each(...)": (f"describe.each([1, 2])('{title} %i', (n) => {{\n"
-                                          "  it('works', () => {})\n})\n"),
-            "guard: after a closed context.skip": (f"context.skip('old', () => {{\n  it('the old flow', {body})\n}})\n\n"
-                                                   f"context('perf', () => {{\n  it('{title}', {body})\n}})\n"),
-        }
-        return inactive, active
 
     def test_PLAN_002_S4_r17_the_reader_knows_every_describe_and_test_alias_and_modifier(self):
         """Breaker round 17 (ESC-884, ESC-885): `test.for(…)('NFR-001 … %i', …)` and `describe.for(…)` never counted,
@@ -2029,43 +2148,6 @@ class QualityDoctorTest(unittest.TestCase):
 
     # ── Breaker round 18 ──
 
-    @staticmethod
-    def r18_cases(title: str) -> tuple[dict[str, str], dict[str, str]]:
-        """Breaker round 18 (ESC-886, ESC-887): JS tests citing `title` that never run (inactive), and ones that do
-        (active), by case. A test call with its title and no function is pending (Mocha) or todo (Vitest); an options
-        object after the title that holds `skip`, `todo` or `fails` with any value but the literal `false` turns the
-        test, or every title in the describe, off."""
-        fn = "async () => {}"
-        inactive = {
-            "Mocha pending it('...');": f"describe('bookings', function () {{\n  it('{title}');\n}});\n",
-            "Vitest todo test('...')": f"import {{ test }} from 'vitest'\ntest('{title}')\n",
-            "an options object and no function": f"test('{title}', {{ timeout: 5000 }})\n",
-            "{ skip: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ skip: true }}, {fn})\n",
-            "{ todo: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ todo: true }}, {fn})\n",
-            "{ fails: true }": f"import {{ test }} from 'vitest'\ntest('{title}', {{ fails: true }}, {fn})\n",
-            "node:test { skip: 'reason' }": (f"import {{ test }} from 'node:test'\n"
-                                             f"test('{title}', {{ skip: 'needs seeded db' }}, {fn})\n"),
-            "it with { skip: cond }": f"it('{title}', {{ skip: !process.env.DB }}, {fn})\n",
-            "{ timeout: 5000, todo: true }": f"test('{title}', {{ timeout: 5000, todo: true }}, {fn})\n",
-            "describe with { skip: cond }": (f"describe('load', {{ skip: !process.env.LOAD }}, () => {{\n"
-                                             f"  it('{title}', {fn})\n}})\n"),
-        }
-        active = {
-            "guard: { skip: false }": f"test('{title}', {{ skip: false }}, {fn})\n",
-            "guard: { timeout: 5000 }": f"test('{title}', {{ timeout: 5000 }}, {fn})\n",
-            "guard: { retry: 2 }": f"test('{title}', {{ retry: 2 }}, () => {{}})\n",
-            "guard: node:test { only: true }": (f"import {{ test }} from 'node:test'\n"
-                                                f"test('{title}', {{ only: true }}, {fn})\n"),
-            "guard: Playwright { tag: '@perf' }": f"test('{title}', {{ tag: '@perf' }}, async ({{ page }}) => {{}})\n",
-            "guard: describe with { timeout: 5000 }": (f"describe('load', {{ timeout: 5000 }}, () => {{\n"
-                                                       f"  it('{title}', {fn})\n}})\n"),
-            "guard: test('...', () => {})": f"test('{title}', () => {{}})\n",
-            "guard: test('...', async function () {})": f"test('{title}', async function () {{}})\n",
-            "guard: Mocha it('...', function () {})": (f"describe('bookings', function () {{\n"
-                                                       f"  it('{title}', function () {{}});\n}});\n"),
-        }
-        return inactive, active
-
     def test_PLAN_002_S4_r18_the_reader_drops_a_pending_test_and_an_options_skip_todo_or_fails(self):
         """Breaker round 18 (ESC-886, ESC-887): a test with no function (`it('NFR-001 …');`, Mocha pending;
         `test('NFR-001 …')`, Vitest todo) and one whose options object says `{ skip: true }`, `{ todo: true }`,
@@ -2099,1145 +2181,6 @@ class QualityDoctorTest(unittest.TestCase):
             (case, "apps/api/perf.test.ts", active[case]) for case in (
                 "guard: { skip: false }", "guard: { timeout: 5000 }", "guard: { retry: 2 }",
                 "guard: test('...', () => {})", "guard: test('...', async function () {})")))
-
-    # ── Breaker round 19 ──
-
-    R19_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 2 s from 3 regions every minute"
-    # Nested brackets in a check list (ESC-888), on one line and wrapped: each is read as its words outside brackets.
-    R19_NESTED = (("one line", "check: monitor (backup alert (daily)) (S1)", "", "monitor"),
-                  ("three deep", "check: monitor (backup alert (daily (at 02:00))) (S1)", "", "monitor"),
-                  ("before a joiner", "check: monitor (Grafana alert (5 min window)) and test (S1)", "", "test"),
-                  ("wrapped, the source on the bracket line", "check: monitor", "(backup alert (daily)) (S1)",
-                   "monitor"),
-                  ("wrapped, a bracket line after the source", "check: monitor (S1)", "(backup alert (daily))",
-                   "monitor"),
-                  ("wrapped, test after the bracket line", "check: monitor", "(backup alert (daily)) and test (S1)",
-                   "test"))
-
-    def r19_nested(self, checks: str, rest: str, indent: str) -> str:
-        """NFR_1 with its check list `checks`, and `rest` on the next line (none when empty)."""
-        return NFR_1.replace("check: test (S1)\n", checks + "\n" + (indent + rest + "\n" if rest else ""))
-
-    def r19_health(self, check: str, indent: str | None) -> str:
-        """The health-check target (`check:` in its own text), its real `— check: {check}` on the next line under
-        `indent`, or on the same line when `indent` is None."""
-        return self.R19_HEALTH + (" " if indent is None else "\n" + indent) + f"— check: {check}\n"
-
-    def doctor_targets(self, text: str, doctor: Path, stories: tuple[str, ...] = ()) -> tuple[dict[str, str], list[str]]:
-        """The doctor's own reader of constraints.md (check_quality_targets) on `text`: its targets and errors. The
-        probe project's backlog/stories holds only the open `stories` named (breaker round 26: story ids are known)."""
-        import importlib.util
-        spec = importlib.util.spec_from_file_location("keelokit_doctor_r19", doctor)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        probe = self.root / "r19-probe"
-        (probe / "docs/context").mkdir(parents=True, exist_ok=True)
-        (probe / CONSTRAINTS_PATH).write_text(text)
-        shutil.rmtree(probe / "backlog", ignore_errors=True)
-        for sid in stories:
-            epic, slug = sid.split("-")[0], sid.lower()
-            path = probe / f"backlog/stories/{sid}-x.md"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(STORY.format(id=sid, epic=epic, slug=slug, dims='["logic"]', serves='["SC-001"]', extra=""))
-        module.ROOT = probe
-        return module.check_quality_targets(), list(module.errors)
-
-    def test_PLAN_002_S2_r19_nested_brackets_in_a_check_list_are_dropped_at_any_depth(self):
-        """Breaker round 19 (ESC-888): a bracket inside a bracket in a check list (`— check: monitor (backup alert
-        (daily)) (S1)`), on one line or on a wrapped line that starts with `(`, gave a false "needs '— check: test'…"
-        error: only the innermost group was dropped. Bracketed groups are dropped from the check words at any depth,
-        matched by depth. An unknown check after them is still the usual error; `monitor (backup alert, daily) (S1)`
-        stays monitor."""
-        self.base()
-        for case, checks, rest, _ in self.R19_NESTED:
-            for indent in (("  ", "") if rest else ("",)):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.r19_nested(checks, rest, indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-        for indent in ("  ", ""):
-            with self.subTest("an unknown check after nested brackets is the usual error", indent=bool(indent)):
-                new = self.r19_nested("check: monitor", "(backup alert (daily)) and hope (S1)", indent)
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-        with self.subTest("an unknown check after nested brackets on one line"):
-            new = self.r19_nested("check: monitor (backup alert (daily)) and hope (S1)", "", "")
-            self.constraints(old=NFR_1, new=new)
-            self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001")
-        with self.subTest("guard: monitor (backup alert, daily) (S1)"):
-            self.constraints(old=NFR_2, new=NFR_2.replace("check: monitor (S1)",
-                                                          "check: monitor (backup alert, daily) (S1)"))
-            out = self.doctor()
-            self.no_error_naming(out, "NFR-002")
-            self.healthy(out)
-
-    def test_PLAN_002_S2_r19_check_in_a_targets_own_text_leaves_its_wrapped_check_in_place(self):
-        """Breaker round 19 (ESC-889): `- [NFR-001] [MUST] Health check: GET /health answers within 2 s …` with its real
-        `— check: monitor (S1)` on the next line, indented or not, was a false "needs a number … and check:" error:
-        the `check:` in the target's own text was taken for its check, so the wrapped line became a note. A `check:`
-        is the target's check only when its next word (brackets dropped) is a known check, or when it ends the line and
-        the list goes on on the next line; any other `check:` is plain text and the target's text goes on. A wrapped
-        unknown check, or no number before the real check, is still the usual error."""
-        self.base()
-        for indent in ("  ", ""):
-            for check in ("monitor (S1)", "test (S1)", "review (S1)"):
-                with self.subTest(check, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=self.r19_health(check, indent))
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-            with self.subTest("a wrapped unknown check names the check, not the number", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.r19_health("hope (S1)", indent))
-                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "check")
-                self.assertNotIn("a number", error)
-            with self.subTest("no number before the real check names the number only", indent=bool(indent)):
-                self.constraints(old=NFR_1, new="- [NFR-001] [MUST] Health check: GET /health answers fast\n"
-                                                + indent + "— check: monitor (S1)\n")
-                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
-                self.assertNotIn("check:", error)
-        for case, new in (("guard: one line", self.r19_health("test (S1)", None)),
-                          ("guard: check: ends the line", self.R19_HEALTH + " — check:\n  monitor (S1)\n")):
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S2_r19_both_doctor_copies_read_nested_brackets_and_check_in_the_text(self):
-        """Breaker round 19 (ESC-888, ESC-889): both doctor copies had the two false errors. Each copy reads each case
-        to its check with no error; the guards (`monitor (backup alert, daily) (S1)`, the ESC-667 note line, the
-        one-line health check) keep their reading."""
-        head = "# Constraints\n\n## Quality targets\n"
-        cases = [(f"ESC-888 {case}{', lazy' * (bool(rest) and not indent)}", self.r19_nested(checks, rest, indent),
-                  check)
-                 for case, checks, rest, check in self.R19_NESTED for indent in (("  ", "") if rest else ("",))]
-        cases += [(f"ESC-889 {check}{', lazy' * (not indent)}", self.r19_health(check + " (S1)", indent), check)
-                  for check in ("monitor", "test") for indent in ("  ", "")]
-        cases += [("guard: monitor (backup alert, daily) (S1)",
-                   NFR_1.replace("check: test (S1)", "check: monitor (backup alert, daily) (S1)"), "monitor"),
-                  ("guard: the ESC-667 note line", NFR_1 + "  Also watched, check: monitor\n", "test"),
-                  ("guard: the ESC-667 note line, lazy", NFR_1 + "Also watched, check: monitor\n", "test"),
-                  ("guard: the one-line health check", self.r19_health("test (S1)", None), "test")]
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target, check in cases:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual((found, errors), ({"NFR-001": check}, []), target)
-
-    def test_PLAN_002_S4_r19_nested_brackets_or_check_in_the_text_keep_qual_1(self):
-        """Breaker round 19 (ESC-888, ESC-889), end to end: the health-check target with `— check: test (S1)` on its
-        wrapped line, and a check list with nested brackets before `test`, read as no check, so QUAL-1 stayed silent
-        on a done story with no test. Each reads as test and keeps the QUAL-1 error. Guards: `monitor (backup alert,
-        daily) (S1)` stays monitor (no test needed), the ESC-667 note line stays a note, and the one-line
-        `Health check: … — check: test (S1)` reads test."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
-        for indent in ("  ", ""):
-            with self.subTest("health check, check: test on the wrapped line", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.r19_health("test (S1)", indent))
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("nested brackets wrapped, then test", indent=bool(indent)):
-                new = self.r19_nested("check: monitor", "(backup alert (daily)) and test (S1)", indent)
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("health check, check: monitor on the wrapped line: no test needed", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=self.r19_health("monitor (S1)", indent))
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-            with self.subTest("guard: the ESC-667 note line", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=NFR_1 + indent + "Also watched, check: monitor\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("nested brackets on one line, then test"):
-            self.constraints(old=NFR_1, new=self.r19_nested(
-                "check: monitor (Grafana alert (5 min window)) and test (S1)", "", ""))
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("guard: the one-line health check reads test"):
-            self.constraints(old=NFR_1, new=self.r19_health("test (S1)", None))
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("guard: monitor (backup alert, daily) (S1) needs no test"):
-            new = NFR_1.replace("check: test (S1)", "check: monitor (backup alert, daily) (S1)")
-            self.constraints(old=NFR_1, new=new)
-            out = self.doctor()
-            self.no_error_naming(out, "NFR-001")
-            self.healthy(out)
-
-    # ── Breaker round 20 ──
-
-    R20_LIST = "- [NFR-001] [MUST] The day's list answers within 800 ms at p95"
-    R20_NOTE = "Also on the Grafana board; check: monitor"
-    # A dash before `check:` (ESC-890): an em dash, an en dash, or a hyphen with spaces around it.
-    R20_DASHES = (("an em dash", " — "), ("an en dash", " – "), ("a hyphen with spaces", " - "))
-    R20_UNKNOWN = ("tests", "monitoring", "unit test", "e2e", "load test")
-    R20_UPTIME = "- [NFR-001] [MUST] Uptime check: monitor pings every 60 s — check: tests\n"
-    R20_SMOKE = "- [NFR-001] [MUST] Smoke check: test suite finishes in 5 min"
-    R20_HEALTH = "- [NFR-002] [MUST] Health check: GET /health answers within 2 s\n  — check: monitor (S1)\n"
-    R20_BACKUP = "- [NFR-002] [MUST] At most 24 h of data can be lost, and service is back within 4 h. " \
-                 "Backup check: review (S2)\n"
-    R20_BRACKETS = R20_LIST + " — check: (k6 nightly)"
-    # Markdown emphasis around the check keyword or its words (ESC-893).
-    R20_EMPHASIS = (("**test**", "— check: **test** (S1)"), ("`test`", "— check: `test` (S1)"),
-                    ("**check:**", "— **check:** test (S1)"), ("_check: test_", "— _check: test_ (S1)"))
-    # An underscore inside a word is no emphasis (ESC-893): each is still no check.
-    R20_UNDERSCORE = (("check: test_suite", R20_LIST + " — check: test_suite (S1)\n"),
-                      ("run_check: test", R20_LIST + " — run_check: test (S1)\n"))
-
-    def r20_needs_check(self, out: str) -> None:
-        """The "needs '— check: test'…" error on NFR-001, and no complaint about its number."""
-        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "check: test")
-        self.assertNotIn("a number", error)
-
-    def test_PLAN_002_S2_r20_a_dash_led_check_is_the_check_whatever_word_follows_and_ends_the_target(self):
-        """Breaker round 20 (ESC-890, reopens ESC-667): since round 19 a `check:` counts only when a known check
-        follows it, so `— check: tests` was plain text, the target's text went on, and a note right under it,
-        `Also on the Grafana board; check: monitor`, became its check: a done story with no test passed in silence. A
-        `check:` led by a dash (an em dash, an en dash, a hyphen with spaces) is always the target's check, whatever
-        word follows, and it ends the target's text: an unknown word is the usual "needs '— check: test'…" error,
-        and no note under it, indented or not, stands in for the check, not even one that reads `— check: test (S1)`."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
-        for word in self.R20_UNKNOWN:
-            for indent in ("  ", ""):
-                with self.subTest(word, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: {word}\n{indent}{self.R20_NOTE}\n")
-                    self.r20_needs_check(self.doctor())
-        for case, dash in self.R20_DASHES:
-            for note in ("Also on the Grafana board; check: monitor", "Reviewed each release; check: review"):
-                with self.subTest(case, note=note):
-                    self.constraints(old=NFR_1, new=f"{self.R20_LIST}{dash}check: tests\n  {note}\n")
-                    self.r20_needs_check(self.doctor())
-        for indent in ("  ", ""):
-            with self.subTest("a note line `— check: test (S1)` stands in for nothing", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: tests\n{indent}— check: test (S1)\n")
-                self.r20_needs_check(self.doctor())
-        with self.subTest("guard: an unknown dash-led check alone is the usual error"):
-            self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: e2e\n")
-            self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r20_a_plain_check_in_the_text_yields_to_a_dash_led_check_on_any_line(self):
-        """Breaker round 20 (ESC-891): a plain `X check:` in the target's text (no dash before it) was taken for its
-        check whenever a known word followed it. `Uptime check: monitor pings every 60 s — check: tests` then also
-        complained of no number, and `Smoke check: test suite finishes in 5 min` turned its wrapped `— check: monitor
-        (S1)` into a note. A plain `check:` is the check only when the target, across its continuation lines, has no
-        dash-led check; a line that starts with `— check:` right under a target goes on with it; the number is read
-        from the target's whole text before its check. Guards: the ESC-889 health check and a target whose only check
-        is a plain `Backup check: review (S2)` keep their reading."""
-        self.base()
-        with self.subTest("Uptime check: monitor … — check: tests is the check error only"):
-            self.constraints(old=NFR_1, new=self.R20_UPTIME)
-            self.r20_needs_check(self.doctor())
-        for indent in ("  ", ""):
-            with self.subTest("Smoke check: test …, then — check: monitor (S1)", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R20_SMOKE}\n{indent}— check: monitor (S1)\n")
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        for case, new in (("guard: the ESC-889 health check, then — check: monitor (S1)", self.R20_HEALTH),
-                          ("guard: only a plain Backup check: review (S2)", self.R20_BACKUP)):
-            with self.subTest(case):
-                self.constraints(old=NFR_2, new=new)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-002")
-                self.healthy(out)
-
-    def test_PLAN_002_S2_r20_a_check_list_empty_after_its_brackets_goes_on_on_the_next_line(self):
-        """Breaker round 20 (ESC-892): `— check: (k6 nightly)` with `test (S1)` on the next line was a false "needs
-        '— check: test'…" error: the list was read as finished on its first line, though nothing but a bracketed
-        group follows `check:`. A check list that is empty once its bracketed groups are dropped goes on on the next
-        line, indented or not; an unknown word there is still the usual error."""
-        self.base()
-        for indent in ("  ", ""):
-            for check in ("test", "monitor"):
-                with self.subTest(check, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}{check} (S1)\n")
-                    out = self.doctor()
-                    self.no_error_naming(out, "NFR-001")
-                    self.healthy(out)
-            with self.subTest("guard: an unknown word on the next line is the usual error", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}hope (S1)\n")
-                self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r20_markdown_emphasis_around_check_or_its_words_is_ignored(self):
-        """Breaker round 20 (ESC-893): Markdown emphasis around the check keyword or its words, `— check: **test**
-        (S1)`, `` — check: `test` (S1) ``, `— **check:** test (S1)` or `— _check: test_ (S1)`, was a false "needs
-        '— check: test'…" error. The emphasis marks are ignored; an underscore inside a word (`test_suite`,
-        `run_check:`) is no emphasis, so those are still no check."""
-        self.base()
-        for case, check in self.R20_EMPHASIS:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=f"{self.R20_LIST} {check}\n")
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        for case, new in self.R20_UNDERSCORE:
-            with self.subTest("guard: " + case):
-                self.constraints(old=NFR_1, new=new)
-                self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r20_both_doctor_copies_read_the_dash_led_check_brackets_and_emphasis(self):
-        """Breaker round 20 (ESC-890 to ESC-893): both doctor copies read each case alike: an unknown dash-led check is
-        the check error alone, whatever note follows; a plain `check:` yields to a dash-led one on its line or the
-        next; an empty list after brackets goes on; emphasis is ignored. The guards keep their reading."""
-        head = "# Constraints\n\n## Quality targets\n"
-        error = "?"  # the needs-check error alone
-        cases = [(f"ESC-890 {word}{dash}", f"{self.R20_LIST}{dash}check: {word}\n  {self.R20_NOTE}\n", "NFR-001", error)
-                 for word in self.R20_UNKNOWN for dash in (" — ", " – ", " - ")]
-        cases += [("ESC-890 lazy note", f"{self.R20_LIST} — check: tests\n{self.R20_NOTE}\n", "NFR-001", error),
-                  ("ESC-890 note `— check: test (S1)`", f"{self.R20_LIST} — check: tests\n  — check: test (S1)\n",
-                   "NFR-001", error),
-                  ("ESC-891 Uptime", self.R20_UPTIME, "NFR-001", error),
-                  ("ESC-891 Smoke", f"{self.R20_SMOKE}\n  — check: monitor (S1)\n", "NFR-001", "monitor"),
-                  ("ESC-891 Smoke, lazy", f"{self.R20_SMOKE}\n— check: monitor (S1)\n", "NFR-001", "monitor"),
-                  ("ESC-892", f"{self.R20_BRACKETS}\n  test (S1)\n", "NFR-001", "test"),
-                  ("ESC-892, lazy", f"{self.R20_BRACKETS}\ntest (S1)\n", "NFR-001", "test")]
-        cases += [(f"ESC-893 {case}", f"{self.R20_LIST} {check}\n", "NFR-001", "test")
-                  for case, check in self.R20_EMPHASIS]
-        cases += [("guard: the ESC-889 health check", self.R20_HEALTH, "NFR-002", "monitor"),
-                  ("guard: only a plain Backup check: review (S2)", self.R20_BACKUP, "NFR-002", "review"),
-                  ("guard: the ESC-667 note line", NFR_1 + "  Also watched, check: monitor\n", "NFR-001", "test")]
-        cases += [(f"guard: {case}", new, "NFR-001", error) for case, new in self.R20_UNDERSCORE]
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target, nid, check in cases:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {nid: check}, target)
-                    if check != error:
-                        self.assertEqual(errors, [], target)
-                        continue
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("needs '— check: test'", errors[0], target)
-                    self.assertNotIn("a number", errors[0], target)
-
-    def test_PLAN_002_S4_r20_a_check_read_past_a_plain_check_brackets_or_emphasis_keeps_qual_1(self):
-        """Breaker round 20 (ESC-891 to ESC-893), end to end: a done story listing NFR-001 with no test citing it.
-        `— check: test (S1)` wrapped under a target with a plain `Smoke check:` in its text, `test (S1)` wrapped
-        after `— check: (k6 nightly)`, and an emphasised `test` each read as test and keep the QUAL-1 error; so does
-        `— check: **test** (S1)` with the ESC-667 note line under it. Guard: the one-line ESC-889 health check reads
-        test."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
-        for indent in ("  ", ""):
-            with self.subTest("Smoke check: monitor …, then — check: test (S1)", indent=bool(indent)):
-                self.constraints(old=NFR_1, new="- [NFR-001] [MUST] Smoke check: monitor pings finish in 5 min\n"
-                                                f"{indent}— check: test (S1)\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-            with self.subTest("— check: (k6 nightly), then test (S1)", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R20_BRACKETS}\n{indent}test (S1)\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        for case, check in self.R20_EMPHASIS:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=f"{self.R20_LIST} {check}\n")
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("**test**, then the ESC-667 note line"):
-            self.constraints(old=NFR_1, new=f"{self.R20_LIST} — check: **test** (S1)\n  Also watched, check: monitor\n")
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("guard: the one-line health check reads test"):
-            self.constraints(old=NFR_1, new=self.r19_health("test (S1)", None))
-            self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-
-    # ── Breaker round 21 ──
-    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-900): a dash-led check is `check:` after
-    # an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;` or a hyphen with spaces;
-    # bracketed groups (any depth, an unclosed one to the end of the target's text) and `~~…~~` are dropped before
-    # checks are looked for; among the dash-led checks the first one with a known word is the check, and dash-led
-    # checks with no known word are the needs-check error that no plain `check:` or note stands in for; only a
-    # dash-led check list continues on the next line.
-
-    R21_LOGIN = "- [NFR-001] [MUST] Login p95 under 800 ms"
-    R21_NOTE = "Also on the Grafana board; check: monitor"
-    # The new separators before `check:` (ESC-897): `--` with spaces, with none, glued to check, and two HTML entities.
-    R21_SEPARATORS = (("-- with spaces", " -- "), ("-- with no spaces", "--"), ("--check:", " --"),
-                      ("&mdash;", " &mdash; "), ("&ndash;", " &ndash; "))
-    R21_UPTIME_BRACKET = "- [NFR-001] [MUST] Uptime 99.9% — check: monitor (Datadog synthetic - check: every 5 min) (S1)\n"
-    R21_ADR = R21_LOGIN + " (see ADR-7 — check: k6 script) — check: test (S1)\n"
-    R21_STRIKE = R21_LOGIN + " ~~— check: monitor~~ — check: test (S1)\n"
-    R21_PAYMENT = "- [NFR-001] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
-                  "— check: test (S1)\n"
-    R21_TBD = "- [NFR-001] [MUST] Uptime 99.9%, check: (TBD)"
-
-    def r21_wrapped_group(self, indent: str) -> str:
-        """`— check: test` with a wrapped bracket line holding its own hyphen-led `check:` (ESC-898)."""
-        return f"{self.R21_LOGIN} — check: test\n{indent}(k6 nightly - check: results in Grafana)\n"
-
-    def test_PLAN_002_S2_r21_a_check_after_a_double_hyphen_or_a_dash_entity_is_dash_led(self):
-        """Breaker round 21 (ESC-897, ESC-890 still open with `--`): `-- check: tests`, `--check: e2e`, `&mdash; check:
-        tests` and `&ndash; check: tests` were not dash-led, so they read as plain text and a note right under the
-        target, `Also on the Grafana board; check: monitor`, became its check: no error. A `check:` after `--` (spaces
-        or none), `&mdash;` or `&ndash;` is dash-led like one after an em dash: an unknown word is the needs-check
-        error and no note stands in for it."""
-        self.base()
-        for case, sep in self.R21_SEPARATORS:
-            for indent in ("  ", ""):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=f"{self.R21_LOGIN}{sep}check: tests\n{indent}{self.R21_NOTE}\n")
-                    self.r20_needs_check(self.doctor())
-        for indent in ("  ", ""):
-            with self.subTest("--check: e2e, then Alerting check: monitor", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} --check: e2e\n{indent}Alerting check: monitor\n")
-                self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r21_checks_inside_brackets_or_strikethrough_never_count(self):
-        """Breaker round 21 (ESC-898): a `check:` inside a bracketed group or a `~~…~~` strikethrough counted: `monitor
-        (Datadog synthetic - check: every 5 min) (S1)`, `(see ADR-7 — check: k6 script) — check: test (S1)` and a
-        wrapped note `(k6 nightly - check: results in Grafana)` were false needs-check errors, and `~~— check:
-        monitor~~ — check: test (S1)` too. Groups (any depth) and strikethrough are dropped before checks are looked
-        for; an unclosed group runs to the end of the target's text."""
-        self.base()
-        cases = [("a check inside the check list's bracket", self.R21_UPTIME_BRACKET),
-                 ("a bracketed check before the real one", self.R21_ADR),
-                 ("a struck check before the real one", self.R21_STRIKE),
-                 ("an unclosed group after the check list", f"{self.R21_LOGIN} — check: monitor (see ADR-7 — check: test\n")]
-        cases += [("a wrapped bracket line with its own check", self.r21_wrapped_group(indent)) for indent in ("  ", "")]
-        for case, new in cases:
-            with self.subTest(case, target=new):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        with self.subTest("an unclosed group hides the only check: the needs-check error"):
-            self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} (see ADR-7 — check: test\n")
-            self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r22_an_unknown_dash_led_check_is_the_error_even_before_a_known_one(self):
-        """Breaker round 21 (ESC-899) made the first dash-led check with a known word the check, so `Payment webhooks
-        are idempotent - check: no double charge across 1,000 replays — check: test` read as test. Leo's fail-safe
-        decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that rule and this test's old
-        verdict: every dash-led check must name test, monitor or review, so the unknown `no double charge …` check is
-        the needs-check error naming it, and the 1,000 in the target's text means no "needs a number". Guard: dash-led
-        checks with no known word are still the needs-check error."""
-        self.base()
-        with self.subTest("- check: no double charge …, then — check: test"):
-            self.constraints(old=NFR_1, new=self.R21_PAYMENT)
-            out = self.doctor()
-            self.r22_fail_safe(out, "NFR-001", "no double charge")
-        with self.subTest("guard: two dash-led checks, neither known"):
-            self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} — check: tests — check: e2e\n")
-            self.r20_needs_check(self.doctor())
-
-    def test_PLAN_002_S2_r21_a_plain_check_with_only_brackets_pulls_in_no_note(self):
-        """Breaker round 21 (ESC-900): `Uptime 99.9%, check: (TBD)` went on on the next line, as the ESC-892 rule lets
-        an empty bracket-only list go on, so `Grafana check: monitor` under it became its check. Only a dash-led check
-        list goes on that way; a plain `check:` never pulls in a following note, so this is the needs-check error.
-        Guard: the dash-led `— check: (TBD)` with `monitor (S1)` on the next line still reads monitor."""
-        self.base()
-        for indent in ("  ", ""):
-            with self.subTest("check: (TBD), then Grafana check: monitor", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R21_TBD}\n{indent}Grafana check: monitor\n")
-                self.r20_needs_check(self.doctor())
-            with self.subTest("guard: — check: (TBD), then monitor (S1)", indent=bool(indent)):
-                self.constraints(old=NFR_1, new=f"{self.R21_LOGIN} — check: (TBD)\n{indent}monitor (S1)\n")
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S2_r21_both_doctor_copies_read_dash_separators_groups_and_known_checks(self):
-        """Breaker round 21 (ESC-897 to ESC-900): both doctor copies read each case alike; the coordinator's own cases
-        read as given. Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced
-        round 21's "the first known dash-led check wins": the ESC-899 Payment case, an unknown dash-led check before
-        `— check: test`, is now the needs-check error, and `-- check: test` with a `— check: monitor` line under it
-        reads test (the line is a note, or the union of two known checks, which holds test)."""
-        head = "# Constraints\n\n## Quality targets\n"
-        error = "?"  # the needs-check error alone
-        cases = [(f"ESC-897 {case}{', lazy' * (not indent)}",
-                  f"{self.R21_LOGIN}{sep}check: tests\n{indent}{self.R21_NOTE}\n", "NFR-001", error)
-                 for case, sep in self.R21_SEPARATORS for indent in ("  ", "")]
-        cases += [("ESC-897 --check: e2e", f"{self.R21_LOGIN} --check: e2e\n  Alerting check: monitor\n", "NFR-001", error),
-                  ("ESC-897 -- check: test, then — check: monitor",
-                   f"{self.R21_LOGIN} -- check: test\n  — check: monitor\n", "NFR-001", "test"),
-                  ("ESC-897 -- check: test, then — check: monitor, lazy",
-                   f"{self.R21_LOGIN} -- check: test\n— check: monitor\n", "NFR-001", "test"),
-                  ("ESC-898 bracket in the check list", self.R21_UPTIME_BRACKET, "NFR-001", "monitor"),
-                  ("ESC-898 bracketed check first", self.R21_ADR, "NFR-001", "test"),
-                  ("ESC-898 wrapped bracket line", self.r21_wrapped_group("  "), "NFR-001", "test"),
-                  ("ESC-898 wrapped bracket line, lazy", self.r21_wrapped_group(""), "NFR-001", "test"),
-                  ("ESC-898 strikethrough", self.R21_STRIKE, "NFR-001", "test"),
-                  ("ESC-898 unclosed group after the list",
-                   f"{self.R21_LOGIN} — check: monitor (see ADR-7 — check: test\n", "NFR-001", "monitor"),
-                  ("ESC-898 unclosed group hides the only check", f"{self.R21_LOGIN} (see ADR-7 — check: test\n",
-                   "NFR-001", error),
-                  ("ESC-899 Payment, now the fail-safe error",
-                   "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge "
-                   "across 1,000 replays — check: test (S3)\n", "NFR-004", error),
-                  ("ESC-899 guard: no known dash-led check", f"{self.R21_LOGIN} — check: tests — check: e2e\n",
-                   "NFR-001", error),
-                  ("ESC-900 check: (TBD)", f"{self.R21_TBD}\n  Grafana check: monitor\n", "NFR-001", error),
-                  ("ESC-900 check: (TBD), lazy", f"{self.R21_TBD}\nGrafana check: monitor\n", "NFR-001", error),
-                  ("guard: the ESC-892 dash-led bracket-only list", f"{self.R21_LOGIN} — check: (TBD)\n  monitor (S1)\n",
-                   "NFR-001", "monitor")]
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target, nid, check in cases:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {nid: check}, target)
-                    if check != error:
-                        self.assertEqual(errors, [], target)
-                        continue
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("needs '— check: test'", errors[0], target)
-                    self.assertNotIn("a number", errors[0], target)
-
-    def test_PLAN_002_S4_r22_a_check_read_past_brackets_or_strikethrough_keeps_qual_1_an_unknown_one_is_the_error(self):
-        """Breaker round 21 (ESC-897, ESC-898), end to end: a done story listing NFR-001 with no test citing it.
-        `-- check: test` with `— check: monitor` wrapped under it read as monitor, so QUAL-1 was silent; a test after a
-        bracketed or struck check, or after a wrapped bracket line, was a false needs-check error instead of QUAL-1.
-        Each reads as test and keeps the QUAL-1 error. Round 21 (ESC-899) also read a test after an unknown dash-led
-        check; Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-903 to ESC-905) replaced that: the
-        unknown check is the needs-check error, which no later `— check: test` rescues."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
-        cases = [(f"-- check: test, then — check: monitor{', lazy' * (not indent)}",
-                  f"{self.R21_LOGIN} -- check: test\n{indent}— check: monitor\n") for indent in ("  ", "")]
-        cases += [("a bracketed check first", self.R21_ADR), ("strikethrough", self.R21_STRIKE),
-                  ("a wrapped bracket line", self.r21_wrapped_group("  ")),
-                  ("a wrapped bracket line, lazy", self.r21_wrapped_group(""))]
-        for case, new in cases:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), "NFR-001", "QUAL-1")
-        with self.subTest("an unknown dash-led check, then — check: test: the fail-safe error"):
-            self.constraints(old=NFR_1, new=self.R21_PAYMENT)
-            self.r22_fail_safe(self.doctor(), "NFR-001", "no double charge")
-
-    # ── Breaker round 22 ──
-    # Leo's fail-safe decision (2026-12-05), which replaces round 21's "the first dash-led check with a known word wins"
-    # (ESC-899): a target passes only when its check is unambiguous. Its text is its first line plus the continuation
-    # lines read as before, groups and strikethrough blanked (ESC-898); every dash-led check in it must name test,
-    # monitor or review, or the target is the needs-check error, which names the check and says to write it once; a
-    # note never supplies the check; several known dash-led checks are their union; a plain `check:` is the fallback
-    # only with no dash-led check; the number is read from the whole text (ESC-903 to ESC-905).
-
-    R22_HINT = "write the check once, as '— check: test|monitor|review'"
-    R22_ANSWERS = "- [NFR-001] [MUST] Answers within 800 ms"
-    R22_UNTIL = "Until then: uptime alert — check: monitor"
-    R22_OPS = "(Ops) until the load test exists — check: monitor"
-    # ESC-899's prose shape, on one line and wrapped (ESC-904): its number sits after the first dash.
-    R22_PAYMENT = "- [NFR-004] [MUST] Payment webhooks are idempotent - check: no double charge across 1,000 replays " \
-                  "— check: test (S3)\n"
-    R22_WRAPPED = "- [NFR-004] [MUST] Payment webhooks are idempotent -- check: no double charge within 24 h\n" \
-                  "{indent}— check: test (S1)\n"
-    R22_PROSE = (("one line", R22_PAYMENT), ("wrapped", R22_WRAPPED.format(indent="  ")),
-                 ("wrapped, lazy", R22_WRAPPED.format(indent="")))
-    # Two known dash-led checks, in both orders (ESC-905): their union, which holds test.
-    R22_UNION = (("test, then monitor", f"{R22_ANSWERS} — check: test — check: monitor (S1)\n"),
-                 ("monitor, then test", f"{R22_ANSWERS} — check: monitor — check: test (S1)\n"))
-
-    def r22_noted(self) -> list[tuple[str, str, tuple[str, ...]]]:
-        """A placeholder or misspelled first check with a known one after it, on its line or on a line under it
-        (ESC-903): (case, target, the words the error must name). An empty, dotted, dashed or struck-out check has no
-        words to name."""
-        cases = [(f"— check: {check}{', lazy' * (not indent)}",
-                  f"{self.R22_ANSWERS} — check: {check}\n{indent}{self.R22_UNTIL}\n", ())
-                 for check in ("(TBD)", "...", "-", "~~test~~") for indent in ("  ", "")]
-        return cases + [
-            ("— check: TBD (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: TBD (S1)\n  {self.R22_OPS}\n",
-             ("TBD",)),
-            ("— check: tests (S1), then (Ops) …", f"{self.R22_ANSWERS} — check: tests (S1)\n  {self.R22_OPS}\n",
-             ("tests",)),
-            ("— check: tests (see below, closed on the next line",
-             f"{self.R22_ANSWERS} — check: tests (see below\n  for the plan) — check: monitor\n", ("tests",)),
-            ("— check: e2e — fallback - check: monitor",
-             f"{self.R22_ANSWERS} — check: e2e — fallback - check: monitor\n", ("e2e",))]
-
-    def r22_fail_safe(self, out: str, nid: str, *names: str) -> str:
-        """The needs-check error on `nid` that names its unknown check (`names`) and holds the "write the check once"
-        hint, and no complaint about its number."""
-        error = self.error_naming(out, CONSTRAINTS_PATH, nid, "needs", self.R22_HINT)
-        for name in names:
-            self.assertIn(name, error, "the error names the check that has no known word")
-        self.assertEqual([e for e in errors_in(out) if nid in e and "a number" in e], [], out)
-        return error
-
-    def test_PLAN_002_S2_r22_a_note_never_stands_in_for_a_misspelled_or_placeholder_check(self):
-        """Breaker round 22 (ESC-903, a regression from ESC-899): with "the first dash-led check with a known word
-        wins", a placeholder or misspelled check (`(TBD)`, `...`, `-`, `~~test~~`, `TBD (S1)`, `tests (S1)`, `tests
-        (see below`, `e2e`) gave way to a `— check: monitor` that a note under the target, or the same line, held: the
-        target read as monitor, so a done story with no test passed in silence. Leo's fail-safe rule: every dash-led
-        check in the target's text must name test, monitor or review, else the needs-check error, which names the
-        check, says to write it once, and no other check rescues."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
-        for case, new, names in self.r22_noted():
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.r22_fail_safe(self.doctor(), "NFR-001", *names)
-
-    def test_PLAN_002_S2_r22_an_unknown_dash_led_check_names_itself_and_the_number_is_read_from_the_whole_text(self):
-        """Breaker round 22 (ESC-904): ESC-899's prose shape, `Payment webhooks are idempotent - check: no double
-        charge across 1,000 replays — check: test (S3)`, and its wrapped form, `-- check: no double charge within 24 h`
-        with `— check: test (S1)` under it, indented or not. The first read as test, the second was the needs-check
-        error plus a false "needs a number" (the 24 h sat after the first dash). Under Leo's fail-safe rule both are
-        the needs-check error naming the `no double charge` check, with the "write the check once" hint, and neither
-        complains of a number: the number is read from the target's whole text."""
-        self.base()
-        for case, new in self.R22_PROSE:
-            with self.subTest(case):
-                self.constraints(old=NFR_3, new=NFR_3 + new)
-                self.r22_fail_safe(self.doctor(), "NFR-004", "no double charge")
-
-    def test_PLAN_002_S4_r22_several_known_dash_led_checks_are_their_union(self):
-        """Breaker round 22 (ESC-905), end to end: a done story listing NFR-001 with no test citing it. Of two known
-        dash-led checks only the first counted, so `— check: monitor — check: test (S1)` read as monitor and QUAL-1
-        stayed silent. Several dash-led checks that all name known words are their union: test plus monitor, in
-        either order, keeps the QUAL-1 error and no other."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
-        for case, new in self.R22_UNION:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.error_naming(out, "NFR-001", "QUAL-1")
-                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
-
-    def test_PLAN_002_S2_r22_both_doctor_copies_apply_the_fail_safe_rule(self):
-        """Breaker round 22 (ESC-903 to ESC-905): both doctor copies read each case alike. A placeholder or misspelled
-        dash-led check, with a known one after it on its line or under it, and ESC-899's prose shape, one line or
-        wrapped, are one needs-check error naming the check, with the hint and no number complaint; two known
-        dash-led checks are their union, which holds test."""
-        head = "# Constraints\n\n## Quality targets\n"
-        cases = [(case, new, "NFR-001", names) for case, new, names in self.r22_noted()]
-        cases += [(f"prose, {case}", new, "NFR-004", ("no double charge",)) for case, new in self.R22_PROSE]
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target, nid, names in cases:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {nid: "?"}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    for word in ("needs", self.R22_HINT, *names):
-                        self.assertIn(word, errors[0], target)
-                    self.assertNotIn("a number", errors[0], target)
-            for case, target in self.R22_UNION:
-                with self.subTest(f"union, {case}", doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": "test"}, target)
-                    self.assertEqual(errors, [], target)
-
-    # ── Breaker round 23 ──
-    # Within Leo's fail-safe decision (round 22): the number rule reads the whole target text with its bracketed
-    # groups (any depth, source notes too), its `~~…~~` struck text and the text of every check list blanked (ESC-921);
-    # once a target's text holds a plain `check:`, whatever word follows it, a following line joins the target only
-    # if it starts with a dash-led `— check:` (ESC-922).
-
-    R23_FAST = "- [NFR-001] [MUST] Pages load fast"
-    # Targets whose only digits sit in a bracket, in struck text or in a check list (ESC-921): (case, target, check).
-    R23_NO_NUMBER = (("(e2e) after the check", "- [NFR-001] [MUST] Login works offline — check: test (e2e)\n", "test"),
-                     ("(p95) after the check", R23_FAST + " — check: monitor (p95)\n", "monitor"),
-                     ("(k6)", R23_FAST + " — check: test (k6)\n", "test"),
-                     ("(see ADR-7)", R23_FAST + " — check: test (see ADR-7)\n", "test"),
-                     ("(PLAN-002.S1)", R23_FAST + " — check: test (PLAN-002.S1)\n", "test"),
-                     ("(S1, interview 2)", R23_FAST + " — check: test (S1, interview 2)\n", "test"),
-                     ("a nested bracket", R23_FAST + " — check: test (k6 (nightly run 2))\n", "test"),
-                     ("(Stripe webhook retried 3x)",
-                      "- [NFR-001] [MUST] Checkout is idempotent — check: test (Stripe webhook retried 3x)\n", "test"),
-                     ("~~800 ms~~ struck out",
-                      "- [NFR-001] [MUST] Answers within ~~800 ms~~ a time ops will set — check: test (S1)\n", "test"))
-    # Guards: a number in the target's own text, on its first line or wrapped before the check.
-    R23_NUMBERED = (("800 ms at p95 before the check",
-                     "- [NFR-001] [MUST] Answers within 800 ms at p95 — check: test (S1)\n"),
-                    ("800 ms on the wrapped line",
-                     "- [NFR-001] [MUST] The day's bookings list answers\n  within 800 ms at p95 — check: test (S1)\n"))
-    # A plain `check:` with an unknown word, and a note under it holding a dash-led check (ESC-922).
-    R23_PLAIN = (("Check: TBD", "- [NFR-001] [MUST] Pages load in 800 ms. Check: TBD"),
-                 ("; check: tests", "- [NFR-001] [MUST] Pages load in 800 ms; check: tests"))
-    R23_NOTE = "Grafana alert — check: monitor"
-    # Guards: a plain wrap with no `check:` on its first line goes on, whatever starts the next line, and a plain
-    # `Backup check: review` is the check.
-    R23_WRAP = "- [NFR-001] [MUST] The day's bookings list answers within 800 ms at p95\n" \
-               "  daily list — check: test (S1)\n"
-    R23_BACKUP = "- [NFR-001] [MUST] Backups run every 6 h, Backup check: review (S2)\n"
-
-    def r23_needs_number(self, out: str) -> None:
-        """The "needs a number" error on NFR-001, and no complaint about its check."""
-        error = self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
-        self.assertNotIn("check: test", error)
-
-    def test_PLAN_002_S2_r23_brackets_struck_text_and_check_words_never_supply_the_number(self):
-        """Breaker round 23 (ESC-921, a regression from ESC-904): once the number was read from the target's whole
-        text, a digit in a bracket after the check (`(e2e)`, `(p95)`, `(k6)`, `(see ADR-7)`, `(PLAN-002.S1)`, `(S1,
-        interview 2)`, `(Stripe webhook retried 3x)`) or in struck text (`~~800 ms~~`) stood in for the target's
-        number, so a target with none passed. Bracketed groups at any depth, struck text and every check list are
-        blanked before the number is looked for: each is the "needs a number" error. Guards: a number in the target's
-        own text, on its first line or wrapped before the check, passes."""
-        self.base()
-        for case, new, _ in self.R23_NO_NUMBER:
-            with self.subTest(case, target=new):
-                self.constraints(old=NFR_1, new=new)
-                self.r23_needs_number(self.doctor())
-        for case, new in self.R23_NUMBERED:
-            with self.subTest(f"guard: {case}"):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-
-    def test_PLAN_002_S2_r23_a_note_never_supplies_the_check_through_a_plain_check(self):
-        """Breaker round 23 (ESC-922): a target whose text holds a plain `check:` with an unknown word, `Pages load in
-        800 ms. Check: TBD` or `; check: tests`, pulled in the note under it, `Grafana alert — check: monitor`, so it
-        read as monitor and a done story with no test passed in silence. Once a target's text holds a plain
-        `check:`, a following line joins it only if it starts with a dash-led `— check:`: these are the needs-check
-        error. Guards: the ESC-889 `Health check: …` with `— check: monitor (S1)` under it, a plain wrap with no
-        `check:` on its first line and `daily list — check: test (S1)` under it, and `Backup check: review (S2)`."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # a test cites no NFR-001: a target read as monitor would pass in silence
-        for case, first in self.R23_PLAIN:
-            for indent in ("  ", ""):
-                with self.subTest(case, indent=bool(indent)):
-                    self.constraints(old=NFR_1, new=f"{first}\n{indent}{self.R23_NOTE}\n")
-                    self.r20_needs_check(self.doctor())
-        guards = [("the ESC-889 health check", self.r19_health("monitor (S1)", "  ")),
-                  ("a plain wrap, then daily list — check: test (S1)", self.R23_WRAP)]
-        for case, new in guards:
-            with self.subTest(f"guard: {case}"):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
-        with self.subTest("guard: Backup check: review (S2) reads review"):
-            found, errors = self.doctor_targets("# Constraints\n\n## Quality targets\n" + self.R23_BACKUP, DOCTOR)
-            self.assertEqual((found, errors), ({"NFR-001": "review"}, []))
-
-    def test_PLAN_002_S2_r23_both_doctor_copies_blank_brackets_for_the_number_and_join_no_note(self):
-        """Breaker round 23 (ESC-921, ESC-922): both doctor copies read each case alike. A target whose only digits
-        are in a bracket, struck text or a check list is one "needs a number" error with its check read; a plain
-        `check:` with an unknown word and a note under it is one needs-check error. The guards read as given with no
-        error."""
-        head = "# Constraints\n\n## Quality targets\n"
-        plain = [(f"{case}{', lazy' * (not indent)}", f"{first}\n{indent}{self.R23_NOTE}\n")
-                 for case, first in self.R23_PLAIN for indent in ("  ", "")]
-        guards = [(case, new, "test") for case, new in self.R23_NUMBERED]
-        guards += [("the ESC-889 health check", self.r19_health("monitor (S1)", "  "), "monitor"),
-                   ("a plain wrap, then daily list", self.R23_WRAP, "test"),
-                   ("Backup check: review", self.R23_BACKUP, "review")]
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            copy = doctor.relative_to(REPO).as_posix()
-            for case, target, check in self.R23_NO_NUMBER:
-                with self.subTest(f"no number, {case}", doctor=copy):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": check}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("a number", errors[0], target)
-                    self.assertNotIn("check: test", errors[0], target)
-            for case, target in plain:
-                with self.subTest(f"plain check, {case}", doctor=copy):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": "?"}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("needs '— check: test'", errors[0], target)
-                    self.assertNotIn("a number", errors[0], target)
-            for case, target, check in guards:
-                with self.subTest(f"guard: {case}", doctor=copy):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": check}, target)
-                    self.assertEqual(errors, [], target)
-
-    # ── Breaker round 24 ──
-    # Leo's refinement of ESC-922, inside the fail-safe decision: the "only a `— check:` line may join" rule holds only
-    # for a plain `check:` that is not counted (its next word, brackets skipped, is not test, monitor or review, and it
-    # does not end the line). A counted plain check wraps with every continuation rule, as dash-led checks do (ESC-923).
-    # The ambiguous wrap stays the needs-check error, whose message names the plain check and the fix (ESC-924).
-    # Numeric dash entities, `<del>`/`<s>` text and footnote markers never supply the number; numeric dash entities
-    # lead a check; a number inside brackets is named as such in the error (ESC-925).
-
-    R24_PAGES = "- [NFR-001] [MUST] Pages load within 800 ms"
-    # A counted plain check wrapped onto the next line: (case, first line, next line). Each reads test.
-    R24_WRAPPED = (("Check: monitor, / test (S1)", R24_PAGES + ". Check: monitor,", "test (S1)"),
-                   ("; check: monitor and / test (S1)", R24_PAGES + "; check: monitor and", "test (S1)"),
-                   ("check: monitor / and test (S1)", R24_PAGES + "; check: monitor", "and test (S1)"),
-                   ("check: monitor / (Grafana p95 alert) and test (S1)", R24_PAGES + "; check: monitor",
-                    "(Grafana p95 alert) and test (S1)"),
-                   ("check: monitor (Grafana / p95 alert) and test (S1)", R24_PAGES + "; check: monitor (Grafana",
-                    "p95 alert) and test (S1)"),
-                   ("Check: review and / test (S1)", R24_PAGES + ". Check: review and", "test (S1)"),
-                   ("check: at the line end / test (S1)", R24_PAGES + "; check:", "test (S1)"))
-    R24_HEALTH = "- [NFR-001] [MUST] Health check: GET /health answers within 200 ms at p95 for every\n" \
-                 "  region — check: monitor (S1)\n"
-    R24_HINT = ("start the next line with '— check:'", "keep the check on the target's first line")
-    R24_FAST = "- [NFR-001] [MUST] Pages load fast"
-    # Targets whose only digits sit in a numeric dash entity, `<del>`/`<s>` text or a footnote marker: (case, target).
-    R24_NO_NUMBER = (("&#8212;", R24_FAST + " &#8212; check: test (S1)\n"),
-                     ("&#x2014;", R24_FAST + " &#x2014; check: test (S1)\n"),
-                     ("<del>800 ms</del>",
-                      "- [NFR-001] [MUST] Pages load within <del>800 ms</del> a time ops will set — check: test (S1)\n"),
-                     ("<s>800 ms</s>",
-                      "- [NFR-001] [MUST] Pages load within <s>800 ms</s> a time ops will set — check: test (S1)\n"),
-                     ("[^1]", R24_FAST + "[^1] — check: test (S1)\n"))
-    # A numeric dash entity leads a check (ESC-897): with a later dash-led check, the two are their union.
-    R24_ENTITY_DASH = (("&#8212;", R24_PAGES + " &#8212; check: test — check: monitor (S1)\n"),
-                       ("&#x2014;", R24_PAGES + " &#x2014; check: test — check: monitor (S1)\n"))
-    R24_BRACKETED = "- [NFR-001] [MUST] Checkout responds fast (p95 under 800 ms) — check: test (S1)\n"
-
-    def r24_wrapped(self, indent: str) -> list[tuple[str, str]]:
-        return [(f"{case}{', lazy' * (not indent)}", f"{first}\n{indent}{rest}\n")
-                for case, first, rest in self.R24_WRAPPED]
-
-    def test_PLAN_002_S4_r24_a_counted_plain_check_wraps_like_a_dash_led_one(self):
-        """Breaker round 24 (ESC-923, a regression from ESC-922): a plain `check:` whose next word is known, or which
-        ends the line, cut the target at its line end, so `Check: monitor,` / `test (S1)`, `check: monitor and` /
-        `test (S1)`, `check: monitor` / `and test (S1)`, `check: monitor` / `(Grafana p95 alert) and test (S1)`, `check:
-        monitor (Grafana` / `p95 alert) and test (S1)` read as monitor and `Check: review and` / `test (S1)` as review:
-        QUAL-1 stayed silent on a done story with no test. `…800 ms; check:` / `test (S1)` was a false needs-check
-        error. A counted plain check wraps with every continuation rule, as a dash-led one does: each reads test and
-        keeps the QUAL-1 error, indented or not."""
-        self.base()
-        self.done("BOOK-001", JRN_TEST)  # the journey is walked: only QUAL-1 is at stake
-        for case, new in self.r24_wrapped("  ") + self.r24_wrapped(""):
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.error_naming(out, "NFR-001", "QUAL-1")
-                self.assertEqual([e for e in errors_in(out) if CONSTRAINTS_PATH in e], [], out)
-
-    def test_PLAN_002_S2_r24_both_doctor_copies_wrap_a_counted_plain_check(self):
-        """Breaker round 24 (ESC-923): both doctor copies read each wrapped counted plain check as test (monitor plus
-        test, review plus test, or test alone), with no error."""
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target in self.r24_wrapped("  ") + self.r24_wrapped(""):
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    self.assertEqual(self.doctor_targets(head + target, doctor), ({"NFR-001": "test"}, []), target)
-
-    def test_PLAN_002_S2_r24_guard_an_uncounted_plain_check_still_joins_only_a_dash_led_line(self):
-        """Breaker round 24, guard (ESC-922 kept): a plain `check:` with an unknown word, `Check: TBD` or `; check:
-        tests`, with `Grafana alert — check: monitor` under it, indented or not, is still one needs-check error in both
-        doctor copies; the ESC-889 `Health check: GET …` with `— check: monitor (S1)` under it still reads monitor."""
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            copy = doctor.relative_to(REPO).as_posix()
-            for case, first in self.R23_PLAIN:
-                for indent in ("  ", ""):
-                    with self.subTest(case, indent=bool(indent), doctor=copy):
-                        found, errors = self.doctor_targets(head + f"{first}\n{indent}{self.R23_NOTE}\n", doctor)
-                        self.assertEqual(found, {"NFR-001": "?"})
-                        self.assertEqual(len(errors), 1, errors)
-                        self.assertIn("needs '— check: test'", errors[0])
-            with self.subTest("the ESC-889 health check", doctor=copy):
-                found = self.doctor_targets(head + self.r19_health("monitor (S1)", "  "), doctor)
-                self.assertEqual(found, ({"NFR-001": "monitor"}, []))
-
-    def test_PLAN_002_S2_r24_an_ambiguous_wrap_names_the_plain_check_and_the_fix(self):
-        """Breaker round 24 (ESC-924): `Health check: GET /health answers within 200 ms at p95 for every` with `region
-        — check: monitor (S1)` under it is ambiguous, like `Check: TBD` with a note, and stays the needs-check error
-        (fail-safe). The error said only "needs '— check: test'…", so the writer could not see why a target with a
-        check failed. It names the plain check it stopped at and the fix: start the next line with `— check:` or keep
-        the check on the target's first line. Both doctor copies alike."""
-        self.base()
-        self.constraints(old=NFR_1, new=self.R24_HEALTH)
-        error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs")
-        for words in ("Health check: GET", *self.R24_HINT):
-            self.assertIn(words, error)
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
-                found, errors = self.doctor_targets(head + self.R24_HEALTH, doctor)
-                self.assertEqual(found, {"NFR-001": "?"})
-                self.assertEqual(len(errors), 1, errors)
-                for words in ("needs '— check: test'", "Health check: GET", *self.R24_HINT):
-                    self.assertIn(words, errors[0])
-
-    def test_PLAN_002_S2_r24_dash_entities_struck_html_and_footnotes_never_supply_the_number(self):
-        """Breaker round 24 (ESC-925): a target with no number of its own passed when its only digits sat in a numeric
-        dash entity (`&#8212;`, `&#x2014;`), in `<del>…</del>` or `<s>…</s>` struck text, or in a footnote marker
-        (`[^1]`). Each is blanked before the number is read, as brackets and `~~…~~` are (ESC-921): the "needs a
-        number" error with the check read as test, in both doctor copies."""
-        self.base()
-        for case, new in self.R24_NO_NUMBER:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.r23_needs_number(self.doctor())
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target in self.R24_NO_NUMBER:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": "test"}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("a number", errors[0], target)
-
-    def test_PLAN_002_S2_r24_a_numeric_dash_entity_leads_a_check(self):
-        """Breaker round 24 (ESC-925): `&#8212;` and `&#x2014;` are dash separators, as `&mdash;` is (ESC-897), so
-        `800 ms &#8212; check: test — check: monitor (S1)` holds two dash-led checks, their union test, not the plain
-        fallback's monitor. Both doctor copies alike."""
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target in self.R24_ENTITY_DASH:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    self.assertEqual(self.doctor_targets(head + target, doctor), ({"NFR-001": "test"}, []), target)
-
-    def test_PLAN_002_S2_r24_a_number_inside_brackets_is_named_in_the_error(self):
-        """Breaker round 24 (ESC-925): `Checkout responds fast (p95 under 800 ms) — check: test (S1)` stays the "needs
-        a number" error, since a bracket never holds the target's number (ESC-921), but the error did not say so, and
-        800 ms is in plain sight. The error adds that numbers inside brackets do not count. Both doctor copies alike."""
-        self.base()
-        self.constraints(old=NFR_1, new=self.R24_BRACKETED)
-        out = self.doctor()
-        self.r23_needs_number(out)
-        self.assertIn("inside brackets", self.error_naming(out, CONSTRAINTS_PATH, "NFR-001", "a number"))
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
-                found, errors = self.doctor_targets(head + self.R24_BRACKETED, doctor)
-                self.assertEqual(found, {"NFR-001": "test"})
-                self.assertEqual(len(errors), 1, errors)
-                self.assertIn("a number", errors[0])
-                self.assertIn("inside brackets", errors[0])
-
-    # ── Breaker round 25 ──
-    # Leo's decisions. The ESC-924 hint shows whenever the target holds an uncounted plain `check:`, read no dash-led
-    # check, and one of its following lines (up to the next list item, heading or blank line) holds a dash-led
-    # `— check:`, however many lines down (ESC-926). Before the number is read, `~~…~~` wrapped across the target's
-    # lines is blanked (ESC-927), and so are id-shaped tokens (letters, a dash, digits: `ESC-012`) and bare URLs
-    # (ESC-928); `<s>` and `<del>` are blanked only as matched pairs, each opening tag with its nearest closing one, so
-    # an unclosed opening tag is plain text (ESC-929).
-
-    R25_HEALTH = ("- [NFR-001] [MUST] The health check: GET /health answers 200 within 1 s from",
-                  "every region, measured each minute by the external uptime",
-                  "probe — check: monitor (S1)")
-    R25_HINT = "start the next line with '— check:'"
-    # Targets whose only digits sit in `~~…~~` wrapped across lines, an id-shaped token or a bare URL: (case, target).
-    R25_NO_NUMBER = (("~~…~~ wrapped across two lines",
-                      "- [NFR-001] [MUST] Pages answer fast ~~within 800 ms at\n  p95~~ — check: test (S1)\n"),
-                     ("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
-                     ("BOOK-004 and PLAN-002",
-                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 and PLAN-002 say — check: test (S1)\n"),
-                     ("a bare URL",
-                      "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says — check: test (S1)\n"))
-    # Guard: `p95` has no dash, so it is no id; the target's 800 ms counts.
-    R25_P95 = "- [NFR-001] [MUST] Pages load at p95 under 800 ms — check: test (S1)\n"
-    # An unclosed `<s>` before the number, and a later `<s>old</s>` pair: the pair hides only `old`.
-    R25_UNCLOSED = "- [NFR-001] [MUST] Pages load <s>fast within 800 ms, unlike the <s>old</s> site — check: test (S1)\n"
-
-    def r25_health(self, indent: str) -> str:
-        first, second, third = self.R25_HEALTH
-        return f"{first}\n{indent}{second}\n{indent}{third}\n"
-
-    def test_PLAN_002_S2_r25_the_ambiguous_wrap_hint_shows_however_many_lines_down_the_dash_led_check_is(self):
-        """Breaker round 25 (ESC-926): the ESC-924 hint showed only when the dash-led check sat on the line right under
-        the target. `The health check: GET /health answers 200 within 1 s from` / `every region, …` / `probe — check:
-        monitor (S1)`, indented or not, is the needs-check error with no word on the plain check or the fix. The hint
-        shows whenever the target holds an uncounted plain `check:`, read no dash-led check, and a following line up to
-        the next list item, heading or blank line holds a dash-led `— check:`. The verdict stays the needs-check error;
-        its message names the plain check (`health check: GET`) and the fix. Both doctor copies alike."""
-        self.base()
-        head = "# Constraints\n\n## Quality targets\n"
-        for indent in ("  ", ""):
-            target = self.r25_health(indent)
-            with self.subTest(lazy=not indent):
-                self.constraints(old=NFR_1, new=target)
-                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs")
-                for words in ("needs '— check: test'", "health check: GET", self.R25_HINT):
-                    self.assertIn(words, error)
-            for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-                with self.subTest(lazy=not indent, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(head + target, doctor)
-                    self.assertEqual(found, {"NFR-001": "?"})
-                    self.assertEqual(len(errors), 1, errors)
-                    for words in ("needs '— check: test'", "health check: GET", self.R25_HINT):
-                        self.assertIn(words, errors[0])
-
-    def test_PLAN_002_S2_r25_wrapped_strikethrough_ids_and_urls_never_supply_the_number(self):
-        """Breaker round 25 (ESC-927, ESC-928): a target with no number of its own passed when its only digits sat in
-        `~~…~~` struck text wrapped across its lines (`~~within 800 ms at` / `p95~~`), in an id-shaped token (`ESC-012`,
-        `BOOK-004`, `PLAN-002`) or in a bare URL. Each is blanked before the number is read: the "needs a number" error
-        with the check read as test, in both doctor copies. Guard: `p95 under 800 ms` passes, as `p95` has no dash.
-        Updated in breaker round 26 (ESC-937): only known ids are blanked, a story id among them when its epic has a
-        story in backlog/stories. The fixture now holds a PLAN story next to the BOOK ones, and the probe project of
-        the doctor-copy checks holds a BOOK and a PLAN story, so `BOOK-004` and `PLAN-002` stay known ids and the
-        expectation is unchanged."""
-        self.base()
-        self.story("PLAN-001", '["SC-001"]')  # PLAN-002 is a story id: its epic has a story (ESC-937)
-        for case, new in self.R25_NO_NUMBER:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.r23_needs_number(self.doctor())
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            copy = doctor.relative_to(REPO).as_posix()
-            for case, target in self.R25_NO_NUMBER:
-                with self.subTest(case, doctor=copy):
-                    found, errors = self.doctor_targets(head + target, doctor, stories=("BOOK-001", "PLAN-001"))
-                    self.assertEqual(found, {"NFR-001": "test"}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("a number", errors[0], target)
-            with self.subTest("guard: p95 under 800 ms", doctor=copy):
-                self.assertEqual(self.doctor_targets(head + self.R25_P95, doctor), ({"NFR-001": "test"}, []))
-
-    def test_PLAN_002_S2_r25_an_unclosed_struck_tag_hides_no_number(self):
-        """Breaker round 25 (ESC-929): `Pages load <s>fast within 800 ms, unlike the <s>old</s> site — check: test
-        (S1)` was "needs a number": the first, unclosed `<s>` was paired with the `</s>` of the later `<s>old</s>`, so
-        800 ms was blanked. Each opening tag pairs with its nearest closing one, and an unclosed opening tag is plain
-        text: the target passes, its check test, in both doctor copies."""
-        self.base()
-        self.constraints(old=NFR_1, new=self.R25_UNCLOSED)
-        self.no_error_naming(self.doctor(), "NFR-001")
-        head = "# Constraints\n\n## Quality targets\n"
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            with self.subTest(doctor=doctor.relative_to(REPO).as_posix()):
-                self.assertEqual(self.doctor_targets(head + self.R25_UNCLOSED, doctor), ({"NFR-001": "test"}, []))
-
-
-    # ── Breaker round 26 ──
-    # Leo's decisions, narrowing ESC-928. Before the number is read, a letters-dash-digits token is blanked only if its
-    # prefix is a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or the epic of a story in backlog/stories
-    # (ESC-937). A URL ends at whitespace or `<` (ESC-938). `<sup>…</sup>` as a matched pair and URLs starting with
-    # `www.` or `ftp://` are blanked too (ESC-939). When the only digits were in blanked known ids or URLs, the "needs a
-    # number" error says that ids and links do not count (ESC-940).
-
-    R26_HEAD = "# Constraints\n\n## Quality targets\n"
-    # Targets whose number sits in a letters-dash-digits token that is no known id: (case, target). Each passes.
-    R26_NUMBERED = (("AES-256", "- [NFR-001] [MUST] Data at rest is encrypted with AES-256 — check: review (S1)\n"),
-                    ("SHA-256", "- [NFR-001] [MUST] Data at rest is encrypted with SHA-256 — check: review (S1)\n"),
-                    ("RSA-2048", "- [NFR-001] [MUST] Data at rest is encrypted with RSA-2048 — check: review (S1)\n"),
-                    ("N-2", "- [NFR-001] [MUST] The app supports the last N-2 OS versions — check: test (S1)\n"),
-                    ("iOS-15", "- [NFR-001] [MUST] The app runs on iOS-15 and later — check: test (S1)\n"),
-                    ("RPO-15", "- [NFR-001] [MUST] Recovery point at most RPO-15 minutes — check: review (S1)\n"),
-                    ("max-3", "- [NFR-001] [MUST] Retries are capped at max-3 — check: test (S1)\n"),
-                    ("AES-256 on the wrapped line",
-                     "- [NFR-001] [MUST] Data at rest is encrypted with\n  AES-256 — check: review (S1)\n"))
-    # Known ids: a Keelokit id kind, or a story id whose epic has a story in the fixture (BOOK). (case, target).
-    R26_KNOWN_IDS = (("ESC-012", "- [NFR-001] [MUST] A card is never charged twice, see ESC-012 — check: test (S1)\n"),
-                     ("ADR-12", "- [NFR-001] [MUST] Tokens are stored as ADR-12 says — check: test (S1)\n"),
-                     ("BOOK-004, a story id",
-                      "- [NFR-001] [MUST] Bookings never overlap, as BOOK-004 says — check: test (S1)\n"))
-    # Targets whose only digits sit in struck text holding a URL right before the closing tag: (case, target).
-    R26_URL_IN_TAG = (("<s>…, https://x.io/old</s>",
-                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%, https://x.io/old</s> — check: monitor (S1)\n"),
-                      ("<del>…, https://x.io/old</del>",
-                       "- [NFR-001] [MUST] Uptime TBD, old value <del>99.9%, https://x.io/old</del> — check: monitor "
-                       "(S1)\n"),
-                      ("<s> wrapped across lines",
-                       "- [NFR-001] [MUST] Uptime TBD, old value <s>99.9%,\n  https://x.io/old</s> — check: monitor "
-                       "(S1)\n"))
-    # Guard: a URL ends at whitespace, so the 800 ms after it counts.
-    R26_URL_THEN_NUMBER = "- [NFR-001] [MUST] Pages load, per https://status.example.com/slo, within 800 ms — check: " \
-                          "test (S1)\n"
-    # Targets whose only digits sit in a `<sup>` pair or a `www.` or `ftp://` URL: (case, target).
-    R26_SUP_WWW = (("<sup>1</sup>", "- [NFR-001] [MUST] Uptime is high<sup>1</sup> — check: monitor (S1)\n"),
-                   ("www.example.com/sla2",
-                    "- [NFR-001] [MUST] Uptime is high, see www.example.com/sla2 — check: monitor (S1)\n"),
-                   ("ftp://files.example.com/sla2",
-                    "- [NFR-001] [MUST] Uptime is high, see ftp://files.example.com/sla2 — check: monitor (S1)\n"))
-    # Guard: an unclosed `<sup>` is plain text, so the 99.9% after it counts.
-    R26_UNCLOSED_SUP = "- [NFR-001] [MUST] Uptime is <sup>at least 99.9% — check: monitor (S1)\n"
-    R26_IDS_AND_LINKS = "ids and links"
-    # Targets whose only digits sit in a known id or a URL: (case, target). The error names ids and links.
-    R26_ONLY_IDS_OR_LINKS = (R26_KNOWN_IDS[0], R26_KNOWN_IDS[2],
-                             ("a bare URL", "- [NFR-001] [MUST] Pages load fast, as https://status.example.com/slo2 says "
-                                            "— check: test (S1)\n"),
-                             R26_SUP_WWW[1])
-
-    def r26_check(self, target: str) -> str:
-        return "test" if "check: test" in target else ("review" if "check: review" in target else "monitor")
-
-    def r26_needs_number_both_copies(self, cases, stories: tuple[str, ...] = ()) -> None:
-        """Each (case, target) is one "needs a number" error in both doctor copies, its check read."""
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target in cases:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    found, errors = self.doctor_targets(self.R26_HEAD + target, doctor, stories)
-                    self.assertEqual(found, {"NFR-001": self.r26_check(target)}, target)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn("a number", errors[0], target)
-
-    def test_PLAN_002_S2_r26_only_known_ids_are_blanked_so_aes_256_or_n_2_is_the_number(self):
-        """Breaker round 26 (ESC-937, a regression from ESC-928): blanking every letters-dash-digits token made
-        `encrypted with AES-256`, `SHA-256`, `RSA-2048`, `the last N-2 OS versions`, `iOS-15 and later`, `at most
-        RPO-15 minutes` and `capped at max-3`, on one line or wrapped, the "needs a number" error, though each number
-        is the target's own. Only known ids are blanked: a Keelokit id kind (GAP, NFR, SC, INV, JRN, MET, ESC, ADR) or
-        a story id whose epic has a story in backlog/stories. Each case passes, in both doctor copies. Guards: `see
-        ESC-012`, `as ADR-12 says` and `as BOOK-004 says` (the fixture has BOOK stories) stay "needs a number"."""
-        self.base()
-        for case, new in self.R26_NUMBERED:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                out = self.doctor()
-                self.no_error_naming(out, "NFR-001")
-                self.healthy(out)
-        for case, new in self.R26_KNOWN_IDS:
-            with self.subTest(f"guard: {case}"):
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            for case, target in self.R26_NUMBERED:
-                with self.subTest(case, doctor=doctor.relative_to(REPO).as_posix()):
-                    self.assertEqual(self.doctor_targets(self.R26_HEAD + target, doctor),
-                                     ({"NFR-001": self.r26_check(target)}, []), target)
-        self.r26_needs_number_both_copies([(f"guard: {c}", t) for c, t in self.R26_KNOWN_IDS], stories=("BOOK-001",))
-
-    def test_PLAN_002_S2_r26_a_url_ends_at_whitespace_or_a_tag(self):
-        """Breaker round 26 (ESC-938, a regression from ESC-928): a bare URL ran up to the next space, so in `Uptime
-        TBD, old value <s>99.9%, https://x.io/old</s> — check: monitor (S1)` it swallowed the closing `</s>`, the
-        opening `<s>` was left unclosed (plain text under ESC-929) and the struck 99.9% counted: the target passed.
-        Likewise with `<del>` and with the struck text wrapped across lines. A URL ends at whitespace or `<`
-        (`https?://[^\\s<]*`): each case is the "needs a number" error with its check read as monitor, in both doctor
-        copies. Guard: `per https://status.example.com/slo, within 800 ms` passes."""
-        self.base()
-        for case, new in self.R26_URL_IN_TAG:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
-        with self.subTest("guard: a URL, then 800 ms"):
-            self.constraints(old=NFR_1, new=self.R26_URL_THEN_NUMBER)
-            out = self.doctor()
-            self.no_error_naming(out, "NFR-001")
-            self.healthy(out)
-        self.r26_needs_number_both_copies(self.R26_URL_IN_TAG)
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            with self.subTest("guard: a URL, then 800 ms", doctor=doctor.relative_to(REPO).as_posix()):
-                self.assertEqual(self.doctor_targets(self.R26_HEAD + self.R26_URL_THEN_NUMBER, doctor),
-                                 ({"NFR-001": "test"}, []))
-
-    def test_PLAN_002_S2_r26_a_sup_pair_and_www_or_ftp_urls_never_supply_the_number(self):
-        """Breaker round 26 (ESC-939): `Uptime is high<sup>1</sup>`, `see www.example.com/sla2` and `see
-        ftp://files.example.com/sla2` passed the number rule: the footnote mark in `<sup>…</sup>` and the digit in a URL
-        with no `http` scheme counted. A `<sup>` pair (matched, as `<s>` and `<del>` are) and a URL starting with `www.`
-        or `ftp://` are blanked before the number is read: each is the "needs a number" error, in both doctor copies.
-        Guard: an unclosed `<sup>` is plain text, so `Uptime is <sup>at least 99.9%` passes."""
-        self.base()
-        for case, new in self.R26_SUP_WWW:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "needs", "a number")
-        with self.subTest("guard: an unclosed <sup>"):
-            self.constraints(old=NFR_1, new=self.R26_UNCLOSED_SUP)
-            out = self.doctor()
-            self.no_error_naming(out, "NFR-001")
-            self.healthy(out)
-        self.r26_needs_number_both_copies(self.R26_SUP_WWW)
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            with self.subTest("guard: an unclosed <sup>", doctor=doctor.relative_to(REPO).as_posix()):
-                self.assertEqual(self.doctor_targets(self.R26_HEAD + self.R26_UNCLOSED_SUP, doctor),
-                                 ({"NFR-001": "monitor"}, []))
-
-    def test_PLAN_002_S2_r26_the_error_says_ids_and_links_do_not_count(self):
-        """Breaker round 26 (ESC-940): `see ESC-012`, `as BOOK-004 says`, `as https://status.example.com/slo2 says` and
-        `see www.example.com/sla2` are the "needs a number" error, but the error did not say why, and a digit is in
-        plain sight. When the only digits in the target were in blanked known ids or URLs, the error adds that ids and
-        links do not count. Guards: a target with no digit at all, and one whose only number is inside brackets (the
-        ESC-925 message), do not say so. Both doctor copies alike."""
-        self.base()
-        for case, new in self.R26_ONLY_IDS_OR_LINKS:
-            with self.subTest(case):
-                self.constraints(old=NFR_1, new=new)
-                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
-                self.assertIn(self.R26_IDS_AND_LINKS, error)
-        no_digit = "- [NFR-001] [MUST] Every screen can be read with a screen reader — check: review (S1)\n"
-        guards = (("no digit at all", no_digit), ("a number inside brackets", self.R24_BRACKETED))
-        for case, new in guards:
-            with self.subTest(f"guard: {case}"):
-                self.constraints(old=NFR_1, new=new)
-                error = self.error_naming(self.doctor(), CONSTRAINTS_PATH, "NFR-001", "a number")
-                self.assertNotIn(self.R26_IDS_AND_LINKS, error)
-        for doctor in (DOCTOR, REPO / ".keelokit/bin/doctor.py"):
-            copy = doctor.relative_to(REPO).as_posix()
-            for case, target in self.R26_ONLY_IDS_OR_LINKS:
-                with self.subTest(case, doctor=copy):
-                    _, errors = self.doctor_targets(self.R26_HEAD + target, doctor, stories=("BOOK-001",))
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertIn(self.R26_IDS_AND_LINKS, errors[0], target)
-            for case, target in guards:
-                with self.subTest(f"guard: {case}", doctor=copy):
-                    _, errors = self.doctor_targets(self.R26_HEAD + target, doctor)
-                    self.assertEqual(len(errors), 1, f"{target}\n{errors}")
-                    self.assertNotIn(self.R26_IDS_AND_LINKS, errors[0], target)
 
 
 class QualityProcessTextTest(unittest.TestCase):
