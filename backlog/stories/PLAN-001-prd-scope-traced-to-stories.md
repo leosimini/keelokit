@@ -261,5 +261,5 @@ recorded below, `Story: PLAN-001` trailer on the completing commit.
     heading; CommonMark needs the space. Only false errors seen.
   - Held: identical copies, no traceback in 4,000 fuzzed PRDs, linear time, 2,592 combinations of scope shapes, plan
     shapes, citations, titles and orders (only ESC-1018's shapes fail), 3,000 template variants clean.
-- Decision · Leo · 2026-12-05 · PLAN-001 lands as round 26's fixes left it: ESC-1018 to ESC-981 fixed with tests in eb96edd and 3a4fa04, ESC-1082 and ESC-1002 stay under Does NOT do; this also accepts the plan-005 merge's rules.toml and critical.toml union, the plan-001 merge's doctor resolution and the release notes' agent list, filed under this story; no further round (written by Claude under Leo's explicit delegation in chat, 2026-12-05)
+- Decision · Leo · 2026-12-05 · PLAN-001 lands as round 26's fixes left it: ESC-1018, ESC-980 and ESC-981 fixed with tests in eb96edd and 3a4fa04, ESC-1082 and ESC-1002 stay under Does NOT do; this also accepts the plan-005 merge's rules.toml and critical.toml union, the plan-001 merge's doctor resolution and the release notes' agent list, filed under this story; no further round (written by Claude under Leo's explicit delegation in chat, 2026-12-05)
 

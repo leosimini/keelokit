@@ -618,7 +618,7 @@ class QualityDoctorMoreTest(QualityDoctorBase):
                 self.healthy(out)
 
     def test_PLAN_002_S2_r21_both_doctor_copies_read_dash_separators_groups_and_known_checks(self):
-        """Breaker round 21 (ESC-897 to ESC-1058): both doctor copies read each case alike; the coordinator's own cases
+        """Breaker round 21 (ESC-897 to ESC-899 and ESC-1058): both doctor copies read each case alike; the coordinator's own cases
         read as given. Leo's fail-safe decision (2026-12-05, after breaker round 22, ESC-1061 to ESC-1063) replaced
         round 21's "the first known dash-led check wins": the ESC-899 Payment case, an unknown dash-led check before
         `— check: test`, is now the needs-check error, and `-- check: test` with a `— check: monitor` line under it

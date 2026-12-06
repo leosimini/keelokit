@@ -528,7 +528,7 @@ class QualityDoctorBase(unittest.TestCase):
         self.assertNotIn("a number", error)
 
     # ── Breaker round 21 ──
-    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-1058): a dash-led check is `check:` after
+    # The coordinator's rule set for finding a target's check (ESC-897 to ESC-899 and ESC-1058): a dash-led check is `check:` after
     # an em dash, an en dash, `--` (spaces or none, `--check:` too), `&mdash;`, `&ndash;` or a hyphen with spaces;
     # bracketed groups (any depth, an unclosed one to the end of the target's text) and `~~…~~` are dropped before
     # checks are looked for; among the dash-led checks the first one with a known word is the check, and dash-led
