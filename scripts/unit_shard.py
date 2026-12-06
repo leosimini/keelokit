@@ -39,7 +39,9 @@ PATTERN = "test_*.py"
 # test_doctor_lint (an empty npm cache), the files the table lacked, and test_doctor_prd (593 s alone) and
 # test_doctor_quality (401 s) after each was split along its tests into a _more file, each half measured the same way;
 # then test_guard, 410 s alone where test_ledger took 281 s (about 358 s here) after HARN-034's rounds, split along its
-# classes into test_guard_trusted, both halves measured the same way where test_ledger took 270 s and 279 s).
+# classes into test_guard_trusted, both halves measured the same way where test_ledger took 270 s and 279 s);
+# test_guard_continuations 2026-12-05 for HARN-039, 24 s alone after its round 4; test_guard_expansions 2026-12-05 for
+# HARN-040, 30 s alone after its round 4; rounded up for CI).
 SECONDS = {
     "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 97, "test_breaker": 88, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 233, "test_run_local": 105, "test_guard": 259, "test_guard_settings": 124,
     "test_verify": 80, "test_dashboard": 106, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
@@ -50,6 +52,7 @@ SECONDS = {
     "test_doctor_prd": 272, "test_doctor_prd_more": 290, "test_doctor_quality": 198, "test_doctor_quality_more": 194,
     "test_doctor_story_shape": 42, "test_dashboard_coverage": 23, "test_template_update": 13, "test_feature_intake": 3,
     "test_planning_audits": 0.5, "test_guard_trusted": 92,
+    "test_guard_continuations": 25, "test_guard_expansions": 35,
 }
 
 
