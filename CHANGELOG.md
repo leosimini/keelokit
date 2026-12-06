@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.18.0 — 2026-12-06
+## Unreleased
 
 - **The guard refuses git pointed at another git directory, work tree or index (HARN-041).** A git command that runs
   the project's hooks or writes history (commit, merge, rebase, cherry-pick, revert, am, pull, push, an alias, any
@@ -9,6 +9,8 @@
   or GIT_ALTERNATE_OBJECT_DIRECTORIES (its hooks would run from elsewhere). Read-only git with those options,
   `git -C <dir>`, and `--git-dir .git --work-tree .` pass as before. A commit message that names one of those
   variables, given with `-m` on such a line, goes in a file (`-F file`) or a quoted heredoc instead.
+
+## 0.18.0 — 2026-12-06
 
 - **Keelokit's own CI runs its unit tests in fourteen shards (HARN-042).** The planning stories' tests took nine
   shards past six minutes each. `tests/test_doctor_prd.py`, `tests/test_doctor_quality.py` and `tests/test_guard.py`
