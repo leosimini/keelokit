@@ -503,16 +503,17 @@ class UnitShardTest(unittest.TestCase):
 
     def test_HARN_037_S1_ci_runs_the_shard_count_it_names_each_within_six_minutes(self):
         """Seven shards no longer fit 360 s once HARN-033's lint-test weights land (~376 s), so the unit job went to
-        eight; HARN-038 took it to nine. The intent holds at whatever count the workflow runs: its name, matrix and
-        unit_shard.py's count agree, so the checks read 1/N to N/N, and that split keeps every shard within 360 s."""
+        eight; HARN-038 took it to nine, HARN-042 to fourteen. The intent holds at whatever count the workflow runs: its
+        name, matrix and unit_shard.py's count agree, so the checks read 1/N to N/N, and that split keeps every shard
+        within 360 s."""
         self.assert_shards_in_sync()
         k = self.ci_shards()[2]
         self.assertGreaterEqual(k, 8, "never fewer shards than HARN-037 needed")
         self.assert_split_runs_every_file_once_within_six_minutes(k)
 
     def test_HARN_037_S2_the_shards_ci_runs_run_every_test_file_once_each_within_six_minutes(self):
-        """Every tests/test_*.py in exactly one of the shards the workflow runs (eight at HARN-037, nine since
-        HARN-038), none empty, each at most 360 s by SECONDS, and no shard past the last to fall into."""
+        """Every tests/test_*.py in exactly one of the shards the workflow runs (eight at HARN-037, nine at HARN-038,
+        fourteen since HARN-042), none empty, each at most 360 s by SECONDS, and no shard past the last to fall into."""
         self.assert_split_runs_every_file_once_within_six_minutes(self.ci_shards()[2])
 
     def assert_split_runs_every_file_once_within_six_minutes(self, k: int) -> None:
@@ -533,18 +534,87 @@ class UnitShardTest(unittest.TestCase):
         self.assertLessEqual(max(loads), 360, [round(x) for x in loads])
         self.assertNotEqual(self.shard(str(k + 1), str(k)).returncode, 0, f"no shard {k + 1} to fall into")
 
-    def test_HARN_038_S1_ci_runs_nine_unit_shards_named_1_to_9(self):
-        """Eight shards weigh ~373 s under open branches' honest weights, over 360: the unit job runs nine, its name,
-        matrix and unit_shard.py's count agreeing, so the checks read 1/9 to 9/9."""
-        name, matrix, k = self.ci_shards()
-        self.assertEqual(k, 9)
-        self.assertEqual(matrix, [1, 2, 3, 4, 5, 6, 7, 8, 9])
-        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/9")
+    def test_HARN_038_S1_ci_runs_the_shard_count_it_names_never_fewer_than_nine(self):
+        """Eight shards weigh ~373 s under open branches' honest weights, over 360, so the unit job went to nine;
+        HARN-042 took it to fourteen. The intent holds at whatever count the workflow runs, never fewer than nine: its
+        name, matrix and unit_shard.py's count agree, so the checks read 1/N to N/N."""
+        self.assert_shards_in_sync()
+        self.assertGreaterEqual(self.ci_shards()[2], 9, "never fewer shards than HARN-038 needed")
 
-    def test_HARN_038_S2_the_nine_shards_run_every_test_file_once_each_within_six_minutes(self):
-        """Every tests/test_*.py in exactly one of the nine shards, none empty, each at most 360 s by SECONDS, and
-        `10 9` refused."""
-        self.assert_split_runs_every_file_once_within_six_minutes(9)
+    def test_HARN_038_S2_the_shards_ci_runs_run_every_test_file_once_each_within_six_minutes(self):
+        """Every tests/test_*.py in exactly one of the shards the workflow runs (nine at HARN-038, fourteen since
+        HARN-042), none empty, each at most 360 s by SECONDS, and no shard past the last to fall into."""
+        k = self.ci_shards()[2]
+        self.assertGreaterEqual(k, 9, "never fewer shards than HARN-038 needed")
+        self.assert_split_runs_every_file_once_within_six_minutes(k)
+
+    # HARN-042: the files the PLAN stories and the last breaker rounds added or grew, each measured alone.
+    MEASURED_FOR_HARN_042 = ("test_doctor_prd", "test_doctor_prd_more", "test_doctor_quality",
+                             "test_doctor_quality_more", "test_doctor_story_shape", "test_dashboard_coverage",
+                             "test_feature_intake", "test_planning_audits", "test_template_update", "test_breaker",
+                             "test_dashboard", "test_doctor", "test_doctor_lint", "test_ledger_swarm")
+    # The two files split along their tests, as git held them just before the split (blob ids, so a rebase keeps them):
+    # every test they defined runs exactly once from the files that took them.
+    SPLIT_FOR_HARN_042 = {"test_doctor_prd": "478c8f25a73ea1178d0f63b2e8c0500af28cddc1",
+                          "test_doctor_quality": "6f680a158a3850ebc91a59a1533dcdb564198611"}
+
+    def loaded_test_names(self, module: str) -> list[str]:
+        """The test methods unittest runs from tests/<module>.py, one entry per run (a TestCase with tests imported
+        into another module's namespace runs again there)."""
+        out = subprocess.run(["python3", "-I", "-c", "import sys, unittest; sys.path.insert(0, '.'); "
+                              "suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[1])\n"
+                              "def walk(s):\n"
+                              "    for t in s:\n"
+                              "        yield from walk(t) if isinstance(t, unittest.TestSuite) else [t]\n"
+                              "print('\\n'.join(t.id() for t in walk(suite)))", module],
+                             cwd=ROOT / "tests", capture_output=True, text=True)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        ids = out.stdout.split()
+        self.assertTrue(all(i.startswith(module + ".") for i in ids), ids)
+        return [i.rsplit(".", 1)[1] for i in ids]
+
+    def test_HARN_042_S1_no_test_module_outweighs_a_shard_and_the_split_files_keep_every_test_once(self):
+        """test_doctor_prd (609 s alone) and test_doctor_quality (419 s) each outweighed a whole 360 s shard, and the
+        files the table lacked weighed their size: every changed or new file is measured, none weighs more than 300 s,
+        and the two slow ones are split along their tests, each of their tests kept, run exactly once."""
+        import ast
+        from collections import Counter
+        sys.path.insert(0, str(ROOT / "scripts"))
+        try:
+            import unit_shard
+        finally:
+            sys.path.pop(0)
+        for module in self.MEASURED_FOR_HARN_042:
+            with self.subTest(measured=module):
+                self.assertTrue((ROOT / "tests" / f"{module}.py").is_file(), module)
+                self.assertTrue(module in unit_shard.SECONDS, f"{module}: measured alone, not weighed by its size")
+        weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
+        heavy = {m: round(w) for m, w in weight.items() if w > 300}
+        self.assertEqual(heavy, {}, "a module over 300 s leaves a shard no room: split it along its tests")
+        for old, blob in self.SPLIT_FOR_HARN_042.items():
+            with self.subTest(split=old):
+                shown = subprocess.run(["git", "cat-file", "-p", blob], cwd=ROOT, capture_output=True, text=True)
+                if shown.returncode != 0:
+                    if os.environ.get("CI"):
+                        self.fail(f"{old}.py before the split ({blob}) is not in the history: CI fetches it whole")
+                    self.skipTest(f"needs {old}.py before the split in the history (a shallow clone lacks it)")
+                tree = ast.parse(shown.stdout)
+                before = [f.name for c in tree.body if isinstance(c, ast.ClassDef) for f in c.body
+                          if isinstance(f, ast.FunctionDef) and f.name.startswith("test")]
+                self.assertGreater(len(before), 100, old)
+                self.assertEqual(len(before), len(set(before)), old)
+                ran = Counter(n for module in (old, old + "_more") for n in self.loaded_test_names(module))
+                self.assertEqual({n: ran[n] for n in before if ran[n] != 1}, {}, "each test runs once, none lost")
+
+    def test_HARN_042_S2_ci_runs_fourteen_unit_shards_each_within_six_minutes(self):
+        """With the planning stories' tests in, nine shards are over 360 s: the unit job runs fourteen, its name,
+        matrix and unit_shard.py's count agreeing (1/14 to 14/14), every tests/test_*.py in exactly one of them, none
+        empty, each at most 360 s by SECONDS, and `15 14` refused."""
+        name, matrix, k = self.ci_shards()
+        self.assertEqual(k, 14)
+        self.assertEqual(matrix, list(range(1, 15)))
+        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/14")
+        self.assert_split_runs_every_file_once_within_six_minutes(14)
 
     def test_HARN_001_each_shard_ci_runs_weighs_at_most_six_minutes(self):
         """The four-shard split weighed 580 s a shard and its CI runs took up to 9m44s of the 10-minute timeout
