@@ -1832,6 +1832,8 @@ def location_problem(cmd: str) -> str | None:
     read further."""
     if why := built_name_problem(cmd) or built_option_problem(cmd) or built_setter_problem(cmd):
         return why
+    if re.search(r"(?i)\b(?:init|clone)\b", re.sub(r"['\"\\]", "", cmd)) and (why := init_scan(cmd)):
+        return why
     flat = re.sub(r"['\"\\]", "", cmd)
     if not LOCATION_TEXT.search(flat) and not ("{" in flat and BRACE_BUILDS.search(flat)) and \
             not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", flat)) and \
@@ -1884,11 +1886,53 @@ def hooked_somewhere(text: str, depth: int) -> bool:
     return False
 
 
+def punct_words(segment: str) -> list[str]:
+    """The segment's words with unquoted punctuation (parentheses, redirections, `&`) split off as words of their own,
+    and no comment cut (round 7: `core)` or `core>/dev/null` is the word core). A quoted word keeps its punctuation."""
+    try:
+        lex = shlex.shlex(segment, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        return list(lex)
+    except ValueError:
+        return re.sub(r"['\"\\]", "", segment).split()
+
+
+def word_lists(segment: str) -> list[list[str]]:
+    """Both readings of a segment's words (round 7): as the shell joins them (`2>x` one word) and with unquoted
+    punctuation split off (`core)` two words). A check refuses if either reading does."""
+    try:
+        plain = shlex.split(segment, posix=True)
+    except ValueError:
+        plain = re.sub(r"['\"\\]", "", segment).split()
+    return [plain, punct_words(segment)]
+
+
+def init_scan(text: str, depth: int = 0) -> str | None:
+    """Round 7: a git init or clone with an option git reads as --bare or --separate-git-dir, in either reading of the
+    words, also inside a word holding a blank (a script a shell, eval, trap or flock runs), whatever the line names.
+    Each segment is read once (a later option flags every earlier init)."""
+    for segment in segments(text):
+        for words in word_lists(segment):
+            moves = [False] * (len(words) + 1)
+            for k in range(len(words) - 1, -1, -1):
+                moves[k] = moves[k + 1] or init_moves(words[k])
+            for k, w in enumerate(words):
+                if any(c.isspace() for c in w):
+                    if depth < 3 and (why := init_scan(REDIRECTION.sub("", w), depth + 1)):
+                        return why
+                elif is_git_name(w) and moves[k + 1]:
+                    _, sub, _ = git_call(words, k, False)
+                    if sub in ("init", "clone"):
+                        return LOCATION_OPTION_WHY
+    return None
+
+
 def init_moves(word: str) -> bool:
     """An init or clone option git reads as --bare or --separate-git-dir: any unique prefix of four characters or more
     (round 6)."""
     name = word.partition("=")[0]
-    return len(name) >= 4 and ("--separate-git-dir".startswith(name) or "--bare".startswith(name))
+    return (len(name) >= 3 and "--bare".startswith(name)) or \
+        (len(name) >= 4 and "--separate-git-dir".startswith(name))  # round 7: `--b` is --bare's prefix to init
 
 
 def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
@@ -1907,8 +1951,10 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
             return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
         feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in kept)
         ahead = [False] * (len(words) + 1)  # a hook-running word after each position (round 2: once per segment)
+        init_after = [False] * (len(words) + 1)  # an init option after each position (round 7: once per segment)
         for k in range(len(words) - 1, -1, -1):
             ahead[k] = ahead[k + 1] or words[k] in HOOKED_GIT
+            init_after[k] = init_after[k + 1] or init_moves(words[k])
         for k, w in enumerate(words):
             if is_git_name(w):
                 moved, sub, built = git_call(words, k, loose)  # every word: one holding a blank keeps its slot
@@ -1917,7 +1963,7 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
                 if built and ahead[k + 1]:
                     return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
                 unsafe = sub is not None and sub not in LOCATION_SAFE
-                if sub in ("init", "clone") and any(init_moves(x) for x in words[k + 1:]):
+                if sub in ("init", "clone") and init_after[k + 1]:
                     return LOCATION_OPTION_WHY  # round 5: a new repository that is bare, or whose git dir is elsewhere
                 if moved and (unsafe or built):
                     return LOCATION_OPTION_WHY
@@ -1961,16 +2007,24 @@ CONFIG_PLAIN_READ = re.compile(r"[ \t]*git[ \t]+config(?:[ \t]+(?:--get|--get-al
 
 
 def config_location_problem(cmd: str) -> str | None:
-    """Round 5, the coordinator's rule for S6: on the text with quotes and backslashes removed, in any case, a line
-    that holds `config` and any of worktree, bare, hookspath or the word core, and can run git (it holds `git`, or an
-    expansion, a backtick, a glob or a brace that can build it), refuses each segment holding `config` unless that
-    segment, as written, is exactly a plain read (CONFIG_PLAIN_READ)."""
+    """Round 5, the coordinator's rule for S6, keyed in round 6 on the git call: on a line that holds a location key
+    word (worktree, bare, hookspath, or the word core; quotes and backslashes removed, any case), each segment where a
+    git's subcommand is config, unknown or built must be exactly a plain read (CONFIG_PLAIN_READ). Round 7: inside a
+    word holding a blank too (a script a shell, eval, trap or flock runs), to a depth of three."""
     flat = re.sub(r"['\"\\]", "", cmd).lower()
-    if not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<!\S)core(?!\S)", flat)):
+    if not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<![\w.-])core(?![\w.-])", flat)):
         return None
-    for segment in segments(cmd):
+    return config_location_scan(cmd, 0)
+
+
+def config_location_scan(text: str, depth: int) -> str | None:
+    for segment in segments(text):
         if config_call(segment) and not CONFIG_PLAIN_READ.fullmatch(segment):
             return CONFIG_WRITE_WHY
+        if depth < 3:
+            for w in word_lists(segment)[0]:
+                if any(c.isspace() for c in w) and (why := config_location_scan(REDIRECTION.sub("", w), depth + 1)):
+                    return why
     return None
 
 
@@ -1990,23 +2044,20 @@ def config_call(segment: str) -> bool:
     """Round 6 (F6): the segment holds a git (spelled with quotes or escapes, or a lead word the shell builds) whose
     subcommand, after git's own options, is config (in any case), unknown to git (an alias may stand for config), or
     built by the shell."""
-    try:
-        words = shlex.split(segment, posix=True)
-    except ValueError:
-        words = re.sub(r"['\"\\]", "", segment).split()
-    lead = 0
-    while lead < len(words) and (words[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", words[lead])) or
-                                 REDIRECTION.match(words[lead])):
-        lead += 1
-    for k, w in enumerate(words):
-        built_lead = k == lead and bool(re.search(r"[$`*?\[{]", w))
-        if not (is_git_name(w) or built_lead):
-            continue
-        _, sub, built = git_call(words, k, True)
-        if sub is None:
-            continue
-        if built or sub.lower() == "config" or sub not in KNOWN_GIT or re.search(r"[$`*?\[{]", sub):
-            return True
+    for words in word_lists(segment):
+        lead = 0
+        while lead < len(words) and (words[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", words[lead])) or
+                                     REDIRECTION.match(words[lead])):
+            lead += 1
+        for k, w in enumerate(words):
+            built_lead = k == lead and bool(re.search(r"[$`*?\[{]", w))
+            if not (is_git_name(w) or built_lead):
+                continue
+            _, sub, built = git_call(words, k, True)
+            if sub is None:
+                continue
+            if built or sub.lower() == "config" or sub not in KNOWN_GIT or re.search(r"[$`*?\[{]", sub):
+                return True
     return False
 
 
@@ -2020,42 +2071,53 @@ def config_write_problem(cmd: str) -> str | None:
     plain read."""
     if not re.search(r"(?i)config", cmd):
         return None
-    for segment in segments(cmd):
-        try:
-            words = shlex.split(segment, posix=True)  # no comment cut: shlex cuts at a `#` inside a word (round 5)
-        except ValueError:
-            words = re.sub(r"['\"\\]", "", segment).split()
-        for k, w in enumerate(words):
-            if not is_git_name(w):
-                continue
-            _, sub, _ = git_call(words, k, False)
-            if sub != "config":
-                continue
-            rest, i = [], words.index("config", k + 1) + 1
-            while i < len(words):
-                x = words[i]  # a word shaped like a redirection stays: shlex lost its quotes, git may get it (round 4)
-                if x in ("&&", "||", "|", ";"):
-                    break
-                rest.append(x)
-                i += 1
-            alias = next((j for j, x in enumerate(rest) if x.lower().startswith("alias.")), None)
-            if alias is not None:  # round 6 (F5): an alias that hides config or init, or runs a script
-                value = rest[alias].partition("=")[2] or " ".join(rest[alias + 1:alias + 2])
-                if re.match(r"\s*(?:!|[$`])", value) or re.search(r"(?i)(?<![\w.-])(?:config|init)(?![\w.-])", value):
-                    return CONFIG_WRITE_WHY
-            if rest[:1] == ["edit"] or any(
-                    re.fullmatch(r"-[A-Za-z]*e[A-Za-z]*", x) or
-                    (x.startswith("--") and len(x.partition("=")[0]) >= 3 and "--edit".startswith(x.partition("=")[0]))
-                    for x in rest):
+    return config_write_scan(cmd, 0)
+
+
+def config_write_scan(text: str, depth: int) -> str | None:
+    """config_write_problem over each segment, in both readings of its words (round 7: punctuation glued to the last
+    word), and inside each word holding a blank (a script), to a depth of three. Each segment's first config call
+    takes every word after it, so the scan stops there (round 7: linear)."""
+    for segment in segments(text):
+        lists = word_lists(segment)
+        if depth < 3:
+            for w in lists[0]:
+                if any(c.isspace() for c in w) and (why := config_write_scan(REDIRECTION.sub("", w), depth + 1)):
+                    return why
+        for words in lists:
+            if why := config_write_words(words):
+                return why
+    return None
+
+
+def config_write_words(words: list[str]) -> str | None:
+    """The first git config call in these words, which takes every word after it as its own (a later call's words
+    included, toward refusing): its alias, edit, section and plain-read checks."""
+    for k, w in enumerate(words):
+        if not is_git_name(w):
+            continue
+        _, sub, _ = git_call(words, k, False)
+        if sub != "config":
+            continue
+        rest = words[words.index("config", k + 1) + 1:]  # a word shaped like a redirection stays (round 4)
+        alias = next((j for j, x in enumerate(rest) if x.lower().startswith("alias.")), None)
+        if alias is not None:  # round 6 (F5): an alias that hides config or init, or runs a script
+            value = rest[alias].partition("=")[2] or " ".join(rest[alias + 1:alias + 2])
+            if re.match(r"\s*(?:!|[$`])", value) or re.search(r"(?i)(?<![\w.-])(?:config|init)(?![\w.-])", value):
                 return CONFIG_WRITE_WHY
-            if not any(c in x.lower() for x in rest for c in CONFIG_CORE) and \
-                    not any(x.lower() == "core" for x in rest):
-                continue
+        if rest[:1] == ["edit"] or any(
+                re.fullmatch(r"-[A-Za-z]*e[A-Za-z]*", x) or
+                (x.startswith("--") and len(x.partition("=")[0]) >= 3 and "--edit".startswith(x.partition("=")[0]))
+                for x in rest):
+            return CONFIG_WRITE_WHY
+        if any(c in x.lower() for x in rest for c in CONFIG_CORE) or any(x.lower() == "core" for x in rest):
             plain = (len(rest) == 1 and not rest[0].startswith("-")) or \
                 (len(rest) == 2 and rest[0] in CONFIG_READS and not rest[1].startswith("-"))
             if not plain:
                 return CONFIG_WRITE_WHY
+        return None  # round 7: the first call covered the rest of the words (linear)
     return None
+
 
 HOOKED_FILES = {".keelokit/bin/guard.py", ".keelokit/bin/ledger.py"}  # what the template's .githooks run
 HOOKS_ON_WHY = ("QA-2: the person turned the git hooks on (core.hooksPath .githooks): changing or removing the hooks, "

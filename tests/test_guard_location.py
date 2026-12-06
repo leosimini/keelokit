@@ -237,6 +237,39 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_041_S1_round_7_init_s_shortest_bare_prefix_is_refused(self):
+        for cmd in ("git init --b .git", "git init -q --b .git", "git init --template=. --b .git", "git -C .git init --b",
+                    "cd .git; git init --b", "git clone --b src dst"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("git init --bar-unknown x"))
+
+    def test_HARN_041_S1_S6_round_7_config_and_init_inside_a_quoted_script_are_refused(self):
+        payloads = ("git config core.bare true", "git config core.worktree w", "git config --remove-section core",
+                    "git init --ba .git")
+        wrappers = ("bash -c -- '{p}'", "exec bash -c -- '{p}'", "command eval '{p}'", "builtin eval '{p}'",
+                    "echo '{p}' | sh", "printf '%s\\n' '{p}' | bash", "trap '{p}' EXIT", "flock /tmp/l -c '{p}'")
+        for wrapper in wrappers:
+            for payload in payloads:
+                cmd = wrapper.format(p=payload)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("bash -c 'git status'"))
+
+    def test_HARN_041_S1_S6_round_7_punctuation_glued_to_the_last_word_hides_nothing(self):
+        for cmd in ("(git config --remove-section core)", "time (git config --remove-section core)",
+                    "true && (git config --remove-section core)", "git config --remove-section core>/dev/null",
+                    "git config --remove-section core&", "git config --remove-section core&>/dev/null",
+                    "git config --remove-section core<&-", "(git -C .git init --ba)", "(cd .git && git init --ba)",
+                    "git -C .git init --ba>/dev/null", "git -C .git init --ba&>/dev/null", "(git config -e)",
+                    "git config core.bare '>'", "git config core.bare \">x\"", "git 2>x config core.bare true"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("git config --remove-section alias", "git commit -m \"core: fix\"", "git log --grep=core",
+                    "git config core.bare"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -367,7 +400,9 @@ class LocationTest(unittest.TestCase):
                            ("echo --bare ", "export x "), ("echo --bare ", "eval "),
                            # round 6: brace matches were quadratic; chains of git words in the built-option rule
                            ("echo {", ","), ("echo GIT_DIR {", ","), ("git config core.bare {", ","),
-                           ("", "git '-x' "), ("", "g''it -x ")):
+                           ("", "git '-x' "), ("", "g''it -x "),
+                           # round 7: each config or init call took the rest of its segment again
+                           ("", "git config -- "), ("", "git 2>x config "), ("", "git init x ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

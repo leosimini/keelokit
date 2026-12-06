@@ -158,6 +158,16 @@ Round 6, the coordinator's fixes, all fail-closed but the first S6 change, which
   git (`built_setter_problem`); a redirection and its target are no names.
 - S5: brace lists are found group by group in linear time; the built-option rule reads each git's options once.
 
+Round 7, the coordinator's fixes, all fail-closed:
+- S1: init and clone refuse every prefix of --bare of three characters or more (`--b` is --bare's prefix to init);
+  the init and clone check (`init_scan`) runs on any line holding init or clone, also inside a word holding a blank.
+- S6: the config checks also read each word holding a blank as a script, to a depth of three, and read each segment's
+  words two ways (as the shell joins them, and with unquoted parentheses, redirections and `&` split off), refusing
+  if either reading does; a quoted operand shaped like a redirection stays an operand. The core word is matched
+  between anything but word characters, dots and dashes.
+- S5: each segment's first config call takes every word after it, so the config scan stops there; the init check is
+  worked out once per segment.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -294,3 +304,14 @@ Known limitations (fail-closed, or no worse than main):
     over budget. Fail-opens that need the shell or git to build the program, an option, a name or a subcommand are
     recorded as one class under Known limitations, backed by the hook-side story in the backlog. Rounds past the cap
     of three are the coordinator's call.
+- Round 7 · head e3ab826d5be2a582c97501349c82210fd2e13ed3 · 3 plain fail-open (an init option prefix; config and init inside a quoted script word; punctuation glued to the last word), 1 speed (quadratic config scan), 0 regressions, 0 everyday over-blocks · fixed in the commit that records this round
+  - The coordinator's cold breaker: about 24,000 differential inputs, 328 everyday commands, everyday speed 1.03 times
+    main.
+  - Plain fail-opens: init's shortest prefix of --bare; the config and init checks didn't read a script given to a
+    shell, eval, trap or flock; a parenthesis, a redirection or `&` glued to the last word hid it. ESC-962, ESC-963,
+    ESC-964.
+  - Speed: each config or init call in a segment took the rest of the segment again; now once (at main's speed).
+    ESC-965.
+  - One fail-open of the shell-built class was seen; it is covered by that class under Known limitations.
+  - Seen while measuring, pre-existing and outside this story: a line of a location key word followed by many config
+    calls takes over 50 s on main and on head alike (one of main's own patterns); sent to the backlog.
