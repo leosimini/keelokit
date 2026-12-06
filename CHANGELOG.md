@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **The guard refuses git pointed at another git directory, work tree or index (HARN-041).** A git command that runs
+  the project's hooks or writes history (commit, merge, rebase, cherry-pick, revert, am, pull, push, an alias, any
+  subcommand off a read-only list) is refused with `--git-dir`, `--work-tree`, `--bare` or `-c core.worktree` before
+  its subcommand, or on a line that sets GIT_DIR, GIT_WORK_TREE, GIT_COMMON_DIR, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY
+  or GIT_ALTERNATE_OBJECT_DIRECTORIES (its hooks would run from elsewhere). Read-only git with those options,
+  `git -C <dir>`, and `--git-dir .git --work-tree .` pass as before. A commit message that names one of those
+  variables, given with `-m` on such a line, goes in a file (`-F file`) or a quoted heredoc instead.
+
 ## 0.18.0 — 2026-12-06
 
 - **Keelokit's own CI runs its unit tests in fourteen shards (HARN-042).** The planning stories' tests took nine
