@@ -24,14 +24,17 @@ if sys.version_info < (3, 11):
 import argparse  # noqa: E402
 import base64  # noqa: E402
 import bisect  # noqa: E402
+import contextlib  # noqa: E402
 import datetime as dt  # noqa: E402
 import hashlib  # noqa: E402
 import html  # noqa: E402
+import io  # noqa: E402
 import json  # noqa: E402
 import os  # noqa: E402
 import re  # noqa: E402
 import subprocess  # noqa: E402
 import tomllib  # noqa: E402
+import types  # noqa: E402
 import unicodedata  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -76,6 +79,11 @@ T = {
         "gaps": "Preguntas abiertas (gaps)",
         "gaps_none": "No hay preguntas abiertas.",
         "gap_cols": ["Id", "Falta", "Quién responde", "Pregunta", "Bloquea"],
+        "cov_caption": "Qué sirve a cada línea, recorrido y métrica del PRD",
+        "cov_cols": ["Id", "Línea del PRD", "Grupo", "La sirven"],
+        "cov_buckets": {"in": "Dentro", "later": "Más adelante", "out": "Fuera"},
+        "cov_uncovered": "Ninguna historia la sirve",
+        "cov_kinds": {"JRN": "Recorrido", "MET": "Métrica"},
         "yes": "sí",
         "no": "no",
         "invariants": "Reglas que nunca se pueden romper (invariantes)",
@@ -282,7 +290,7 @@ T = {
         "n_open_q": ("{n} pregunta abierta", "{n} preguntas abiertas"),
         "n_blocking": ("{n} bloquea", "{n} bloquean"),
         "n_inv": ("{n} invariante", "{n} invariantes"),
-        "sum_product": "{metrics} · {inn} en el alcance · {out} afuera",
+        "sum_product": "{metrics} · {inn} dentro · {later} más adelante · {out} fuera",
         "n_metrics": ("{n} métrica", "{n} métricas"),
         "sum_stack": "Aplicaciones: {apps}",
         "sum_skeleton": "Primer commit {commit}",
@@ -321,6 +329,11 @@ T = {
         "gaps": "Open questions (gaps)",
         "gaps_none": "No open questions.",
         "gap_cols": ["Id", "Missing", "Who answers", "Question", "Blocking"],
+        "cov_caption": "What serves each PRD line, journey and metric",
+        "cov_cols": ["Id", "PRD line", "Bucket", "Served by"],
+        "cov_buckets": {"in": "In", "later": "Later", "out": "Out"},
+        "cov_uncovered": "No story serves it",
+        "cov_kinds": {"JRN": "Journey", "MET": "Metric"},
         "yes": "yes",
         "no": "no",
         "invariants": "Rules that must never break (invariants)",
@@ -527,7 +540,7 @@ T = {
         "n_open_q": ("{n} open question", "{n} open questions"),
         "n_blocking": ("{n} blocking", "{n} blocking"),
         "n_inv": ("{n} invariant", "{n} invariants"),
-        "sum_product": "{metrics} · {inn} in scope · {out} out",
+        "sum_product": "{metrics} · {inn} in · {later} later · {out} out",
         "n_metrics": ("{n} metric", "{n} metrics"),
         "sum_stack": "Apps: {apps}",
         "sum_skeleton": "First commit {commit}",
@@ -666,13 +679,14 @@ def answers(root: Path) -> dict:
 # writes them in its own language (project-new writes English unless the user asks otherwise),
 # whatever the page's language, so each one is found by its name in every language of T, ignoring
 # case and accents. A section's heading matches a name as whole words and may go on after it ("In
-# (MVP):", "Decisiones pendientes (2)"); `**Label:**` lines are headings too for "in" and "out", which
-# the PRD writes that way inside Scope. A field is a `Label: value` line (or `**Label:** value`) naming
+# (MVP):", "Decisiones pendientes (2)"); `**Label:**` lines are headings too for "in", "later" and
+# "out", which the PRD writes that way inside Scope. A field is a `Label: value` line (or `**Label:** value`) naming
 # it exactly, or for "status" a heading naming it with the value on the next line.
 HEADINGS = {
     "metrics": {"en": ("Success metrics",), "es": ("Métricas de éxito", "Métricas")},
     "scope": {"en": ("Scope",), "es": ("Alcance",)},
     "in": {"en": ("In",), "es": ("Dentro", "Incluido")},
+    "later": {"en": ("Later",), "es": ("Más adelante", "Después")},
     "out": {"en": ("Out",), "es": ("Afuera", "Fuera", "Excluido")},
     "pending": {"en": ("Pending decisions",), "es": ("Decisiones pendientes",)},
     "status": {"en": ("Status",), "es": ("Estado",)},
@@ -733,6 +747,209 @@ def table_rows(text: str) -> list[list[str]]:
         if s.startswith("|") and not re.match(r"^\|[\s:|-]+\|?$", s):
             rows.append([c.strip() for c in s.strip("|").split("|")])
     return rows
+
+
+# The PRD's ids (PLAN-001): `- [SC-001] (must) …` scope lines under an In, Later or Out label, `- [JRN-001] …`
+# journeys and `| MET-001 | …` rows of a metrics table. Where they are is the doctor's call: when the project's
+# .keelokit/bin/doctor.py has read_prd (PRD-1), coverage() takes its ids, buckets and priorities (doctor_prd), so the
+# page and the doctor never disagree on what the PRD defines. The regexes below are the fallback for a project whose
+# doctor predates read_prd: the PRD format of PLAN-001's first version (bold labels, one section per kind).
+PRD_LINE_RE = re.compile(r"^\s*[-*]\s*\[((?:SC|JRN)-\d{3})\]\s*(.*)$")
+PRD_MET_RE = re.compile(r"^\s*\|\s*(MET-\d{3})\s*\|")
+PRD_BOLD_RE = re.compile(r"^\s*\*\*([^*]+)\*\*\s*:?\s*$")
+# What the text of an id the doctor placed is: the rest of the list item or line that defines it (`**[SC-004]** …`
+# too), or for a metric the cell under its table's metric header. Where a line defines is the doctor's call: an SC
+# line inside a bucket region, a JRN line in the journeys section, or elsewhere ending with its (SC-…) list; the
+# doctor's own helpers and patterns say what a bucket label, a section and a metric header are (doctor_prd).
+PRD_ITEM_RE = re.compile(r"\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?(.*)")  # a list item, its checkbox left out
+PRD_TEXT_RE = re.compile(r"(?:\*\*)?\[((?:SC|JRN)-\d{3})\](?:\*\*)?\s*(.*)$")  # on a line's text, its bullet left out
+PRD_WALKS_RE = re.compile(r"\(\s*\[?SC-\d{3}[^()]*\)[\s.,;:!]*$")  # a journey's shape: it ends with (SC-001, …)
+PRIORITIES = ("must", "should", "could")
+BUCKETS = ("in", "later", "out")
+UPKEEP = ("harness-upgrade", "ledger-correction")  # doctor.py's UPKEEP: stories that serve no PRD line
+
+
+def doctor_prd(root: Path) -> dict | None:
+    """docs/prd.md as the project's own doctor reads it: the result of read_prd() in .keelokit/bin/doctor.py, or
+    None when there is no such function (an older project), it fails, or it returns another shape. The doctor is run
+    in this process without its main(): its source compiled and executed in a fresh module (no __pycache__ left in
+    the project), with sys.argv set to its own path while it loads, since it takes a leading `--root DIR` out of
+    sys.argv at import, and whatever it prints discarded. Its ROOT is then set to `root`. The dashboard already runs
+    that same file (doctor.py --brief), so this trusts nothing more. No timeout: read_prd is linear (ESC-626), and
+    a timer that stops a function in this process takes signals, which Windows has not. The result also carries
+    the doctor's helpers for prd_texts, each None when the doctor lacks it: "metric_header" (the first pattern of
+    its PRD_METRIC_COLUMNS), "prd_bucket", "prd_bold_bucket" and "sections" (its PRD_SECTION_RES)."""
+    path = root / ".keelokit/bin/doctor.py"
+    source = read(path)
+    if "def read_prd(" not in source:
+        return None
+    module = types.ModuleType("keelokit_doctor")
+    module.__file__ = str(path)
+    argv = sys.argv
+    try:
+        sys.argv = [str(path)]
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            exec(compile(source, str(path), "exec"), module.__dict__)
+            module.ROOT = root.resolve()
+            prd = module.read_prd()
+    except (Exception, SystemExit):
+        return None
+    finally:
+        sys.argv = argv
+    if not isinstance(prd, dict) or not all(isinstance(prd.get(k), dict) for k in ("scope", "journeys", "metrics")):
+        return None
+    columns = getattr(module, "PRD_METRIC_COLUMNS", None)
+    head = columns[0][-1] if isinstance(columns, tuple) and columns and isinstance(columns[0], tuple) else None
+    sections = getattr(module, "PRD_SECTION_RES", None)
+    sections_ok = isinstance(sections, tuple) and all(
+        isinstance(x, tuple) and len(x) == 2 and isinstance(x[1], re.Pattern) for x in sections)
+    helpers = {name: f if callable(f := getattr(module, name, None)) else None for name in ("prd_bucket", "prd_bold_bucket")}
+    return {**prd, "metric_header": head if isinstance(head, re.Pattern) else None,
+            "sections": sections if sections_ok else None, **helpers}
+
+
+def prd_texts(prd: str, doctor: dict) -> dict[str, str]:
+    """Each id's text, as coverage() shows it, from the line that defines it as the doctor reads the PRD (`doctor`:
+    doctor_prd's result): an SC id's from a line inside a bucket region, never one that only cites it (a change list,
+    a note); a JRN id's from its line in the journeys section, else one ending with its (SC-…) list, else any line
+    starting with it; a MET id's from the first row whose Id cell is it, its cell under the table's metric header
+    (the second cell without one). A region opens at a bucket label, a heading or a bold line (a list item's too),
+    and closes as the doctor's read_prd closes it: at a heading of its level or higher, or at a level 1-2 heading of
+    a section other than scope. With a doctor lacking those helpers, the first line starting with the id. Comments
+    and fenced code blocks left out."""
+    header, bucket_of, bold_bucket, sections = (doctor.get(k) for k in ("metric_header", "prd_bucket",
+                                                                       "prd_bold_bucket", "sections"))
+    regions = bool(bucket_of and bold_bucket and sections)
+    texts: dict[str, str] = {}
+    rank: dict[str, int] = {}
+    fence, metric, in_table = "", 1, False
+    section, level, depth = None, 0, 0  # as read_prd tracks them
+    bucket, bucket_level = False, 0
+    for line in re.sub(r"(?s)<!--.*?-->", "", prd).splitlines():
+        mark = line.lstrip()[:3]
+        if fence or mark in ("```", "~~~"):
+            fence = "" if mark == fence else (fence or mark)
+            continue
+        if "|" in line:
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if not in_table:  # a table's first row is its header
+                in_table = True
+                metric = next((i for i, c in enumerate(cells) if i and header and header.search(c)), 1)
+                continue
+            iid = cells[0][1:-1] if cells[0].startswith("[") and cells[0].endswith("]") else cells[0]
+            if re.fullmatch(r"MET-\d{3}", iid):
+                texts.setdefault(iid, cells[metric] if metric < len(cells) else "")
+            continue
+        in_table = False
+        if line.startswith("#"):
+            if regions:
+                title, depth = line.lstrip("#").strip(), len(line) - len(line.lstrip("#"))
+                found = next((name for name, words in sections if words.search(title)), None)
+                if depth <= 2 and not (section is not None and depth > level and found in (None, section)):
+                    section, level = found, depth
+                if bucket_of(title):
+                    bucket, bucket_level = True, depth
+                elif bucket and (depth <= bucket_level or (depth <= 2 and found not in (None, "scope"))):
+                    bucket = False
+            continue
+        item = PRD_ITEM_RE.match(line)
+        body = item.group(1) if item else line.lstrip()
+        m = PRD_TEXT_RE.match(body)
+        if not m:
+            if regions and bold_bucket(body)[1]:
+                bucket, bucket_level = True, depth
+            continue
+        iid, text = m.group(1), m.group(2).strip()
+        if not regions:
+            r = 0
+        elif iid.startswith("SC-"):
+            if not bucket:
+                continue
+            r = 0
+        else:
+            r = 0 if section == "journeys" else 1 if item and PRD_WALKS_RE.search(text) else 2
+        if r < rank.get(iid, 3):
+            texts[iid], rank[iid] = text, r
+    return texts
+
+
+def prd_rows(prd: str, doctor: dict | None) -> dict[str, dict]:
+    """The PRD's ids before the stories are matched: id → {id, kind, text, bucket, priority}. With the doctor's
+    read_prd result, its ids in its order, their bucket and priority its own; else the fallback regexes."""
+    rows: dict[str, dict] = {}
+    if doctor is not None:
+        texts = prd_texts(prd, doctor)
+        for iid, value in doctor["scope"].items():
+            bucket, priority = value if isinstance(value, tuple) and len(value) == 2 else ("", "")
+            text = texts.get(iid, "")
+            if (p := re.match(r"\((\w+)\)\s*", text)) and p.group(1) in PRIORITIES:
+                text = text[p.end():]
+            rows[iid] = {"id": iid, "kind": "SC", "text": text, "bucket": str(bucket or "").lower(),
+                         "priority": priority if priority in PRIORITIES else ""}
+        for kind, ids in (("JRN", doctor["journeys"]), ("MET", doctor["metrics"])):
+            for iid in ids:
+                rows[iid] = {"id": iid, "kind": kind, "text": texts.get(iid, ""), "bucket": "", "priority": ""}
+        return rows
+    bucket = ""
+    for line in re.sub(r"(?s)<!--.*?-->", "", prd).splitlines():
+        if line.startswith("#"):
+            bucket = ""
+            continue
+        if m := PRD_BOLD_RE.match(line):  # another bold label leaves its lines in no bucket
+            bucket = next((b for b in BUCKETS if is_named(m.group(1).strip(), b)), "")
+            continue
+        if m := PRD_LINE_RE.match(line):
+            iid, text = m.group(1), m.group(2).strip()
+        elif m := PRD_MET_RE.match(line):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")] + [""]
+            iid, text = m.group(1), cells[1]
+        else:
+            continue
+        if iid in rows:
+            continue
+        kind, priority = iid.split("-")[0], ""
+        if kind == "SC" and (p := re.match(r"\((\w+)\)\s*", text)) and p.group(1) in PRIORITIES:
+            priority, text = p.group(1), text[p.end():]
+        rows[iid] = {"id": iid, "kind": kind, "text": text, "bucket": bucket if kind == "SC" else "",
+                     "priority": priority}
+    return rows
+
+
+def coverage(prd: str, stories: list[dict], doctor: dict | None = None) -> list[dict]:
+    """One row per SC, JRN and MET id of the PRD (scope lines, then journeys, then metrics, each in PRD
+    order; an id defined twice counts once): its text, its bucket and priority (a scope line's), the
+    stories whose `serves` names it as {id, status}, and whether it is uncovered (an In line, a
+    journey or a metric no story serves; the doctor calls the first two errors, a metric a warning).
+    A `serves` that is not a list serves nothing, and neither does an upkeep story (its "upkeep" flag,
+    as the doctor's check_prd skips them; the flag reads the front matter only, not the ledger's
+    agreement the doctor also asks for). `doctor`: the project doctor's read_prd() result
+    (doctor_prd), which decides the ids when given."""
+    rows = prd_rows(prd, doctor)
+    for r in rows.values():
+        r["stories"] = []
+    for st in stories:
+        if st.get("upkeep"):
+            continue
+        serves = st.get("serves")
+        ids = {i for i in serves if isinstance(i, str)} if isinstance(serves, list) else set()
+        for iid in ids & rows.keys():
+            rows[iid]["stories"].append({"id": st["id"], "status": st.get("status", "")})
+    for r in rows.values():
+        r["uncovered"] = not r["stories"] and (r["kind"] in ("JRN", "MET") or r["bucket"] == "in")
+    order = {"SC": 0, "JRN": 1, "MET": 2}
+    return sorted(rows.values(), key=lambda r: order[r["kind"]])
+
+
+def serves_of(meta: dict) -> list[str]:
+    """A story's `serves`: the ids it lists, or none when it lists none or is not a list."""
+    serves = meta.get("serves")
+    return [i for i in serves if isinstance(i, str)] if isinstance(serves, list) else []
+
+
+def is_upkeep(meta: dict) -> bool:
+    """An upkeep story (a harness upgrade, a ledger correction), by its front matter as doctor.py's upkeep_story
+    reads it: such a story serves no PRD line."""
+    return meta.get("upkeep") in UPKEEP and meta.get("risky") is True
 
 
 def split_story(text: str) -> tuple[dict, str]:
@@ -893,6 +1110,7 @@ def collect(root: Path) -> dict:
             "depends_on": list(meta.get("depends_on", [])),
             "gaps": sorted(set(GAP_REF_RE.findall(body)) & open_gaps),
             "path": path.relative_to(root).as_posix(), "body": body, "origin": str(meta.get("origin", "")),
+            "serves": serves_of(meta), "upkeep": is_upkeep(meta),
         })
     # The ledger's stories with no file here (`[ledger] stories` elsewhere, or a branch behind the trunk) are
     # listed too, from their records: the page counts what the ledger counts (one reader).
@@ -910,7 +1128,7 @@ def collect(root: Path) -> dict:
             "depends_on": [d for d in meta.get("depends_on", []) if isinstance(d, str)]
             if isinstance(meta.get("depends_on"), list) else [],
             "gaps": sorted(set(GAP_REF_RE.findall(body)) & open_gaps), "path": rel, "body": body,
-            "origin": str(meta.get("origin", "")),
+            "origin": str(meta.get("origin", "")), "serves": serves_of(meta), "upkeep": is_upkeep(meta),
         })
     by_id = {s["id"]: s for s in stories}
     for s in stories:
@@ -1102,17 +1320,22 @@ def collect(root: Path) -> dict:
     except json.JSONDecodeError:
         plugin_version = ""
 
-    # **In (MVP):** is a heading; other bold lines (**Buyers**) stay text inside In or Out.
+    # **In (MVP):**, **Later:** and **Out:** are headings; other bold lines (**Buyers**) stay text inside them.
     scope = re.sub(r"(?m)^\*\*([^*\n]+?)\*\*\s*$",
-                   lambda m: f"## {m[1]}" if is_named(m[1], "in") or is_named(m[1], "out") else m[0], md_section(prd, "scope"))
-    scope_in = md_section(scope, "in")
-    scope_out = md_section(scope, "out")
+                   lambda m: f"## {m[1]}" if any(is_named(m[1], b) for b in BUCKETS) else m[0], md_section(prd, "scope"))
     counts = {
         "metrics": max(len(table_rows(md_section(prd, "metrics"))) - 1, 0),
-        "in": len(re.findall(r"(?m)^\s*[-*]\s", scope_in)),
-        "out": len(re.findall(r"(?m)^\s*[-*]\s", scope_out)),
+        **{b: len(re.findall(r"(?m)^\s*[-*]\s", md_section(scope, b))) for b in BUCKETS},
         "exceptions": len(re.findall(r"(?m)^\s*\[\[exception\]\]", read(root / ".keelokit/exceptions.toml"))),
     }
+    # A PRD with ids is counted as the project's doctor reads it (a renamed Scope section, a `## KPIs` table); one
+    # without ids, or a project whose doctor has no read_prd, as before.
+    prd_read = doctor_prd(root) if prd else None
+    cov = coverage(prd, stories, prd_read) if prd else []
+    if prd_read is not None and any(r["kind"] == "SC" for r in cov):
+        counts.update({b: sum(r["kind"] == "SC" and r["bucket"] == b for r in cov) for b in BUCKETS})
+    if prd_read is not None and any(r["kind"] == "MET" for r in cov):
+        counts["metrics"] = sum(r["kind"] == "MET" for r in cov)
 
     return {
         "root": root, "name": name, "layout": layout, "gates": gates, "pending": pending,
@@ -1120,6 +1343,7 @@ def collect(root: Path) -> dict:
         "invariants": invariants, "decisions": [d.relative_to(root).as_posix() for d in decisions],
         "stack_doc": read(root / "docs/stack.md"), "diagnosis": read(root / "docs/diagnosis.md"),
         "stories": stories, "by_id": by_id, "epics": epics, "done": done,
+        "coverage": cov,
         "has_commits": has_commits, "first_commit": first_commit, "github": github_base(root),
         "doctor": doctor, "errors": errors, "run": run, "counts": counts,
         "adrs": adrs, "bugbashes": bugbashes, "history": history, "security": security,
@@ -1520,6 +1744,10 @@ details[open]>summary .chev{transform:rotate(225deg) translateY(-2px)}
 table{border-collapse:collapse;width:100%;min-width:520px;font-size:14px;font-variant-numeric:tabular-nums}
 th,td{text-align:left;vertical-align:top;padding:9px 12px 9px 0;border-bottom:1px solid var(--line)}
 th{font:600 11px/1.3 var(--body);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}
+th[scope="row"]{font:inherit;letter-spacing:normal;text-transform:none;color:inherit}
+caption{text-align:left;caption-side:top;padding:0 0 10px;font:600 12px/1.2 var(--body);letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3)}
+.served-by{display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.served{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}
 details.doc{border:1px solid var(--line);border-radius:10px;background:var(--ground)}
 details.doc>summary{list-style:none;cursor:pointer;padding:10px 14px;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 details.doc>summary::-webkit-details-marker{display:none}
@@ -1760,7 +1988,8 @@ def stage_summary(s: dict, stage: dict, t: dict) -> str:
                                       blocking=plural(t, "n_blocking", sum(g["blocking"] for g in s["gaps"])),
                                       inv=plural(t, "n_inv", len(s["invariants"])))
     if sid == "product" and s["prd"]:
-        return t["sum_product"].format(metrics=plural(t, "n_metrics", c["metrics"]), inn=c["in"], out=c["out"])
+        return t["sum_product"].format(metrics=plural(t, "n_metrics", c["metrics"]), inn=c["in"], later=c["later"],
+                                       out=c["out"])
     if sid == "stack":
         apps = s["answers"].get("apps", "")
         apps = apps or md_field(s["stack_doc"], "apps")
@@ -1827,7 +2056,26 @@ def stage_body(s: dict, stage: dict, links: Links, t: dict) -> str:
             parts.append(block(esc(t["docs"]), "".join(doc_block(rel, read(root / rel), links, t) for rel in stage["outputs"])))
     elif sid == "backlog" and s["stories"]:
         parts.append(backlog_block(s, links, t))
+        parts.append(coverage_block(s, t))
     return "".join(parts) or f'<p class="muted">{esc(t["not_yet"])}</p>'
+
+
+def story_label(st: dict, t: dict) -> str:
+    """A story's state as its pill says it: "Done · 0.3.0", "Waits for AUTH-001"."""
+    return {
+        "done": t["story_done"] + (f' · {st["version"]}' if st.get("version") else ""), "ready": t["story_ready"],
+        "progress": t["story_progress"] + (f' · {", ".join(st["branches"])}' if st.get("branches") else ""),
+        "blocked": t["story_blocked"].format(deps=", ".join(st.get("waits", []))),
+        "gap": t["story_gap"].format(gaps=", ".join(st["gaps"])),
+        "unknown": t["story_unknown"],
+    }[st["status"]]
+
+
+def story_pill(st: dict, t: dict) -> str:
+    status = st["status"]
+    why_key = "story_unknown_why" + ("_ledger" if st.get("unknown_kind") == "ledger" else "")
+    why = f' title="{esc(t[why_key])}"' if status == "unknown" else ""
+    return f'<span class="pill {"unk" if status == "unknown" else status}"{why}>{esc(story_label(st, t))}</span>'
 
 
 def story_row(st: dict, links: Links, t: dict, view: str = "") -> str:
@@ -1835,23 +2083,14 @@ def story_row(st: dict, links: Links, t: dict, view: str = "") -> str:
     by epic, a bug bash's history), so only the backlog's copies get an id, one per view:
     story-wave-X and story-epic-X. A link to #story-X lands on the copy in the view showing (UI-2)."""
     status = st["status"]
-    label = {
-        "done": t["story_done"] + (f' · {st["version"]}' if st.get("version") else ""), "ready": t["story_ready"],
-        "progress": t["story_progress"] + (f' · {", ".join(st["branches"])}' if st.get("branches") else ""),
-        "blocked": t["story_blocked"].format(deps=", ".join(st.get("waits", []))),
-        "gap": t["story_gap"].format(gaps=", ".join(st["gaps"])),
-        "unknown": t["story_unknown"],
-    }[status]
     link = ext_link(links.href(st["path"]), links, t, st["path"])
     build = f'<div class="acts">{ask(t["act_build_one"], "/keelokit:build-story " + st["id"], True)}</div>' if status == "ready" else ""
     deps = (f'<p class="muted">{esc(t["depends"])}: ' + ", ".join(f"<code>{esc(d)}</code>" for d in st["depends_on"]) + "</p>") \
         if st["depends_on"] else ""
     anchor = f' id="story-{view}-{esc(st["id"])}"' if view else ""
-    why_key = "story_unknown_why" + ("_ledger" if st.get("unknown_kind") == "ledger" else "")
-    why = f' title="{esc(t[why_key])}"' if status == "unknown" else ""
     return (f'<details class="doc story"{anchor}><summary><span class="sid">{esc(st["id"])}</span>'
             f'<span class="stitle">{esc(st["title"])}</span><span class="epic">{esc(st["epic"])}</span>'
-            f'<span class="pill {"unk" if status == "unknown" else status}"{why}>{esc(label)}</span>{CHEV}</summary>'
+            f'{story_pill(st, t)}{CHEV}</summary>'
             f'<div class="md">{f"<p>{link}</p>" if link else ""}{deps}{build}'
             f'{markdown(st["body"], links, st["path"])}</div></details>')
 
@@ -1900,6 +2139,33 @@ def backlog_block(s: dict, links: Links, t: dict) -> str:
             f'<span class="seg" role="group"><button type="button" data-show="wave" aria-pressed="true">{esc(t["by_wave"])}</button>'
             f'<button type="button" data-show="epic" aria-pressed="false">{esc(t["by_epic"])}</button></span></div>'
             f'<div data-view="wave">{by_wave}</div><div data-view="epic" hidden>{by_epic}</div>{epics_doc}')
+
+
+def coverage_block(s: dict, t: dict) -> str:
+    """PLAN-006: each PRD id (scope line, journey, metric) with the stories that serve it and their state; an In
+    line, a journey or a metric no story serves says so in words, not only in colour, and a Later or Out line with
+    none shows a muted dash. The id is the row's header; a story links to #story-<id>, the copy in the backlog view
+    showing, so the saved view stays. Empty for a PRD without ids."""
+    if not s["coverage"]:
+        return ""
+    rows = []
+    for r in s["coverage"]:
+        where = esc(t["cov_buckets"][r["bucket"]] if r["bucket"] else t["cov_kinds"].get(r["kind"], ""))
+        if r["priority"]:
+            where += f' · <code>{esc(r["priority"])}</code>' if where else f'<code>{esc(r["priority"])}</code>'
+        served = "".join(
+            f'<span class="served"><a href="#story-{esc(x["id"])}"><code>{esc(x["id"])}</code></a> '
+            f'{story_pill(s["by_id"][x["id"]], t)}</span>' if x["id"] in s["by_id"] else
+            f'<span class="served"><code>{esc(x["id"])}</code></span>' for x in r["stories"])
+        if r["uncovered"]:
+            served += f'<span class="pill gap">{esc(t["cov_uncovered"])}</span>'
+        elif not served:
+            served = '<span class="muted">—</span>'
+        rows.append(f'<tr><th scope="row"><span class="tag">{esc(r["id"])}</span></th><td>{inline(r["text"])}</td>'
+                    f'<td>{where}</td><td><div class="served-by">{served}</div></td></tr>')
+    head = "".join(f'<th scope="col">{esc(c)}</th>' for c in t["cov_cols"])
+    return (f'<div class="block"><div class="scroll"><table class="coverage"><caption>{esc(t["cov_caption"])}</caption>'
+            f'<thead><tr>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table></div></div>')
 
 
 def modes_block(s: dict, t: dict) -> str:

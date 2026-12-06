@@ -376,8 +376,8 @@ beneath it. A revert counts only when its change is the reverted commit's invert
 
 | Stage | Skill | Human decides |
 |---|---|---|
-| New product | `project-new`: intake → PRD → stack → skeleton → backlog | context, scope, stack deviations, story order |
-| Existing repo | `project-adopt`: intake → `.keelokit/` + rule mapping → diagnosis → backlog | each exception |
+| New product | `project-new`: intake → context auditor → PRD → context auditor → stack → skeleton → backlog → backlog auditor | context, scope, stack deviations, story order |
+| Existing repo | `project-adopt`: intake → context auditor → `.keelokit/` + rule mapping → diagnosis → backlog → backlog auditor | each exception |
 | Build | `build-story`: contract → verifier's tests → builder → reviewer + breaker → verifier walks the app → rebase, breaker again if main moved → land | product rules the story doesn't define, new invariants |
 | Quality | `check-bugbash`: lenses per dimension → validation → root-cause fixes → a new check per escape | pending product decisions |
 | Security | `check-security`: data map → privacy law per market → threat model → scans → root-cause fixes → a check per class | privacy choices, legal questions |
@@ -385,6 +385,72 @@ beneath it. A revert counts only when its change is the reverted commit's invert
 | Keep up | `harness-upgrade`, `check-health` | rule changes, exceptions |
 
 Reserved for the human always: production deploys, money, legal, deleting data.
+
+Planning has separate roles too, as building does: the agent that wrote a plan doesn't grade it.
+Two read-only agents read it cold before each approval. Both leave the shape to the doctor. Their
+verdicts are judgement, so no doctor check enforces them.
+
+The `context-auditor` reads the context at the end of every intake and the PRD before gate 2. It
+looks for invention, contradictions and gaps without an owner. It also looks for In lines that
+trace to nothing in the context, metrics whose way of measuring can't count them, and users with
+an In line and no journey. It answers as four readers: builder, tester, operator and planner.
+With no PRD yet, the planner is skipped. Its
+verdict is `READY` when there are no findings, `READY WITH GAPS` when the only findings are
+honest, non-blocking gaps, and `NOT READY` otherwise. `READY` also needs every reader to have
+nothing left unanswered. A question a reader can't answer is a gap to log, or `NOT READY` when it
+is essential and no gap holds it.
+
+The `backlog-auditor` reads the backlog before gate 5. It runs the doctor first, then checks what
+the doctor can't see:
+
+- a story that cites an In line its scenarios don't deliver;
+- a dependency on something a later wave creates;
+- touches that miss a path;
+- a dimension its scenarios imply but it doesn't declare, or a declared dimension with only the
+  happy path;
+- a wave order that puts a could before a must.
+
+It judges only the lenses the project's profile gets. A story that introduces anything
+build-story adds a trait for, such as the first table, screen or API app, declares those lenses.
+It sizes stories by the doctor's STORY-1. Its verdict is `READY`, `READY WITH FIXES` or
+`NOT READY`. The next line says how it read the ledger: `READ: complete` or
+`READ: partial — <reason>`. With no `docs/prd.md`, as in an adopted project, it skips the checks
+that need the PRD and says "no PRD: coverage not judged".
+
+Which stories it judges, and how it treats the started ones:
+
+- Before it reads the ledger, it completes the history and fetches the pushed branches. With no
+  `origin`, it reads the local branches and says so, and still runs `ledger.py history` last. If
+  the fetch fails, or `ledger.py history` doesn't say the history is complete, the output says
+  `READ: partial`. Automatic mode stops
+  on any `READ: partial`, whatever the verdict. On a partial read the verdict is never `READY`:
+  each "done state unknown" warning from the doctor is a finding the person accepts by name. The
+  partial read is a finding too, with its reason, and every backlog gate shows the `READ:` line.
+- It judges every story file on disk, drafts included, except those the ledger lists past `ready`.
+- A finding on the content of a story past `ready`, or of one still `unknown`, is a note for the
+  person.
+- A doctor error on a story past `ready` is never a note: it makes the verdict `NOT READY`.
+  `plan-backlog` then shows the ways out: feature mode, or stopping or re-scoping the story.
+- A line no story delivers still counts toward the verdict, even when a started story cites it.
+- `plan-backlog` never drops, deletes or edits a story past `ready`. The auditor checks that its
+  file on disk is unchanged since the round's base: the commit the round started on, after
+  `plan-backlog` fast-forwarded the trunk. A change or a deletion makes the verdict `NOT READY`.
+  A missing file the base never had means the checkout is behind origin. The auditor never
+  compares with the story's branch, where build-story writes.
+
+After the fixes, `plan-intake` and `plan-backlog` run their auditor once more, never a third
+time. The count is per round: a round starts at the draft, at a change the person asks for and at
+a resume. The latest verdict is the one shown and acted on. The person sees it at the gate. On
+`NOT READY` or open findings, they accept each finding by name, never with a bare yes.
+
+Automatic mode approves the context only with no blocking gap open and on `READY` or
+`READY WITH GAPS`. It approves the backlog only on `READY` with no blocking gap open. Any other
+verdict waits for the person, and so does any `READ: partial` line. `project-new`,
+`project-adopt` and `plan-backlog` record that stop in `.keelokit/state.toml`, on every automatic
+run. A resume after a stop starts a new round: the auditor runs again, so the person approves on
+the fresh verdict. The stop stays open until the person approves, and automatic mode never removes
+it. When the person approves after a stop in a feature intake, `plan-backlog` commits the
+amendment and its stories in the same step.
 
 ## Workflows: where the shape of the work is code
 

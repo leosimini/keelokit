@@ -201,6 +201,22 @@ why = "Stories were marked done with acceptance criteria no test exercised."
 enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
 
 [[rule]]
+id = "STORY-1"
+level = "MUST"
+rule = "An open story has a Context with a Does NOT do list, a User story, Acceptance criteria, Testable units and a Definition of done."
+why = "A story without its limits or its testable units reached the builder, who then decided its scope alone."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "backlog/stories"
+
+[[rule]]
+id = "PRD-1"
+level = "MUST"
+rule = "Give every PRD line an id (SC-nnn, JRN-nnn, MET-nnn) and every open story a `serves` list of the ids it delivers: none in Later or Out, and every In line and journey served by a story."
+why = "Nobody could tell whether a must-have line was never planned, or whether a story built something the PRD left out."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
+
+[[rule]]
 id = "SAST-1"
 level = "MUST NOT"
 rule = "Merge code with a Semgrep error finding (injection, unsafe APIs, hard-coded secrets)."
@@ -239,6 +255,22 @@ level = "MUST"
 rule = "Prove every invariant a done story keeps (INV-nnn in docs/context/domain.md) with an active test whose title cites its id, of the kind its class calls for."
 why = "Money, quotas and notices broke in ways no scenario described; the rules that must always hold were never tested as rules."
 enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks", "review:verifier"]
+
+[[rule]]
+id = "QUAL-1"
+level = "MUST"
+rule = "Give every quality target in docs/context/constraints.md an id (NFR-nnn), [MUST] or [SHOULD], a number and `check: test`, `monitor` or `review`; list it in `nfrs` on each story that can break it, and prove each `check: test` target a done story lists with an active test whose title cites its id."
+why = "No stage before the story said how many people, how fast or how much data loss was fine, so each story invented its own budget, or none."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/context/constraints.md"
+
+[[rule]]
+id = "JRN-1"
+level = "MUST"
+rule = "Walk every key journey (JRN-nnn in docs/prd.md) whose serving stories are all done with an active end-to-end test whose title cites its id."
+why = "Each story's scenarios passed on their own, and nobody walked the journey they made up from its first step to its last."
+enforced_by = ["script:.keelokit/bin/doctor.py", "ci:checks"]
+when = "docs/prd.md"
 
 [[rule]]
 id = "CRIT-1"
