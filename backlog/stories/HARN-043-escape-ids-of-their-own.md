@@ -1,0 +1,99 @@
++++
+id = "HARN-043"
+epic = "HARN"
+title = "The epic's escape ids that main took meanwhile get ids of their own"
+wave = 47
+depends_on = ["HARN-042"]
+touches = [".keelokit/bin/doctor.py", "template/.keelokit/bin/doctor.py", ".keelokit/bin/ledger.py", "template/.keelokit/bin/ledger.py", ".keelokit/guard-allow.toml", "CHANGELOG.md", "docs/escapes.md", "backlog/stories/HARN-002-lint-enforcer.md", "backlog/stories/HARN-027-risky-work-under-an-open-story.md", "backlog/stories/LEDGER-014-ledger-sees-swarm-deliveries.md", "backlog/stories/PLAN-001-prd-scope-traced-to-stories.md", "backlog/stories/PLAN-002-quality-targets-and-journeys-proven.md", "tests/test_breaker.py", "tests/test_doctor_lint.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_ledger_swarm.py", "backlog/stories/HARN-043-escape-ids-of-their-own.md"]
+dimensions = ["dx", "integrity"]
+invariants = ["INV-006"]
+risky = true
++++
+## Context
+The PLAN epic and the last rounds of HARN-002, HARN-027 and LEDGER-014 logged escape rows ESC-614 to ESC-942 on a
+branch that has not reached main yet, and their stories cite ESC-943 to ESC-985 for findings. Meanwhile main logged
+ESC-850 to ESC-860 (HARN-039) and ESC-900 to ESC-912 (HARN-040), and HARN-041's branch logs ESC-940 to ESC-961. Both
+sides used the same numbers for different escapes, so "ESC-858" would name two bugs once the branch lands. Main's rows
+stay as logged (HARN-029), so this branch's side moves: every one of those 46 ids, in its rows and wherever this
+branch cites it (doctor and ledger comments and messages, tests, stories, the changelog, guard-allow.toml's QA-4
+reason), takes an id from ESC-1047 up, in order. The other coordinator was told this branch holds ESC-1000 to ESC-1099
+and asked to log from ESC-1100 up.
+
+| Was | Is |
+|---|---|
+| ESC-850 | ESC-1047 |
+| ESC-851 | ESC-1048 |
+| ESC-852 | ESC-1049 |
+| ESC-853 | ESC-1050 |
+| ESC-854 | ESC-1051 |
+| ESC-855 | ESC-1052 |
+| ESC-856 | ESC-1053 |
+| ESC-857 | ESC-1054 |
+| ESC-858 | ESC-1055 |
+| ESC-859 | ESC-1056 |
+| ESC-860 | ESC-1057 |
+| ESC-900 | ESC-1058 |
+| ESC-901 | ESC-1059 |
+| ESC-902 | ESC-1060 |
+| ESC-903 | ESC-1061 |
+| ESC-904 | ESC-1062 |
+| ESC-905 | ESC-1063 |
+| ESC-906 | ESC-1064 |
+| ESC-907 | ESC-1065 |
+| ESC-908 | ESC-1066 |
+| ESC-909 | ESC-1067 |
+| ESC-910 | ESC-1068 |
+| ESC-911 | ESC-1069 |
+| ESC-912 | ESC-1070 |
+| ESC-940 | ESC-1071 |
+| ESC-941 | ESC-1072 |
+| ESC-942 | ESC-1073 |
+| ESC-943 | ESC-1074 |
+| ESC-944 | ESC-1075 |
+| ESC-945 | ESC-1076 |
+| ESC-946 | ESC-1077 |
+| ESC-947 | ESC-1078 |
+| ESC-948 | ESC-1079 |
+| ESC-949 | ESC-1080 |
+| ESC-950 | ESC-1081 |
+| ESC-951 | ESC-1082 |
+| ESC-952 | ESC-1083 |
+| ESC-953 | ESC-1084 |
+| ESC-954 | ESC-1085 |
+| ESC-955 | ESC-1086 |
+| ESC-956 | ESC-1087 |
+| ESC-957 | ESC-1088 |
+| ESC-958 | ESC-1089 |
+| ESC-959 | ESC-1090 |
+| ESC-960 | ESC-1091 |
+| ESC-961 | ESC-1092 |
+
+Does NOT do: renumber a row or a citation main already holds, change any behaviour (only the id text changes; the
+doctor and ledger copies change alike), rewrite commit messages (history keeps the old ids; this table maps them), or
+add a doctor check for duplicate escape ids (main's log already holds ESC-429 to ESC-454 twice, from before HARN-029).
+
+## User story
+As the maintainer, I want every escape id to name one bug, so that a citation in code, a test or a story leads to the
+row it means.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] No escape id the branch adds is one main or HARN-041 holds
+  Given docs/escapes.md on this branch and on main
+  Then no row this branch adds has an id in ESC-850..860, ESC-900..912 or ESC-940..961
+  And no file this branch changes cites one of those ids, except main's own rows and stories
+
+Scenario: [S2] Only the ids changed
+  Given the diff of this story's renumbering commit
+  Then every changed line differs from its old self only by the ids of the table above
+```
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| the ids and the diff | manual | the coordinator's check script and the breaker round |
+
+## Definition of done
+`scripts/verify.sh` green, both scenarios checked, `Story: HARN-043` trailer on the completing commit.
+
+## Breaker rounds
