@@ -86,7 +86,7 @@ Three facts shape the process:
    head, recorded in the story's `## Breaker rounds`, and `Story:` on a completing commit that only
    records the round (a risky change in it would need a round of its own). Never
    `No-story: release`: that trailer covers only the release files, so the ledger reports
-   RISKY_NO_STORY. HARN-030 did it for 0.17.0.
+   RISKY_NO_STORY. HARN-030 did it for 0.17.0, HARN-045 for 0.18.0.
 7. Review the sites, and take the chance to improve their wording:
    - [keelokit.com](https://keelokit.com) (`leosimini/keelokit.com`, deploys from `main` on
      Vercel). Its "Latest release" line updates by itself, because it reads the `release`
