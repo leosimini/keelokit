@@ -179,6 +179,19 @@ Round 8, the coordinator's fixes:
 - Past the depth of three script levels, a script word that still names git refuses (and counts as a git the guard
   can't name), in every scan.
 
+Round 9, the coordinator's positive list (replacing round 7's and round 8's reading of every word holding a blank):
+- A text is read as a script only where a program runs it (`script_texts`): a shell's words after an option cluster
+  holding c (any options between, -o and -O taking a value); eval's words joined; trap's action; the -c or --command
+  operand of su, runuser, flock, sudo, doas, script and the like; env -S; find's -exec and -ok commands; what xargs,
+  parallel and watch run; an interpreter's -c or -e program, its strings and calls on lines of their own; the value
+  of an editor, pager or prompt variable and of GIT_CONFIG_VALUE_*; a --command= or --exec= value, rebase's -x;
+  git's own -c values. echo and printf operands, and here-strings, are scripts only where the line feeds them into a
+  shell or an interpreter, by a pipe or a here-string (`fed_texts`).
+- A heredoc body is read only where its line holds a shell or an interpreter that may read it (`scan_text`); a body a
+  cat writes or git reads as a message is no script.
+- Each text's scripts are worked out once, across both readings of its words, and each is read once per depth; the
+  scripts read again are bounded at about eight times the command, past which the command is refused (SCRIPTS_WHY).
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -214,6 +227,8 @@ Known limitations (fail-closed, or no worse than main):
   aliases defined in an earlier call, scripts) is judged as far as the rules above reach; what still gets through
   that way is one class, open on main too. Backstop: the hook-side story in the backlog (the commit hook judging the
   commit object and the reference transaction, CI re-scanning with the base branch's guard).
+- Programs outside the runner list (round 9): a text another program runs (a make target, a task runner, a CI
+  tool, a script file) is not read as a script; the hook-side story in the backlog is its backstop.
 - Over-block (round 6): a git config write of an alias whose value names config or init anywhere (an alias for
   `log --grep=config` included) is refused; a line mentioning a location key word with a git whose subcommand is
   unknown to the guard (a user alias) is refused unless that segment is a plain read.
@@ -331,3 +346,11 @@ Known limitations (fail-closed, or no worse than main):
   - Plain fail-opens: a redirection glued to git or one of its options, read only one way by the location rules
     (ESC-967); an inline command behind NAME= or --opt= in a quoted word (ESC-968); the scans stopped reading past
     the depth cap and called the line clean (ESC-969).
+- Round 9 · head 690665f68978810699cb27080c3ff2866cf143d6 · 1 plain fail-open (a shell option ending in m hid the script, from round 8), 1 everyday over-block class (non-git words and here-doc bodies read as scripts, from round 7), 1 speed over budget (script texts re-read per reading and depth), 0 regressions · fixed in the commit that records this round
+  - The coordinator's cold breaker: 60,612 differential inputs, 0 regressions against main; round 8's three fixes
+    confirmed.
+  - The fail-open: round 8's message rule skipped the word after any option ending in m, a shell's included
+    (ESC-970). The over-block class: every word holding a blank and every heredoc body was read as a script, so a
+    pull request text, a grep pattern or a message file written with cat was refused (ESC-971). Both are replaced by
+    the runner list above. Speed: script texts were read again per reading and per depth, 93 s at 80 KB; they are
+    worked out once per text and read once per depth, under a byte budget, at main's speed (ESC-972).

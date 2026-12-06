@@ -324,6 +324,42 @@ class LocationTest(unittest.TestCase):
                     self.assertTrue(self.refused(cmd))
         self.assertTrue(self.refused("trap \"eval 'sh -c \\\"echo git config core.bare true | bash\\\"'\" EXIT"))
 
+    def test_HARN_041_S1_S2_S6_round_9_a_shell_option_ending_in_m_hides_no_script(self):
+        for cmd in ("bash -c -m 'git config core.bare true'", "sh -c -m 'git --work-tree=w commit -m x'",
+                    "bash -c -m 'git init --bare .git'", "GIT_WORK_TREE=w bash -c -m 'git commit -m x'",
+                    "GIT_INDEX_FILE=/tmp/i sh -c -m 'git commit -m x'", "bash -xm -c 'git config core.bare true'",
+                    "bash -c -e -m 'git config core.bare true'", "trap \"bash -c -m 'git config core.bare true'\" EXIT",
+                    "eval \"sh -c -m 'git config core.bare true'\"",
+                    "echo \"bash -c -m 'git config core.bare true'\" | sh",
+                    "bash -o errexit -c 'git config core.bare true'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_9_the_runner_list_reads_what_programs_run(self):
+        # Round 9, the coordinator's positive list: what a shell, eval, trap, su or flock -c, script -c, env -S,
+        # find -exec, xargs, watch, an interpreter's -c, an editor or prompt variable, or git's own -c runs.
+        for cmd in ("su -c 'git config core.bare true'", "flock /tmp/l -c 'git init --bare .git'",
+                    "script -q -c 'git --work-tree=w commit -m x' /dev/null", "find . -exec git config core.bare true \\;",
+                    "python3 -c 'import os; os.system(\"git config core.bare true\")'", "watch 'git config core.bare true'",
+                    "env -S 'git config core.bare true'", "git -c core.editor='git config core.bare true #' commit",
+                    "bash <<<'git config core.bare true'", "cat <<EOF | bash\ngit config core.bare true\nEOF",
+                    "bash <<'EOF'\ngit init --bare .git\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_round_9_everyday_words_and_heredoc_bodies_are_no_scripts(self):
+        for cmd in ('gh pr create --title "fix: git init --bare fixture" --body x',
+                    'gh pr comment 60 --body "run git config core.hooksPath .githooks once"',
+                    'echo "Run git config core.hooksPath .githooks once per clone"', 'grep -rn "git init --bare" docs',
+                    "sed -n '/git config core.bare/p' docs/design.md", 'rg "git config core.worktree" .',
+                    'git grep "git config core.bare"', 'git log -S "git init --bare"', 'git log -G "git config core.bare"',
+                    "awk '/git config core.bare/' f", "printf 'git config core.bare true\\n' > notes.txt",
+                    'git commit -F - <<< "fix: git config core.bare true breaks CI"',
+                    "cat > /tmp/msg.txt <<'EOF'\nfix: git config core.bare true and git init --bare\nEOF\n"
+                    "git commit -F /tmp/msg.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -394,6 +430,18 @@ class LocationTest(unittest.TestCase):
                     "git --git-dir \"$GD\" log --format='%H$'", "GIT_DIR=/tmp/g git log --format='%H %s'"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S5_round_9_nested_inline_scripts_are_read_once(self):
+        # Round 9: script texts were read again per reading and per depth (93 s at 80 KB); each is read once now.
+        code = ("import sys, shlex; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "t = 'C=' + 'x ' * 40000\n"
+                "for i in range(3): t = chr(65 + i) + '=env ' + shlex.quote(t) + ' z'\n"
+                "s = 'echo --work-tree; git init; git config core.bare; echo a\\\\\\nb; env ' + shlex.quote(t)\n"
+                "guard.bash_problem(s, [])\n")
+        r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], text=True, capture_output=True, timeout=30,
+                           env=self.env())
+        self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_HARN_041_S5_each_segment_is_read_once(self):
         # Round 1: whether a segment holds an expansion outside quotes was worked out once per git word in it.

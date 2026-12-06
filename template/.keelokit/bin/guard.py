@@ -1515,6 +1515,7 @@ LOCATION_BUILT_WHY = ("QA-2: on a line that names another git directory, work tr
                       "program the shell builds ($…, `…`, a glob) can't be checked (HARN-041); spell it out")
 
 
+@functools.lru_cache(maxsize=1 << 14)
 def is_git_name(word: str) -> bool:
     return Path(re.split(r"[&|;(!{]", OPENERS.sub("", word))[-1]).name == "git"
 
@@ -1792,7 +1793,7 @@ def built_name_problem(cmd: str) -> str | None:
     flat = re.sub(r"['\"\\]", "", cmd)
     braces = "{" in flat and bool(BRACE_BUILDS.search(flat))
     nameref = not braces and ("$" in cmd or "`" in cmd) and bool(NAMEREF_ANY.search(flat))
-    if (braces or nameref) and SETTER_ANY.search(flat) and hooked_somewhere(cmd, 0):
+    if (braces or nameref) and SETTER_ANY.search(flat) and hooked_somewhere(scan_text(cmd), 0):
         return LOCATION_BUILT_WHY
     return None
 
@@ -1820,7 +1821,7 @@ def built_setter_problem(cmd: str) -> str | None:
         if any(re.search(r"[$`]", n) for n in setter_names(words)):
             found = True
             break
-    return LOCATION_BUILT_WHY if found and hooked_somewhere(cmd, 0) else None
+    return LOCATION_BUILT_WHY if found and hooked_somewhere(scan_text(cmd), 0) else None
 
 
 def location_problem(cmd: str) -> str | None:
@@ -1830,16 +1831,17 @@ def location_problem(cmd: str) -> str | None:
     anywhere on it. A line that names another location (an option or a variable, as text) refuses a git whose
     subcommand or options the shell builds, and a program that runs a script. Commands without that text are not
     read further."""
+    budget_start(cmd)
     if why := built_name_problem(cmd) or built_option_problem(cmd) or built_setter_problem(cmd):
         return why
-    if re.search(r"(?i)\b(?:init|clone)\b", re.sub(r"['\"\\]", "", cmd)) and (why := init_scan(cmd)):
+    if re.search(r"(?i)\b(?:init|clone)\b", re.sub(r"['\"\\]", "", cmd)) and (why := init_scan(scan_text(cmd))):
         return why
     flat = re.sub(r"['\"\\]", "", cmd)
     if not LOCATION_TEXT.search(flat) and not ("{" in flat and BRACE_BUILDS.search(flat)) and \
             not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", flat)) and \
             not re.search(r"\b(?:init|clone)\b", flat):
         return None
-    text = without_heredoc_bodies(cmd)
+    text = scan_text(cmd)
     flat = braced(re.sub(r"['\"\\]", "", text))
     named, env = flat is None or bool(LOCATION_TEXT.search(flat)), sets_location(text)
     if named or env:
@@ -1849,7 +1851,7 @@ def location_problem(cmd: str) -> str | None:
         if any(expands(OPTION_VALUE.sub("", t)) for t in (cmd, text)) or \
                 re.search(r"(?:^|[\s;&|(])(?:\S*/)?(?:xargs|parallel)(?=$|[\s;&|)])", cmd):
             return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
-        if not hooked_somewhere(cmd, 0):
+        if not hooked_somewhere(scan_text(cmd), 0):
             named = env = False  # a mention or a setting alone, with no git that runs hooks: only moved gits judged
     return location_scan(text, named, env, 0)
 
@@ -1863,16 +1865,28 @@ def hooked_somewhere(text: str, depth: int) -> bool:
         for words in word_lists(segment):
             if hooked_words(words, depth):
                 return True
-    return False
+    if depth >= MAX_SCRIPT_DEPTH:
+        return deep_git(text)
+    scripts = text_scripts(text)  # round 9: each script the text runs, once (round 2: `<<<'git …'`)
+    return scripts is None or any(hooked_somewhere(t, depth + 1) for t in scripts)
+
+
+def script_scan(text: str, depth: int, scan, why: str):
+    """Round 9: the scripts a text runs, each read by `scan` once at the next depth; past the depth a script that
+    names git refuses with `why`, and a spent budget refuses (SCRIPTS_WHY)."""
+    if depth >= MAX_SCRIPT_DEPTH:
+        return why if deep_git(text) else None
+    scripts = text_scripts(text)
+    if scripts is None:
+        return SCRIPTS_WHY
+    for t in scripts:
+        if found := scan(t, depth + 1):
+            return found
+    return None
 
 
 def hooked_words(words: list[str], depth: int) -> bool:
     if any(BUILT_WORD.search(w) for w in words):
-        return True
-    if depth >= MAX_SCRIPT_DEPTH:
-        if deep_git(words):
-            return True
-    elif any(hooked_somewhere(t, depth + 1) for t in script_texts(words)):  # round 2: `<<<'git …'`
         return True
     feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in words)
     for k, w in enumerate(words):
@@ -1893,34 +1907,179 @@ def hooked_words(words: list[str], depth: int) -> bool:
         kept[lead] not in ("[", "[[")
 
 
-MESSAGE_OPTIONS = {"-m", "--message", "--grep", "-F", "--file"}
 MAX_SCRIPT_DEPTH = 3
+SCRIPT_SHELLS = SHELLS | {"ash", "mksh", "fish", "tcsh", "csh", "busybox"}
+SHELL_TAKES = {"-o", "+o", "-O", "+O"}
+COMMAND_C = {"su", "runuser", "flock", "sudo", "doas", "script", "sg", "newgrp", "capsh"}
+WORDS_RUN = {"xargs", "parallel", "watch"}
+INLINE_VARS = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL", "PAGER", "GIT_PAGER", "MANPAGER",
+               "PROMPT_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "SSH_ASKPASS",
+               "GIT_PROXY_COMMAND", "BASH_ENV", "ENV", "LESSOPEN", "LESSCLOSE", "GIT_CONFIG_PARAMETERS"}
+STDIN_SCRIPT = re.compile(r"(?:^|[\s|;&(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|tcsh|csh|busybox|python[\d.]*|"
+                          r"perl|ruby|node|php|deno|source|\.|eval|xargs|parallel)(?=$|[\s;&|)<])")
+FED_PIPE = re.compile(r"\|&?\s*(?:\S*/)?(?:sudo\s+)?(?:\S*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|tcsh|csh|busybox|"
+                      r"python[\d.]*|perl|ruby|node|php|deno|source|eval|xargs|parallel)(?=$|[\s;&|)])")
+SCRIPTS_WHY = ("QA-2: this command holds more nested scripts than the guard reads in its budget (HARN-041); write the "
+               "script to a file and run that, or split the command")
+
+
+def interpreter_lines(script: str) -> str:
+    """An interpreter's -c/-e program read for the shell commands it may run: each quoted string or parenthesised
+    call on a line of its own (round 9)."""
+    return re.sub(r"[\"'()`;]", "\n", script)
 
 
 def script_texts(words: list[str]) -> list[str]:
-    """The words of these that may be scripts a program runs (round 8): each word holding a blank, its redirection
-    operators stripped, and, when its first token holds `=` (an inline command behind NAME= or --opt=), also the text
-    after that first `=`. A message is never run: the operand of -m, --message, --grep, -F or --file (separate, glued,
-    or after a short cluster ending in m) is no script (substitutions in it are judged by the expansion readings)."""
-    out = []
+    """Round 9, the coordinator's positive list: the texts of these words that a program runs as a script. A shell's
+    words after an option cluster holding c; eval's words joined; trap's action; the -c or --command operand of su,
+    runuser, flock, sudo, doas, script and the like; env -S; find's -exec and -ok commands; what xargs, parallel and
+    watch run; an interpreter's -c or -e program; an editor, pager or prompt variable's value (INLINE_VARS,
+    GIT_CONFIG_VALUE_*); a --command= or --exec= value, rebase's -x; git's own -c values. A message, a pattern or any
+    other program's operand is no script (programs outside the runner list: a known limitation)."""
+    out: list[str] = []
+    n = len(words)
+    names = [re.sub(r"^[({!]+", "", w).rsplit("/", 1)[-1] for w in words]
+    rebase = "rebase" in words
     for j, w in enumerate(words):
-        if not any(c.isspace() for c in w):
-            continue
-        prev = words[j - 1] if j else ""
-        if prev in MESSAGE_OPTIONS or re.fullmatch(r"-[A-Za-z]*m", prev) or \
-                re.match(r"(?:--message=|--grep=|--file=|-m)", w):
-            continue
-        text = REDIRECTION.sub("", w)
-        out.append(text)
-        first = text.split()[0] if text.split() else ""
-        if "=" in first:
-            out.append(text.partition("=")[2])
-    return out
+        name = names[j]
+        if name in SCRIPT_SHELLS:
+            k, has_c = j + 1, False
+            while k < n and words[k][:1] in "-+" and words[k] not in ("-", "--"):
+                has_c = has_c or bool(re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", words[k]))
+                k += 2 if words[k] in SHELL_TAKES else 1
+            if has_c:
+                out += words[k:k + 1] + [x for x in words[k + 1:] if re.search(r"\s", x)]
+        elif name == "eval":
+            out.append(" ".join(words[j + 1:]))
+        elif name == "trap":
+            out += [x for x in words[j + 1:] if not x.startswith("-")][:1]
+        elif name in COMMAND_C:
+            for k in range(j + 1, n):
+                x = words[k]
+                if (x in ("-c", "--command", "--session-command") or re.fullmatch(r"-[A-Za-z]*c", x)) and k + 1 < n:
+                    out.append(words[k + 1])
+                elif re.match(r"--(?:session-)?command=", x):
+                    out.append(x.partition("=")[2])
+        elif name == "env":
+            for k in range(j + 1, n):
+                x = words[k]
+                if x in ("-S", "--split-string") and k + 1 < n:
+                    out.append(words[k + 1])
+                elif m := re.fullmatch(r"--split-string=(.*)|-[a-zA-Z0-9]*S(.+)", x, re.S):
+                    out.append(m.group(1) if m.group(1) is not None else m.group(2))
+        elif name == "find":
+            k = j + 1
+            while k < n:
+                if words[k] in ("-exec", "-execdir", "-ok", "-okdir"):
+                    e = k + 1
+                    while e < n and words[e] not in (";", "+"):
+                        e += 1
+                    out.append(" ".join(words[k + 1:e]))
+                    k = e
+                k += 1
+        elif name in WORDS_RUN:
+            out.append(" ".join(words[j + 1:]))
+        elif INTERPRETERS.fullmatch(name):
+            for k in range(j + 1, n - 1):
+                if words[k] in ("-c", "-e", "-E", "--eval", "-p", "--print") or re.fullmatch(r"-[A-Za-z]*[ceE]", words[k]):
+                    out.append(interpreter_lines(words[k + 1]))
+        if (m := ASSIGNMENT.fullmatch(OPENERS.sub("", w))) and \
+                (m.group(1).upper() in INLINE_VARS or re.fullmatch(r"(?i)GIT_CONFIG_VALUE_\d+", m.group(1))):
+            out.append(m.group(3))
+        if re.match(r"--(?:command|exec)=", w):
+            out.append(w.partition("=")[2])
+        if rebase and w in ("-x", "--exec") and j + 1 < n:
+            out.append(words[j + 1])
+        if is_git_name(w):
+            k = j + 1
+            while k < n and words[k].startswith("-"):
+                if words[k] in ("-c", "--config-env") and k + 1 < n:
+                    out.append(words[k + 1].partition("=")[2])
+                    k += 2
+                    continue
+                if words[k].startswith("--config-env="):
+                    out.append(words[k].partition("=")[2].partition("=")[2])
+                k += 1
+    return [t for t in (REDIRECTION.sub("", x) for x in out) if t.strip()]
 
 
-def deep_git(words: list[str]) -> bool:
-    """Round 8: past the depth the scans read, a script word that still names git refuses (fail-closed)."""
-    return any("git" in re.sub(r"['\"\\]", "", t).lower() for t in script_texts(words))
+def fed_texts(text: str) -> list[str]:
+    """Round 9: echo and printf operands, and here-strings, are scripts only where the line feeds them into a shell
+    or an interpreter: by a pipe, or a here-string given to one."""
+    out: list[str] = []
+    piped = bool(FED_PIPE.search(text))
+    for segment in segments(text):
+        for words in word_lists(segment):
+            names = [re.sub(r"^[({!]+", "", w).rsplit("/", 1)[-1] for w in words]
+            if piped:
+                for j, name in enumerate(names):
+                    if name in ("echo", "printf"):
+                        out.append(" ".join(x for x in words[j + 1:] if not x.startswith("-") or " " in x))
+            if any(nm in SCRIPT_SHELLS or nm in ("source", ".", "eval", "xargs", "parallel") or INTERPRETERS.fullmatch(nm)
+                   for nm in names):
+                for j, w in enumerate(words):
+                    if w == "<<<" and j + 1 < len(words):
+                        out.append(words[j + 1])
+                    elif w.startswith("<<<") and len(w) > 3:
+                        out.append(w[3:])
+    return [t for t in out if t.strip()]
+
+
+_SCRIPT_CACHE: dict[str, list[str]] = {}
+_BUDGET = [0, 0]  # bytes read again, limit
+
+
+def budget_start(cmd: str) -> None:
+    """A fail-closed bound on the script text the scans read again (round 9): about eight times the command."""
+    _BUDGET[0], _BUDGET[1] = 0, max(8 * len(cmd), 1 << 16)
+    if len(_SCRIPT_CACHE) > 4096:  # the scripts of a text don't change: kept across the rules and readings
+        _SCRIPT_CACHE.clear()
+
+
+def text_scripts(text: str) -> list[str] | None:
+    """Every script the text's segments run, across both readings of their words, deduplicated, once per text; None
+    once the budget is spent (round 9: work no longer multiplies per reading and depth)."""
+    if text in _SCRIPT_CACHE:
+        return _SCRIPT_CACHE[text]
+    found: list[str] = []
+    for segment in segments(text):
+        for words in word_lists(segment):
+            found += script_texts(words)
+    found += fed_texts(text)
+    found = list(dict.fromkeys(found))
+    _BUDGET[0] += sum(len(t) for t in found)
+    if _BUDGET[1] and _BUDGET[0] > _BUDGET[1]:
+        return None
+    _SCRIPT_CACHE[text] = found
+    return found
+
+
+def deep_git(text: str) -> bool:
+    """Round 8: past the depth the scans read, a script that still names git refuses (fail-closed)."""
+    scripts = text_scripts(text)
+    return scripts is None or any("git" in re.sub(r"['\"\\]", "", t).lower() for t in scripts)
+
+
+def scan_text(cmd: str) -> str:
+    """The command as the scans read it (round 9): a heredoc body is kept, on lines of its own, only where its line
+    holds a shell or an interpreter that may read it; any other body (a file a cat writes, a message git reads) is
+    dropped."""
+    out: list[str] = []
+    lines, i = cmd.split("\n"), 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(line)
+        i += 1
+        starts = list(HEREDOC_START.finditer(line))
+        keep = bool(starts) and bool(STDIN_SCRIPT.search(line))
+        for m in starts:
+            end = m.group(3)
+            while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
+                if keep:
+                    out.append(lines[i])
+                i += 1
+            i += 1
+    return "\n".join(out)
 
 
 def punct_words(segment: str) -> list[str]:
@@ -1934,14 +2093,15 @@ def punct_words(segment: str) -> list[str]:
         return re.sub(r"['\"\\]", "", segment).split()
 
 
-def word_lists(segment: str) -> list[list[str]]:
+@functools.lru_cache(maxsize=1 << 12)
+def word_lists(segment: str) -> tuple[list[str], list[str]]:
     """Both readings of a segment's words (round 7): as the shell joins them (`2>x` one word) and with unquoted
     punctuation split off (`core)` two words). A check refuses if either reading does."""
     try:
         plain = shlex.split(segment, posix=True)
     except ValueError:
         plain = re.sub(r"['\"\\]", "", segment).split()
-    return [plain, punct_words(segment)]
+    return (plain, punct_words(segment))  # cached (round 9): callers only read it
 
 
 def init_scan(text: str, depth: int = 0) -> str | None:
@@ -1953,13 +2113,6 @@ def init_scan(text: str, depth: int = 0) -> str | None:
             moves = [False] * (len(words) + 1)
             for k in range(len(words) - 1, -1, -1):
                 moves[k] = moves[k + 1] or init_moves(words[k])
-            if depth >= MAX_SCRIPT_DEPTH:
-                if deep_git(words):
-                    return LOCATION_OPTION_WHY
-            else:
-                for t in script_texts(words):
-                    if why := init_scan(t, depth + 1):
-                        return why
             for k, w in enumerate(words):
                 if any(c.isspace() for c in w):
                     continue
@@ -1967,7 +2120,7 @@ def init_scan(text: str, depth: int = 0) -> str | None:
                     _, sub, _ = git_call(words, k, False)
                     if sub in ("init", "clone"):
                         return LOCATION_OPTION_WHY
-    return None
+    return script_scan(text, depth, init_scan, LOCATION_OPTION_WHY)
 
 
 def init_moves(word: str) -> bool:
@@ -1987,6 +2140,9 @@ def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
         for words in word_lists(segment):
             if why := location_words(words, loose, named, env, depth):
                 return why
+    if named or env:
+        return script_scan(text, depth, lambda t, d: location_scan(t, named, env, d),
+                           LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY)
     return None
 
 
@@ -2019,14 +2175,6 @@ def location_words(words: list[str], loose: bool, named: bool, env: bool, depth:
                 return LOCATION_ENV_WHY
         elif env and not any(c.isspace() for c in w) and Path(OPENERS.sub("", w)).name.startswith("git-"):
             return LOCATION_ENV_WHY
-    if named or env:
-        if depth >= MAX_SCRIPT_DEPTH:
-            if deep_git(words):
-                return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
-        else:
-            for t in script_texts(words):
-                if why := location_scan(t, named, env, depth + 1):
-                    return why
     if not (named or env):
         return None
     if env and any(re.search(r"\$\(|`|[<>]\(", w) for w in words):
@@ -2064,22 +2212,15 @@ def config_location_problem(cmd: str) -> str | None:
     flat = re.sub(r"['\"\\]", "", cmd).lower()
     if not (re.search(r"worktree|bare|hookspath", flat) or re.search(r"(?<![\w.-])core(?![\w.-])", flat)):
         return None
-    return config_location_scan(cmd, 0)
+    budget_start(cmd)
+    return config_location_scan(scan_text(cmd), 0)
 
 
 def config_location_scan(text: str, depth: int) -> str | None:
     for segment in segments(text):
         if config_call(segment) and not CONFIG_PLAIN_READ.fullmatch(segment):
             return CONFIG_WRITE_WHY
-        words = word_lists(segment)[0]
-        if depth >= MAX_SCRIPT_DEPTH:
-            if deep_git(words):
-                return CONFIG_WRITE_WHY
-        else:
-            for t in script_texts(words):
-                if why := config_location_scan(t, depth + 1):
-                    return why
-    return None
+    return script_scan(text, depth, config_location_scan, CONFIG_WRITE_WHY)
 
 
 KNOWN_GIT = LOCATION_SAFE | HOOKED_GIT | {
@@ -2125,7 +2266,8 @@ def config_write_problem(cmd: str) -> str | None:
     plain read."""
     if not re.search(r"(?i)config", cmd):
         return None
-    return config_write_scan(cmd, 0)
+    budget_start(cmd)
+    return config_write_scan(scan_text(cmd), 0)
 
 
 def config_write_scan(text: str, depth: int) -> str | None:
@@ -2133,18 +2275,10 @@ def config_write_scan(text: str, depth: int) -> str | None:
     word), and inside each word holding a blank (a script), to a depth of three. Each segment's first config call
     takes every word after it, so the scan stops there (round 7: linear)."""
     for segment in segments(text):
-        lists = word_lists(segment)
-        if depth >= MAX_SCRIPT_DEPTH:
-            if deep_git(lists[0]):
-                return CONFIG_WRITE_WHY
-        else:
-            for t in script_texts(lists[0]):
-                if why := config_write_scan(t, depth + 1):
-                    return why
-        for words in lists:
+        for words in word_lists(segment):
             if why := config_write_words(words):
                 return why
-    return None
+    return script_scan(text, depth, config_write_scan, CONFIG_WRITE_WHY)
 
 
 def config_write_words(words: list[str]) -> str | None:
