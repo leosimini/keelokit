@@ -677,3 +677,61 @@ class UnitShardTest(unittest.TestCase):
                 r = self.shard(*args)
                 self.assertEqual(r.returncode, 2)
                 self.assertIn("usage", r.stderr)
+
+
+class Harn043EscapeIdsOfTheirOwn(unittest.TestCase):
+    """HARN-043 moved the PLAN epic's escape ids that main took meanwhile to ids of their own (ESC-1001 to ESC-1018
+    and ESC-1047 to ESC-1092), by the table in its story file. Its checks ran by hand; these run them as tests."""
+    STORY = ROOT / "backlog/stories/HARN-043-escape-ids-of-their-own.md"
+    RENUMBERING = "b1bdf6acaa627f49d4221fa4bfb7e713a1556047"
+    HISTORICAL_REPEATS = range(429, 455)  # main's log holds ESC-429 to ESC-454 twice, from before HARN-029
+
+    def table(self):
+        pairs = re.findall(r"(?m)^\| ESC-(\d+) \| ESC-(\d+) \|$", self.STORY.read_text())
+        self.assertEqual(len(pairs), 64, "HARN-043's table maps 64 ids")
+        return {int(was): int(now) for was, now in pairs}
+
+    def rows(self):
+        return re.findall(r"(?m)^\| ESC-(\d+) \|(.*)$", (ROOT / "docs/escapes.md").read_text())
+
+    def test_HARN_043_S1_HARN_044_S1_no_escape_id_is_logged_twice_and_each_renumbered_row_is_logged_once(self):
+        from collections import Counter
+        count = Counter(int(n) for n, _ in self.rows())
+        twice = sorted(n for n, k in count.items() if k > 1 and n not in self.HISTORICAL_REPEATS)
+        self.assertEqual(twice, [], "an escape id with two rows names two bugs")
+        mapped = self.table()
+        self.assertEqual({n: count[n] for n in mapped.values() if count[n] > 1}, {})
+        self.assertEqual([n for n in range(1047, 1074) if count[n] != 1], [],
+                         "the rows HARN-043 renumbered are each logged once under their new id")
+        self.assertTrue(set(range(1047, 1074)) <= set(mapped.values()))
+
+    def test_HARN_043_S2_HARN_044_S2_the_renumbering_changed_only_the_ids_and_its_rows_hold_no_markup(self):
+        mapped = self.table()
+        for n, text in self.rows():
+            if 1047 <= int(n) <= 1073:
+                with self.subTest(row=f"ESC-{n}"):
+                    self.assertFalse(set("<>&") & set(text), "main's judge refuses <, > and & in a new row (ESC-818)")
+        # The story file itself is left out: that commit wrote its table.
+        shown = subprocess.run(["git", "show", "--format=", "--unified=0", self.RENUMBERING, "--", ".",
+                                f":(exclude){self.STORY.relative_to(ROOT).as_posix()}"],
+                               cwd=ROOT, capture_output=True, text=True)
+        if shown.returncode != 0:
+            if os.environ.get("CI"):
+                self.fail(f"HARN-043's renumbering commit {self.RENUMBERING} is not in the history: CI fetches it whole")
+            self.skipTest("needs HARN-043's renumbering commit in the history (a shallow clone lacks it)")
+
+        def renumber(line):
+            return re.sub(r"\bESC([-_])(\d+)(?!\d)",
+                          lambda m: f"ESC{m.group(1)}{mapped.get(int(m.group(2)), m.group(2))}", line)
+
+        changed, old, new = 0, [], []
+        for line in shown.stdout.splitlines() + ["@@"]:
+            if line.startswith(("@@", "diff ")):
+                self.assertEqual([renumber(x) for x in old], new, "a hunk changed more than the ids")
+                changed += len(new)
+                old, new = [], []
+            elif line.startswith("-") and not line.startswith("---"):
+                old.append(line[1:])
+            elif line.startswith("+") and not line.startswith("+++"):
+                new.append(line[1:])
+        self.assertGreater(changed, 500, "the renumbering touched hundreds of lines")
