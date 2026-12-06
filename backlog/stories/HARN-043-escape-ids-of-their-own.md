@@ -102,7 +102,7 @@ row it means.
 Scenario: [S1] No escape id the branch adds is one main or HARN-041 holds
   Given docs/escapes.md on this branch and on main
   Then no row this branch adds has an id in ESC-850..860, ESC-900..912 or ESC-940..979
-  And no file this branch changes cites one of those ids, except main's own rows and stories and
+  And no file this branch changes cites one of those ids, as ESC-<n> or as the ESC_<n> of a test name, except main's own rows and stories and
     .keelokit/guard-allow.toml's QA-4 reason (left for Leo)
 
 Scenario: [S2] Only the ids changed
