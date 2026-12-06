@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.18.0 — 2026-12-06
 
 - **The guard refuses git pointed at another git directory, work tree or index (HARN-041).** A git command that runs
   the project's hooks or writes history (commit, merge, rebase, cherry-pick, revert, am, pull, push, an alias, any
