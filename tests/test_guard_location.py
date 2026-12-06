@@ -404,6 +404,97 @@ class LocationTest(unittest.TestCase):
                 small, big = (work("git config user.name x; " + unit * k) for k in (400, 800))
                 self.assertLess(big / small, 2.4)
 
+    PAYLOADS = ("git config core.bare true", "git --work-tree=w commit -m x", "GIT_INDEX_FILE=i git commit -m x",
+                "git init --bare .git")
+
+    def test_HARN_041_S1_S2_S6_round_11_echo_piped_with_no_blank_after_the_pipe_is_read(self):
+        for payload in self.PAYLOADS:
+            for cmd in (f"echo '{payload}'|sh", f"echo '{payload}'|bash", f"echo '{payload}'|&sh",
+                        f"echo '{payload}'|/bin/sh", f"printf '{payload}'|sh"):
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_11_compound_commands_redirections_and_comments_after_the_pipe_hide_no_shell(self):
+        p = "git config core.bare true"
+        for cmd in (f"echo '{p}' | (true; sh)", f"echo '{p}' | {{ true; sh; }}", f"echo '{p}' | if true; then sh; fi",
+                    f"echo '{p}' | while true; do sh; done", f"echo '{p}' | for i in 1; do sh; done",
+                    f"echo '{p}' | until false; do sh; done", f"echo '{p}' | 2>&1 sh", f"echo '{p}' | nice 2>&1 sh",
+                    f"echo '{p}' | 0<&0 sh", f"echo '{p}' | # c\nsh", f"echo '{p}' | command . /dev/stdin",
+                    f"echo '{p}' | X=1 . /dev/stdin", f"{{ true; sh; }} <<< '{p}'", f"if true; then sh; fi <<< '{p}'",
+                    f"{{ true; sh; }} <<EOF\n{p}\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_11_stdin_shells_of_the_su_family_are_receivers(self):
+        p = "git config core.bare true"
+        for cmd in (f"echo '{p}' | newgrp", f"echo '{p}' | sg root", f"echo '{p}' | sudo -s", f"echo '{p}' | sudo --shell",
+                    f"echo '{p}' | sudo -u root -s", f"sudo -s <<< '{p}'", f"echo '{p}' | runuser -u me",
+                    f"sudo -s <<EOF\n{p}\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_11_abbreviated_long_options_carry_the_script(self):
+        p = "git config core.bare true"
+        for cmd in (f"env --split '{p}'", f"env --sp '{p}'", f"env --split-str='{p}'", f"env -i --split '{p}'",
+                    f"su --comm '{p}'", f"su --comm='{p}'", f"su --session-comm '{p}'", f"runuser --com '{p}'",
+                    f"script -q --comm '{p}' /dev/null", f"script -q --comm='{p}' /dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_round_11_everyday_pipes_and_message_heredocs_pass(self):
+        for cmd in ('gh pr create --title "fix: git init --bare fixture" --body x',
+                    'gh pr comment 60 --body "run git config core.hooksPath .githooks once"',
+                    'grep -rn "git init --bare" docs', "sed -n '/git config core.bare/p' f",
+                    'rg "git config core.worktree" .', "git log | grep sh", "ps aux | grep bash", "history | grep su",
+                    "printf 'core.bare\\n' | grep -c core", "echo x | sudo tee /etc/f", "echo y | script_runner.py",
+                    "ls | xargs wc -l", 'git commit -F - <<< "fix: git config core.bare true breaks CI"',
+                    "git commit -F - <<'EOF'\nfix: git config core.bare true\nEOF",
+                    "cat > /tmp/msg.txt <<'EOF'\nfix: git config core.bare true and git init --bare\nEOF\n"
+                    "git commit -F /tmp/msg.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S5_round_11_a_pipe_before_many_brackets_or_blanks_is_decided_in_time(self):
+        # Round 11: a pattern over the raw text after a pipe was quadratic in brackets or blanks (30 s at 4 KB).
+        # As the long-line test: the whole guard in a subprocess bounded within the hook budget, no clock read here.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "pre, piece, post = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(pre + piece * (16_000 // len(piece)) + post, [])\n")
+        for pre, piece, post in (("git config user.name x; echo x |", "(", ""),
+                                 ("git config user.name x; echo x |", " ", ""),
+                                 ("git config user.name x; echo x |", "( ", ""),
+                                 ('git config user.name x; git commit -m "echo x |', "(", '"')):
+            with self.subTest(pre=pre, piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}\0{post}",
+                                   text=True, capture_output=True, timeout=30, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_HARN_041_S5_round_11_shell_option_runs_and_traps_take_linear_work(self):
+        # Round 11: each shell word inside a run of -o or -O values read the run again (93 s at 80 KB), and each trap
+        # built the rest of the words. Counted in Python lines run, the work must about double with the repeats.
+        guard = self.module()
+
+        def work(cmd: str) -> int:
+            n = [0]
+
+            def trace(frame, event, arg):
+                if event == "line":
+                    n[0] += 1
+                return trace
+            guard._SCRIPT_CACHE.clear()
+            guard.word_lists.cache_clear()
+            sys.settrace(trace)
+            try:
+                guard.bash_problem(cmd, [])
+            finally:
+                sys.settrace(None)
+            return n[0]
+        for unit in ("sh -o ", "bash -O ", "trap "):
+            with self.subTest(unit=unit):
+                small, big = (work("git config user.name x; " + unit * k) for k in (400, 800))
+                self.assertLess(big / small, 2.15)
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):

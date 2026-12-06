@@ -200,6 +200,16 @@ Round 10, the coordinator's fixes:
   interpreter, a piped echo) is read at its first word only, since a later one falls inside its range; the script
   bytes are counted against the budget while they are collected.
 
+Round 11, the coordinator's fed rule and fixes:
+- The fed texts (echo and printf operands, here-strings, heredoc bodies) are read on the line's words, never by a
+  pattern over the raw text: echo and printf where a word after the line's first pipe names a receiver, here-strings
+  and heredoc bodies where a word of the line does, by basename, inside compound commands, groups, redirections and
+  comments. Receivers: the shells, the interpreters, `.` and source, eval, su, runuser, sudo, doas, newgrp, sg,
+  capsh, script and the runners (env, xargs, parallel, watch and the like).
+- A long option that carries a script (env's --split-string, su's and runuser's --command and --session-command,
+  script's --command) is read in any prefix getopt accepts, glued after `=` or as the next word.
+- A shell's option run is read once (its values are no shells); trap takes its next word without building the rest.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -254,6 +264,8 @@ Known limitations (fail-closed, or no worse than main):
 - Over-block (round 4): a git config read of these keys with a redirection on the same call (`2>/dev/null`) is no
   plain read and is refused: a word shaped like a redirection is kept as an operand, since a quoted one is git's.
   Drop the redirection, or redirect the whole command from a group.
+- Over-block (round 11, the coordinator's call): a line that echoes a location command with a receiver word after
+  a pipe is refused, even where the receiver only reads the output (`… >> f && ps aux | grep bash`).
 - Over-block: `--work-tree .` on its own (without `--git-dir .git`) is refused, since from a subdirectory it moves the
   work tree, and the hooks with it.
 
@@ -373,3 +385,11 @@ Known limitations (fail-closed, or no worse than main):
     fixes confirmed. The fail-opens: the pipe rule took only sudo before the shell (ESC-973); env -S read only glued
     to its value (ESC-974). Speed: each repeated runner word read the words to the end, 103 s at 40 KB; now linear,
     at main's speed (ESC-975).
+- Round 11 · head 6a0473ab61593f4eed813d670a8ca7f46dc016c9 · 5 plain fail-open (echo piped with no blank after the pipe; compound commands, redirections and comments after the pipe; stdin shells of the su family; abbreviated long options; fed text rule rebuilt on words), 2 speed over budget (fed pipe regex on parentheses; shell option runs), 0 regressions · fixed in the commit that records this round
+  - The fed rule, the coordinator's decision: echo and printf operands are read where a word after the line's first
+    pipe names a receiver, here-strings and heredoc bodies where any word of the line does, on the line's words by
+    basename; a line that echoes a location command with a receiver word after a pipe is refused (an accepted
+    over-block).
+  - The coordinator's cold breaker: about 60,000 differential inputs, 0 regressions against main; round 10's three
+    fixes confirmed. ESC-976 to ESC-979. Seen while measuring, pre-existing and outside this story: a pipe followed
+    by many opening braces takes about 1.5 s at 16 KB on main and on head alike (one of main's settings rules).

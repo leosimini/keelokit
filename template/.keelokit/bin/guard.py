@@ -1915,11 +1915,11 @@ WORDS_RUN = {"xargs", "parallel", "watch"}
 INLINE_VARS = {"GIT_EDITOR", "GIT_SEQUENCE_EDITOR", "EDITOR", "VISUAL", "PAGER", "GIT_PAGER", "MANPAGER",
                "PROMPT_COMMAND", "GIT_EXTERNAL_DIFF", "GIT_SSH_COMMAND", "GIT_SSH", "GIT_ASKPASS", "SSH_ASKPASS",
                "GIT_PROXY_COMMAND", "BASH_ENV", "ENV", "LESSOPEN", "LESSCLOSE", "GIT_CONFIG_PARAMETERS"}
-STDIN_SCRIPT = re.compile(r"(?:^|[\s|;&(])(?:\S*/)?(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|tcsh|csh|busybox|python[\d.]*|"
-                          r"perl|ruby|node|php|deno|source|\.|eval|xargs|parallel)(?=$|[\s;&|)<])")
-FED_PIPE = re.compile(r"\|&?[\s({]*(?:(?:source|\.)(?=$|[\s;&|)}])|[^|;&\n]*?(?:^|(?<=[\s({]))(?:\S*/)?(?:sh|bash|zsh|dash|"
-                      r"ksh|ash|mksh|fish|tcsh|csh|busybox|python[\d.]*|perl|ruby|node|php|deno|eval|xargs|parallel|su|"
-                      r"script)(?=$|[\s;&|)}]))")  # round 10: behind any wrapper or group; `.` and source lead it
+# Round 11, the coordinator's fed rule: programs that may read a script on their standard input, matched by basename
+# on the line's words (never a pattern over the raw text).
+RECEIVERS = SCRIPT_SHELLS | COMMAND_C | WORDS_RUN | {".", "source", "eval", "env", "su", "runuser", "sudo", "doas",
+                                                     "newgrp", "sg", "capsh", "script"}
+PIPE_WORD = re.compile(r"[();<&]*\|&?[();<>&]*")
 SCRIPTS_WHY = ("QA-2: this command holds more nested scripts than the guard reads in its budget (HARN-041); write the "
                "script to a file and run that, or split the command")
 
@@ -1928,6 +1928,16 @@ def interpreter_lines(script: str) -> str:
     """An interpreter's -c/-e program read for the shell commands it may run: each quoted string or parenthesised
     call on a line of its own (round 9)."""
     return re.sub(r"[\"'()`;]", "\n", script)
+
+
+def long_value(words: list[str], k: int, *options: tuple[str, int]) -> str | None:
+    """Round 11: the value of a long option given as any prefix GNU getopt accepts (at least `least` characters, the
+    shortest unique one or fewer, read fail-closed), glued after `=` or as the next word; None if words[k] is none."""
+    name, eq, value = words[k].partition("=")
+    for full, least in options:
+        if len(name) >= least and full.startswith(name):
+            return value if eq else (words[k + 1] if k + 1 < len(words) else None)
+    return None
 
 
 def script_texts(words: list[str]) -> list[str]:
@@ -1947,13 +1957,15 @@ def script_texts(words: list[str]) -> list[str]:
         new = kind not in seen
         seen.add(kind)
         return new
+    taken = 0  # round 11: the words a shell's option run took as options or values are no shells themselves
     for j, w in enumerate(words):
         name = names[j]
-        if name in SCRIPT_SHELLS:
+        if name in SCRIPT_SHELLS and j >= taken:
             k, has_c = j + 1, False
             while k < n and words[k][:1] in "-+" and words[k] not in ("-", "--"):
                 has_c = has_c or bool(re.fullmatch(r"[-+][A-Za-z]*c[A-Za-z]*", words[k]))
                 k += 2 if words[k] in SHELL_TAKES else 1
+            taken = k
             if has_c:
                 out += words[k:k + 1]
                 if first("shell"):
@@ -1962,21 +1974,23 @@ def script_texts(words: list[str]) -> list[str]:
             if first("eval"):
                 out.append(" ".join(words[j + 1:]))
         elif name == "trap":
-            out += [x for x in words[j + 1:] if not x.startswith("-")][:1]
+            out += [x for x in (next((words[k] for k in range(j + 1, n) if not words[k].startswith("-")), ""),) if x]
         elif name in COMMAND_C and first("command_c"):
             for k in range(j + 1, n):
                 x = words[k]
-                if (x in ("-c", "--command", "--session-command") or re.fullmatch(r"-[A-Za-z]*c", x)) and k + 1 < n:
+                if re.fullmatch(r"-[A-Za-z]*c", x) and k + 1 < n:
                     out.append(words[k + 1])
-                elif re.match(r"--(?:session-)?command=", x):
-                    out.append(x.partition("=")[2])
+                elif (v := long_value(words, k, ("--command", 3), ("--session-command", 4))) is not None:
+                    out.append(v)
         elif name == "env" and first("env"):
             for k in range(j + 1, n):
                 x = words[k]
-                if (x == "--split-string" or re.fullmatch(r"-[a-zA-Z0-9]*S", x)) and k + 1 < n:  # round 10: -iS
+                if re.fullmatch(r"-[a-zA-Z0-9]*S", x) and k + 1 < n:  # round 10: -iS
                     out.append(words[k + 1])
-                elif m := re.fullmatch(r"--split-string=(.*)|-[a-zA-Z0-9]*S(.+)", x, re.S):
-                    out.append(m.group(1) if m.group(1) is not None else m.group(2))
+                elif m := re.fullmatch(r"-[a-zA-Z0-9]*S(.+)", x, re.S):
+                    out.append(m.group(1))
+                elif (v := long_value(words, k, ("--split-string", 3))) is not None:
+                    out.append(v)
         elif name == "find" and first("find"):
             k = j + 1
             while k < n:
@@ -2014,11 +2028,34 @@ def script_texts(words: list[str]) -> list[str]:
     return [t for t in (REDIRECTION.sub("", x) for x in out) if t.strip()]
 
 
+def line_words(text: str) -> list[str]:
+    """The text's words for the fed rule (round 11): unquoted punctuation (`|`, `;`, `&`, parentheses, redirections)
+    split off, newlines and comments as blanks, compound commands and groups included; an unbalanced quote falls back
+    to splitting at blanks and punctuation."""
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split, lex.commenters = True, ""
+        return list(lex)
+    except ValueError:
+        return re.findall(r"[();<>|&]+|[^\s();<>|&]+", re.sub(r"['\"\\]", "", text))
+
+
+def receiver(word: str) -> bool:
+    """A word naming a program that may run its standard input as a script (RECEIVERS, an interpreter), by basename."""
+    name = re.sub(r"[;)}]+$", "", re.sub(r"^[({!]+", "", word)).rsplit("/", 1)[-1]
+    return name in RECEIVERS or bool(INTERPRETERS.fullmatch(name))
+
+
 def fed_texts(text: str) -> list[str]:
-    """Round 9: echo and printf operands, and here-strings, are scripts only where the line feeds them into a shell
-    or an interpreter: by a pipe, or a here-string given to one."""
+    """Round 11, the coordinator's fed rule: echo and printf operands are scripts where a word after the line's first
+    pipe names a receiver; here-strings where any word of the line does (heredoc bodies: `scan_text`)."""
     out: list[str] = []
-    piped = bool(FED_PIPE.search(text))
+    words_all = line_words(text)
+    pipe = next((i for i, w in enumerate(words_all) if PIPE_WORD.fullmatch(w) and "||" not in w), None)
+    piped = pipe is not None and any(receiver(w) for w in words_all[pipe + 1:])
+    here = "<<<" in text and any(receiver(w) for w in words_all)
+    if not piped and not here:
+        return []
     for segment in segments(text):
         for words in word_lists(segment):
             names = [re.sub(r"^[({!]+", "", w).rsplit("/", 1)[-1] for w in words]
@@ -2026,8 +2063,7 @@ def fed_texts(text: str) -> list[str]:
                 j = next((j for j, name in enumerate(names) if name in ("echo", "printf")), None)
                 if j is not None:
                     out.append(" ".join(x for x in words[j + 1:] if not x.startswith("-") or " " in x))
-            if any(nm in SCRIPT_SHELLS or nm in ("source", ".", "eval", "xargs", "parallel") or INTERPRETERS.fullmatch(nm)
-                   for nm in names):
+            if here:
                 for j, w in enumerate(words):
                     if w == "<<<" and j + 1 < len(words):
                         out.append(words[j + 1])
@@ -2088,7 +2124,7 @@ def scan_text(cmd: str) -> str:
         out.append(line)
         i += 1
         starts = list(HEREDOC_START.finditer(line))
-        keep = bool(starts) and bool(STDIN_SCRIPT.search(line))
+        keep = bool(starts) and any(receiver(w) for w in line_words(line))  # round 11: on the line's words
         for m in starts:
             end = m.group(3)
             while i < len(lines) and (lines[i].lstrip("\t") if m.group(1) else lines[i]) != end:
