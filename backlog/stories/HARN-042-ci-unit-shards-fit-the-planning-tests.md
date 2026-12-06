@@ -4,7 +4,7 @@ epic = "HARN"
 title = "CI's unit shards fit the planning stories' tests"
 wave = 46
 depends_on = ["HARN-038"]
-touches = [".github/workflows/ci.yml", "scripts/unit_shard.py", "tests/test_scripts.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", ".keelokit/critical.toml", "CHANGELOG.md", "backlog/stories/HARN-042-ci-unit-shards-fit-the-planning-tests.md"]
+touches = [".github/workflows/ci.yml", "scripts/unit_shard.py", "tests/test_scripts.py", "tests/test_doctor_prd.py", "tests/test_doctor_prd_more.py", "tests/test_doctor_quality.py", "tests/test_doctor_quality_more.py", "tests/test_guard.py", "tests/test_guard_trusted.py", ".keelokit/critical.toml", "CHANGELOG.md", "backlog/stories/HARN-042-ci-unit-shards-fit-the-planning-tests.md"]
 dimensions = ["dx"]
 invariants = []
 risky = true
@@ -18,11 +18,16 @@ test_doctor_story_shape 46 s, test_dashboard_coverage 22 s, test_feature_intake 
 Two of them exceed a whole shard alone, and the files the table lacks weigh their size, so every split of nine is
 over 360 s (test_scripts' HARN-001, HARN-037 and HARN-038 shard tests fail).
 
+test_guard measured about 358 s at table speed after HARN-034's breaker rounds, so it is split along its classes too.
+
 The rule is more shards, never a longer timeout, and a module too slow for one shard is split along its tests.
 
 Does NOT do: change any test's assertions or titles (tests move between files only, unchanged), move a test that
 holds skip, only or fixme fixture text out of tests/test_doctor_quality.py (its QA-4 allow names that path), touch the
-template (generated projects don't shard their unit tests), or change branch protection (main has none).
+template (generated projects don't shard their unit tests), or change branch protection (main has none). No test
+with secret-shaped fixture text leaves tests/test_guard.py (guard-allow.toml's SEC-1 entry names that path).
+Nor does it edit docs/escapes.md: a row stays as logged (HARN-029), so a row that names a moved test by its old
+file keeps that file; the test's name finds it.
 
 ## User story
 As the maintainer, I want the unit job split so that every shard keeps its margin under the 10-minute timeout with
@@ -33,7 +38,8 @@ the planning stories' tests in, so that CI stays green for real and no job is cu
 Scenario: [S1] No test module outweighs a shard
   Given SECONDS in scripts/unit_shard.py, with every changed or new test file measured alone
   Then no tests/test_*.py weighs more than 300 s
-  And tests/test_doctor_prd.py and tests/test_doctor_quality.py are split along their tests, every test kept once
+  And tests/test_doctor_prd.py, tests/test_doctor_quality.py and tests/test_guard.py are split along their tests,
+  every test kept once
 
 Scenario: [S2] The unit job runs the shard count that fits
   Given .github/workflows/ci.yml

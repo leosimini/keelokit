@@ -550,13 +550,17 @@ class UnitShardTest(unittest.TestCase):
 
     # HARN-042: the files the PLAN stories and the last breaker rounds added or grew, each measured alone.
     MEASURED_FOR_HARN_042 = ("test_doctor_prd", "test_doctor_prd_more", "test_doctor_quality",
-                             "test_doctor_quality_more", "test_doctor_story_shape", "test_dashboard_coverage",
-                             "test_feature_intake", "test_planning_audits", "test_template_update", "test_breaker",
-                             "test_dashboard", "test_doctor", "test_doctor_lint", "test_ledger_swarm")
-    # The two files split along their tests, as git held them just before the split (blob ids, so a rebase keeps them):
-    # every test they defined runs exactly once from the files that took them.
-    SPLIT_FOR_HARN_042 = {"test_doctor_prd": "478c8f25a73ea1178d0f63b2e8c0500af28cddc1",
-                          "test_doctor_quality": "6f680a158a3850ebc91a59a1533dcdb564198611"}
+                             "test_doctor_quality_more", "test_guard", "test_guard_trusted", "test_doctor_story_shape",
+                             "test_dashboard_coverage", "test_feature_intake", "test_planning_audits",
+                             "test_template_update", "test_breaker", "test_dashboard", "test_doctor",
+                             "test_doctor_lint", "test_ledger_swarm")
+    # The files split along their tests, as git held them just before the split (blob ids, so a rebase keeps them), and
+    # the file that took the rest: every test they defined runs exactly once from the two.
+    SPLIT_FOR_HARN_042 = {
+        "test_doctor_prd": ("478c8f25a73ea1178d0f63b2e8c0500af28cddc1", "test_doctor_prd_more"),
+        "test_doctor_quality": ("6f680a158a3850ebc91a59a1533dcdb564198611", "test_doctor_quality_more"),
+        "test_guard": ("47bc475dabc490af5f1fb17b6c09bc4fec76c3c4", "test_guard_trusted"),
+    }
 
     def loaded_test_names(self, module: str) -> list[str]:
         """The test methods unittest runs from tests/<module>.py, one entry per run (a TestCase with tests imported
@@ -574,9 +578,10 @@ class UnitShardTest(unittest.TestCase):
         return [i.rsplit(".", 1)[1] for i in ids]
 
     def test_HARN_042_S1_no_test_module_outweighs_a_shard_and_the_split_files_keep_every_test_once(self):
-        """test_doctor_prd (609 s alone) and test_doctor_quality (419 s) each outweighed a whole 360 s shard, and the
-        files the table lacked weighed their size: every changed or new file is measured, none weighs more than 300 s,
-        and the two slow ones are split along their tests, each of their tests kept, run exactly once."""
+        """test_doctor_prd (609 s alone) and test_doctor_quality (419 s) each outweighed a whole 360 s shard, test_guard
+        (about 358 s after HARN-034's rounds) nearly did, and the files the table lacked weighed their size: every
+        changed or new file is measured, none weighs more than 300 s, and the three slow ones are split along their
+        tests, each of their tests kept, run exactly once."""
         import ast
         from collections import Counter
         sys.path.insert(0, str(ROOT / "scripts"))
@@ -591,7 +596,7 @@ class UnitShardTest(unittest.TestCase):
         weight = unit_shard.weights(list((ROOT / "tests").glob("test_*.py")))
         heavy = {m: round(w) for m, w in weight.items() if w > 300}
         self.assertEqual(heavy, {}, "a module over 300 s leaves a shard no room: split it along its tests")
-        for old, blob in self.SPLIT_FOR_HARN_042.items():
+        for old, (blob, new) in self.SPLIT_FOR_HARN_042.items():
             with self.subTest(split=old):
                 shown = subprocess.run(["git", "cat-file", "-p", blob], cwd=ROOT, capture_output=True, text=True)
                 if shown.returncode != 0:
@@ -603,7 +608,7 @@ class UnitShardTest(unittest.TestCase):
                           if isinstance(f, ast.FunctionDef) and f.name.startswith("test")]
                 self.assertGreater(len(before), 100, old)
                 self.assertEqual(len(before), len(set(before)), old)
-                ran = Counter(n for module in (old, old + "_more") for n in self.loaded_test_names(module))
+                ran = Counter(n for module in (old, new) for n in self.loaded_test_names(module))
                 self.assertEqual({n: ran[n] for n in before if ran[n] != 1}, {}, "each test runs once, none lost")
 
     def test_HARN_042_S2_ci_runs_fourteen_unit_shards_each_within_six_minutes(self):

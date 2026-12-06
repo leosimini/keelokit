@@ -29,8 +29,8 @@ name = "guard"
 why = "Decides which tool calls and commits an agent may make: a missed condition lets a whole class of call through."
 paths = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py"]
 mutate = "template/.keelokit/bin/guard.py"
-tests = ["tests/test_guard.py", "tests/test_guard_settings.py", "tests/test_guard_corrections.py", "tests/test_guard_mutants.py",
-         "tests/test_guard_commit_tree.py"]
+tests = ["tests/test_guard.py", "tests/test_guard_trusted.py", "tests/test_guard_settings.py", "tests/test_guard_corrections.py",
+         "tests/test_guard_mutants.py", "tests/test_guard_commit_tree.py"]
 sample = 4 # 1 mutant in 4: see the 95% interval above
 
 [[area]]

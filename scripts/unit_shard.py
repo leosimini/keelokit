@@ -37,9 +37,11 @@ PATTERN = "test_*.py"
 # HARN-027 and LEDGER-014, each alone, two at a time, where test_ledger took 266 s and 274 s, scaled to this table's
 # 245 s and rounded up: test_doctor, test_breaker, test_ledger_swarm, test_dashboard (in Chromium, as CI runs it) and
 # test_doctor_lint (an empty npm cache), the files the table lacked, and test_doctor_prd (593 s alone) and
-# test_doctor_quality (401 s) after each was split along its tests into a _more file, each half measured the same way).
+# test_doctor_quality (401 s) after each was split along its tests into a _more file, each half measured the same way;
+# then test_guard, 410 s alone where test_ledger took 281 s (about 358 s here) after HARN-034's rounds, split along its
+# classes into test_guard_trusted, both halves measured the same way where test_ledger took 270 s and 279 s).
 SECONDS = {
-    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 97, "test_breaker": 88, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 233, "test_run_local": 105, "test_guard": 307, "test_guard_settings": 124,
+    "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 97, "test_breaker": 88, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 233, "test_run_local": 105, "test_guard": 259, "test_guard_settings": 124,
     "test_verify": 80, "test_dashboard": 106, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
     "test_ux_gate": 10, "test_first_commit": 12, "test_landing": 6, "test_verify_plan": 3, "test_process": 3,
     "test_scripts": 2, "test_session_titles": 1, "test_release": 1, "test_ci": 1, "test_workflows": 0.5,
@@ -47,7 +49,7 @@ SECONDS = {
     "test_doctor_lint": 206, "test_doctor_lint_presets": 165, "test_guard_commit_tree": 30, "test_doctor_switches": 85,
     "test_doctor_prd": 272, "test_doctor_prd_more": 290, "test_doctor_quality": 198, "test_doctor_quality_more": 194,
     "test_doctor_story_shape": 42, "test_dashboard_coverage": 23, "test_template_update": 13, "test_feature_intake": 3,
-    "test_planning_audits": 0.5,
+    "test_planning_audits": 0.5, "test_guard_trusted": 92,
 }
 
 
