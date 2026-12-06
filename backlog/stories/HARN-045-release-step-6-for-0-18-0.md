@@ -43,3 +43,14 @@ Scenario: [S1] CI tests the upgrade from v0.18.0
 completing commit, its breaker round recorded below.
 
 ## Breaker rounds
+- Round 1 · head dc69c89496449fba9f7c9206bede5238b1821d27 · clean
+  - Probes: /tmp/breaker1-HARN-045/probes/complete.sh (this completing commit, with the repo's hooks on: accepted;
+    `ledger.py check --ci` exits 0 with only warnings already on main), land.sh (merged into main with a merge
+    commit: ledger and doctor --ci green, DOC-2 passes), controls.sh (no round is BREAKER_MISSING, a round on e6ea9e8
+    or a completing commit that edits ci.yml is BREAKER_STALE, an unknown head is BREAKER_BAD_ENTRY, so the clean
+    result is not vacuous), update_from.sh (the CI row's own `scripts/test-template.sh --update-from v0.18.0
+    --no-install`: no conflicts, the UPG-001 upkeep commit, the v0.18.0 judge and the ledger walk pass). DOC-2 fails
+    on e6ea9e8 and passes on dc69c89 (also with CI=1); `tests.test_template_update` and HARN-030's tests pass; ci.yml's
+    diff is the one row and v0.18.0's template matches the head's. Not attempted: verify.sh in full, the install and
+    `pnpm verify` of the "Template (update from v0.18.0)" job (CI runs them). Caveat taken: land with a merge commit,
+    so the round's head stays on main.
