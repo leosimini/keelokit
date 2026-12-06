@@ -19,7 +19,7 @@ the environment variables GIT_WORK_TREE and GIT_DIR; the guard scrubs GIT_* from
 GIT_OBJECT_DIRECTORY and GIT_COMMON_DIR on a commit likewise make git write what the guard never read. HARN-032 recorded
 this as its "Hookless commits" residual (ESC-940).
 
-What this story does NOT do:
+Does NOT do:
 - Judge `git -C <dir>`: it changes directory, and the hooks are that repository's own (see Known limitations).
 - Follow linked worktrees made with `git worktree add`, variables set by a script the command runs, or the pre-commit
   side (see Known limitations).
@@ -168,6 +168,17 @@ Round 7, the coordinator's fixes, all fail-closed:
 - S5: each segment's first config call takes every word after it, so the config scan stops there; the init check is
   worked out once per segment.
 
+Round 8, the coordinator's fixes:
+- S3 (an everyday over-block from round 7): a message is never read as a script: the operand of -m, --message,
+  --grep, -F or --file (separate, glued, or after a short cluster ending in m) is skipped by every script reading;
+  substitutions in it are judged by the expansion readings.
+- S1/S2: the location rules and the gate read both readings of the words too, so a redirection glued to git or to one
+  of its options hides nothing (an option taking a redirection as its value counts as moved).
+- S1/S2/S6: a script word whose first token holds `=` (an inline command behind NAME= or --opt=, an editor or a
+  prompt command, a rebase exec) is also read from the text after that `=`, in all five script readings.
+- Past the depth of three script levels, a script word that still names git refuses (and counts as a git the guard
+  can't name), in every scan.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -188,8 +199,7 @@ Known limitations (fail-closed, or no worse than main):
   quotes, a glob, a brace list or xargs is refused, read-only git's included (`x=$(git --git-dir=/x status)`, `echo
   $GIT_DIR` next to a commit, a commit message heredoc there that holds one): put the value in a literal, or write
   the message to a file and use `-F <file>`. On a line with a hook-running git, a word holding a blank is read again
-  as a script. A commit message given with
-  `-m` that names a git with a location option is refused: write the message to a file and use `-F <file>`. A git with an unquoted
+  as a script, except a message (round 8: the operand of -m, --message, --grep, -F or --file). A git with an unquoted
   expansion among its options before a hook-running word (`git -C $dir commit`) is refused on any line: quote it.
 - Data decoded and fed to a shell or xargs (printf escapes, base64), and shell aliases defined on the line, can build
   these words where no reading sees them; on main too (round 1, sent to the backlog).
@@ -315,3 +325,9 @@ Known limitations (fail-closed, or no worse than main):
   - One fail-open of the shell-built class was seen; it is covered by that class under Known limitations.
   - Seen while measuring, pre-existing and outside this story: a line of a location key word followed by many config
     calls takes over 50 s on main and on head alike (one of main's own patterns); sent to the backlog.
+- Round 8 · head 3c40dd0f66c7bbf5c95902f18ad16e917200e436 · 1 everyday over-block (message text read as a script, from round 7), 3 plain fail-open (redirection glued to git or its options; script word behind NAME= or --opt=; depth cap stopping open), 0 regressions · fixed in the commit that records this round
+  - The coordinator's cold breaker: about 34,000 differential inputs, 0 regressions, speed within budget.
+  - The everyday over-block: round 7's script reading took a message for a script; messages are skipped now (ESC-966).
+  - Plain fail-opens: a redirection glued to git or one of its options, read only one way by the location rules
+    (ESC-967); an inline command behind NAME= or --opt= in a quoted word (ESC-968); the scans stopped reading past
+    the depth cap and called the line clean (ESC-969).

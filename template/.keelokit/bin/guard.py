@@ -1857,33 +1857,70 @@ def location_problem(cmd: str) -> str | None:
 def hooked_somewhere(text: str, depth: int) -> bool:
     """The text may run a git that runs the project's hooks or writes history, or one the guard can't name: a git
     whose subcommand is off LOCATION_SAFE, built, or added by xargs; git-<name>; a word holding a substitution, a brace
-    list or git glued to an expansion; a program the shell builds. Words holding a blank are read the same way."""
+    list or git glued to an expansion; a program the shell builds. Both readings of the words (round 8: punctuation
+    glued to git); a word that may be a script is read the same way, and past the depth, one naming git counts."""
     for segment in segments(text):
-        try:
-            words = shlex.split(segment, posix=True)
-        except ValueError:
-            words = re.sub(r"['\"\\]", "", segment).split()
-        if any(BUILT_WORD.search(w) for w in words):
-            return True
-        feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in words)
-        for k, w in enumerate(words):
-            if any(c.isspace() for c in w):
-                if depth < 3 and hooked_somewhere(REDIRECTION.sub("", w), depth + 1):  # round 2: `<<<'git …'`
-                    return True
-            elif is_git_name(w):
-                _, sub, built = git_call(words, k)
-                if built or (sub is None and feeds) or (sub is not None and sub not in LOCATION_SAFE):
-                    return True
-            elif Path(OPENERS.sub("", w)).name.startswith("git-"):
+        for words in word_lists(segment):
+            if hooked_words(words, depth):
                 return True
-        kept = [w for w in words if w and not any(c.isspace() for c in w)]
-        lead = 0
-        while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
-                                    REDIRECTION.match(kept[lead])):
-            lead += 1
-        if lead < len(kept) and re.search(r"[$`*?\[{]", OPENERS.sub("", kept[lead])) and kept[lead] not in ("[", "[["):
-            return True
     return False
+
+
+def hooked_words(words: list[str], depth: int) -> bool:
+    if any(BUILT_WORD.search(w) for w in words):
+        return True
+    if depth >= MAX_SCRIPT_DEPTH:
+        if deep_git(words):
+            return True
+    elif any(hooked_somewhere(t, depth + 1) for t in script_texts(words)):  # round 2: `<<<'git …'`
+        return True
+    feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in words)
+    for k, w in enumerate(words):
+        if any(c.isspace() for c in w):
+            continue
+        if is_git_name(w):
+            _, sub, built = git_call(words, k)
+            if built or (sub is None and feeds) or (sub is not None and sub not in LOCATION_SAFE):
+                return True
+        elif Path(OPENERS.sub("", w)).name.startswith("git-"):
+            return True
+    kept = [w for w in words if w and not any(c.isspace() for c in w)]
+    lead = 0
+    while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
+                                REDIRECTION.match(kept[lead])):
+        lead += 1
+    return lead < len(kept) and bool(re.search(r"[$`*?\[{]", OPENERS.sub("", kept[lead]))) and \
+        kept[lead] not in ("[", "[[")
+
+
+MESSAGE_OPTIONS = {"-m", "--message", "--grep", "-F", "--file"}
+MAX_SCRIPT_DEPTH = 3
+
+
+def script_texts(words: list[str]) -> list[str]:
+    """The words of these that may be scripts a program runs (round 8): each word holding a blank, its redirection
+    operators stripped, and, when its first token holds `=` (an inline command behind NAME= or --opt=), also the text
+    after that first `=`. A message is never run: the operand of -m, --message, --grep, -F or --file (separate, glued,
+    or after a short cluster ending in m) is no script (substitutions in it are judged by the expansion readings)."""
+    out = []
+    for j, w in enumerate(words):
+        if not any(c.isspace() for c in w):
+            continue
+        prev = words[j - 1] if j else ""
+        if prev in MESSAGE_OPTIONS or re.fullmatch(r"-[A-Za-z]*m", prev) or \
+                re.match(r"(?:--message=|--grep=|--file=|-m)", w):
+            continue
+        text = REDIRECTION.sub("", w)
+        out.append(text)
+        first = text.split()[0] if text.split() else ""
+        if "=" in first:
+            out.append(text.partition("=")[2])
+    return out
+
+
+def deep_git(words: list[str]) -> bool:
+    """Round 8: past the depth the scans read, a script word that still names git refuses (fail-closed)."""
+    return any("git" in re.sub(r"['\"\\]", "", t).lower() for t in script_texts(words))
 
 
 def punct_words(segment: str) -> list[str]:
@@ -1916,11 +1953,17 @@ def init_scan(text: str, depth: int = 0) -> str | None:
             moves = [False] * (len(words) + 1)
             for k in range(len(words) - 1, -1, -1):
                 moves[k] = moves[k + 1] or init_moves(words[k])
+            if depth >= MAX_SCRIPT_DEPTH:
+                if deep_git(words):
+                    return LOCATION_OPTION_WHY
+            else:
+                for t in script_texts(words):
+                    if why := init_scan(t, depth + 1):
+                        return why
             for k, w in enumerate(words):
                 if any(c.isspace() for c in w):
-                    if depth < 3 and (why := init_scan(REDIRECTION.sub("", w), depth + 1)):
-                        return why
-                elif is_git_name(w) and moves[k + 1]:
+                    continue
+                if is_git_name(w) and moves[k + 1]:
                     _, sub, _ = git_call(words, k, False)
                     if sub in ("init", "clone"):
                         return LOCATION_OPTION_WHY
@@ -1936,61 +1979,68 @@ def init_moves(word: str) -> bool:
 
 
 def location_scan(text: str, named: bool, env: bool, depth: int) -> str | None:
-    """location_problem's reading of each segment; a word holding a blank (a script a shell, eval, ssh or env -S may
-    run, a here-string) is read the same way, with the line's findings, to a bounded depth."""
+    """location_problem's reading of each segment, in both readings of its words (round 8: punctuation glued to git or
+    its options); a word that may be a script (script_texts) is read the same way, with the line's findings, to a
+    bounded depth, past which a word that still names git refuses (round 8)."""
     for segment in segments(text):
-        try:
-            words = shlex.split(segment, posix=True)
-        except ValueError:
-            words = re.sub(r"['\"\\]", "", segment).split()
-        kept = [w for w in words if w and not any(c.isspace() for c in w)]
         loose = bool(re.search(r"[$`*?\[{]", unquoted(segment)))  # once per segment (round 1: quadratic)
-        if (named or env) and any(BUILT_WORD.search(w) for w in words):
-            # round 1: a substitution, a brace list or git glued to an expansion may be git, its options or its
-            # subcommand
-            return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
-        feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in kept)
-        ahead = [False] * (len(words) + 1)  # a hook-running word after each position (round 2: once per segment)
-        init_after = [False] * (len(words) + 1)  # an init option after each position (round 7: once per segment)
-        for k in range(len(words) - 1, -1, -1):
-            ahead[k] = ahead[k + 1] or words[k] in HOOKED_GIT
-            init_after[k] = init_after[k + 1] or init_moves(words[k])
-        for k, w in enumerate(words):
-            if is_git_name(w):
-                moved, sub, built = git_call(words, k, loose)  # every word: one holding a blank keeps its slot
-                if sub is None and feeds:
-                    built = True  # round 1: xargs adds its options and subcommand
-                if built and ahead[k + 1]:
-                    return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
-                unsafe = sub is not None and sub not in LOCATION_SAFE
-                if sub in ("init", "clone") and init_after[k + 1]:
-                    return LOCATION_OPTION_WHY  # round 5: a new repository that is bare, or whose git dir is elsewhere
-                if moved and (unsafe or built):
-                    return LOCATION_OPTION_WHY
-                if built and (named or env):
-                    return LOCATION_BUILT_WHY
-                if env and unsafe:
-                    return LOCATION_ENV_WHY
-            elif env and not any(c.isspace() for c in w) and Path(OPENERS.sub("", w)).name.startswith("git-"):
+        for words in word_lists(segment):
+            if why := location_words(words, loose, named, env, depth):
+                return why
+    return None
+
+
+def location_words(words: list[str], loose: bool, named: bool, env: bool, depth: int) -> str | None:
+    kept = [w for w in words if w and not any(c.isspace() for c in w)]
+    if (named or env) and any(BUILT_WORD.search(w) for w in words):
+        # round 1: a substitution, a brace list or git glued to an expansion may be git, its options or its subcommand
+        return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
+    feeds = any(Path(OPENERS.sub("", w)).name in ("xargs", "parallel") for w in kept)
+    ahead = [False] * (len(words) + 1)  # a hook-running word after each position (round 2: once per segment)
+    init_after = [False] * (len(words) + 1)  # an init option after each position (round 7: once per segment)
+    for k in range(len(words) - 1, -1, -1):
+        ahead[k] = ahead[k + 1] or words[k] in HOOKED_GIT
+        init_after[k] = init_after[k + 1] or init_moves(words[k])
+    for k, w in enumerate(words):
+        if is_git_name(w):
+            moved, sub, built = git_call(words, k, loose)  # every word: one holding a blank keeps its slot
+            if sub is None and feeds:
+                built = True  # round 1: xargs adds its options and subcommand
+            if built and ahead[k + 1]:
+                return LOCATION_BUILT_WHY  # round 1: a built option slot before a hook-running word
+            unsafe = sub is not None and sub not in LOCATION_SAFE
+            if sub in ("init", "clone") and init_after[k + 1]:
+                return LOCATION_OPTION_WHY  # round 5: a new repository that is bare, or whose git dir is elsewhere
+            if moved and (unsafe or built):
+                return LOCATION_OPTION_WHY
+            if built and (named or env):
+                return LOCATION_BUILT_WHY
+            if env and unsafe:
                 return LOCATION_ENV_WHY
-        if (named or env) and depth < 3:
-            for w in words:
-                if any(c.isspace() for c in w) and (why := location_scan(REDIRECTION.sub("", w), named, env, depth + 1)):
+        elif env and not any(c.isspace() for c in w) and Path(OPENERS.sub("", w)).name.startswith("git-"):
+            return LOCATION_ENV_WHY
+    if named or env:
+        if depth >= MAX_SCRIPT_DEPTH:
+            if deep_git(words):
+                return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY
+        else:
+            for t in script_texts(words):
+                if why := location_scan(t, named, env, depth + 1):
                     return why
-        if not (named or env):
-            continue
-        if env and any(re.search(r"\$\(|`|[<>]\(", w) for w in words):
-            return LOCATION_ENV_WHY  # a substitution runs a command of its own
-        lead = 0
-        while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
-                                    REDIRECTION.match(kept[lead])):
-            lead += 1
-        if lead < len(kept):
-            head = OPENERS.sub("", kept[lead])
-            if re.search(r"[$`*?\[{]", head) and head not in ("[", "[["):
-                return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY  # a program the shell builds may be git
-            if env and not is_git_name(head) and head not in SETTLED:
-                return LOCATION_ENV_WHY  # a program that may run git with these set
+    if not (named or env):
+        return None
+    if env and any(re.search(r"\$\(|`|[<>]\(", w) for w in words):
+        return LOCATION_ENV_WHY  # a substitution runs a command of its own
+    lead = 0
+    while lead < len(kept) and (kept[lead] in LEADING or ASSIGNMENT.fullmatch(OPENERS.sub("", kept[lead])) or
+                                REDIRECTION.match(kept[lead])):
+        lead += 1
+    if lead < len(kept):
+        head = OPENERS.sub("", kept[lead])
+        if re.search(r"[$`*?\[{]", head) and head not in ("[", "[["):
+            return LOCATION_ENV_WHY if env else LOCATION_BUILT_WHY  # a program the shell builds may be git
+        if env and not is_git_name(head) and head not in SETTLED:
+            return LOCATION_ENV_WHY  # a program that may run git with these set
     return None
 
 
@@ -2021,9 +2071,13 @@ def config_location_scan(text: str, depth: int) -> str | None:
     for segment in segments(text):
         if config_call(segment) and not CONFIG_PLAIN_READ.fullmatch(segment):
             return CONFIG_WRITE_WHY
-        if depth < 3:
-            for w in word_lists(segment)[0]:
-                if any(c.isspace() for c in w) and (why := config_location_scan(REDIRECTION.sub("", w), depth + 1)):
+        words = word_lists(segment)[0]
+        if depth >= MAX_SCRIPT_DEPTH:
+            if deep_git(words):
+                return CONFIG_WRITE_WHY
+        else:
+            for t in script_texts(words):
+                if why := config_location_scan(t, depth + 1):
                     return why
     return None
 
@@ -2080,9 +2134,12 @@ def config_write_scan(text: str, depth: int) -> str | None:
     takes every word after it, so the scan stops there (round 7: linear)."""
     for segment in segments(text):
         lists = word_lists(segment)
-        if depth < 3:
-            for w in lists[0]:
-                if any(c.isspace() for c in w) and (why := config_write_scan(REDIRECTION.sub("", w), depth + 1)):
+        if depth >= MAX_SCRIPT_DEPTH:
+            if deep_git(lists[0]):
+                return CONFIG_WRITE_WHY
+        else:
+            for t in script_texts(lists[0]):
+                if why := config_write_scan(t, depth + 1):
                     return why
         for words in lists:
             if why := config_write_words(words):

@@ -270,6 +270,60 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_041_S3_round_8_a_message_is_never_read_as_a_script(self):
+        for cmd in ('git commit -m "core: read settings with git config"',
+                    'git commit -m "fix bare repo: use git config instead of env"',
+                    'git commit -am "refactor(core): move git config parsing"',
+                    'git add src/core/x.ts && git commit -m "docs: git config tips"',
+                    'git commit -m "docs: git config tips" && git push origin core',
+                    'git tag -a v1.2.0 -m "core: git config support"', 'git stash push -m "bare: git config wip"',
+                    'git log --grep "git config core"', 'git commit --message="core: git config"',
+                    'git commit -m "use git --work-tree=. in CI"'):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        for cmd in ("echo 'git config core.bare true' | sh", "printf '%s\\n' 'git init --ba .git' | bash",
+                    "bash -c 'git config core.bare true'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_round_8_a_redirection_glued_to_git_or_its_options_hides_nothing(self):
+        for cmd in ("git>/dev/null --work-tree=w commit -m x", "GIT_WORK_TREE=w git>/dev/null commit -m x",
+                    "GIT_INDEX_FILE=/tmp/i9 git>/dev/null commit -m x", "export GIT_WORK_TREE=w; git>&2 commit -m x",
+                    "git --work-tree>/dev/null w commit -m x", "git --git-dir>/dev/null .git --work-tree w commit -m x",
+                    "(git>/dev/null --work-tree=w commit -m x)", "command git>/dev/null --work-tree=w commit -m x",
+                    "/usr/bin/git>/dev/null --work-tree=w commit -m x",
+                    "bash -c 'git>/dev/null --work-tree=w commit -m x'", "git</dev/null --work-tree=w commit -m x",
+                    "git>>/tmp/l --work-tree=w commit -m x", "git&>/dev/null --work-tree=w commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("git status>/dev/null"))
+
+    def test_HARN_041_S1_S2_S6_round_8_a_script_behind_name_or_option_equals_is_read(self):
+        for cmd in ('env "GIT_EDITOR=git config core.bare true #" git commit',
+                    'env "EDITOR=git config core.worktree w #" git commit',
+                    'env "GIT_EDITOR=git init --bare .git #" git commit',
+                    'env "PROMPT_COMMAND=git --work-tree=w commit -m x" bash -i </dev/null',
+                    'script -q "--command=git --work-tree=w commit -m x" /dev/null',
+                    'env "GIT_EXTERNAL_DIFF=git --work-tree=w commit -m x #" git diff HEAD',
+                    'git rebase "--exec=git config core.bare true" HEAD~1',
+                    'env "GIT_SEQUENCE_EDITOR=git config core.bare true #" git rebase -i HEAD~1',
+                    "PROMPT_COMMAND='git --work-tree=w commit -m x' bash -i",
+                    "GIT_EDITOR='git config core.bare true #' git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_8_past_the_depth_a_word_naming_git_refuses(self):
+        import shlex
+        for payload in ("git config core.bare true", "git --work-tree=w commit -m x", "git init --bare .git",
+                        "GIT_DIR=/x git commit"):
+            for depth in range(1, 9):
+                cmd = payload
+                for _ in range(depth):
+                    cmd = "bash -c " + shlex.quote(cmd)
+                with self.subTest(payload=payload, depth=depth):
+                    self.assertTrue(self.refused(cmd))
+        self.assertTrue(self.refused("trap \"eval 'sh -c \\\"echo git config core.bare true | bash\\\"'\" EXIT"))
+
     def test_HARN_041_S3_read_only_git_with_the_same_options_passes(self):
         for option in OPTIONS:
             for sub in ("status", "log --oneline", "diff HEAD", "show HEAD", "rev-parse HEAD", "ls-files"):
@@ -402,7 +456,9 @@ class LocationTest(unittest.TestCase):
                            ("echo {", ","), ("echo GIT_DIR {", ","), ("git config core.bare {", ","),
                            ("", "git '-x' "), ("", "g''it -x "),
                            # round 7: each config or init call took the rest of its segment again
-                           ("", "git config -- "), ("", "git 2>x config "), ("", "git init x ")):
+                           ("", "git config -- "), ("", "git 2>x config "), ("", "git init x "),
+                           # round 8: both readings in the location rules, script words behind NAME=
+                           ("", "git>/dev/null status "), ("", "env \"A=b c\" git status ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())
