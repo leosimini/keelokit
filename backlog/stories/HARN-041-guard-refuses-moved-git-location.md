@@ -491,3 +491,6 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final breaker; round 19's fix confirmed on the shipped head. The scratch patch was looser than
     the head on no input and stricter only on the round's fail-opens, over about 135,900 inputs, with no new
     everyday refusal. ESC-1125 and ESC-1126.
+- Round 21 · head 4fdbec03afe7542e7330b297fb32440710cabcd1 · clean
+  - The coordinator's final breaker; round 20's fix confirmed on the shipped head. No input the previous head refused
+    is allowed, no fuzzer finds a location fail-open, no new everyday refusal, and no shape is slower than on main.
