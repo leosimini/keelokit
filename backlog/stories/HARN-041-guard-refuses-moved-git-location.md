@@ -261,6 +261,10 @@ Round 19, the coordinator's fixes:
 - The sourced-body reading of main's env rule takes `.`, source or eval quoted or escaped as well, and needs every
   reading of the line's last command (also with a quote left open on an earlier line closed) to be one of them.
 - A `$'…'` that is a heredoc delimiter, holds a heredoc's start or runs past its piece is not read as one word.
+Round 20, the coordinator's fixes:
+- The sourced-body reading of main's env rule is also run with the line's command substitutions, backquoted commands
+  and `$'…'` blanked, so a quote inside one leaves no quote open.
+- A heredoc start line's tests are read once per line, not once per heredoc on it.
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -483,3 +487,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final breaker; round 18's fix confirmed on the shipped head. The scratch patch was looser than
     the head only on message over-blocks and stricter only on the round's fail-opens, over about 108,400 inputs,
     with no new everyday refusal. ESC-1120 to ESC-1124.
+- Round 20 · head cd1b34515833e64e6d9db0be5524a138c17cee4e · 2 findings (a quote inside a double-quoted substitution makes round 19's open-quote reading misread the line, so an earlier quoted separator hides the `.` and the sourced body is not read in place; the per-heredoc loop recomputes its line tests for every heredoc on a line, so a long line with many heredocs runs past the hook's timeout) · fixed in the commit that records this round
+  - The coordinator's final breaker; round 19's fix confirmed on the shipped head. The scratch patch was looser than
+    the head on no input and stricter only on the round's fail-opens, over about 135,900 inputs, with no new
+    everyday refusal. ESC-1125 and ESC-1126.

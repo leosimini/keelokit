@@ -1353,27 +1353,35 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
     keep = not drop and body_reader("".join(t for t, op in pieces if op < 0), True)
     out: list[str] = []
     line_first: dict[int, int] = {}  # a start line's first heredoc start: the words before it feed every body
+    line_tests: dict[int, tuple[bool, bool, bool]] = {}  # round 20: each start line's tests, read once (not per body)
     for text, op in pieces:
         if op < 0:
             out.append(text)
             continue
         start = cmd.rfind("\n", 0, op) + 1
         first = line_first.setdefault(start, op)
-        # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
-        words = cmd[start:first].split()
-        if in_place == 2 and all(any((u := re.sub(r"[\"'\\]", "", w)) == "." or Path(u).name in {"eval", "source"}
-                                     for w in last_command(head).split())
-                                 for head in dict.fromkeys((cmd[start:first], open_quote(cmd[start:first]) +
-                                                            cmd[start:first]))):
+        if (tests := line_tests.get(start)) is None:
+            # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
+            words = cmd[start:first].split()
+            # (round 20: in_place 3 reads the line with its `$(…)`, backquotes and `$'…'` blanked, so a quote inside
+            # one, `"$(echo "'")"`, leaves no quote open for open_quote to close at the line's start)
+            line = cmd[start:first] if in_place != 3 else substitutions_blanked(cmd[start:first])
+            tests = line_tests[start] = (
+                in_place in (2, 3) and all(any((u := re.sub(r"[\"'\\]", "", w)) == "." or
+                                               Path(u).name in {"eval", "source"} for w in last_command(head).split())
+                                           for head in dict.fromkeys((line, open_quote(line) + line))),
+                any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words),
+                bool(in_place) and any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()))
+        if tests[0]:
             # (round 19: `"."`, `'.'`, `\.`, `\source` and `so""urce` too, as bash reads those words)
             # round 18: read by this shell's source, eval or `.`: the body as the lines it runs, in place and not joined to
             # its line, its own heredocs' bodies dropped (a quote in one of those, or in the joined line, hid them)
             out.append(without_heredoc_bodies(text, seal, True, mode))
-        elif any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words):
+        elif tests[1]:
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
-            if in_place and any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()):
+            if tests[2]:
                 out.append(text)  # round 16: read by this shell's source or eval, its settings last: in place too
         elif keep:
             out.append(text)
@@ -1381,6 +1389,61 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
 
 
 HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
+
+
+def substitutions_blanked(text: str) -> str:
+    """Round 20: the text with each `$(…)`, `` `…` `` and `$'…'` as one word `_`, nested quotes read inside them as bash
+    reads them (an unended one blanks the rest)."""
+    out, quote, i = [], "", 0
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            out.append(text[i:i + 2])
+            i += 2
+            continue
+        elif c == "$" and text[i + 1:i + 2] == "(" or c == "`" or (c == "$" and text[i + 1:i + 2] == "'" and not quote):
+            out.append("_")
+            i = substitution_end(text, i + (c == "$"))
+            continue
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def substitution_end(text: str, i: int) -> int:
+    """Round 20: the index after the `)`, backquote or `'` that ends the substitution or `$'…'` opened at text[i]."""
+    opener = text[i]
+    if opener == "'":  # `$'…'`: a backslash escapes the next character
+        while (i := i + 1) < len(text) and text[i] != "'":
+            i += text[i] == "\\"
+        return i + 1
+    if opener == "`":
+        while (i := i + 1) < len(text) and text[i] != "`":
+            i += text[i] == "\\"
+        return i + 1
+    depth, quote = 0, ""
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "$" and text[i + 1:i + 2] == "(" and quote == '"' or c == "`":
+            i = substitution_end(text, i + (c == "$")) - 1
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        elif not quote and c == "(":
+            depth += 1
+        elif not quote and c == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return i
 
 
 def open_quote(text: str) -> str:
@@ -1541,6 +1604,8 @@ def env_problem(cmd: str, ansi: bool = True) -> str | None:
                 re.search(r"(?<![^\s;&|(){}])\.\s", bare):  # round 19: quotes and backslashes taken out (`"." f`)
             # Round 18: and with such a body as the lines it runs, in place, its own heredocs' bodies dropped.
             texts += [without_heredoc_bodies(cmd, seal, True, mode, 2) for seal, mode in ((True, 0), (False, 1))]
+            if "$(" in cmd or "`" in cmd or "$'" in cmd:  # round 20: and with the line's substitutions blanked
+                texts += [without_heredoc_bodies(cmd, seal, True, mode, 3) for seal, mode in ((True, 0), (False, 1))]
     for text in dict.fromkeys(texts):
         if why := env_text_problem(text):
             return why

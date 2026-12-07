@@ -944,6 +944,27 @@ class LocationTest(unittest.TestCase):
     def test_HARN_041_S3_round_19_ansi_c_text_before_a_commit_still_passes(self):
         self.assertFalse(self.refused("echo $'a\\tb' && git commit -m x"))
 
+    def test_HARN_041_S6_round_20_a_quote_in_a_double_quoted_substitution_hides_no_sourced_body(self):
+        # Main allowed these; round 19's open-quote reading misread the line, so the body was not read in place.
+        body = "<<'B'\nGIT_CONFIG_GLOBAL=tmp_g\ncat <<'X'\nit's\nX\nB\n"
+        for cmd in (". /dev/stdin 'x|y' \"$(printf %s \"'\")\" " + body + "git commit -qm x",
+                    "{ . /dev/stdin 'x|y' \"$(printf %s \"'\")\" " + body + "}\ngit commit -qm x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S6_round_20_a_long_line_of_many_heredocs_is_read_once_per_line(self):
+        # Each start line's tests are read once, so this finishes well inside the hook's timeout (no wall-clock check).
+        cmd = ("x=$(true) " * 4000 + ". /dev/stdin " + " ".join(f"<<A{i}" for i in range(2000)) + "\n" +
+               "".join(f"b\nA{i}\n" for i in range(2000)) + "git config core.bare true")
+        self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_round_20_a_quote_in_a_substitution_before_a_commit_heredoc_passes(self):
+        self.assertFalse(self.refused("echo \"$(echo \"it's\")\" && git add . && git commit -F - <<'EOF'\nchore: docs\nEOF"))
+
+    def test_HARN_041_S3_round_20_round_19_s_multi_line_message_case_still_passes(self):
+        self.assertFalse(self.refused("git commit -m \"subject\n\nbody\" && git add . && git commit -F - <<'EOF'\n"
+                                      "keep PATH=/usr/bin and HOME= for git commit\nEOF"))
+
 
 if __name__ == "__main__":
     unittest.main()
