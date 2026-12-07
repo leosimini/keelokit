@@ -814,6 +814,29 @@ class LocationTest(unittest.TestCase):
     def test_HARN_041_S3_round_15_a_setting_in_a_body_only_cat_reads_still_passes(self):
         self.assertFalse(self.refused("cat <<\\EOF\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nEOF"))
 
+    def test_HARN_041_S1_S2_S6_round_16_a_dot_after_assignments_redirections_or_options_reads_its_heredoc(self):
+        # Round 16: `.` counted as a receiver only first, after a reserved word or after an operator, so after an
+        # assignment, a redirection with its target or a leading word's option every body was dropped.
+        for cmd in ("x=1 . /dev/stdin 2>&1 <<'B'\ngit config core.bare true\nB",
+                    "x=1 . /dev/stdin <<'B'\nexport GIT_INDEX_FILE=tmp_i\nB\ngit commit -qm x",
+                    "GIT_INDEX_FILE=tmp_i . /dev/stdin <<'B'\ngit commit -qm x\nB",
+                    "time -p . /dev/stdin 2>&1 <<'B'\ngit config core.bare true\nB"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S6_round_16_settings_in_a_heredoc_read_by_source_or_eval_last(self):
+        # Round 16: a body read by `.`, source or eval was joined onto its line, so an export in it counted for no
+        # later line of main's HARN-032 env rule (main refused the first two).
+        for cmd in ("x=1 . /dev/stdin 2>&1 <<\\B\nGIT_CONFIG_GLOBAL=tmp_g git commit -qm x\nB",
+                    "source /dev/stdin <<\\B\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x",
+                    "source /dev/stdin <<'B'\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S3_round_16_everyday_source_and_commit_messages_pass(self):
+        self.assertFalse(self.refused("source .venv/bin/activate && cat <<'EOF' > notes.md\nwe set PATH=/x here\nEOF"))
+        self.assertFalse(self.refused("x=1 git commit -m \"$(cat <<'EOF'\nfix: it's done\nEOF\n)\""))
+
 
 if __name__ == "__main__":
     unittest.main()

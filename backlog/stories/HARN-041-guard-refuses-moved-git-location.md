@@ -240,6 +240,11 @@ Round 15, the coordinator's fixes:
   nothing outside them.
 - Main's line join takes a heredoc's reader from the command its start belongs to, not from every word before it.
 
+Round 16, the coordinator's fixes:
+- `.` starts its command, and reads its heredoc, after assignments, redirections with their targets and a leading
+  word's options too.
+- A body that `.`, source or eval reads is also read in place, so its settings count for the lines after it.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -446,3 +451,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final cold breaker; round 14's fix confirmed on the shipped head. The scratch patch was looser
     than the head only on the everyday over-blocks it fixes and stricter only on the round's repros, over about 18,400
     inputs, with no new everyday over-block. ESC-1109 to ESC-1112.
+- Round 16 · head 83ebeded64b9beb9fcb51a7f299701643d8a4c0c · 2 findings (a heredoc sourced by `.` that isn't its command's first word is dropped from every reading; settings in a heredoc read by source or eval don't count for the lines after it) · fixed in the commit that records this round
+  - The coordinator's final cold breaker; round 15's fix confirmed on the shipped head. The scratch patch was looser
+    than the head on no input and stricter only on the round's repros, over about 29,000 inputs, with no new
+    everyday refusal. ESC-1113 and ESC-1114.

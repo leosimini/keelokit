@@ -1359,10 +1359,13 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
         start = cmd.rfind("\n", 0, op) + 1
         first = line_first.setdefault(start, op)
         # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
-        if any(Path(w).name in SHELLS | {"eval", "source", "."} for w in cmd[start:first].split()):
+        words = cmd[start:first].split()
+        if any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words):
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
+            if any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()):
+                out.append(text)  # round 16: read by this shell's source or eval, its settings last: in place too
         elif keep:
             out.append(text)
     return "".join(out)
@@ -2211,11 +2214,37 @@ def body_reader(outside: str, interpreters: bool) -> bool:
         words = line_words(line)
         for k, w in enumerate(words):
             if w == ".":
-                if k == 0 or words[k - 1] in LEADING or re.fullmatch(r"[();<>|&]+", words[k - 1]):
+                if dot_starts(words, k):
                     return True
             elif receiver(w) and (interpreters or not INTERPRETERS.fullmatch(w.rsplit("/", 1)[-1])):
                 return True
     return False
+
+
+DOT_REDIRECTION = re.compile(r"[<>&|]*[<>][<>&|]*")  # round 16: a redirection operator word before a `.`
+
+
+def dot_starts(words: list[str], k: int) -> bool:
+    """Round 16: the `.` at words[k] starts its command: first, after reserved words or operators, and also after
+    assignments (`x=1 . /dev/stdin`), redirections with their targets (`2>/dev/null . f`) or a leading word's options
+    (`time -p . f`), as bash reads them (stricter than before, never looser)."""
+    if k == 0 or words[k - 1] in LEADING or re.fullmatch(r"[();<>|&]+", words[k - 1]):
+        return True
+    j = k - 1
+    while j >= 0:
+        w = words[j]
+        if w in LEADING or re.fullmatch(r"[();|&]+", w):
+            return True
+        if ASSIGNMENT.fullmatch(w):
+            j -= 1
+        elif j and DOT_REDIRECTION.fullmatch(words[j - 1]):
+            j -= 2  # a redirection's target and its operator, and the operator's fd number
+            j -= j >= 0 and words[j].isdigit()
+        elif w.startswith("-") and j and words[j - 1] in LEADING:
+            return True
+        else:
+            return False
+    return True
 
 
 _SCAN: dict[tuple, str] = {}
