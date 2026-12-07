@@ -255,6 +255,12 @@ Round 18, the coordinator's fixes:
 - `.` is also looked for with blanks and newlines inside a subscript, a `${…}` or a `$[…]` glued into one word.
 - Main's HARN-032 env rule also reads each `$'…'` as one quoted word, and a body that `.`, source or eval reads in
   place, unjoined, with its own heredocs' bodies dropped.
+Round 19, the coordinator's fixes:
+- `.` is also looked for with quoted or escaped parentheses, and a backquoted command's punctuation, glued into
+  their word (with and without brackets glued too).
+- The sourced-body reading of main's env rule takes `.`, source or eval quoted or escaped as well, and needs every
+  reading of the line's last command (also with a quote left open on an earlier line closed) to be one of them.
+- A `$'…'` that is a heredoc delimiter, holds a heredoc's start or runs past its piece is not read as one word.
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -473,3 +479,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final breaker; round 17's fix confirmed on the shipped head. The scratch patch was looser than
     the head only on the round's over-blocks and stricter only on env fail-opens, over about 44,400 inputs, with no
     new everyday refusal. ESC-1117, ESC-1118 and ESC-1119.
+- Round 19 · head 1682c5cbc6c701afb6022de6ac40cf906a27054d · 5 findings (a quoted or escaped parenthesis inside a glued substitution, or a backquoted command holding `;`/`|`, hides an assignment before `.`; round 18's sourced-body reading over-blocks a commit heredoc after a multi-line quoted message; round 18's ANSI-C reading over-blocks a message holding `$'`; a quoted or escaped `.`/`source` skips round 18's sourced-body reading) · fixed in the commit that records this round
+  - The coordinator's final breaker; round 18's fix confirmed on the shipped head. The scratch patch was looser than
+    the head only on message over-blocks and stricter only on the round's fail-opens, over about 108,400 inputs,
+    with no new everyday refusal. ESC-1120 to ESC-1124.

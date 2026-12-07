@@ -1361,8 +1361,11 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
         first = line_first.setdefault(start, op)
         # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
         words = cmd[start:first].split()
-        if in_place == 2 and any(w == "." or Path(w).name in {"eval", "source"}
-                                 for w in last_command(cmd[start:first]).split()):
+        if in_place == 2 and all(any((u := re.sub(r"[\"'\\]", "", w)) == "." or Path(u).name in {"eval", "source"}
+                                     for w in last_command(head).split())
+                                 for head in dict.fromkeys((cmd[start:first], open_quote(cmd[start:first]) +
+                                                            cmd[start:first]))):
+            # (round 19: `"."`, `'.'`, `\.`, `\source` and `so""urce` too, as bash reads those words)
             # round 18: read by this shell's source, eval or `.`: the body as the lines it runs, in place and not joined to
             # its line, its own heredocs' bodies dropped (a quote in one of those, or in the joined line, hid them)
             out.append(without_heredoc_bodies(text, seal, True, mode))
@@ -1378,6 +1381,23 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
 
 
 HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
+
+
+def open_quote(text: str) -> str:
+    """Round 19: the quote a line leaves open, read as last_command reads it: the line then began inside that quote (a
+    message's last line, `body" && git add . && git commit -F - <<'EOF'`), so its last command is read again with the
+    quote closed at its start ("" when none is left open)."""
+    quote, i = "", 0
+    while i < len(text):
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        i += 1
+    return quote
 
 
 def last_command(text: str) -> str:
@@ -1517,7 +1537,8 @@ def env_problem(cmd: str, ansi: bool = True) -> str | None:
             texts += [without_heredoc_bodies(cmd, in_place=False), without_heredoc_bodies(cmd, False, in_place=False)]
             texts += [without_heredoc_bodies(cmd, seal, True, mode, False)
                       for seal, mode in ((True, 0), (False, 1), (False, 2))]
-        if "eval" in cmd or "source" in cmd or re.search(r"(?<![^\s;&|(){}])\.\s", cmd):
+        if "eval" in (bare := re.sub(r"[\"'\\]", "", cmd)) or "source" in bare or \
+                re.search(r"(?<![^\s;&|(){}])\.\s", bare):  # round 19: quotes and backslashes taken out (`"." f`)
             # Round 18: and with such a body as the lines it runs, in place, its own heredocs' bodies dropped.
             texts += [without_heredoc_bodies(cmd, seal, True, mode, 2) for seal, mode in ((True, 0), (False, 1))]
     for text in dict.fromkeys(texts):
@@ -1525,12 +1546,46 @@ def env_problem(cmd: str, ansi: bool = True) -> str | None:
             return why
     # Round 18: and once more with each `$'…'` read as one quoted word, as bash does (`$'\''` holds a quote: read as
     # `$'\'` and `'`, it opened one that hid a sourced body's export and the lines after it); any refusal counts.
-    if ansi and "$'" in cmd and (plain := ENV_ANSI.sub(lambda m: m.group(1) or "''", cmd)) != cmd:
-        return env_problem(plain, False)  # (a heredoc's `<<$'EOF'` delimiter stays as it is)
+    if ansi and "$'" in cmd and (plain := ansi_words(cmd)) != cmd:
+        return env_problem(plain, False)
     return None
 
 
 ENV_ANSI = re.compile(r"(<<-?[^\S\n]*\$'(?:[^'\\]|\\.)*')|\$'(?:[^'\\]|\\.)*'", re.S)
+
+
+def ansi_words(cmd: str) -> str:
+    """Round 18's reading with each `$'…'` as one quoted word (`''`); a heredoc's `<<$'EOF'` delimiter stays as it is.
+    Round 19: a `$'…'` that holds a heredoc's `<<` or runs past the end of its piece (a body, or the text between
+    bodies, across a delimiter line) stays too: no such word does in bash (a `$'` in single quotes, `grep -v '^$'`, or
+    in a message, "the $'s"), and read as one it took a `<<` or a delimiter line away, so a message's lines were read
+    as commands; the `$'` words after its `$'` are still read (`echo 'cost 5$'` before a sourced body's `$'\''`)."""
+    pieces = heredoc_pieces(cmd)
+    ops = sorted(op for _, op in pieces if op >= 0)
+    starts, ends, cur = [], [], 0
+    for text, _ in pieces:  # the pieces are the command in order, less its delimiter lines
+        k = cmd.find(text, cur)
+        if k < 0:
+            break
+        starts.append(k)
+        ends.append(cur := k + len(text))
+    out, done, i = [], 0, cmd.find("$'")
+    while i >= 0:
+        m = ANSI_WORD.match(cmd, i)
+        e = m.end() if m else i
+        if m and not HEREDOC_OPERATOR_END.search(cmd, 0, i) and \
+                not ((j := bisect.bisect_left(ops, i)) < len(ops) and ops[j] < e) and \
+                (j := bisect.bisect_right(starts, i) - 1) >= 0 and e <= ends[j]:
+            out += [cmd[done:i], "''"]
+            done = e
+            i = cmd.find("$'", e)
+        else:
+            i = cmd.find("$'", i + 1)
+    return "".join(out) + cmd[done:]
+
+
+ANSI_WORD = re.compile(r"\$'(?:[^'\\]|\\.)*'", re.S)
+HEREDOC_OPERATOR_END = re.compile(r"<<-?[^\S\n]*\Z")  # `<<$'EOF'`: a delimiter, not a word
 
 
 def env_text_problem(cmd: str) -> str | None:
@@ -2266,6 +2321,44 @@ def body_reader(outside: str, interpreters: bool) -> bool:
                 words = line_words(line)
                 if any(w == "." and dot_starts(words, k) for k, w in enumerate(words)):
                     return True
+    # Round 19: nor does a quoted or escaped parenthesis pair with a substitution's (`x=$(echo a$ '(')z . f`), nor do a
+    # backquoted command's `;`, `|`, `&`, `<`, `>` or parentheses end its word (x=`true; echo` . f): `.` is also read with
+    # those glued into their word, newlines in quotes joined, and once more with brackets glued as below too (a fourth
+    # and fifth reading, never looser).
+    if "." in outside and any(q in outside for q in "'\"`\\"):
+        for glue in (False, True)[:1 + ("[" in outside or "${" in outside)]:
+            state, depth, chars, i = "", 0, [], 0
+            while i < len(outside):
+                c = outside[i]
+                if c == "\\" and state != "'":
+                    pair = outside[i:i + 2]
+                    chars.append("__" if pair[1:] in ("(", ")") or (state == "`" and pair[1:] in " \t\n;|&<>") else pair)
+                    i += 2
+                    continue
+                if state == "`" and c in " \t\n;|&<>()":
+                    c = "_"
+                elif state and c in "()":
+                    c = "_"
+                elif c == "\n" and state:
+                    c = " "
+                elif state:
+                    state = "" if c == state else state
+                elif c in "'\"`":
+                    state = c
+                elif glue and (c == "[" or (c == "{" and outside[i - 1:i] == "$")):
+                    depth += 1
+                elif glue and c in "]}" and depth:
+                    depth -= 1
+                elif depth and c in " \t\n":
+                    c = "_"
+                chars.append(c)
+                i += 1
+            masked = "".join(chars)
+            if masked != outside:
+                for line in masked.split("\n"):
+                    words = line_words(line)
+                    if any(w == "." and dot_starts(words, k) for k, w in enumerate(words)):
+                        return True
     # Round 18: nor do blanks or newlines in a subscript's `[…]`, a `${…}` or a `$[…]` (`a[1 + 1]=2 . f`, `x=${y#<newline>*}
     # . f`): `.` is also read with what those brackets hold glued into one word (a third reading, never looser).
     if "." in outside and ("[" in outside or "${" in outside):

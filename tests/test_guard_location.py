@@ -910,6 +910,40 @@ class LocationTest(unittest.TestCase):
     def test_HARN_041_S3_round_18_ansi_c_text_before_a_commit_passes(self):
         self.assertFalse(self.refused("echo $'a\\tb' && git commit -m x"))
 
+    def test_HARN_041_S1_S2_S6_round_19_a_dot_after_a_quoted_parenthesis_in_a_glued_substitution_reads_its_heredoc(self):
+        for cmd in ("time x=a$( echo ^$ '(' )]=1 . /dev/fd/0 <<'B'\nexport GIT_INDEX_FILE=tmp_i\nB\ngit commit -qm x",
+                    "{\nx=$(printf %s a$ \"(\")z . /dev/stdin\n} <<'B'\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_19_a_dot_after_a_backquoted_command_with_punctuation_reads_its_heredoc(self):
+        self.assertTrue(self.refused("x=`true; echo`" + self.DOT_TAIL))
+
+    def test_HARN_041_S3_round_19_a_commit_heredoc_after_a_multi_line_quoted_message_passes(self):
+        self.assertFalse(self.refused("git commit -m \"subject\n\nbody\" && git add . && git commit -F - <<'EOF'\n"
+                                      "keep PATH=/usr/bin and HOME= for git commit\nEOF"))
+
+    def test_HARN_041_S3_round_19_a_message_holding_a_dollar_quote_passes(self):
+        for cmd in ("git add -A && git commit -m \"$(cat <<'EOF'\nHOME=/tmp git commit is refused now\nthe $'s are gone\n"
+                    "EOF\n)\" && git log --format='%h'",
+                    "sed -i 's/a$/b/' f && git commit -F - <<'EOF'\nkeep PATH=/usr/bin and HOME= for git commit\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S6_round_19_a_quoted_or_escaped_dot_or_source_counts_for_main_s_env_rule(self):
+        # Main refused these; round 18's sourced-body reading looked only for the bare words.
+        body = " /dev/stdin <<\\B\ncat <<-'X'\n\tit's\n\tX\nexport GIT_CONFIG_GLOBAL=tmp_g\ncat <<'X'\nit's\nX\nB\ngit commit -qm x"
+        for word in ('"."', "\\source"):
+            with self.subTest(word=word):
+                self.assertTrue(self.refused(word + body))
+
+    def test_HARN_041_S6_round_19_round_18_s_ansi_c_quote_in_a_sourced_body_still_refuses(self):
+        self.assertTrue(self.refused("source /dev/stdin <<\\B\necho $'\\''\nexport GIT_CONFIG_GLOBAL=tmp_g\n"
+                                     "cat <<-'X'\n\tit's\n\tX\nB\ngit commit -qm x"))
+
+    def test_HARN_041_S3_round_19_ansi_c_text_before_a_commit_still_passes(self):
+        self.assertFalse(self.refused("echo $'a\\tb' && git commit -m x"))
+
 
 if __name__ == "__main__":
     unittest.main()
