@@ -881,6 +881,35 @@ class LocationTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_041_S3_round_18_archives_named_by_a_substitution_before_a_commit_heredoc_pass(self):
+        for cmd in ("tar -czf backup-$(date +%F).tgz . && git commit -m \"$(cat <<'EOF'\ndocs: mention core.bare\nEOF\n)\"",
+                    "zip -r out-$(date +%s).zip . && git commit -m \"$(cat <<'EOF'\ndocs: core.hooksPath, GIT_DIR\nEOF\n)\"",
+                    "tar -czf b-$(date +%F).tgz . && git commit -m \"$(cat <<'EOF'\ndocs: --work-tree and --bare\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_041_S1_S2_S6_round_18_a_dot_after_a_subscript_with_blanks_reads_its_heredoc(self):
+        self.assertTrue(self.refused("a[1 + 1]=2" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_18_a_dot_after_an_arithmetic_assignment_with_blanks_reads_its_heredoc(self):
+        self.assertTrue(self.refused("x=$[1 + 1]" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_18_a_dot_after_a_subscript_or_expansion_with_a_newline_reads_its_heredoc(self):
+        for prefix in ("a[ 1 ]=2", "a[1\n]=2", "x=${y#\n*}"):
+            with self.subTest(prefix=prefix):
+                self.assertTrue(self.refused(prefix + self.DOT_TAIL))
+
+    def test_HARN_041_S6_round_18_a_quote_in_ansi_c_text_or_a_sourced_body_s_heredoc_counts_for_main_s_env_rule(self):
+        # Main refused this one; a quote in `$'…'` and one in the sourced body's own heredoc hid the export.
+        self.assertTrue(self.refused("source /dev/stdin <<\\B\necho $'\\''\nexport GIT_CONFIG_GLOBAL=tmp_g\n"
+                                     "cat <<-'X'\n\tit's\n\tX\nB\ngit commit -qm x"))
+
+    def test_HARN_041_S3_round_18_a_docker_build_before_a_commit_heredoc_passes(self):
+        self.assertFalse(self.refused("docker build -t app:latest . && git commit -m \"$(cat <<'EOF'\nci: build\nEOF\n)\""))
+
+    def test_HARN_041_S3_round_18_ansi_c_text_before_a_commit_passes(self):
+        self.assertFalse(self.refused("echo $'a\\tb' && git commit -m x"))
+
 
 if __name__ == "__main__":
     unittest.main()

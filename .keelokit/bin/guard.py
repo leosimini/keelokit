@@ -1340,7 +1340,7 @@ FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\
 
 
 def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode: int = 0,
-                           in_place: bool = True) -> str:
+                           in_place: bool | int = True) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
     lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
@@ -1361,7 +1361,12 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
         first = line_first.setdefault(start, op)
         # A shell or eval before the first start reads every body of the line as its script (stricter, never looser).
         words = cmd[start:first].split()
-        if any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words):
+        if in_place == 2 and any(w == "." or Path(w).name in {"eval", "source"}
+                                 for w in last_command(cmd[start:first]).split()):
+            # round 18: read by this shell's source, eval or `.`: the body as the lines it runs, in place and not joined to
+            # its line, its own heredocs' bodies dropped (a quote in one of those, or in the joined line, hid them)
+            out.append(without_heredoc_bodies(text, seal, True, mode))
+        elif any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words):
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
@@ -1487,7 +1492,7 @@ def built_setting(segment: str) -> str | None:
     return None
 
 
-def env_problem(cmd: str) -> str | None:
+def env_problem(cmd: str, ansi: bool = True) -> str | None:
     """HARN-032: a git command that runs the project's hooks, run with a config file git reads set through the
     environment (GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, a HOME or XDG_CONFIG_HOME) or with another place
     to find its hooks' programs (PATH other than appended to with absolute entries, `unset PATH`, Python's, the dynamic
@@ -1512,10 +1517,20 @@ def env_problem(cmd: str) -> str | None:
             texts += [without_heredoc_bodies(cmd, in_place=False), without_heredoc_bodies(cmd, False, in_place=False)]
             texts += [without_heredoc_bodies(cmd, seal, True, mode, False)
                       for seal, mode in ((True, 0), (False, 1), (False, 2))]
+        if "eval" in cmd or "source" in cmd or re.search(r"(?<![^\s;&|(){}])\.\s", cmd):
+            # Round 18: and with such a body as the lines it runs, in place, its own heredocs' bodies dropped.
+            texts += [without_heredoc_bodies(cmd, seal, True, mode, 2) for seal, mode in ((True, 0), (False, 1))]
     for text in dict.fromkeys(texts):
         if why := env_text_problem(text):
             return why
+    # Round 18: and once more with each `$'…'` read as one quoted word, as bash does (`$'\''` holds a quote: read as
+    # `$'\'` and `'`, it opened one that hid a sourced body's export and the lines after it); any refusal counts.
+    if ansi and "$'" in cmd and (plain := ENV_ANSI.sub(lambda m: m.group(1) or "''", cmd)) != cmd:
+        return env_problem(plain, False)  # (a heredoc's `<<$'EOF'` delimiter stays as it is)
     return None
+
+
+ENV_ANSI = re.compile(r"(<<-?[^\S\n]*\$'(?:[^'\\]|\\.)*')|\$'(?:[^'\\]|\\.)*'", re.S)
 
 
 def env_text_problem(cmd: str) -> str | None:
@@ -2251,6 +2266,38 @@ def body_reader(outside: str, interpreters: bool) -> bool:
                 words = line_words(line)
                 if any(w == "." and dot_starts(words, k) for k, w in enumerate(words)):
                     return True
+    # Round 18: nor do blanks or newlines in a subscript's `[…]`, a `${…}` or a `$[…]` (`a[1 + 1]=2 . f`, `x=${y#<newline>*}
+    # . f`): `.` is also read with what those brackets hold glued into one word (a third reading, never looser).
+    if "." in outside and ("[" in outside or "${" in outside):
+        state, depth, chars, i = "", 0, [], 0
+        while i < len(outside):
+            c = outside[i]
+            if c == "\\" and state != "'":
+                chars.append(outside[i:i + 2])
+                i += 2
+                continue
+            if state == "`" and c in " \t\n":
+                c = "_"  # as above: quotes and backquotes joined too
+            elif c == "\n" and state:
+                c = " "
+            elif state:
+                state = "" if c == state else state
+            elif c in "'\"`":
+                state = c
+            elif c == "[" or (c == "{" and outside[i - 1:i] == "$"):
+                depth += 1
+            elif c in "]}" and depth:
+                depth -= 1
+            elif depth and c in " \t\n":
+                c = "_"
+            chars.append(c)
+            i += 1
+        glued = "".join(chars)
+        if glued != outside:
+            for line in glued.split("\n"):
+                words = line_words(line)
+                if any(w == "." and dot_starts(words, k) for k, w in enumerate(words)):
+                    return True
     return False
 
 
@@ -2278,7 +2325,9 @@ def dot_starts(words: list[str], k: int) -> bool:
         elif DOT_ASSIGNMENT.fullmatch(w):  # round 17: `a[1]=2` too
             j -= 1
         elif j and re.fullmatch(r"[();<>|&]*\)[();<>|&]*", words[j - 1]):
-            return True  # round 17: a word glued to a `$(…)`, `$((…))` (`D=$(pwd)/x . f`, `>$(pwd)/l . f`), as at a `)`
+            # round 17: a word glued to a `$(…)`, `$((…))` (`D=$(pwd)/x . f`, `>$(pwd)/l . f`), as at a `)`; round 18:
+            # not an argument of a plain command word (`tar -czf b-$(date +%F).tgz .`)
+            return not dot_glued_argument(words, j - 1)
         elif w.startswith("-") and j:  # round 17: every option of the leading word (`time -p -- . f`)
             while j and words[j - 1].startswith("-"):
                 j -= 1
@@ -2286,6 +2335,28 @@ def dot_starts(words: list[str], k: int) -> bool:
         else:
             return False
     return True
+
+
+def dot_glued_argument(words: list[str], close: int) -> bool:
+    """Round 18: the word glued to the `$(…)` or `$((…))` that ends at words[close] is an argument: the substitution
+    follows a literal start (`b-$`, not `D=$`, `a[$`, `-p$`), and the word before it, past options, is a plain command
+    word or argument (not a reserved or leading word, an assignment, or a redirection's target). Anything else: no."""
+    if words[close] not in (")", "))"):
+        return False
+    depth, p = 0, close
+    while p >= 0:
+        depth += words[p].count(")") - words[p].count("(")
+        if depth <= 0:
+            break
+        p -= 1
+    if depth != 0 or p < 1 or words[p] not in ("(", "((") or not re.fullmatch(r"(?:[\w.,:/+%@~^][\w.,:/+%@~^-]*)?\$",
+                                                                                 words[p - 1]):
+        return False
+    w = p - 2
+    while w >= 0 and words[w].startswith("-"):
+        w -= 1
+    return w >= 0 and bool(re.fullmatch(r"[\w.,:/+%@~^-]+", words[w])) and words[w] not in LEADING and \
+        not (w and (DOT_REDIRECTION.fullmatch(words[w - 1]) or ")" in words[w - 1]))
 
 
 _SCAN: dict[tuple, str] = {}

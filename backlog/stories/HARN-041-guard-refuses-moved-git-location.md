@@ -250,6 +250,11 @@ Round 17, the coordinator's fixes:
 - `.` starts its command after two redirections, a named fd, an array assignment, every option of a leading word and
   a word glued to a command substitution, and on lines joined at a quoted newline or a backquoted word.
 
+Round 18, the coordinator's fixes:
+- A word glued to a command substitution that is a plain command's argument (an archive name) no longer starts a `.`.
+- `.` is also looked for with blanks and newlines inside a subscript, a `${…}` or a `$[…]` glued into one word.
+- Main's HARN-032 env rule also reads each `$'…'` as one quoted word, and a body that `.`, source or eval reads in
+  place, unjoined, with its own heredocs' bodies dropped.
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -464,3 +469,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final cold breaker; round 16's fix confirmed on the shipped head. The scratch patch was looser
     than the head on no input and stricter only on the round's hunt cases, over about 32,600 inputs, with no new
     everyday refusal. ESC-1115 and ESC-1116.
+- Round 18 · head c1e835003d627d5a477d260c9e94030496c56b69 · 3 findings (round 17's `$(…)` rule reads `.` after a substitution-glued argument as a command, over-blocking archive commands before commit heredocs; a subscript or `${…}`/`$[…]` holding blanks or newlines hides an assignment before `.`; a quote in `$'…'` or in a nested heredoc of a sourced body hides an env export) · fixed in the commit that records this round
+  - The coordinator's final breaker; round 17's fix confirmed on the shipped head. The scratch patch was looser than
+    the head only on the round's over-blocks and stricter only on env fail-opens, over about 44,400 inputs, with no
+    new everyday refusal. ESC-1117, ESC-1118 and ESC-1119.
