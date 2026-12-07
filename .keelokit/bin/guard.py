@@ -1339,7 +1339,8 @@ LEADING = {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "unt
 FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\s*\))")
 
 
-def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode: int = 0) -> str:
+def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode: int = 0,
+                           in_place: bool = True) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
     lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
@@ -1364,7 +1365,7 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
-            if any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()):
+            if in_place and any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()):
                 out.append(text)  # round 16: read by this shell's source or eval, its settings last: in place too
         elif keep:
             out.append(text)
@@ -1505,6 +1506,12 @@ def env_problem(cmd: str) -> str | None:
         # line only, and at a line that begins with it: a quote in a body kept, or in lines read as commands, can't
         # hide a setting on the lines outside them.
         texts += [without_heredoc_bodies(cmd, seal, True, mode) for seal, mode in ((True, 0), (False, 1), (False, 2))]
+        if "eval" in cmd or "source" in cmd:
+            # Round 17: and each without round 16's copy in place of a body source or eval reads: a quote the copy
+            # closes (`# it's` in the body) hid the rest of the body and the lines after it (any refusal counts).
+            texts += [without_heredoc_bodies(cmd, in_place=False), without_heredoc_bodies(cmd, False, in_place=False)]
+            texts += [without_heredoc_bodies(cmd, seal, True, mode, False)
+                      for seal, mode in ((True, 0), (False, 1), (False, 2))]
     for text in dict.fromkeys(texts):
         if why := env_text_problem(text):
             return why
@@ -2218,10 +2225,38 @@ def body_reader(outside: str, interpreters: bool) -> bool:
                     return True
             elif receiver(w) and (interpreters or not INTERPRETERS.fullmatch(w.rsplit("/", 1)[-1])):
                 return True
+    # Round 17: a newline in quotes or backquotes ends no command (`x='a<newline>b' . /dev/stdin`, x=`…` . f): `.` is
+    # also read on the lines joined at those newlines (both readings, stricter, never looser).
+    if "." in outside and any(q in outside for q in "'\"`"):
+        state, chars, i = "", [], 0
+        while i < len(outside):
+            c = outside[i]
+            if c == "\\" and state != "'":
+                chars.append(outside[i:i + 2])
+                i += 2
+                continue
+            if state == "`" and c in " \t\n":
+                c = "_"  # a backquoted command is one word with what it is glued to
+            elif c == "\n" and state:
+                c = " "
+            elif state:
+                state = "" if c == state else state
+            elif c in "'\"`":
+                state = c
+            chars.append(c)
+            i += 1
+        joined = "".join(chars)
+        if joined != outside:
+            for line in joined.split("\n"):
+                words = line_words(line)
+                if any(w == "." and dot_starts(words, k) for k, w in enumerate(words)):
+                    return True
     return False
 
 
 DOT_REDIRECTION = re.compile(r"[<>&|]*[<>][<>&|]*")  # round 16: a redirection operator word before a `.`
+DOT_FD_NAME = re.compile(r"\{[A-Za-z_]\w*\}")  # round 17: `{fd}>/dev/null . f`
+DOT_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*(?:\[[^\]]*\])?\+?=.*", re.S)  # round 17: `a[1]=2 . f`
 
 
 def dot_starts(words: list[str], k: int) -> bool:
@@ -2235,13 +2270,19 @@ def dot_starts(words: list[str], k: int) -> bool:
         w = words[j]
         if w in LEADING or re.fullmatch(r"[();|&]+", w):
             return True
-        if ASSIGNMENT.fullmatch(w):
+        if j and DOT_REDIRECTION.fullmatch(words[j - 1]):  # round 17: before assignments (`2>a=b . f`)
+            j -= 2  # a redirection's target and its operator, and the operator's fd number or {name} (round 17), not
+            # an earlier redirection's target (`<&0 >/dev/null . f`, round 17)
+            j -= j >= 0 and bool(words[j].isdigit() or DOT_FD_NAME.fullmatch(words[j])) and \
+                not (j and DOT_REDIRECTION.fullmatch(words[j - 1]))
+        elif DOT_ASSIGNMENT.fullmatch(w):  # round 17: `a[1]=2` too
             j -= 1
-        elif j and DOT_REDIRECTION.fullmatch(words[j - 1]):
-            j -= 2  # a redirection's target and its operator, and the operator's fd number
-            j -= j >= 0 and words[j].isdigit()
-        elif w.startswith("-") and j and words[j - 1] in LEADING:
-            return True
+        elif j and re.fullmatch(r"[();<>|&]*\)[();<>|&]*", words[j - 1]):
+            return True  # round 17: a word glued to a `$(…)`, `$((…))` (`D=$(pwd)/x . f`, `>$(pwd)/l . f`), as at a `)`
+        elif w.startswith("-") and j:  # round 17: every option of the leading word (`time -p -- . f`)
+            while j and words[j - 1].startswith("-"):
+                j -= 1
+            return bool(j) and words[j - 1] in LEADING
         else:
             return False
     return True

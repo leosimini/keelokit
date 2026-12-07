@@ -837,6 +837,50 @@ class LocationTest(unittest.TestCase):
         self.assertFalse(self.refused("source .venv/bin/activate && cat <<'EOF' > notes.md\nwe set PATH=/x here\nEOF"))
         self.assertFalse(self.refused("x=1 git commit -m \"$(cat <<'EOF'\nfix: it's done\nEOF\n)\""))
 
+    def test_HARN_041_S6_round_17_a_quote_in_a_sourced_body_hides_no_setting(self):
+        # Round 17: round 16's in-place copy of a body source reads could close a quote its joined line opened, hiding
+        # the export and the commit line from main's HARN-032 env rule (main refused both).
+        self.assertTrue(self.refused("source /dev/stdin <<'B'\nexport GIT_CONFIG_GLOBAL=tmp_g\n# it's\nB\ngit commit -qm x"))
+        self.assertTrue(self.refused(
+            "source /dev/stdin <<'B'\nexport GIT_CONFIG_GLOBAL=tmp_g\ncat <<'X'\nit's\nX\nB\ngit commit -qm x"))
+
+    DOT_TAIL = " . /dev/stdin <<'B'\nexport GIT_INDEX_FILE=tmp_i\nB\ngit commit -qm x"
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_two_redirections_reads_its_heredoc(self):
+        self.assertTrue(self.refused("2>&1 >/dev/null" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_a_named_fd_redirection_reads_its_heredoc(self):
+        self.assertTrue(self.refused("{fd}>/dev/null" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_an_array_assignment_reads_its_heredoc(self):
+        self.assertTrue(self.refused("a[1]=2" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_every_option_of_time_reads_its_heredoc(self):
+        self.assertTrue(self.refused("time -p --" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_an_assignment_glued_to_a_substitution_reads_its_heredoc(self):
+        self.assertTrue(self.refused("D=$(pwd)/x" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_a_substituted_redirection_target_reads_its_heredoc(self):
+        self.assertTrue(self.refused(">$(pwd)/tmp_log" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_a_quoted_newline_reads_its_heredoc(self):
+        self.assertTrue(self.refused("x='a\nb'" + self.DOT_TAIL))
+
+    def test_HARN_041_S1_S2_S6_round_17_a_dot_after_a_backquoted_assignment_reads_its_heredoc(self):
+        self.assertTrue(self.refused("x=`printf a`" + self.DOT_TAIL))
+
+    def test_HARN_041_S6_round_17_a_dot_after_redirections_counts_for_main_s_env_rule(self):
+        # Main refused this one; round 16's dot_starts took the earlier target for the later operator's fd number.
+        self.assertTrue(self.refused("<&0 >/dev/null . /dev/stdin <<\\B\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x"))
+
+    def test_HARN_041_S3_round_17_everyday_commit_messages_with_apostrophes_pass(self):
+        for cmd in ("find . -name '*.py' | head && git commit -m \"$(cat <<'EOF'\nfix: it's done, HOME= now set\nEOF\n)\"",
+                    "eval \"$(ssh-agent -s)\" && git commit -m \"$(cat <<'EOF'\nfeat: don't touch PATH=\nEOF\n)\"",
+                    "git add . && git commit -m \"$(cat <<'EOF'\nchore: it's x\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
 
 if __name__ == "__main__":
     unittest.main()

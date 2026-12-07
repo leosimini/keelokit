@@ -245,6 +245,11 @@ Round 16, the coordinator's fixes:
   word's options too.
 - A body that `.`, source or eval reads is also read in place, so its settings count for the lines after it.
 
+Round 17, the coordinator's fixes:
+- Main's HARN-032 env rule also reads the command without round 16's in-place copy of a body source or eval reads.
+- `.` starts its command after two redirections, a named fd, an array assignment, every option of a leading word and
+  a word glued to a command substitution, and on lines joined at a quoted newline or a backquoted word.
+
 Known limitations (fail-closed, or no worse than main):
 - A location variable set for a program other than git (a script, make, an interpreter) on a line with no git that
   runs hooks is let through: that program may run git with it set, the same class as variables a script sets (the
@@ -455,3 +460,7 @@ Known limitations (fail-closed, or no worse than main):
   - The coordinator's final cold breaker; round 15's fix confirmed on the shipped head. The scratch patch was looser
     than the head on no input and stricter only on the round's repros, over about 29,000 inputs, with no new
     everyday refusal. ESC-1113 and ESC-1114.
+- Round 17 · head 7253aa4dca8b4845aa443d1db6f063fbe6bb9831 · 2 findings (round 16's in-place copy of a source/eval-read body can close a quote the joined line opened, hiding a setting from main's env rule; dot_starts still misses ordinary prefixes before `.`) · fixed in the commit that records this round
+  - The coordinator's final cold breaker; round 16's fix confirmed on the shipped head. The scratch patch was looser
+    than the head on no input and stricter only on the round's hunt cases, over about 32,600 inputs, with no new
+    everyday refusal. ESC-1115 and ESC-1116.
