@@ -147,6 +147,49 @@ class CommentsTest(unittest.TestCase):
                 with self.subTest(cmd=cmd):
                     self.assertTrue(self.refused(cmd))
 
+    def test_HARN_046_S1_round_1_a_comment_after_a_closed_descriptor_or_in_brackets_hides_nothing(self):
+        # Round 1: bash reads `<&-` and `>&-` as one operator, so a `#` right after one starts a comment; an extended glob
+        # pattern holds a `#` that starts none (`@( #)`); a lone `[` and a subscript holding `#` on one line fooled each
+        # bracket reading once.
+        for c in [cmd for cmds in FAMILIES.values() for cmd in cmds]:
+            for wrap in ("true <&-# it's\n{c}\n# it's", "echo a>&-# it\"s\n{c}\n# it\"s", "exec 3>&-# '\n{c}\n# '",
+                         "shopt -s extglob\ntrue # it's\necho @( #)'\n'\n{c}\n# '",
+                         "shopt -s extglob\ntrue # it's\necho !(a|#b)'\n'\n{c}\n# '",
+                         "declare -A a\necho [ # it's\na[ #]='\n'\n{c}", "declare -A a; echo [ ;# '\na[ #'x']='\n'\n{c}\n# '",
+                         "a+=([ #]='\n')\necho [ # it's\n{c}\n# '"):
+                cmd = wrap.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S4_round_1_a_substitution_after_the_heredoc_start_hides_no_body_line(self):
+        # Round 1: the sourcing line was blanked only before its `<<`; and the location rule had no in-place reading.
+        for cmd in (". /dev/stdin <<B \"$(printf %s \"'\")\"\nexport GIT_CONFIG_GLOBAL=/tmp/c\nx='\nmulti\n'\nB\ngit commit -m x",
+                    ". /dev/stdin <<B \"`printf %s \"'\"`\"\nexport GIT_CONFIG_GLOBAL=/tmp/c\nx='\n'\nB\ngit commit -m x",
+                    ". /dev/stdin <<B; true \"$(echo '\"')\"\nGIT_CONFIG_GLOBAL=/tmp/c\nexport GIT_CONFIG_GLOBAL\nx='\n'\nB\n"
+                    "git commit -m x",
+                    "x=\"`printf %s \"'\"`\" . /dev/stdin <<B\nexport GIT_DIR=/tmp/g\ny='\n'\nB\ngit commit -m x",
+                    ". /dev/stdin <<B \"$(printf %s \"'\")\"\nexport GIT_DIR=/tmp/g\nx='\n'\nB\ngit commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S5_round_1_a_reader_named_in_a_quoted_argument_reads_no_body(self):
+        # Round 1: a quoted `sh` or `.` in a group's argument was taken for the command reading its heredoc.
+        for cmd in ("{ echo 'use sh'; cat; } <<'EOF' > README.md\nexport GIT_CONFIG_GLOBAL=/tmp/c\ngit commit -m x\nEOF",
+                    "{ echo \"Run . ./env first\"; cat; } <<'EOF' > R.md\nSet GIT_DIR=/tmp/g git commit -m x for tests\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        reader = self.module().group_reader
+        for command, want in (("echo 'use sh'", False), ("X=1 2>/dev/null source f", True), ("sudo bash", True),
+                              ("\"\\.\" f", True), ("cat", False)):
+            with self.subTest(command=command):
+                self.assertEqual(reader(command), want)
+
+    def test_HARN_046_S6_round_1_many_group_heredocs_are_refused_without_reading_each(self):
+        # Round 1: each group heredoc's reading was a pass of its own over the line (120 s against main's 58 s at 80 KB).
+        guard = self.module()
+        self.assertEqual(guard.bash_problem("{ bash; } <<B; " * 65 + "\nx\nB\n", []), guard.GROUPS_WHY)
+        self.assertIsNone(guard.bash_problem("{ bash; } <<B; " * 3 + "\necho ok\nB\n", []))
+
     def test_HARN_046_S5_everyday_commands_still_pass(self):
         for cmd in ("git commit -F - <<'EOF'\nfix: it's done\n\n## Notes\n- the \"quotes\" stay\n# TODO later\n\n"
                     "Co-Authored-By: X <x@example.com>\nEOF",

@@ -103,13 +103,42 @@ The guard still only blocks or lets a call through (INV-002).
   sourcing line itself emitted with its substitutions blanked, as the line's test reads it.
 - The unused ENV_ANSI constant is removed.
 
+Round 1, fixes to the build's own readings (all additive):
+- The cut also starts a comment right after `<&-` or `>&-` (bash reads each as one operator); with extended glob
+  patterns in the text (`@(`, `!(` …) a cut reads them to their `)` with no comment inside; a third bracket reading
+  opens a subscript only after a name that starts a word or at a word's start in an assignment's `=(…)`, so a lone
+  `[` and a subscript holding `#` on one line no longer fool both bracket readings.
+- The in-place reading of a sourced body blanks the substitutions of the whole sourcing line, after its `<<` too, and
+  the location rule also judges those in-place readings (`sourced_in_place`).
+- A group's reader is its command word as the shell joins it (after openers, assignments and redirections), or any
+  word behind a runner, so a reader's name inside a quoted argument (`echo 'use sh'`) feeds no body to the rules.
+- More than 64 heredocs fed to groups or subshells are refused without reading each (GROUPS_WHY): each reading was a
+  pass of its own over the line.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` on a heredoc's line: the lexer misreads the `)` (HARN-041 round 21's G1).
 - Words, names and programs the shell builds (quotes inside words, substitutions, brace expansion, aliases), and
   programs outside the runner list, as in HARN-041's limitations; the hook-side story in the backlog is their
   backstop.
 - A group's heredoc opened to its reader reads the body's settings as lasting after a subshell too (stricter).
+- A heredoc started inside a command substitution on a sourcing line (`. f <<B $(cat <<X …)`): the lexer reads the two
+  bodies in the wrong order, so a quote in the inner one can hide the outer body's lines from the env rule (round 1;
+  the heredoc-order class of HARN-041's G1, sent to the backlog).
+- From round 1's breaker, open on main and outside this story's scope, sent to the backlog: a syntax error inside a
+  compound array assignment makes bash drop the rest of that line, quote included, and run the next lines; the
+  harness rule after a document holding a quote, and some spellings of the harness deletion; a multi-line
+  double-quoted string in an eval'd body for the harness and settings rules.
+- Over-block: a command feeding more than 64 heredocs to groups or subshells is refused.
 - `Path(".").name` is empty, so a few of main's name tests never match a bare `.`; left as main has it (HARN-041's
   readings test `.` on its own where it matters).
 
 ## Breaker rounds
+- Round 1 · head a81c9310f95c3bec34ec25cf29eb4dbd5424ae19 · 4 fail-open of this story's readings (open on main, 0 regressions), 1 everyday over-block, 1 speed (quadratic on main too, doubled): ESC-1130, ESC-1131, ESC-1132, ESC-1133 · fixed in the commit that records this round
+  - About 180,000 generated inputs and 100 probes, every head-allowed one through bash 5 with logging git stubs.
+  - Fail-open: a comment right after a closed-descriptor redirection; an extended glob pattern holding `#`; a lone
+    `[` and a subscript holding `#` on one line; a substitution after the sourcing line's `<<`, and the location
+    rule without an in-place reading. ESC-1130, ESC-1131.
+  - Over-block: a reader's name inside a quoted argument of a group fed a document to the rules. ESC-1132.
+  - Speed: a long line of group heredocs took 120 s against main's 58 s at 80 KB; now refused at once. ESC-1133.
+  - Out of scope, sent to the coordinator for the backlog: see Known limitations (compound array syntax errors, a
+    heredoc inside a substitution on the sourcing line, harness-rule spellings).
