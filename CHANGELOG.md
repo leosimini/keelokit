@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The guard reads a command with its comments cut (HARN-046).** A quote inside a shell comment (`# it's`) no
+  longer hides the lines after it from the guard: each command is also read with its comments cut as bash cuts them,
+  in a script a heredoc feeds a shell, `source`, `eval` or `.` too, and a group or subshell whose heredoc is
+  redirected after it (`{ . /dev/stdin; } <<B`) has the body read as its inner command's script. Commit messages and
+  documents with `#`, quotes and headings pass as before.
+
 - **The guard refuses git pointed at another git directory, work tree or index (HARN-041).** A git command that runs
   the project's hooks or writes history (commit, merge, rebase, cherry-pick, revert, am, pull, push, an alias, any
   subcommand off a read-only list) is refused with `--git-dir`, `--work-tree`, `--bare` or `-c core.worktree` before
