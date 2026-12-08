@@ -1098,6 +1098,7 @@ def protected_tree(word: str) -> str | None:
     return None
 
 
+@functools.lru_cache(maxsize=64)  # (HARN-047 R4 speed: each reading's documents repeat the same texts)
 def harness_removal(cmd: str, comments: bool = False) -> bool:
     """ESC-282, best effort like every shell rule: a command that deletes or moves .keelokit/ or .keelokit/bin/ whole
     (rm, rmdir, git rm, mv as a source, find … -delete/-exec). HARN-047: each segment read as main read it, and also
@@ -4324,6 +4325,7 @@ def heredoc_body(cmd: str, i: int, out: list[str], delimiter: str, quoted: bool,
     return i
 
 
+@functools.lru_cache(maxsize=64)  # (HARN-047 R4 speed: as harness_removal)
 def join_continuations(cmd: str) -> str:
     """HARN-039: the command with its line continuations read as bash reads them. A backslash-newline is removed
     outside quotes, in double quotes and in backticks, joining what it splits into one word (`gi\\<newline>t` is git);

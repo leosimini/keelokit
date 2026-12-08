@@ -183,6 +183,10 @@ story's own readings):
 - The head reading takes a leading redirection's target as glued only when a word follows the operator (`>> log rm
   …`), strips a reserved word or function head glued to a subshell (`then(rm …)`, `time(…)`, `f()(…)`), and reads a
   quoted case pattern holding a blank (`"a b")`). ESC-1165.
+- Speed follow-up: harness_removal and join_continuations keep their answers for the texts they have already
+  read (a cache; both are pure functions of their text). The documents check runs once per reading, and the readings
+  repeat most of their texts, so HARN-046's long-line timing test passed its limit on a slower CI runner (about 20%
+  over main on that input); with the cache it is within about 1 s of main. No rule changed.
 
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
