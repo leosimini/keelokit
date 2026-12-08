@@ -174,6 +174,9 @@ Known limitations (fail-closed, or no worse than main):
   backquotes; compound array syntax errors.
 - Over-block: a group heredoc line whose tail holds a quote or `$` keeps the output redirection on the reader, as
   before round 4.
+- From round 5 (not exploitable, or fail-closed): the sourcing-word check reads a named file-descriptor redirection
+  written with a blank before its target as a plain word (the env and location readings still read those bodies);
+  on huge synthetic lines a here-string after arithmetic counts as a group heredoc toward the cap (refused).
 - `Path(".").name` is empty, so a few of main's name tests never match a bare `.`; left as main has it (HARN-041's
   readings test `.` on its own where it matters).
 
@@ -222,3 +225,9 @@ Known limitations (fail-closed, or no worse than main):
   - The fix on a 136,009-command corpus and 23,535 sourcing rows: looser than the head on attacks 0, regressions
     against main 0, new everyday over-blocks 0; the sourcing over-blocks went from 51 of 300 and 223 of 400 shapes to
     none.
+- Round 5 · head 4a841c03a6ccb03f8b5c752c1185cf254447de8f · clean
+  - The coordinator's final cold breaker. The round 4 fix verified as shipped; the runs_hooked_git cache changes no
+    verdict (7,779 inputs against the uncached guard).
+  - About 33,000 new everyday shapes: no new refusals beyond main's own classes that a comment used to hide. About
+    51,000 regression-fuzzer inputs against main: 0. 518 guard tests OK.
+  - Speed within budget; the two slowest shapes are as slow on main.
