@@ -175,6 +175,15 @@ Round 3, fixes (all additive or narrowing this story's own readings):
   readings was a pass of its own, 21 s against main's 2 s at 80 KB; such a literal is a syntax error, never an
   everyday command. ESC-1163.
 
+Round 4, fixes (the coordinator's final breaker; its patch, applied to both guard copies; additive or narrowing this
+story's own readings):
+- The long-line refusal of a rejected array literal no longer looks at the bare continuation readings and their cuts
+  (they hold no quote that could hide a line, and their split `$ (` and heredoc text read as commands turned real
+  arrays and prose into rejected literals); the command as written and every other reading still count. ESC-1164.
+- The head reading takes a leading redirection's target as glued only when a word follows the operator (`>> log rm
+  …`), strips a reserved word or function head glued to a subshell (`then(rm …)`, `time(…)`, `f()(…)`), and reads a
+  quoted case pattern holding a blank (`"a b")`). ESC-1165.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
@@ -185,6 +194,11 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 4 (main's own class or out of scope): the head reading on quoted document prose written to a file;
+  `$'…'` heredoc delimiters; an unbalanced `$'` in prose as a decoy for the substitution reading; a `#` inside
+  `${…}` or `((…))` read as a comment; main's find-action class inside a substitution; the eval-behind-a-group reading
+  costs about twice main's time on 64 nested groups (under budget). Looser than round 3's head only on `>> rm -rf
+  .keelokit` (a redirection to a file named rm, which deletes nothing).
 - From round 3 (out of scope, main's own class, or fail-closed): runners with options before the command (`env -i …`,
   `sudo -u …`, `nice -n …`) and a script piped to a shell, top level and in substitutions; `. <(…)`; the env rule
   inside a double-quoted substitution (main's class; HARN-032's rule reads the outer line); a CRLF document whose last
@@ -230,3 +244,10 @@ Known limitations (fail-closed, or no worse than main):
   - After the fix: the three rounds' corpora refused but the out-of-scope classes; the everyday corpora 0
     over-blocks beyond main's `find .` class and `EOF)` lines bash really ends at; the long-line shapes refused in
     about 1 s.
+- Round 4 · head 6e8d10855477c4e3270d73dbb53cbab1f98d176a · 2 findings (the long-line array refusal fires on the bare continuation reading, whose split `$ (` and heredoc bodies read as commands turn any everyday array or prose `a=(x` in a command over 16 KB that holds a continuation into a rejected literal; the head pass reads a spaced leading redirection's target as the command, misses a reserved word or function head glued to a subshell, and misses a quoted case pattern holding a space) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro re-run with fresh loads of main a95f7f4, the head and the fix;
+    bash deletes the directory in every fail-open repro. 0 regressions against main.
+  - Speed: 85 serial shapes, head at most 35.6 s, fix 33.2 s, main 24.9 s (within budget).
+  - The fix against the head: 0 differences on 33,165 everyday commands, 743 attacks, 288 long attack shapes and
+    11,162 long, redirection or glued inputs; 549 guard tests OK on both.
+  - ESC-1164 (an everyday over-block, 22 shapes at 20, 40 and 80 KB) and ESC-1165 (fail-open, open on main).

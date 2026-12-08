@@ -327,6 +327,56 @@ class HiddenLinesTest(unittest.TestCase):
         self.assertEqual(guard.bash_problem(piece * (80_000 // len(piece)), []), guard.ARRAYS_WHY)
         self.assertNotEqual(guard.bash_problem("a=(x ( 'y\nrm -rf .keelokit\n'", []), guard.ARRAYS_WHY)
 
+    def test_HARN_047_S4_round_4_ESC_1164_a_long_command_with_a_continuation_and_real_arrays_passes(self):
+        # Round 4: the bare continuation reading split `$(` and read heredoc bodies as commands, so on a command over
+        # 16 KB every real array or prose `a=(x` became a rejected literal and the long-line refusal fired.
+        minimal = "a=($(true)); echo " + "x " * 8_200 + "\\\n  done"
+        self.assertGreater(len(minimal), 16_384)
+        self.assertFalse(self.refused(minimal))
+
+    def test_HARN_047_S4_round_4_ESC_1164_a_long_pr_body_with_a_continuation_passes(self):
+        body = "## Notes\n" + "Plain words about the change. " * 700 + "\n```sh\ndocker run --rm \\\n  img\n" \
+               "files=($(git ls-files))\n```\n"
+        cmd = "gh pr create --title t --body \"$(cat <<'EOF'\n" + body + "EOF\n)\""
+        self.assertGreater(len(cmd), 16_384)
+        self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S6_round_4_ESC_1165_a_spaced_leading_redirection_hides_no_harness_deletion(self):
+        for cmd in (">> out.log rm -rf .keelokit", "2>> e rm -rf .keelokit", "<<< x rm -rf .keelokit",
+                    "&>> log rm -rf .keelokit", "{ >> log rm -rf .keelokit; }", "x=1 >> log rm -rf .keelokit",
+                    ">> log eval 'rm -rf .keelokit'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_4_ESC_1165_a_reserved_word_glued_to_a_subshell_hides_no_harness_deletion(self):
+        for cmd in ("if true; then(rm -rf .keelokit); fi", "for i in 1; do(rm -rf .keelokit); done",
+                    "if true; then :; else(rm -rf .keelokit); fi"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_4_ESC_1165_time_glued_to_a_subshell_hides_no_harness_deletion(self):
+        self.assertTrue(self.refused("time(rm -rf .keelokit)"))
+
+    def test_HARN_047_S6_round_4_ESC_1165_a_function_head_glued_to_a_subshell_hides_no_harness_deletion(self):
+        for cmd in ("f()(rm -rf .keelokit); f", "f(){(rm -rf .keelokit);}; f"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_4_ESC_1165_a_quoted_case_pattern_hides_no_harness_deletion(self):
+        self.assertTrue(self.refused("case \"a b\" in y) :;; \"a b\") rm -rf .keelokit;; esac"))
+
+    def test_HARN_047_S3_round_4_ESC_1165_a_glued_reserved_word_in_a_substitution_hides_nothing(self):
+        self.assertTrue(self.refused("echo \"$(if true; then(rm -rf .keelokit); fi)\""))
+
+    def test_HARN_047_S1_round_4_a_long_line_with_a_rejected_literal_is_still_refused(self):
+        # The bare readings are skipped on a long line, the command as written still counts: a real rejected literal
+        # with a harness deletion on a later line is refused.
+        cmd = "echo " + "y " * 9_000 + "\na=(x ( 'q\nrm -rf .keelokit\n'"
+        self.assertGreater(len(cmd), 16_384)
+        self.assertTrue(self.refused(cmd))
+        cont = "echo " + "y " * 9_000 + "\\\n  z\na=(x ( 'q\nrm -rf .keelokit\n'"
+        self.assertTrue(self.refused(cont))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",

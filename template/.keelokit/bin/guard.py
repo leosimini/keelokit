@@ -1119,7 +1119,7 @@ def harness_removal(cmd: str, comments: bool = False) -> bool:
 
 HEAD_SKIP = PREFIXES | {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time",
                         "builtin", "command", "eval", "exec", "&", "coproc", "-p", "--"}  # LEADING's words and more
-CASE_PATTERN = re.compile(r"\(?[^()\s]*\)")  # `x)`, `(x)`, `*)`, `a|x)`
+CASE_PATTERN = re.compile(r"\(?[^()]*\)")  # `x)`, `(x)`, `*)`, `a|x)`, (R4) `"a b")`
 FUNCTION_HEAD = re.compile(r"[\w.-]+\(\)\{?")  # `f()`, `f(){`
 
 
@@ -1148,13 +1148,16 @@ def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str
                 words = ([rest] if rest else []) + words[close + 1:]
         elif w == "exec" and len(words) > 1 and words[1] in ("-a", "-c", "-l", "-cl", "-lc"):  # (round 3: its options)
             words = ["exec"] + words[(3 if words[1] == "-a" else 2):]
-        elif re.fullmatch(r"(?:[0-9]*|\{\w+\}|&)(?:[<>]+[&|]?)\S*", w):  # (round 3: a leading redirection)
-            words = words[1:] if re.search(r"[<>][&|]?\S", w) else words[2:]
+        elif m := re.fullmatch(r"(?:[0-9]*|\{\w+\}|&)(?:[<>]+[&|]?)(\S*)", w):  # (round 3: a leading redirection)
+            # (R4: its target glued only when a word follows the operator: `>> log rm …`, `>& log`, `<<< x` are spaced)
+            words = words[1:] if m.group(1) else words[2:]
         elif len(words) > 1 and words[1] == "()" and re.fullmatch(r"[\w.-]+", w):
             words = words[2:]
         elif w in HEAD_SKIP or FUNCTION_HEAD.fullmatch(w) or ("=" in w and not w.startswith("-")) or \
                 (CASE_PATTERN.fullmatch(w) and len(words) > 1):
             words = words[1:]
+        elif m := re.match(r"(?:if|then|else|elif|do|while|until|time|[\w.-]+\(\)\{?)(?=\()", w):
+            words = [w[m.end():]] + words[1:]  # (R4: a reserved word or function head glued to a subshell, `then(rm …)`)
         elif w[:1] in "({!" and len(w) > 1:
             words = [w.lstrip("({!")] + words[1:]
             if not words[0]:
@@ -5930,6 +5933,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                 for text in (spelled, stateless(reading, defaults)):
                     if text not in readings:
                         readings.append(text)
+    bares: set[str] = set()  # (R4: the bare readings and their cuts, for the array readings' long-line refusal)
     if "\\\n" in cmd:
         for text in (cmd, *([stateless(cmd, d) for d in (None, "word", "empty")] if EXPANDS.search(cmd) else [])):
             bare = bare_reading(text)
@@ -5937,6 +5941,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                 return CONTINUATIONS_WHY
             if bare not in readings:
                 readings.append(bare)
+            bares.add(bare)
     if "#" in cmd or "<<" in cmd:
         # HARN-046: and each reading with its comments cut (comments_cut): a quote inside a comment (`# it's`) opens
         # nothing to bash, but opened a quote for the rules that hid every later line; any refusal counts.
@@ -5951,10 +5956,16 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
             for cut in (comments_cut(reading, 0, *mode) for mode in modes):
                 if cut not in readings:
                     readings.append(cut)
+                if reading in bares:
+                    bares.add(cut)
     if "=(" in cmd:
         # HARN-047: and with each line whose array literal bash rejects dropped from there, as bash drops it
         # (array_error_readings): its quote no longer hides the later lines; the cut and joined readings of each too
         for reading in dict.fromkeys((cmd, *readings, *documents_texts(cmd))):
+            # (R4: not the bare reading of a long line: it holds no quote that could hide a line, and its `$ (`, a
+            # heredoc body's text read as commands, made every `files=($(…))` or prose `a=(x` a rejected literal)
+            if len(cmd) > MAX_ARRAY_ERROR_LINE and reading in bares and reading != cmd:
+                continue
             if len(cmd) > MAX_ARRAY_ERROR_LINE and array_error_readings(reading):
                 return ARRAYS_WHY  # round 3: each reading of such a line is a pass of its own (fail-closed)
             for arrays in array_error_readings(reading):
