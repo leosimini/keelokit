@@ -163,6 +163,75 @@ class HiddenLinesTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertEqual(inner(cmd), want)
 
+    def test_HARN_047_S1_round_1_ESC_1149_a_subscript_is_read_with_its_quotes(self):
+        # Round 1: a `)` inside a subscript, in the literal or in the assignment word, closes nothing to bash.
+        for c in ("rm -rf .keelokit", "git push -f origin main", "GIT_CONFIG_GLOBAL=/tmp/x git commit -m m"):
+            for wrap in ("a=([)]=x ( 'y)\n{c}\necho '\n", "a=(x [)]=y ( 'z)\n{c}\necho '\n",
+                         "a[\"]\"]=(x ( 'y)\n{c}\necho '\n", "a[']']=(x ( 'y)\n{c}\necho '\n",
+                         "a[\\]]=(x ( 'y)\n{c}\necho '\n", "a[$(echo ])]=(x ( 'y)\n{c}\necho '\n",
+                         "declare a[']']+=(x ( 'y)\n{c}\necho '\n",
+                         "a=(x \"$(cat <<E\nit's\nE\n)\" ( 'y)\n{c}\necho '\n"):  # a document in the literal
+                cmd = wrap.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S2_round_1_ESC_1150_a_document_ends_where_bash_ends_it(self):
+        # Round 1: a body line that only starts with the delimiter is the body's; a `$` delimiter is literal.
+        for cmd in ("cat <<EOF > notes.txt\nEOFs are fine, it's ok\nEOF\nrm -rf .keelokit\n",
+                    "cat <<E\nEvery line, it's\nE\nrm -rf .keelokit", "cat <<E\nE)'\nE\nrm -rf .keelokit\n",
+                    "cat <<EOF\nEOFs it's\nEOF\necho $(rm -rf .keelokit)", "cat <<$x\nit's\n$x\nrm -rf .keelokit\n",
+                    "cat <<\"$x\"\nit's\n$x\nrm -rf .keelokit\n", "cat <<${x}\nit's\n${x}\nrm -rf .keelokit\n",
+                    "x=$(cat <<EOF\nhi\nEOF)\necho $(rm -rf .keelokit)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S3_round_1_ESC_1151_arithmetic_and_runners_inside_a_substitution(self):
+        # Round 1: a substitution inside arithmetic runs, and so does a script a shell or eval runs inside one.
+        for cmd in ("echo $(( $(rm -rf .keelokit) ))", "echo $[ $(rm -rf .keelokit) ]",
+                    "[[ $(( $(rm -rf .keelokit) )) -eq 0 ]]", "echo \"$(( $(git push -f origin main) ))\"",
+                    "echo \"$(( $(echo x > .claude/settings.json) ))\"", "echo $(( 1 + $(echo $(rm -rf .keelokit)) ))",
+                    "echo $(eval rm -rf .keelokit)", "echo $(bash -c 'rm -rf .keelokit')"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_ESC_1153_a_group_subshell_or_reserved_word_hides_no_harness_deletion(self):
+        # Round 1's breaker, main's own class: the harness rule read the group's or reserved word's first word only.
+        for c in ("rm -rf .keelokit", "rm -rf .keelokit/bin", "git rm -r .keelokit", "mv .keelokit /tmp/k"):
+            for wrap in ("{{ {c}; }}", "({c})", "( {c} )", "if true; then {c}; fi", "for i in 1; do {c}; done",
+                         "while true; do {c}; break; done", "! {c}", "f() {{ {c}; }}; f", "function f {{ {c}; }}; f",
+                         "echo $({{ {c}; }})", "if true; then :; else {c}; fi", "time {c}"):
+                cmd = wrap.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        for cmd in ("{ rm -f tmp; }", "(cd sub && rm -rf build)", "f() { rm -rf dist; }; f", "if (rm -f x); then :; fi",
+                    "if true; then git mv a b; fi", "( mv .keelokit/state.toml.bak /tmp/x )"):
+            with self.subTest(everyday=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S4_an_unclosed_substitution_bash_never_reads_passes(self):
+        # The coordinator's check: an unclosed `$(` in single quotes, a quoted heredoc's body or an escape is no
+        # substitution, so the nesting budget never refuses it, on a short or an 80 KB line.
+        for cmd in ("sed 's/$(/x/' f", "grep -E '\\$\\(' f", "grep -E \"\\$\\(\" f", "echo 'a $( b'",
+                    "git commit -F- <<'EOF'\nfix: an unclosed $( in the parser\n$( $( $(\nEOF",
+                    "gh pr create --title t --body \"$(cat <<'EOF'\n```bash\nx=$(\n$( $(\n```\nEOF\n)\"",
+                    "cat <<'EOF' > doc.md\nUse `$(` to open; `$($(` nests\nEOF\nls", "printf '%s\\n' '$($($('",
+                    "perl -pe 's/\\$\\((\\w+)\\)/$1/g' f", "awk '{print $(NF)}' f", "echo \\$\\( literal",
+                    "git log --grep='$(' --oneline", "cat <<EOF\nescaped \\$( here\nEOF",
+                    "git commit -F- <<'EOF'\n" + "$( " * 20_000 + "\nEOF", "sed 's/" + "$(" * 20_000 + "/x/' f",
+                    "echo '" + "$( " * 20_000 + "'"):
+            with self.subTest(cmd=cmd[:80]):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S4_round_1_ESC_1152_a_message_line_starting_with_the_delimiter_passes(self):
+        # Round 1: the substitution rule read such a message's backquoted prose as commands.
+        for cmd in ("git commit -F- <<'EOF'\nEOF parsing now refuses `rm -rf .keelokit`\nEOF",
+                    "gh pr create --title t --body \"$(cat <<'EOF'\nEOF fix: no more `> .claude/settings.json`\nEOF\n)\"",
+                    "git commit -m \"$(cat <<'EOF'\nEOF: no `git push --force`\nEOF\n)\"",
+                    "git notes add -F- <<'MSG'\nMSG: `rm -rf .keelokit` refused\nMSG",
+                    "{ rm -f tmp; }", "(cd sub && rm -rf build)", "f() { rm -rf dist; }; f", "if (rm -f x); then :; fi"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",

@@ -59,11 +59,20 @@ Scenario: [S3] A substitution's command is judged as a command of its own
   When the substitution is an argument, in an assignment, in a double-quoted argument, nested in another, or in a test
   Then the Claude hook refuses it
 
+Scenario: [S6] A group, subshell or reserved word hides no harness deletion
+  Given a harness deletion inside a brace group, a subshell (its target glued to the close too), an if, for or while
+    body, after `!` or `time`, or in a function body
+  When the hook judges the command
+  Then the Claude hook refuses it
+  But a group or subshell removing other files passes
+
 Scenario: [S4] Everyday commands still pass
   When a command assigns real arrays (`arr=(a b "c d")`, `files=($(git ls-files))`, `declare -a x=(1 2)`, multi-line
     arrays with comments)
   Or uses `echo "$(git rev-parse HEAD)"`, `x=$(git push --dry-run 2>&1)`, `$(git log -1 --format=%s)`,
     `$(rm -f tmp.txt)`, `$(git push origin main)`, the test builtin with substitutions
+  Or an unclosed `$(` that bash never reads as a substitution: in single quotes, a quoted heredoc body (a commit or PR
+    message, a document, markdown code), behind a backslash, in a sed or grep pattern
   Or a commit or PR heredoc names `rm -rf` and `--force` in prose, or `cat <<'EOF'` writes a document with
     apostrophes before ordinary commands
   Then the Claude hook lets it through
@@ -111,6 +120,23 @@ no force push; `git push -f --dry-run` is still refused, as on main.
 - `sourcing_command` reads a named descriptor's redirection (`{fd}> f`, `{fd}>f`) as a redirection with its target
   (HARN-046 round 5's note); no verdict changes elsewhere.
 
+Round 1, fixes (all additive or narrowing this story's own readings):
+- A subscript is read with its quotes and substitutions, in the literal at a word's start (`[)]=x`) and in the
+  assignment word (`a["]"]=(`, `a[$(echo ])]=(`); the array readings also run on the command with its documents
+  dropped (a quote in a document inside the literal). ESC-1149.
+- `documents_texts`: the documents dropped where bash ends them, at the delimiter line alone (heredoc_pieces mode 1)
+  and also at `EOF)` (a new mode 3, as inside a substitution), and with a delimiter holding `$` read literally
+  (`literal_delimiters`, `<<$x`); the harness rule judges those texts, and the substitution rule reads its inner
+  commands from them instead of the fail-closed reading (a line that only starts with the delimiter, `EOFs are fine`,
+  hid later lines from the harness rule, and in a commit message made the substitution rule read backquoted prose as
+  commands). ESC-1150, ESC-1152.
+- substitution_commands reads arithmetic's inner text for substitutions (`$(( $(…) ))`, `$[ $(…) ]`), and a script a
+  shell or eval runs inside a substitution is judged as a command of its own. ESC-1151.
+- The harness rule reads past a group, a subshell, a reserved word or a function head (`{ rm …; }`, `(rm …)`,
+  `if …; then rm …`, `f() { rm …; }`), and a target glued to a subshell's or group's close; main let those through
+  (sent by round 1's breaker as main's own class; small and additive, so fixed here at the coordinator's word, S6).
+  ESC-1153.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
@@ -121,5 +147,19 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 1 (fail-closed, or as main): `--force-with-lease=…` inside a substitution is allowed, as at top level
+  (policy); a substitution nested about 1,500 deep raises a recursion error and the hook blocks the call; a line of
+  many `cat <<E; ` starts is slow on main and head alike; unbalanced `$(` shapes on a long line are refused
+  (SUBSTITUTIONS_WHY) where main allowed them.
 
 ## Breaker rounds
+- Round 1 · head 5e401a8bb327c00e41b5c6de5f1b1869e58bf36f · 6 fail-open of this story's readings (subscripts in and before the literal, a document in the literal, documents the lexer gave up on or with `$` delimiters, arithmetic and runners inside a substitution), 1 everyday over-block (a message line starting with its delimiter), 0 regressions, speed within budget: ESC-1149, ESC-1150, ESC-1151, ESC-1152 · fixed in the commit that records this round
+  - About 4,300 attack inputs and 9,000 everyday inputs (test builtins, comments with quotes, substitutions and
+    backquotes in ordinary commands, arrays, commit and PR heredocs), every head-allowed attack through bash 5 with
+    a logging git stub; 39 long-line shapes timed against main.
+  - Also sent as main's own class and fixed here: a group, subshell, reserved word or function head before a
+    harness deletion.
+  - Out of scope (Known limitations): an unbalanced quote or a rejected array inside backquotes; a recursion error on
+    very deep nesting (fail-closed); a quadratic line of heredoc starts shared with main.
+  - After the fix: the round's attack corpora all refused but the known backquote class and the allowed
+    `--force-with-lease`; the everyday corpora (about 8,800 inputs) 0 over-blocks; speed equal to main.

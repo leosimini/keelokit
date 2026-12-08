@@ -1106,8 +1106,17 @@ def harness_removal(cmd: str) -> bool:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        while words and (words[0] in PREFIXES or ("=" in words[0] and not words[0].startswith("-"))):
-            words = words[1:]
+        # (HARN-047 round 1: and a group, subshell, reserved word or function head before it, `{ rm …; }`, `(rm …)`,
+        # `if …; then rm …`, `f() { rm …; }`: those run the command too)
+        while words and words[0] == "function":  # `function f { …`: the keyword and the name
+            words = words[2:]
+        while words and (words[0] in PREFIXES or words[0] in LEADING or words[0] == "function" or
+                         re.fullmatch(r"[\w.-]+\(\)", words[0]) or words[0][:1] in "({" and len(words[0]) > 1 or
+                         ("=" in words[0] and not words[0].startswith("-"))):
+            words = [words[0].lstrip("({")] + words[1:] if words[0][:1] in "({" and len(words[0]) > 1 and \
+                words[0] not in LEADING and not re.fullmatch(r"[\w.-]+\(\)", words[0]) else words[1:]
+            if words and not words[0]:
+                words = words[1:]
         if not words:
             continue
         name = Path(words[0]).name
@@ -1126,7 +1135,9 @@ def harness_removal(cmd: str) -> bool:
             args = words[1:]
         else:
             continue
-        if any(protected_tree(w) for w in args if not w.startswith("-")):
+        # (HARN-047 round 1: and a target glued to a subshell's or group's close, `(rm -rf .keelokit)`)
+        if any(protected_tree(w) or w.endswith((")", "}")) and protected_tree(w.rstrip(")}")) for w in args
+               if not w.startswith("-")):
             return True
     return False
 
@@ -4400,7 +4411,10 @@ def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool, mod
         candidate = line.lstrip("\t") if tabs else line
         if candidate == delimiter:
             return i, min(j + 1, n)
-        if delimiter and candidate.strip().startswith(delimiter):
+        if mode == 3:  # HARN-047 round 1: bash's own end: the delimiter line, or (in a substitution) `EOF)`
+            if delimiter and candidate.startswith(delimiter + ")"):
+                return i, i + len(line) - len(candidate) + len(delimiter)
+        elif delimiter and candidate.strip().startswith(delimiter):
             if mode == 2:  # round 15: a shell that ends there (`EOF)` in a substitution); the rest of the line is text
                 return i, i + len(line) - len(line.lstrip()) + len(delimiter)
             if mode == 0:
@@ -4727,9 +4741,21 @@ def closed_descriptor(cmd: str, i: int) -> bool:
     return (i - 3 - j) % 2 == 0
 
 
-ARRAY_WORD = re.compile(r"[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=\(")  # a compound array assignment's opening
+ARRAY_NAME = re.compile(r"[A-Za-z_]\w*")
+ARRAY_OPEN = re.compile(r"\+?=\(")
 ARRAY_ERRORS = ";&|<>("  # what bash rejects unquoted inside an array literal (`<(` and `>(` are words)
 ARRAY_WORD_START = " \t\n;&|()"
+
+
+def array_word_end(cmd: str, i: int) -> int | None:
+    """HARN-047: where the `(` of a compound array assignment word starting at cmd[i] stands (`a=(`, `a+=(`, `a[k]=(`,
+    its subscript read with quotes and substitutions, round 1: `a["]"]=(`), or None."""
+    if not (m := ARRAY_NAME.match(cmd, i)):
+        return None
+    j = m.end()
+    if cmd.startswith("[", j):
+        j = brace_end(cmd, j)
+    return (m2.end() - 1) if (m2 := ARRAY_OPEN.match(cmd, j)) else None
 
 
 def array_end(cmd: str, i: int) -> tuple[str, int]:
@@ -4761,8 +4787,8 @@ def array_end(cmd: str, i: int) -> tuple[str, int]:
                 return "eof", n
             i, prev = end, "a"
             continue
-        if cmd.startswith(("${", "$["), i):
-            end = brace_end(cmd, i + 1)
+        if cmd.startswith(("${", "$["), i) or c == "[" and prev in " \t\n(":  # (round 1: `[)]=x`, a subscript)
+            end = brace_end(cmd, i + (c != "["))
             if end > n:
                 return "eof", n
             i, prev = end, "a"
@@ -4813,10 +4839,15 @@ def brace_end(cmd: str, i: int) -> int:
         if c == "\\":
             i += 2
             continue
-        if c == "'" and opener == "{":
+        if c == "'":
             i = cmd.find("'", i + 1)
             if i < 0:
                 return n + 1
+        elif c == "`" or cmd.startswith("$(", i):  # (round 1: `a[$(echo ])]=(`)
+            end = substitution_end(cmd, i if c == "`" else i + 1)
+            if end > n or cmd[end - 1] not in ")`":
+                return n + 1
+            i = end - 1
         elif c == '"':
             i = double_quote_end(cmd, i) - 1
         elif c == opener:
@@ -4922,8 +4953,8 @@ def array_error_readings(cmd: str) -> tuple[str, ...]:
                 i = span[1]
             heredocs, prev = [], "\n"
             continue
-        elif prev in ARRAY_WORD_START and (m := ARRAY_WORD.match(cmd, i)):
-            how, end = array_end(cmd, m.end() - 1)
+        elif prev in ARRAY_WORD_START and (paren := array_word_end(cmd, i)) is not None:
+            how, end = array_end(cmd, paren)
             if how == "error":
                 eol = cmd.find("\n", end)
                 eol = n if eol < 0 else eol
@@ -4971,8 +5002,14 @@ def substitution_commands(cmd: str, depth: int = 0) -> list[str]:
             end = cmd.find("\n", i)
             i, prev = (n if end < 0 else end), "#"
             continue
-        if cmd.startswith(("$'", "$((", "$["), i) and not (dq and cmd.startswith("$'", i)):
-            i, prev = (substitution_end(cmd, i + 1) if not cmd.startswith("$[", i) else brace_end(cmd, i + 1)), "a"
+        if cmd.startswith("$'", i) and not dq:
+            i, prev = substitution_end(cmd, i + 1), "a"
+            continue
+        if cmd.startswith(("$((", "$["), i):  # (round 1: a substitution inside arithmetic runs too, `$(( $(…) ))`)
+            end = substitution_end(cmd, i + 1) if cmd.startswith("$((", i) else brace_end(cmd, i + 1)
+            if depth < MAX_SCRIPT_DEPTH:
+                out += substitution_commands(cmd[i + 2:min(end, n)], depth + 1)
+            i, prev = end, "a"
             continue
         if c == "`" or cmd.startswith("$(", i) or (not dq and cmd.startswith(("<(", ">("), i)):
             start = i + (1 if c == "`" else 2)
@@ -4994,6 +5031,51 @@ def documents_dropped(cmd: str) -> str:
     return "".join(t for t, op in heredoc_pieces(cmd) if op < 0) if "<<" in cmd else cmd
 
 
+DOLLAR_DELIMITER = re.compile(r"<<(-?)[^\S\n]*([^\s;&|()<>`]*\$[^\s;&|()<>`]*)")
+
+
+def literal_delimiters(cmd: str) -> str:
+    """HARN-047 round 1: the command with each heredoc delimiter word holding `$` (`<<$x`, `<<"$x"`, `<<${x}`) read
+    as bash reads it, literally (quotes removed, nothing expanded): the word and the first line after it that is that
+    delimiter both become a plain word the lexer reads (heredoc_word reads no word holding `$`, and its body's lines
+    stayed commands). At most 16."""
+    if "<<" not in cmd or "$" not in cmd:
+        return cmd
+    for k in range(16):
+        if not (m := DOLLAR_DELIMITER.search(cmd)):
+            break
+        word = m.group(2)
+        literal = re.sub(r"[\"'\\]", "", word)
+        token = f"KEELOKIT_DELIMITER_{k}"
+        rest = cmd[m.end():]
+        tabs = r"\t*" if m.group(1) else ""
+        line = re.compile(r"(?m)^" + tabs + re.escape(literal) + "$")
+        rest = line.sub(token, rest, count=1)
+        cmd = cmd[:m.start(2)] + (f"'{token}'" if word != literal else token) + rest
+    return cmd
+
+
+_DOCS: dict[str, tuple[str, ...]] = {}
+
+
+def documents_texts(cmd: str) -> tuple[str, ...]:
+    """HARN-047 round 1: the command without its heredoc documents as bash ends them: at the delimiter line alone
+    (heredoc_pieces mode 1), or also at `EOF)` (mode 3, as in a substitution); a line that merely starts with the
+    delimiter, `EOFs are fine`, is the body's. Both, and the same with `$` delimiters read literally
+    (literal_delimiters)."""
+    if "<<" not in cmd:
+        return ()
+    if (hit := _DOCS.get(cmd)) is not None:
+        return hit
+    literal = literal_delimiters(cmd)
+    texts = tuple(dict.fromkeys("".join(t for t, op in heredoc_pieces(c, mode=mode) if op < 0)
+                                for c in dict.fromkeys((cmd, literal)) for mode in (1, 3)))
+    if len(_DOCS) > 4096:
+        _DOCS.clear()
+    _DOCS[cmd] = texts
+    return texts
+
+
 def hooks_bypassed(cmd: str) -> str | None:
     """GIT_NO_HOOKS on one text, as rules_problem reads it: its quotes emptied, and its words dequoted."""
     bare, words_read = unquoted(cmd), dequoted(cmd)
@@ -5010,15 +5092,17 @@ SUBSTITUTIONS_WHY = ("QA-2: this command nests more command substitutions than t
                      "(HARN-047); write the inner commands as commands of their own")
 
 
-def substitution_problem(cmd: str) -> str | None:
+def substitution_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
     """HARN-047: a harness deletion, a force push (or another hooks bypass) or a settings write inside a `$(…)`, a
     backquoted command or a process substitution, each inner text judged as a command of its own (`echo $(rm -rf
-    .keelokit)`, `x="$(git push --force)"`): bash runs it, and the outer words hid it from those rules. Each distinct
-    inner text is judged once per process; inner texts longer in all than three times the command (deep nesting on a
-    long line) are refused without reading (fail-closed)."""
+    .keelokit)`, `x="$(git push --force)"`): bash runs it, and the outer words hid it from those rules. The heredoc
+    documents are dropped first as bash ends them (documents_texts; round 1: `EOF parsing …` in a commit message is
+    the message's). A script a shell or eval inside runs (`$(bash -c '…')`) is judged as a command of its own (round 1).
+    Each distinct inner text is judged once per process; inner texts longer in all than three times the command (deep
+    nesting on a long line) are refused without reading (fail-closed)."""
     if not ("$(" in cmd or "`" in cmd or "<(" in cmd or ">(" in cmd):
         return None
-    inners = list(dict.fromkeys(substitution_commands(documents_dropped(cmd))))
+    inners = list(dict.fromkeys(i for t in (documents_texts(cmd) or (cmd,)) for i in substitution_commands(t)))
     if sum(map(len, inners)) > 3 * len(cmd) + 8192:
         return SUBSTITUTIONS_WHY
     for inner in inners:
@@ -5029,6 +5113,16 @@ def substitution_problem(cmd: str) -> str | None:
                              hooks_bypassed(inner) or (SETTINGS_WHY if settings_replaced(inner) else None))
         if why := _INNER[inner]:
             return why
+        if depth < 3 and any(Path(w.lstrip("({!")).name in SCRIPT_SHELLS | COMMAND_C | {"eval", "env"}
+                             for w in inner.split()):
+            for segment in segments(inner):
+                try:
+                    scripts = shell_scripts(shlex.split(segment, posix=True))
+                except ValueError:
+                    scripts = []
+                for script in scripts:
+                    if why := bash_problem(script, allow, depth + 1):
+                        return why
     return None
 
 
@@ -5733,7 +5827,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
     if "=(" in cmd:
         # HARN-047: and with each line whose array literal bash rejects dropped from there, as bash drops it
         # (array_error_readings): its quote no longer hides the later lines; the cut and joined readings of each too
-        for reading in dict.fromkeys((cmd, *readings)):
+        for reading in dict.fromkeys((cmd, *readings, *documents_texts(cmd))):
             for arrays in array_error_readings(reading):
                 more = (arrays, *([join_continuations(arrays)] if "\\\n" in arrays else []),
                         *([comments_cut(arrays)] if "#" in arrays or "<<" in arrays else []))
@@ -5817,10 +5911,10 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return HARNESS_WHY
     # HARN-047: and with the documents dropped, as the other rules read heredocs (a quote in a document hid the later
     # lines from this rule), and each substitution's command judged as a command of its own
-    if "<<" in cmd and any(harness_removal(t) for t in dict.fromkeys((documents_dropped(cmd),
+    if "<<" in cmd and any(harness_removal(t) for t in dict.fromkeys((documents_dropped(cmd), *documents_texts(cmd),
                                                                        without_heredoc_bodies(cmd, drop=True)))):
         return HARNESS_WHY
-    if why := substitution_problem(cmd):
+    if why := substitution_problem(cmd, allow, depth):
         return why
     if settings_replaced(cmd) or config_text_refused(written):
         return SETTINGS_WHY
