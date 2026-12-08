@@ -190,6 +190,24 @@ class CommentsTest(unittest.TestCase):
         self.assertEqual(guard.bash_problem("{ bash; } <<B; " * 65 + "\nx\nB\n", []), guard.GROUPS_WHY)
         self.assertIsNone(guard.bash_problem("{ bash; } <<B; " * 3 + "\necho ok\nB\n", []))
 
+    def test_HARN_046_S1_round_2_a_hash_that_bash_keeps_in_its_word_cuts_no_line(self):
+        # Round 2: the cut ended a word where bash goes on (`a=(b)#`, `@(a)#`, an escaped `\>&-#`, a `case` pattern's `)`
+        # in `$(…)`), so the cut reading lost the rest of the line while the raw one was blind after the comment's quote.
+        for c in [cmd for cmds in FAMILIES.values() for cmd in cmds]:
+            for wrap in ("# it's\na=(b)#; {c}\n# '", "# it's\na+=(b c)#; {c}\n# '", "# it's\nshopt -s extglob\necho @(a)#; {c}\n# '",
+                         "# it's\necho @(a)#; {c}\n# '", "# it's\necho a\\>&-#; {c}\n# '", "echo a\\\\>&-# it's\n{c}\n# '",
+                         "# it's\necho $(case x in a) true;; esac)#; {c}\n# '"):
+                cmd = wrap.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S5_round_2_a_group_word_of_digits_before_an_empty_one_is_read(self):
+        # Round 2: group_reader read past an empty word and the hook blocked the call as one it couldn't check.
+        for cmd in ("{ 2 \"\"; cat; } <<'B' > f\nhi\nB", "( x=1 0 '' ) <<B\nB"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+                self.assertEqual(self.bash(cmd), 0)
+
     def test_HARN_046_S5_everyday_commands_still_pass(self):
         for cmd in ("git commit -F - <<'EOF'\nfix: it's done\n\n## Notes\n- the \"quotes\" stay\n# TODO later\n\n"
                     "Co-Authored-By: X <x@example.com>\nEOF",
@@ -226,7 +244,9 @@ class CommentsTest(unittest.TestCase):
         for pre, piece in (("", "echo a # it's\n"), ("", "# '\n"), ("", "a#b "), ("", "{ . /dev/stdin; } <<B\nx\nB\n"),
                            ("", "( bash ) <<B\n# it's\nB\n"), ("git commit -F - <<'EOF'\n", "# it's \"q\"\n"),
                            ("bash <<'B'\n", "# it's\n"), (". /dev/stdin <<'B'\n", "cat <<'C'\nit's\nC\n"),
-                           ("", "} <<B\n"), ("", "x=`true # '`\n"), ("", "x=$(echo # '\n)\n"), ("{ ", "{ ")):
+                           ("", "} <<B\n"), ("", "x=`true # '`\n"), ("", "x=$(echo # '\n)\n"), ("{ ", "{ "),
+                           # round 2: every cut variant after a continuation and expansions
+                           ("echo \\\n$'z' ${q}\necho [ #'x\na[ #x]=1\necho @( #)\n", "source /dev/stdin <<B $(x) `y`\n#'\nB\n")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

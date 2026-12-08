@@ -115,6 +115,17 @@ Round 1, fixes to the build's own readings (all additive):
 - More than 64 heredocs fed to groups or subshells are refused without reading each (GROUPS_WHY): each reading was a
   pass of its own over the line.
 
+Round 2, fixes (all additive or narrowing the build's own cut):
+- A `(` glued to its word (`a=(`, `@(` with extended globs off) ends no word at its `)`, and neither does an extended
+  glob's, so the cut keeps a `#` after it in the word (`a=(b)#`, `@(a)#`), as bash does; a `<&-` or `>&-` whose `<` or
+  `>` is escaped starts no comment.
+- A tight cut, cutting only a `#` after a blank or a newline, is judged too: wherever the lexer and bash still part on
+  where a word ends (a `case` pattern's `)` inside `$(…)`), a false cut no longer takes the rest of the line from
+  every reading.
+- The bracket, extended-glob and tight cuts read the command as written (or joined) only, not every expansion
+  reading: each is a whole pass of the rules (a command built to need every cut took 2.8 times main's time).
+- group_reader reads an empty word after a word of digits without failing.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` on a heredoc's line: the lexer misreads the `)` (HARN-041 round 21's G1).
 - Words, names and programs the shell builds (quotes inside words, substitutions, brace expansion, aliases), and
@@ -142,3 +153,13 @@ Known limitations (fail-closed, or no worse than main):
   - Speed: a long line of group heredocs took 120 s against main's 58 s at 80 KB; now refused at once. ESC-1133.
   - Out of scope, sent to the coordinator for the backlog: see Known limitations (compound array syntax errors, a
     heredoc inside a substitution on the sourcing line, harness-rule spellings).
+- Round 2 · head c09ae41c5f06edfef0358a26d1d3ea2d7e48f742 · 3 fail-open of this story's cut and 1 of the known lexer class on a plain line (open on main, 0 regressions), 1 speed, 1 over-block (an error on a rare group word): ESC-1134, ESC-1135, ESC-1136 · fixed in the commit that records this round
+  - About 56,000 inputs: 21,300 judged by both guards with the oracle on every head-allowed one, 34,000 random snippets
+    in a bash-against-lexer comment differential (extended globs off and on), 4,000 for exceptions.
+  - Fail-open: a `#` after a compound assignment's or an extended glob's `)`, or after an escaped closed-descriptor
+    redirection, was cut where bash keeps it in its word; a `case` pattern's `)` in `$(…)` on a plain line. ESC-1134.
+  - Speed: a command needing every cut variant, after a continuation and expansions, took 40 s against main's 14 s at
+    80 KB; now 20 s against 12 s. ESC-1135.
+  - Over-block: a group's word of digits before an empty word raised an error, and the hook blocked the call. ESC-1136.
+  - Out of scope, sent to the coordinator for the backlog: a document heredoc holding one quote hides the later lines
+    from the harness-deletion rule (no comment involved); a shell reading a process substitution's heredoc.

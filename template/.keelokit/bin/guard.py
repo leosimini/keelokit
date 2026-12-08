@@ -4494,12 +4494,12 @@ def heredoc_pieces(cmd: str, seal: bool = True, mode: int = 0) -> list[tuple[str
     return pieces
 
 
-_CUT: dict[tuple[str, int, bool | str, bool], str] = {}
+_CUT: dict[tuple[str, int, bool | str, bool, bool], str] = {}
 EXTGLOB = re.compile(r"[?*+@!]\(")  # an extended glob pattern's opening
 LIVE_COMMENT = re.compile(r"[\"'\\`$(){}\[\]<>;&|]")  # what may change how the rules read the text after a comment
 
 
-def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob: bool = False) -> str:
+def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob: bool = False, tight: bool = False) -> str:
     """HARN-046: the command with every shell comment cut, as bash reads one: a `#` that starts a word outside quotes,
     `$(…)`'s and backquotes' inner words included, not inside `${…}`, `$#`, arithmetic, a subscript or a word (`a#b`),
     found by heredoc_pieces's lexer (the same states, the same heredoc starts and ends). The newline that ends a comment
@@ -4515,10 +4515,13 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
     subscript only after a name that starts a word (`a[ #]=x`) or at a word's start inside an assignment's `=(…)`
     (round 1: a text holding both kinds fooled each of the other two). With `extglob`, `?(`, `*(`, `+(`, `@(` and `!(`
     open a pattern to its `)`, where a `#` starts no comment (round 1: `@( #)'`). A `#` right after `<&-` or `>&-`
-    starts one (round 1: bash reads those as one operator). bash_problem judges each cut its text calls for."""
+    starts one (round 1: bash reads those as one operator), unless its `<` or `>` is escaped (round 2). With `tight`,
+    only a `#` after a blank or a newline is cut (round 2: wherever the lexer and bash part on what ends a word, `)#`
+    after a `case` pattern in `$(…)`, a cut where bash keeps the `#` in its word lost the rest of the line, while the
+    raw reading was still blind after the comment's quote). bash_problem judges each cut its text calls for."""
     if "#" not in cmd and "<<" not in cmd:
         return cmd
-    if (hit := _CUT.get((cmd, depth, brackets, extglob))) is not None:
+    if (hit := _CUT.get((cmd, depth, brackets, extglob, tight))) is not None:
         return hit
     keep = "<<" in cmd and body_reader("".join(t for t, op in heredoc_pieces(cmd) if op < 0), True)
     out: list[str] = []
@@ -4542,7 +4545,7 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
         elif top == "`":
             if c == "`":
                 stack.pop()
-            elif c == "#" and (prev in COMMENT_AFTER + "`" or cmd[i - 3:i] in ("<&-", ">&-")):
+            elif c == "#" and (prev in COMMENT_AFTER + "`" or closed_descriptor(cmd, i)):
                 # a backquoted command is read once its closing backquote is found: a comment in it ends there
                 end = re.compile(r"\n|`").search(cmd, i)
                 end = n if end is None else end.start()
@@ -4599,13 +4602,16 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
             stack.append("E")
             step = 2
         elif c == "(":
-            stack.append("a" if cmd.startswith("((", i) else "C" if brackets == "smart" and cmd[i - 1:i] == "=" else "(")
+            # (round 2: a `(` glued to its word, `a=(`, `@(` with extglob off, is "C": its `)` ends no word)
+            stack.append("a" if cmd.startswith("((", i) else "C" if i and cmd[i - 1] not in COMMENT_AFTER else "(")
             step = 2 if stack[-1] == "a" else 1
         elif c == ")":
-            if top in ("(", "S", "C", "E") and stack.pop() == "S":
-                prev, i = "a", i + 1
-                continue
-        elif c == "#" and (prev in COMMENT_AFTER or cmd[i - 3:i] in ("<&-", ">&-")) and "E" not in stack:
+            if top in ("(", "S", "C", "E"):
+                if stack.pop() in ("S", "C", "E"):  # round 2: `a=(b)#`, `@(a)#`: the `#` is still the word's
+                    prev, i = "a", i + 1
+                    continue
+        elif c == "#" and (prev in COMMENT_AFTER and (tight is False or prev in " \t\n") or
+                           closed_descriptor(cmd, i)) and "E" not in stack:
             end = cmd.find("\n", i)
             end = n if end < 0 else end
             live = live or bool(LIVE_COMMENT.search(cmd, i, end))
@@ -4638,7 +4644,7 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
                     break  # this body's lines, and any later body's, are read as commands, as heredoc_pieces reads them
                 body = cmd[i:span[0]]
                 out.append(cmd[cut:i])
-                out.append(comments_cut(body, depth + 1, brackets, extglob) if keep and depth < 3 else "" if depth else body)
+                out.append(comments_cut(body, depth + 1, brackets, extglob, tight) if keep and depth < 3 else "" if depth else body)
                 live = live or out[-1] != body
                 out.append(cmd[span[0]:span[1]])
                 i = cut = span[1]
@@ -4650,8 +4656,19 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
     out.append(cmd[cut:])
     if len(_CUT) > 4096:
         _CUT.clear()
-    _CUT[(cmd, depth, brackets, extglob)] = text = "".join(out) if live else cmd
+    _CUT[(cmd, depth, brackets, extglob, tight)] = text = "".join(out) if live else cmd
     return text
+
+
+def closed_descriptor(cmd: str, i: int) -> bool:
+    """HARN-046 rounds 1 and 2: the `#` at cmd[i] follows a `<&-` or `>&-` operator, its `<` or `>` not escaped (an
+    even run of backslashes before it): bash reads the operator as one token, so the `#` starts a comment."""
+    if cmd[i - 3:i] not in ("<&-", ">&-"):
+        return False
+    j = i - 3
+    while j and cmd[j - 1] == "\\":
+        j -= 1
+    return (i - 3 - j) % 2 == 0
 
 
 def subscript_starts(cmd: str, i: int, prev: str, top: str) -> bool:
@@ -4727,7 +4744,7 @@ def group_reader(command: str) -> bool:
     while k < len(words):
         if re.fullmatch(r"[<>&]+", words[k]):  # a redirection and its target (line_words splits `2>f` in three)
             k += 2
-        elif ASSIGNMENT.fullmatch(words[k]) or (words[k].isdigit() and k + 1 < len(words) and words[k + 1][0] in "<>"):
+        elif ASSIGNMENT.fullmatch(words[k]) or (words[k].isdigit() and k + 1 < len(words) and words[k + 1][:1] in ("<", ">")):
             k += 1
         else:
             break
@@ -5325,10 +5342,13 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         # HARN-046: and each reading with its comments cut (comments_cut): a quote inside a comment (`# it's`) opens
         # nothing to bash, but opened a quote for the rules that hid every later line; any refusal counts.
         for reading in list(readings):
-            modes = [(True, False)] + ([(False, False), ("smart", False)] if "[" in reading else [])
-            if EXTGLOB.search(reading):  # round 1: and with extended glob patterns read as bash reads them
-                modes += [("smart", True), (True, True)]
-            for cut in (comments_cut(reading, 0, brackets, extglob) for brackets, extglob in modes):
+            # (round 2: the other cuts on the command as written or joined only, each a whole pass of the rules)
+            modes = [(True, False, False)]
+            if reading is readings[0]:
+                modes += [(True, False, True)] + ([(False, False, False), ("smart", False, False)] if "[" in reading else [])
+                if EXTGLOB.search(reading):  # round 1: and with extended glob patterns read as bash reads them
+                    modes += [("smart", True, False), (True, True, False)]
+            for cut in (comments_cut(reading, 0, *mode) for mode in modes):
                 if cut not in readings:
                     readings.append(cut)
     if "<<" in cmd and GROUP_HEREDOC.search(cmd):
