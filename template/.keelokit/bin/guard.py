@@ -1972,7 +1972,9 @@ def built_option_problem(cmd: str) -> str | None:
         k = 0
         while k < len(words):
             w = words[k]
-            git = is_git_name(re.sub(r"['\"\\]", "", w)) or (k == lead and bool(re.search(r"[$`*?\[]", w)))
+            # (HARN-046: `[` and `[[`, the test builtins, are no program the shell builds: `[ "$a" = b ]` is no git)
+            git = is_git_name(re.sub(r"['\"\\]", "", w)) or (k == lead and w not in ("[", "[[") and
+                                                                 bool(re.search(r"[$`*?\[]", w)))
             if not git:  # round 6: git spelled with quotes, or a program the shell builds, as the lead word
                 k += 1
                 continue

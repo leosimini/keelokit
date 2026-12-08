@@ -61,7 +61,10 @@ Scenario: [S5] Everyday commands still pass
   When a commit or PR heredoc's message holds `#`, `it's`, quotes, `# TODO` lines or markdown headings
   Or a command uses `${#arr[@]}`, `$#`, `a#b`, a URL with `#`, `git log --format='%h # %s'`
   Or `cat <<'EOF' > notes.md` writes `# it's`, or bash -c runs a script with comments
+  Or a line runs the test builtin, `[ "$a" = b ]`, `[[ $a == b ]]`, in an if or a while, before a plain git
   Then the Claude hook lets it through
+  But a test builtin before a git with another location, or a lead word the shell builds with a location option,
+    is still refused
 
 Scenario: [S6] No slowdown on everyday commands
   When a command's comments hold no quote, backslash, `$`, bracket, redirection or separator, and no body is a script
@@ -102,6 +105,9 @@ The guard still only blocks or lets a call through (INV-002).
 - `env_problem` adds HARN-041 round 21's missing reading (in_place 4): the sourced body read in place with the
   sourcing line itself emitted with its substitutions blanked, as the line's test reads it.
 - The unused ENV_ANSI constant is removed.
+- The coordinator's fix for an everyday over-block HARN-041 brought to main: its built-option rule took `[` and `[[`
+  (they hold a glob character) for a program the shell builds, so `[ "$a" = b ]` was refused with no git anywhere;
+  the test builtins are no built program now. A test builtin before a moved git is still refused (ESC-1140).
 
 Round 1, fixes to the build's own readings (all additive):
 - The cut also starts a comment right after `<&-` or `>&-` (bash reads each as one operator); with extended glob

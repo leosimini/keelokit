@@ -241,6 +241,30 @@ class CommentsTest(unittest.TestCase):
                                    capture_output=True, timeout=30, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    TEST_LINES = ('[ "$a" = "b" ]', 'if [ "$1" = "--help" ]; then echo help; fi', 'while [ -n "$x" ]; do x=; done',
+                  '[ -z "$CI" ] || git commit -m x', '[ "$(git rev-parse --abbrev-ref HEAD)" = main ] && git pull',
+                  '! [ "$a" = b ]', '( [ "$a" = b ] )', 'x=1 [ "$a" = b ]', '[ $x ] && git commit -m y',
+                  '[[ $a == b ]]', '[[ -n "$x" ]] && echo yes')
+
+    def test_HARN_046_S5_a_test_builtin_line_passes(self):
+        # The coordinator's fix: HARN-041's built-option rule took `[` and `[[`, which hold a glob character, for a
+        # program the shell builds, so the next word was a built option slot and the test refused (no git anywhere).
+        for cmd in self.TEST_LINES:
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_046_S5_a_test_builtin_before_a_moved_git_still_refuses(self):
+        for cmd in ('[ "$a" = b ] && git --git-dir=/tmp/x commit -m x', '[ "$a" ] && GIT_DIR=/tmp/o git commit -m x',
+                    '[[ -n "$x" ]] && git --work-tree=/tmp/w commit -m x', '[ --git-dir=/tmp/o commit -m x'):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S5_a_lead_word_the_shell_builds_with_a_location_option_still_refuses(self):
+        for cmd in ('$g --git-dir=/tmp/o commit -m x', 'g*t --work-tree=/tmp commit -m x', 'g[i]t --git-dir=/tmp/o commit'):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
     def test_HARN_046_S5_everyday_commands_still_pass(self):
         for cmd in ("git commit -F - <<'EOF'\nfix: it's done\n\n## Notes\n- the \"quotes\" stay\n# TODO later\n\n"
                     "Co-Authored-By: X <x@example.com>\nEOF",
