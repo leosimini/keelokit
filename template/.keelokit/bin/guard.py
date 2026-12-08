@@ -4575,13 +4575,15 @@ def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob:
             step = 2
         elif c in "'\"":
             stack.append(c)
-        elif cmd.startswith("${", i):
+        elif cmd.startswith("${", i) and not (brackets is False and top in ARITHMETIC):
             stack.append("{")
             step = 2
         elif top in ARITHMETIC:
-            if c == "(":
+            # (round 3: with `brackets` False, as bash ends them: `$((…))` and `((…))` by parentheses alone, `$[…]` by
+            # brackets alone, so `$(( [ ))` or `$[ ( ]` leaves no state open over a later comment)
+            if c == "(" and not (brackets is False and top in "BK"):
                 stack.append("P")
-            elif c == "[":
+            elif c == "[" and not (brackets is False and top in "AaP"):
                 stack.append("K")
             elif top in "BK" and c == "]" or top == "P" and c == ")":
                 stack.pop()
@@ -4692,14 +4694,23 @@ GROUPS_WHY = ("QA-2: this command feeds more heredocs to groups or subshells tha
               "(HARN-046); write the script to a file and run it")
 
 
+REDIRECT_WORD = re.compile(r"[0-9]*[<>][^\s<>]*")
+
+
 def group_close(pre: str) -> tuple[int, int] | None:
     """HARN-046: the brace group or subshell that ends the text (a heredoc's start follows it, its redirections aside):
     where its `{` or `(` is and where its `}` or `)` is, read past quotes, escapes, `$(…)` and `${…}`; None when the
     text ends otherwise."""
-    tail = re.search(r"(?:[^\S\n]*[0-9]*[<>][^\s<>]*)*[^\S\n]*\Z", pre)
-    end = len(pre.rstrip()) if tail is None else tail.start()
-    while end and pre[end - 1] in " \t":
-        end -= 1
+    end = len(pre)
+    while True:  # the redirections after it, read back from the end (round 3: a pattern searched from each place was
+        while end and pre[end - 1] in " \t":  # quadratic on a long run of `<` or `>` before the start)
+            end -= 1
+        start = end
+        while start and not pre[start - 1].isspace():
+            start -= 1
+        if start == end or not REDIRECT_WORD.fullmatch(pre, start, end):
+            break
+        end = start
     if not end or pre[end - 1] not in "})":
         return None
     stack: list[tuple[str, int]] = []
@@ -5345,7 +5356,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
             # (round 2: the other cuts on the command as written or joined only, each a whole pass of the rules)
             modes = [(True, False, False)]
             if reading is readings[0]:
-                modes += [(True, False, True)] + ([(False, False, False), ("smart", False, False)] if "[" in reading else [])
+                modes += [(True, False, True)] + ([(False, False, False), ("smart", False, False)]
+                                                  if "[" in reading or "((" in reading else [])
                 if EXTGLOB.search(reading):  # round 1: and with extended glob patterns read as bash reads them
                     modes += [("smart", True, False), (True, True, False)]
             for cut in (comments_cut(reading, 0, *mode) for mode in modes):
@@ -5356,8 +5368,12 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
             return GROUPS_WHY  # round 1: each reading of so many is a pass of its own over a long line (fail-closed)
         # HARN-046: and with a group or subshell whose heredoc is redirected after it opened up to the shell, source,
         # eval or `.` inside it that reads the body (group_heredoc_readings); any refusal counts.
-        for reading in dict.fromkeys((readings[0], comments_cut(readings[0]))):  # as written (joined), and cut
-            readings += [r for r in group_heredoc_readings(reading) if r not in readings]
+        # (round 3: and with each `[` read as a plain character, since a lone `[` read as a subscript ran to the end and
+        # hid every heredoc start after it; the group's reading then holds `_` there)
+        sources = (readings[0], comments_cut(readings[0]), *([comments_cut(readings[0], 0, False)] if "[" in cmd else []))
+        for reading in dict.fromkeys(t for r in sources for t in (r, *([r.replace("[", "_")] if "[" in r else []))):
+            for opened in group_heredoc_readings(reading):  # each also cut, its body now read as a script
+                readings += [r for r in dict.fromkeys((opened, comments_cut(opened, 0, False))) if r not in readings]
     for reading in readings:
         if why := reading_problem(reading, cmd, allow, depth):
             return why

@@ -126,6 +126,15 @@ Round 2, fixes (all additive or narrowing the build's own cut):
   reading: each is a whole pass of the rules (a command built to need every cut took 2.8 times main's time).
 - group_reader reads an empty word after a word of digits without failing.
 
+Round 3, fixes (all additive or narrowing the build's own readings):
+- The cut that reads `[` as a plain character also reads arithmetic as bash ends it: `$((…))` and `((…))` by their
+  parentheses alone, `$[…]` by its brackets alone, with no `${` opened inside, so `$(( [ ))` or `$[ ( ]` leaves no
+  state open over a later comment; it runs where the text holds `[` or `((`.
+- The group readings are also built from that cut, and from each source with every `[` read as `_` (a lone `[` read
+  as a subscript ran to the end and hid the group's heredoc start), and each opened group is cut again.
+- group_close reads the redirections after a group back from the end, word by word (a pattern searched from each
+  place was quadratic on a long run of `<` or `>`).
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` on a heredoc's line: the lexer misreads the `)` (HARN-041 round 21's G1).
 - Words, names and programs the shell builds (quotes inside words, substitutions, brace expansion, aliases), and
@@ -163,3 +172,17 @@ Known limitations (fail-closed, or no worse than main):
   - Over-block: a group's word of digits before an empty word raised an error, and the hook blocked the call. ESC-1136.
   - Out of scope, sent to the coordinator for the backlog: a document heredoc holding one quote hides the later lines
     from the harness-deletion rule (no comment involved); a shell reading a process substitution's heredoc.
+- Round 3 · head a53e51763c3b89c88f43088162bccab8a7cf803e · 1 speed regression (quadratic redirection match before a group's heredoc), 1 fail-open of this story's group reading (a lone bracket hid it), 1 fail-open of the cut in malformed arithmetic (open on main), 0 regressions: ESC-1137, ESC-1138, ESC-1139 · fixed in the commit that records this round
+  - About 310,000 random snippets in a bash-against-lexer comment differential (plain lines, script and group bodies,
+    extended globs on in part), every head-allowed one through the oracle; 40,000 inputs for exceptions; about 250
+    probes. No head-only error.
+  - Speed: a long run of `<` or `>` before any group's heredoc took 488 s against main's 2 s at 80 KB; now 2.3 s.
+    ESC-1137.
+  - Fail-open: a lone `[` earlier in the command hid a group's heredoc from the group reading (main allows it too);
+    an unbalanced bracket or parenthesis inside arithmetic kept the cut from a later comment. ESC-1138, ESC-1139.
+  - Head-only refusals that are main's own rules, seen now that the comment hides nothing: main refuses
+    `[ "$a" = b ]` and `[[ … ]]` with a variable (sent to the coordinator as main's over-block), and `sh -c` with an
+    expansion.
+  - Out of scope, sent to the coordinator: compound array syntax errors (most of the differential's hits); a `;` in a
+    double-quoted string inside an eval'd heredoc body hiding lines from the harness and settings rules; text the
+    shell builds in an unquoted body.

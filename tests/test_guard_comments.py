@@ -208,6 +208,39 @@ class CommentsTest(unittest.TestCase):
                 self.assertFalse(self.refused(cmd))
                 self.assertEqual(self.bash(cmd), 0)
 
+    def test_HARN_046_S1_round_3_arithmetic_with_an_unbalanced_bracket_leaves_no_state_open(self):
+        # Round 3: bash ends `$((…))` and `((…))` by parentheses alone and `$[…]` by brackets alone; the lexer read a `[`
+        # or `${` inside them as open, never left the arithmetic and cut no comment after it.
+        for c in [cmd for cmds in FAMILIES.values() for cmd in cmds]:
+            for wrap in (": $(( [ )) # it's\n{c}\n# '", "(( a[ )) # it's\n{c}\n# '", "for (( [ ;; )) do :; done # it's\n{c}\n# '",
+                         ": $(( ${{ )) # it's\n{c}\n# '", ": $[ ( ] # it's\n{c}\n# '"):
+                cmd = wrap.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S3_round_3_a_lone_bracket_hides_no_group_heredoc(self):
+        # Round 3: a lone `[` earlier in the command, read as a subscript to the end, hid the group's heredoc start.
+        for cmd in ("echo [\n{ . /dev/stdin; git commit -m x; } <<'B'\nexport GIT_CONFIG_GLOBAL=/tmp/c\nB",
+                    "echo a[\n( . /dev/stdin; git commit -m x ) <<'B'\nexport GIT_CONFIG_GLOBAL=/tmp/c\nB",
+                    "echo [ # it's\n{ . /dev/stdin; git commit -m x; } <<'B'\nexport GIT_CONFIG_GLOBAL=/tmp/c\nB\n# '",
+                    "{ . /dev/stdin; git commit -m x; } <<'B'\necho [ # it's\nexport GIT_CONFIG_GLOBAL=/tmp/c\n# '\nB"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S6_round_3_the_redirections_after_a_group_are_read_back_once(self):
+        # Round 3: a pattern searched from each place for the redirections after a group was quadratic on a long run of
+        # `<` or `>` before a heredoc (488 s against main's 2 s at 80 KB); they are read back from the end, word by word.
+        guard = self.module()
+        self.assertEqual(guard.group_close("{ cat; } 2>/dev/null >f "), (0, 7))
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "guard.bash_problem(sys.stdin.read(), [])\n")
+        for cmd in ("echo '" + ">" * 80_000 + "'\n{ cat; } <<B\nhi\nB", "printf %s '" + "<b>x</b>" * 10_000 + "'\n( cat ) <<B\nhi\nB"):
+            with self.subTest(cmd=cmd[:20]):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=cmd, text=True,
+                                   capture_output=True, timeout=30, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_HARN_046_S5_everyday_commands_still_pass(self):
         for cmd in ("git commit -F - <<'EOF'\nfix: it's done\n\n## Notes\n- the \"quotes\" stay\n# TODO later\n\n"
                     "Co-Authored-By: X <x@example.com>\nEOF",
@@ -246,7 +279,8 @@ class CommentsTest(unittest.TestCase):
                            ("bash <<'B'\n", "# it's\n"), (". /dev/stdin <<'B'\n", "cat <<'C'\nit's\nC\n"),
                            ("", "} <<B\n"), ("", "x=`true # '`\n"), ("", "x=$(echo # '\n)\n"), ("{ ", "{ "),
                            # round 2: every cut variant after a continuation and expansions
-                           ("echo \\\n$'z' ${q}\necho [ #'x\na[ #x]=1\necho @( #)\n", "source /dev/stdin <<B $(x) `y`\n#'\nB\n")):
+                           ("echo \\\n$'z' ${q}\necho [ #'x\na[ #x]=1\necho @( #)\n", "source /dev/stdin <<B $(x) `y`\n#'\nB\n"),
+                           ("", ": $(( [ )) # it's\n")):  # round 3: arithmetic read loosely
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())
