@@ -1259,6 +1259,7 @@ GIT_OPTION_TAKES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--co
                     "--exec-path", "--super-prefix", "--list-cmds"}
 
 
+@functools.lru_cache(maxsize=1 << 16)  # (HARN-046: the same segment comes back in every reading of a long line)
 def runs_hooked_git(segment: str, depth: int = 0) -> bool:
     """A command of this segment, or a script it hands a shell, is a git command that runs the project's hooks: a word
     that is `git` (as the shell joins it: `"git"`, `g''it`; a default `${G:-git}` read as its word) whose own subcommand,
@@ -1340,7 +1341,7 @@ FUNCTION_DEF = re.compile(r"(?:^|[\s;&|(){}])(?:function\s+[\w.-]+|[\w.-]+\s*\(\
 
 
 def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode: int = 0,
-                           in_place: bool | int = True) -> str:
+                           in_place: bool | int = True, join: bool = True) -> str:
     """The command with each heredoc's body dropped (a document or a file it writes), unless a shell or eval reads
     it as a script: then the body joins the line that feeds it. HARN-041 round 12: the heredocs are the ones the
     lexer finds (heredoc_pieces), so a `<<` in quotes, a comment, arithmetic or a here-string starts none."""
@@ -1365,19 +1366,29 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
             words = cmd[start:first].split()
             # (round 20: in_place 3 reads the line with its `$(…)`, backquotes and `$'…'` blanked, so a quote inside
             # one, `"$(echo "'")"`, leaves no quote open for open_quote to close at the line's start)
-            line = cmd[start:first] if in_place != 3 else substitutions_blanked(cmd[start:first])
+            line = cmd[start:first] if in_place not in (3, 4) else substitutions_blanked(cmd[start:first])
             tests = line_tests[start] = (
-                in_place in (2, 3) and all(any((u := re.sub(r"[\"'\\]", "", w)) == "." or
+                in_place in (2, 3, 4) and all(any((u := re.sub(r"[\"'\\]", "", w)) == "." or
                                                Path(u).name in {"eval", "source"} for w in last_command(head).split())
+                                           and (join or sourcing_command(last_command(head)))
                                            for head in dict.fromkeys((line, open_quote(line) + line))),
                 any(Path(w).name in SHELLS | {"eval", "source", "."} for w in words),
                 bool(in_place) and any(Path(w).name in {"eval", "source"} for w in last_command(cmd[start:first]).split()))
         if tests[0]:
+            if in_place == 4 and op == first and out:
+                # HARN-046 (HARN-041 round 21's gap): the start line too as the test read it, its substitutions blanked
+                # (a quote inside one, `"$(printf %s "'")"`, stayed open in the emitted line and met a quote in the body
+                # read in place, `x='` … `'`, so the body's lines between were quoted text)
+                eol = cmd.find("\n", op) + 1 or len(cmd)
+                written = cmd[start:eol]
+                if out[-1].endswith(written):
+                    # (round 1: the whole line, after its `<<` too: `<<B "$(printf %s "'")"`, `<<B; true "$(…)"`)
+                    out[-1] = out[-1][:-len(written)] + substitutions_blanked(written)
             # (round 19: `"."`, `'.'`, `\.`, `\source` and `so""urce` too, as bash reads those words)
             # round 18: read by this shell's source, eval or `.`: the body as the lines it runs, in place and not joined to
             # its line, its own heredocs' bodies dropped (a quote in one of those, or in the joined line, hid them)
             out.append(without_heredoc_bodies(text, seal, True, mode))
-        elif tests[1]:
+        elif tests[1] and (join or tests[2]):  # (R4: `join` False, a body no source, eval or `.` reads is dropped)
             if out and out[-1].endswith("\n"):  # the script is that command's: one segment with it
                 out[-1] = out[-1][:-1]
             out.append(" " + text.rstrip("\n").replace("\n", " ") + "\n")
@@ -1386,6 +1397,55 @@ def without_heredoc_bodies(cmd: str, seal: bool = True, drop: bool = False, mode
         elif keep:
             out.append(text)
     return "".join(out)
+
+
+SOURCING_SKIP = {"!", "time", "command", "builtin", "{", "(", "then", "do", "else", "elif", "if", "while", "until", "--", "-p"}
+SOURCING_OPENERS = {"coproc", "case", "select", "for", "function", "exec", "[[", "[", "test"}  # R4: read as before
+
+
+def sourcing_command(text: str) -> bool:
+    """R4: the command's own word is `.`, source or eval (after assignments, redirections and their targets, `!`, time,
+    command, builtin, openers and reserved words): it reads the body. sourced_in_place reads only such a body in place,
+    not one fed to a command that merely has a `.` among its arguments (`gh pr create --title "Fix ." --body-file -`,
+    `docker build -f- .`), where the location rule read the body's prose as the script's lines."""
+    for closing in ("", '"', "'"):  # its words as the shell splits them; a quote the line leaves open closed at its end
+        try:
+            words = shlex.split(text.replace("\\\n", "") + closing, posix=True)  # a continued line joined
+            break
+        except ValueError:
+            continue
+    else:
+        return True  # unread: as before, any `.`, source or eval word counts
+    k = 0
+    while k < len(words):
+        w = words[k]
+        u = re.sub(r"[\"'\\]", "", w)
+        if re.fullmatch(r"[0-9]*(?:[<>]+[&|]?|&>>?)", u):  # a redirection whose target is the next word
+            k += 2
+        elif u in SOURCING_SKIP or ASSIGNMENT.fullmatch(w) or re.fullmatch(r"[0-9]*(?:[<>]+[&|]?|&>>?)\S+", u):
+            k += 1
+        elif u in SOURCING_OPENERS or u.endswith(")"):  # a construct whose commands follow in it: as before, any word counts
+            return True
+        elif u != "." and not re.fullmatch(r"[\w./:@%,-]+", u):  # not a plain name (`a[1]=x`, split `a[1 + 1]=x`): read on
+            k += 1
+        else:
+            # (a substitution before it may hold blanks shlex splits at, `x=$(echo a b) . f`: as before, any word counts)
+            return u == "." or Path(u).name in {"eval", "source"} or any(q in " ".join(words[:k]) for q in ("$(", "`", "${", "<(", "("))
+    return False
+
+
+def sourced_in_place(cmd: str) -> list[str]:
+    """HARN-046 round 1: env_problem's readings of a body that `.`, source or eval reads, in place (in_place 2, 3 and
+    4), for the location rule too: an export in such a body counts for the lines after it, and a quote on the sourcing
+    line or in the body hides nothing once the line's substitutions are blanked (each distinct text once)."""
+    bare = re.sub(r"[\"'\\]", "", cmd)
+    if "<<" not in cmd or not ("eval" in bare or "source" in bare or re.search(r"(?<![^\s;&|(){}])\.\s", bare)):
+        return []
+    modes = (2, 3, 4) if "$(" in cmd or "`" in cmd or "$'" in cmd else (2,)
+    # (R4: without main's join of a body to a line that holds a shell word anywhere, `source .venv/bin/activate && git
+    # commit -F - <<'EOF'`: the location rule read a message's `export PATH=…` and later words as that line's command)
+    texts = [without_heredoc_bodies(cmd, seal, True, mode, k, False) for k in modes for seal, mode in ((True, 0), (False, 1))]
+    return [t for t in dict.fromkeys(texts) if t != cmd]
 
 
 HEREDOC_START = re.compile(r"<<(-?)[^\S\n]*(['\"]?)([\w.-]+)\2")
@@ -1606,6 +1666,8 @@ def env_problem(cmd: str, ansi: bool = True) -> str | None:
             texts += [without_heredoc_bodies(cmd, seal, True, mode, 2) for seal, mode in ((True, 0), (False, 1))]
             if "$(" in cmd or "`" in cmd or "$'" in cmd:  # round 20: and with the line's substitutions blanked
                 texts += [without_heredoc_bodies(cmd, seal, True, mode, 3) for seal, mode in ((True, 0), (False, 1))]
+                # HARN-046: and the start line itself emitted so as well (in_place 4)
+                texts += [without_heredoc_bodies(cmd, seal, True, mode, 4) for seal, mode in ((True, 0), (False, 1))]
     for text in dict.fromkeys(texts):
         if why := env_text_problem(text):
             return why
@@ -1614,9 +1676,6 @@ def env_problem(cmd: str, ansi: bool = True) -> str | None:
     if ansi and "$'" in cmd and (plain := ansi_words(cmd)) != cmd:
         return env_problem(plain, False)
     return None
-
-
-ENV_ANSI = re.compile(r"(<<-?[^\S\n]*\$'(?:[^'\\]|\\.)*')|\$'(?:[^'\\]|\\.)*'", re.S)
 
 
 def ansi_words(cmd: str) -> str:
@@ -1952,7 +2011,9 @@ def built_option_problem(cmd: str) -> str | None:
         k = 0
         while k < len(words):
             w = words[k]
-            git = is_git_name(re.sub(r"['\"\\]", "", w)) or (k == lead and bool(re.search(r"[$`*?\[]", w)))
+            # (HARN-046: `[` and `[[`, the test builtins, are no program the shell builds: `[ "$a" = b ]` is no git)
+            git = is_git_name(re.sub(r"['\"\\]", "", w)) or (k == lead and w not in ("[", "[[") and
+                                                                 bool(re.search(r"[$`*?\[]", w)))
             if not git:  # round 6: git spelled with quotes, or a program the shell builds, as the lead word
                 k += 1
                 continue
@@ -4474,6 +4535,348 @@ def heredoc_pieces(cmd: str, seal: bool = True, mode: int = 0) -> list[tuple[str
     return pieces
 
 
+_CUT: dict[tuple[str, int, bool | str, bool, bool, bool], str] = {}
+EXTGLOB = re.compile(r"[?*+@!]\(")  # an extended glob pattern's opening
+LIVE_COMMENT = re.compile(r"[\"'\\`$(){}\[\]<>;&|]")  # what may change how the rules read the text after a comment
+
+
+def comments_cut(cmd: str, depth: int = 0, brackets: bool | str = True, extglob: bool = False, tight: bool = False,
+                 inner: bool = True) -> str:
+    """HARN-046: the command with every shell comment cut, as bash reads one: a `#` that starts a word outside quotes,
+    `$(…)`'s and backquotes' inner words included, not inside `${…}`, `$#`, arithmetic, a subscript or a word (`a#b`),
+    found by heredoc_pieces's lexer (the same states, the same heredoc starts and ends). The newline that ends a comment
+    stays. A heredoc body a receiver may read as its script (body_reader, as the location and fed rules keep them) is
+    cut the same way in place, as a script of its own; inside such a body (depth 1 or more), a heredoc body that nothing
+    reads as a script is dropped, its delimiter line kept (a quote in that document, `it's`, hid the script's later lines
+    once a reading joined it). Any other body stays as written. A quote that a comment held (`# it's`) then opens
+    nothing, so no line after it is read as quoted text: the reading is judged beside the raw one, any refusal counts.
+    Where no comment cut holds a quote, a backslash, a `$`, a bracket, a redirection or a separator (LIVE_COMMENT), and
+    no body changed, the command is returned as it is: those comments can't change how the text after them is read.
+    With `brackets` False a `[` opens nothing (bash reads a lone `[`, `echo [ # it's`, as a character of its word, while
+    the lexer reads a subscript to its `]` and cut no comment before it); with `brackets` "smart" a `[` opens a
+    subscript only after a name that starts a word (`a[ #]=x`) or at a word's start inside an assignment's `=(…)`
+    (round 1: a text holding both kinds fooled each of the other two). With `extglob`, `?(`, `*(`, `+(`, `@(` and `!(`
+    open a pattern to its `)`, where a `#` starts no comment (round 1: `@( #)'`). A `#` right after `<&-` or `>&-`
+    starts one (round 1: bash reads those as one operator), unless its `<` or `>` is escaped (round 2). With `tight`,
+    only a `#` after a blank or a newline is cut (round 2: wherever the lexer and bash part on what ends a word, `)#`
+    after a `case` pattern in `$(…)`, a cut where bash keeps the `#` in its word lost the rest of the line, while the
+    raw reading was still blind after the comment's quote). bash_problem judges each cut its text calls for."""
+    if "#" not in cmd and "<<" not in cmd:
+        return cmd
+    # (R4: a backquoted command's own quotes are read too (`inner`): bash reads its text as a script once the closing
+    # backquote is found, so a `#` inside its quotes, `printf ' #'`, starts no comment; a cut there to the backquote took
+    # the closing quote with it, and the quote it left open hid the later lines a comment's quote also hid, or joined
+    # them into one command the rules refused, `git push` and a later `rm -f`)
+    if (hit := _CUT.get((cmd, depth, brackets, extglob, tight, inner))) is not None:
+        return hit
+    keep = "<<" in cmd and body_reader("".join(t for t, op in heredoc_pieces(cmd) if op < 0), True)
+    out: list[str] = []
+    stack: list[str] = []  # as heredoc_pieces's
+    heredocs: list[tuple[str, bool, bool]] = []
+    prev, i, n, cut = "\n", 0, len(cmd), 0
+    work, limit, closed, live = 0, 4 * n + 4096, False, False
+    bq = ""  # with `inner`: the quote open inside the backquoted command at the top of the stack
+    while i < n:
+        top, c, step = stack[-1] if stack else "", cmd[i], 1
+        if top in ("'", "$'"):
+            if c == "\\" and top == "$'" and i + 1 < n:
+                step = 2
+            elif c == "'":
+                stack.pop()
+        elif c == "\\" and not (bq == "'" and top == "`" and cmd[i + 1:i + 2] not in ("`", "$", "\\")):
+            if i + 1 < n and cmd[i + 1] == "\n":
+                i += 2
+                continue
+            prev, i = "a", i + 2
+            continue
+        elif top == "`":
+            if c == "`":
+                stack.pop()
+                bq = ""
+            elif bq:
+                bq = "" if c == bq[-1] else bq
+            elif inner and c in "'\"":
+                bq = "$'" if c == "'" and i and cmd[i - 1] == "$" else c
+            elif c == "#" and (prev in COMMENT_AFTER + "`" or closed_descriptor(cmd, i)):
+                # a backquoted command is read once its closing backquote is found: a comment in it ends there
+                end = re.compile(r"\n|`").search(cmd, i)
+                end = n if end is None else end.start()
+                live = live or bool(LIVE_COMMENT.search(cmd, i, end))
+                out.append(cmd[cut:i])
+                prev, i = "#", end
+                cut = end
+                continue
+        elif c == "`":
+            stack.append("`")
+        elif cmd.startswith("$$", i):
+            step = 2
+        elif cmd.startswith("$((", i):
+            stack.append("A")
+            step = 3
+        elif cmd.startswith("$[", i):
+            stack.append("B")
+            step = 2
+        elif cmd.startswith("$(", i):
+            stack.append("S")
+            step = 2
+        elif top == '"':
+            if c == '"':
+                stack.pop()
+        elif cmd.startswith("$'", i):
+            stack.append("$'")
+            step = 2
+        elif c in "'\"":
+            stack.append(c)
+        elif cmd.startswith("${", i) and not (brackets is False and top in ARITHMETIC):
+            stack.append("{")
+            step = 2
+        elif top in ARITHMETIC:
+            # (round 3: with `brackets` False, as bash ends them: `$((…))` and `((…))` by parentheses alone, `$[…]` by
+            # brackets alone, so `$(( [ ))` or `$[ ( ]` leaves no state open over a later comment)
+            if c == "(" and not (brackets is False and top in "BK"):
+                stack.append("P")
+            elif c == "[" and not (brackets is False and top in "AaP"):
+                stack.append("K")
+            elif top in "BK" and c == "]" or top == "P" and c == ")":
+                stack.pop()
+            elif top in "Aa" and cmd.startswith("))", i):
+                stack.pop()
+                step = 2
+            elif top in "Aa" and c == ")":
+                stack[-1] = "S" if top == "A" else "("
+        elif top == "{":
+            if c == "}":
+                stack.pop()
+        elif c == "[" and (brackets is True or brackets == "smart" and subscript_starts(cmd, i, prev, top)):
+            stack.append("K")
+        elif cmd.startswith(("<(", ">("), i):
+            stack.append("S")
+            step = 2
+        elif extglob and c in "?*+@!" and cmd.startswith("(", i + 1):
+            stack.append("E")
+            step = 2
+        elif c == "(":
+            # (round 2: a `(` glued to its word, `a=(`, `@(` with extglob off, is "C": its `)` ends no word)
+            stack.append("a" if cmd.startswith("((", i) else "C" if i and cmd[i - 1] not in COMMENT_AFTER else "(")
+            step = 2 if stack[-1] == "a" else 1
+        elif c == ")":
+            if top in ("(", "S", "C", "E"):
+                if stack.pop() in ("S", "C", "E"):  # round 2: `a=(b)#`, `@(a)#`: the `#` is still the word's
+                    prev, i = "a", i + 1
+                    continue
+        elif c == "#" and (prev in COMMENT_AFTER and (tight is False or prev in " \t\n") or
+                           closed_descriptor(cmd, i)) and "E" not in stack:
+            end = cmd.find("\n", i)
+            end = n if end < 0 else end
+            live = live or bool(LIVE_COMMENT.search(cmd, i, end))
+            out.append(cmd[cut:i])
+            prev, i = "#", end
+            cut = end
+            continue
+        elif cmd.startswith("<<<", i):
+            step = 3
+        elif cmd.startswith("<<", i):
+            j = i + 2
+            tabs = cmd.startswith("-", j)
+            j += tabs
+            while j < n and cmd[j] in " \t":
+                j += 1
+            end, delimiter, quoted, read = heredoc_word(cmd, j)
+            if read and (delimiter or quoted) and work <= limit and not closed:
+                heredocs.append((delimiter, quoted, tabs))
+            elif not read:
+                closed = True
+            prev, i = "a", end
+            continue
+        elif c == "\n" and heredocs:
+            i += 1
+            for delimiter, quoted, tabs in heredocs:
+                span = heredoc_span(cmd, i, delimiter, quoted, tabs)
+                work += (span[1] if span else n) - i
+                if span is None:
+                    closed = True
+                    break  # this body's lines, and any later body's, are read as commands, as heredoc_pieces reads them
+                body = cmd[i:span[0]]
+                out.append(cmd[cut:i])
+                out.append(comments_cut(body, depth + 1, brackets, extglob, tight, inner) if keep and depth < 3 else
+                           "" if depth else body)
+                live = live or out[-1] != body
+                out.append(cmd[span[0]:span[1]])
+                i = cut = span[1]
+            heredocs, prev = [], "\n"
+            continue
+        piece = cmd[i:i + step]
+        prev = ")" if piece == "))" and top == "a" else "a" if piece in ("))", "]", ")") and top in ARITHMETIC else piece[-1]
+        i += step
+    out.append(cmd[cut:])
+    if len(_CUT) > 4096:
+        _CUT.clear()
+    _CUT[(cmd, depth, brackets, extglob, tight, inner)] = text = "".join(out) if live else cmd
+    return text
+
+
+def closed_descriptor(cmd: str, i: int) -> bool:
+    """HARN-046 rounds 1 and 2: the `#` at cmd[i] follows a `<&-` or `>&-` operator, its `<` or `>` not escaped (an
+    even run of backslashes before it): bash reads the operator as one token, so the `#` starts a comment."""
+    if cmd[i - 3:i] not in ("<&-", ">&-"):
+        return False
+    j = i - 3
+    while j and cmd[j - 1] == "\\":
+        j -= 1
+    return (i - 3 - j) % 2 == 0
+
+
+def subscript_starts(cmd: str, i: int, prev: str, top: str) -> bool:
+    """HARN-046 round 1: the `[` at cmd[i] opens a subscript as bash reads one: after a name that starts its word
+    (`a[ #]=x`, `declare a[1]`), or at a word's start inside an assignment's `=(…)` (`a=([ #]=x)`); a lone `[`, or one
+    after anything else, is a character of its word (`echo [ # it's`)."""
+    j = i
+    while j and (cmd[j - 1].isalnum() or cmd[j - 1] == "_"):
+        j -= 1
+    if j < i:
+        return not cmd[j].isdigit() and (not j or cmd[j - 1] in COMMENT_AFTER)
+    return top == "C" and prev in COMMENT_AFTER
+
+
+GROUP_HEREDOC = re.compile(r"[})][^\S\n]*(?:[0-9]*[<>][^\s<>]*[^\S\n]+)*[0-9]*<<")  # `} <<B`, `) 2>/dev/null <<B`
+GROUP_READERS = SHELLS | {"eval", "source", "."}
+GROUP_OUTPUT = re.compile(r"(?<![<>&\w])(?:[0-9]+|&)?>[>|&]?[^\S\n]*[^\s;&|()<>'\"\\`$]+(?=[\s;&|)]|$)")  # R4: `> out.yml`, `2>&1`
+
+
+MAX_GROUP_HEREDOCS = 64
+GROUPS_WHY = ("QA-2: this command feeds more heredocs to groups or subshells than the guard reads in its budget "
+              "(HARN-046); write the script to a file and run it")
+
+
+REDIRECT_WORD = re.compile(r"[0-9]*[<>][^\s<>]*")
+
+
+def group_close(pre: str) -> tuple[int, int] | None:
+    """HARN-046: the brace group or subshell that ends the text (a heredoc's start follows it, its redirections aside):
+    where its `{` or `(` is and where its `}` or `)` is, read past quotes, escapes, `$(…)` and `${…}`; None when the
+    text ends otherwise."""
+    end = len(pre)
+    while True:  # the redirections after it, read back from the end (round 3: a pattern searched from each place was
+        while end and pre[end - 1] in " \t":  # quadratic on a long run of `<` or `>` before the start)
+            end -= 1
+        start = end
+        while start and not pre[start - 1].isspace():
+            start -= 1
+        if start == end or not REDIRECT_WORD.fullmatch(pre, start, end):
+            break
+        end = start
+    if not end or pre[end - 1] not in "})":
+        return None
+    stack: list[tuple[str, int]] = []
+    quote, i, last = "", 0, None
+    while i < end:
+        c = pre[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif quote == '"':
+            if c == '"':
+                quote = ""
+            elif pre.startswith("$(", i):
+                stack.append(("S", i))
+                i += 1
+        elif c in "'\"":
+            quote = c
+        elif pre.startswith(("$(", "${", "<(", ">("), i):
+            stack.append(("S" if pre[i + 1] == "(" else "$", i))
+            i += 1
+        elif c == "(":
+            stack.append(("(", i))
+        elif c == "{" and (i + 1 == end or pre[i + 1] in " \t\n") and (not i or pre[i - 1] in " \t\n;&|(){}"):
+            stack.append(("{", i))
+        elif c == "}" and stack and stack[-1][0] in "{$" and (stack[-1][0] == "$" or pre[i - 1] in " \t\n;&"):
+            kind, at = stack.pop()
+            last = (at, i) if kind == "{" else last
+        elif c == ")" and stack and stack[-1][0] in "(S":
+            kind, at = stack.pop()
+            last = (at, i) if kind == "(" else last
+        i += 1
+    return last if last and last[1] == end - 1 and not quote else None
+
+
+def group_reader(command: str) -> bool:
+    """HARN-046 round 1: the command is a shell, source, eval or `.`: its first word as the shell joins it (`"."`,
+    `\\source` too), after reserved words, a group's or subshell's opener, assignments and redirections, or any word
+    behind a runner (`sudo bash`, `env X=1 sh`); a reader's name inside a quoted argument (`echo 'use sh'`) is none."""
+    words = [w for w in line_words(command) if w not in ("{", "(", "!", "time")]
+    k = 0
+    while k < len(words):
+        if re.fullmatch(r"[<>&]+", words[k]):  # a redirection and its target (line_words splits `2>f` in three)
+            k += 2
+        elif ASSIGNMENT.fullmatch(words[k]) or (words[k].isdigit() and k + 1 < len(words) and words[k + 1][:1] in ("<", ">")):
+            k += 1
+        else:
+            break
+    if k >= len(words):
+        return False
+    first = re.sub(r"[\\]", "", words[k])
+    if first == "." or Path(first).name in GROUP_READERS:  # Path(".").name is ""
+        return True
+    return Path(first).name in COMMAND_RUNNERS and any(w == "." or Path(w).name in GROUP_READERS for w in words[k + 1:])
+
+
+def group_heredoc_readings(cmd: str) -> list[str]:
+    """HARN-046: a brace group or subshell whose heredoc is redirected after it (`{ … ; } <<B`, `( … ) <<B`) feeds the
+    body to the commands inside; one of them that is a shell, source, eval or `.` reads it as its script. The readings
+    here open every such group up to that command, the heredoc's start right after it and the group's later commands
+    on a line after the body (`{ true; . /dev/stdin; git push; } <<B` read as `true; . /dev/stdin <<B`, the body, `B`,
+    `git push`), so the rules read the body as that command's script: one reading with each group's first such command,
+    one with its last, a group or subshell inside an opened one opened in turn (to a depth of three). Stricter, never
+    looser: judged beside the raw reading, any refusal counts; a setting the body makes in a subshell counts after it."""
+    out: list[str] = []
+    for last in (False, True):
+        text = cmd
+        for _ in range(3):
+            if not GROUP_HEREDOC.search(text):
+                break
+            pieces, at, cur = heredoc_pieces(text), [], 0
+            for piece, op in pieces:  # where each piece is: the pieces are the text in order, less its delimiter lines
+                k = text.find(piece, cur)
+                if k < 0:
+                    break
+                at.append(k)
+                cur = k + len(piece)
+            edits: list[tuple[int, int, int, str]] = []  # (from, kind: 0 an insert, 1 a replacement, to, text)
+            base = 0
+            for p, (piece, op) in enumerate(pieces[:len(at)]):
+                if op < 0:
+                    base = at[p]
+                    continue
+                if (group := group_close(text[base:op])) is None:  # (a second start on a line has no text before it)
+                    continue
+                opened, closed = group
+                inner = text[base + opened + 1:base + closed]
+                readers = [m for m in re.finditer(r"[^;&|\n]+", inner) if group_reader(m.group())]
+                if not readers:
+                    continue
+                m = readers[-1 if last else 0]
+                # the group's commands after the reader run once the body is read: on a line after its delimiter
+                after = next((at[q] for q in range(p + 1, len(at)) if pieces[q][1] < 0 and pieces[q][0]), len(text))
+                edits.append((base + opened, 1, base + closed + 1, inner[:m.end()] + " "))
+                # (R4: the group's output redirections stay on the group, read in the raw reading, not on the reader: on it,
+                # `{ . ./.env; envsubst; } <<'EOF' > out.yml` read as `. ./.env <<'EOF' > out.yml`, and SEC-2 read a .env write)
+                tail = base + closed + 1
+                line_end = text.find("\n", tail) if "\n" in text[tail:] else len(text)
+                seg = text[tail:line_end]
+                if not re.search(r"[\"'\\`$(]", re.sub(r"<<-?[^\S\n]*'[^'\n]*'", "", seg)):  # a plain line: no quote it may cut
+                    edits += [(r.start(), 1, r.end(), "") for r in GROUP_OUTPUT.finditer(text, tail, line_end)]
+                if (rest := inner[m.end():].lstrip(" \t;&|")).strip():
+                    edits.append((after, 0, after, "\n"[:not text[:after].endswith("\n")] + rest + "\n"))
+            if not edits:
+                break
+            for start, _, end, new in sorted(edits, reverse=True):  # right to left; at one place, the insert first
+                text = text[:start] + new + text[end:]
+            if text not in out and text != cmd:
+                out.append(text)
+    return out
+
+
 BARE_WORDISH = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._/-=+:,@%^~")
 MAX_BARE_RESTARTS = 16  # lines that may end a comment or a CRLF line and continue: more, and the command is refused
 
@@ -5007,6 +5410,31 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                 return CONTINUATIONS_WHY
             if bare not in readings:
                 readings.append(bare)
+    if "#" in cmd or "<<" in cmd:
+        # HARN-046: and each reading with its comments cut (comments_cut): a quote inside a comment (`# it's`) opens
+        # nothing to bash, but opened a quote for the rules that hid every later line; any refusal counts.
+        for reading in list(readings):
+            # (round 2: the other cuts on the command as written or joined only, each a whole pass of the rules)
+            modes = [(True, False, False)]
+            if reading is readings[0]:
+                modes += [(True, False, True)] + ([(False, False, False), ("smart", False, False)]
+                                                  if "[" in reading or "((" in reading else [])
+                if EXTGLOB.search(reading):  # round 1: and with extended glob patterns read as bash reads them
+                    modes += [("smart", True, False), (True, True, False)]
+            for cut in (comments_cut(reading, 0, *mode) for mode in modes):
+                if cut not in readings:
+                    readings.append(cut)
+    if "<<" in cmd and GROUP_HEREDOC.search(cmd):
+        if sum(1 for _ in zip(range(MAX_GROUP_HEREDOCS + 1), GROUP_HEREDOC.finditer(cmd))) > MAX_GROUP_HEREDOCS:
+            return GROUPS_WHY  # round 1: each reading of so many is a pass of its own over a long line (fail-closed)
+        # HARN-046: and with a group or subshell whose heredoc is redirected after it opened up to the shell, source,
+        # eval or `.` inside it that reads the body (group_heredoc_readings); any refusal counts.
+        # (round 3: and with each `[` read as a plain character, since a lone `[` read as a subscript ran to the end and
+        # hid every heredoc start after it; the group's reading then holds `_` there)
+        sources = (readings[0], comments_cut(readings[0]), *([comments_cut(readings[0], 0, False)] if "[" in cmd else []))
+        for reading in dict.fromkeys(t for r in sources for t in (r, *([r.replace("[", "_")] if "[" in r else []))):
+            for opened in group_heredoc_readings(reading):  # each also cut, its body now read as a script
+                readings += [r for r in dict.fromkeys((opened, comments_cut(opened, 0, False))) if r not in readings]
     for reading in readings:
         if why := reading_problem(reading, cmd, allow, depth):
             return why
@@ -5059,6 +5487,9 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return why
     if why := both_readings(location_problem, cmd):
         return why
+    for text in sourced_in_place(cmd):  # HARN-046 round 1: and a sourced body read in place, as env_problem reads it
+        if why := location_problem(text):
+            return why
     if depth < 3:  # ESC-287: the script a shell or eval runs is checked as a command of its own
         for segment in segments(cmd):
             try:
