@@ -265,6 +265,55 @@ class CommentsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
 
+    def test_HARN_046_S1_round_4_ESC_1141_a_quoted_hash_in_backquotes_hides_no_later_line(self):
+        # Round 4: inside a backquoted command bash reads its own quotes, so ` #` in them starts no comment; a cut
+        # there took the closing quote, and the quote left open hid the harness deletion, the env setting, the commit.
+        for cmd in ("echo `git log -1 --format='%h #%s'` # it's the last one\nrm -rf .keelokit\necho 'done'",
+                    "ls `echo ' #'` # it's\nexport GIT_CONFIG_GLOBAL=tmp_g\ngit commit -qm x\n: '",
+                    ". /dev/stdin <<'B'\necho `printf ' # x'`?  # it's\nexport GIT_CONFIG_GLOBAL=tmp_g\ngit commit -qm x\n"
+                    "echo 'x''\nB",
+                    "[ \"$x\" = a ] && echo `printf ' # x'`  # it's\nrm -rf .keelokit\necho 'done'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S5_round_4_ESC_1142_a_quoted_hash_in_backquotes_joins_no_lines(self):
+        # The same mis-cut joined a push and a later `rm -f` into one command the force-push rule refused.
+        for cmd in ("echo `git log --format='%h #%s' -1`\ngit push\nrm -f tmp.txt",
+                    "n=`grep -c ' #' f` && echo $n && git push origin main && test -f a",
+                    "for f in `git ls-files '*.md' | grep -v ' #'`; do echo $f; done\ngit push\nrm -f out"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_046_S5_round_4_ESC_1143_a_message_after_a_sourced_activate_is_no_script(self):
+        # The sourced in-place reading joined a message body to its line, which holds `source`, so the location rule
+        # read the message's export and later words as that line's command.
+        for cmd in ("source .venv/bin/activate && git commit -m \"$(cat <<'EOF'\nexport PATH=\"$PWD/bin:$PATH\"\n"
+                    "echo $HOME\nEOF\n)\"",
+                    "source .venv/bin/activate && gh pr comment 12 --body-file - <<'EOF'\nexport PATH=\"$PWD/bin:$PATH\"\n"
+                    "- [ ] run `pnpm test`\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_046_S5_round_4_ESC_1144_a_dot_argument_sources_no_body(self):
+        # The in-place test took any `.` word for the sourcing command, a title's included.
+        cmd = "gh pr create --title \"t .\" --body-file - <<'EOF'\nGIT_DIR=x git commit is refused; don't use --work-tree.\nEOF"
+        self.assertFalse(self.refused(cmd))
+
+    def test_HARN_046_S5_round_4_ESC_1145_a_group_s_output_redirection_stays_on_the_group(self):
+        # The opened group reading moved the group's `> file` onto the reader, and the source-redirect rule refused it.
+        for cmd in ("{ . ./.env; envsubst; } <<'EOF' > out.yml\nname: $NAME\nEOF",
+                    "( . ./.env && envsubst ) <<'EOF' > config.yml\nname: $NAME\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_046_S3_round_4_a_group_heredoc_with_an_output_redirection_still_refuses(self):
+        cmd = "{ . /dev/stdin; } <<'B' > out.txt\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x"
+        self.assertTrue(self.refused(cmd))
+
+    def test_HARN_046_S2_round_4_a_coproc_sourcing_its_body_still_refuses(self):
+        cmd = "coproc . /dev/stdin <<'B'\nexport GIT_CONFIG_GLOBAL=tmp_g\nB\ngit commit -qm x"
+        self.assertTrue(self.refused(cmd))
+
     def test_HARN_046_S5_everyday_commands_still_pass(self):
         for cmd in ("git commit -F - <<'EOF'\nfix: it's done\n\n## Notes\n- the \"quotes\" stay\n# TODO later\n\n"
                     "Co-Authored-By: X <x@example.com>\nEOF",

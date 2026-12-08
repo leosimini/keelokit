@@ -141,6 +141,19 @@ Round 3, fixes (all additive or narrowing the build's own readings):
 - group_close reads the redirections after a group back from the end, word by word (a pattern searched from each
   place was quadratic on a long run of `<` or `>`).
 
+Round 4, fixes (the coordinator's final breaker; additive or narrowing the build's own readings):
+- The cut reads the quotes open inside a backquoted command (ANSI-C quotes included, a backslash literal inside single
+  quotes there): a `#` inside them starts no comment, so a cut no longer takes the closing quote with it (ESC-1141,
+  ESC-1142).
+- The sourced in-place reading no longer joins a body that no source, eval or `.` reads to its line (ESC-1143), and
+  reads a body in place only when the command's own word is `.`, source or eval; it stays broad where the words can't
+  be split, a construct opens the command or a substitution precedes the word (ESC-1144).
+- The opened group reading drops the output redirections on the group's own line when that line holds no quote, `$`,
+  backquote or `(`; the raw reading still sees them (ESC-1145).
+- runs_hooked_git keeps its answers per segment (the same segment comes back in every reading of a long line): the
+  80 KB sourced-heredoc shape of the long-line test took 25 s alone (main 14 s) and timed out under the pre-push
+  verify's load; now 19 s.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` on a heredoc's line: the lexer misreads the `)` (HARN-041 round 21's G1).
 - Words, names and programs the shell builds (quotes inside words, substitutions, brace expansion, aliases), and
@@ -155,6 +168,12 @@ Known limitations (fail-closed, or no worse than main):
   harness rule after a document holding a quote, and some spellings of the harness deletion; a multi-line
   double-quoted string in an eval'd body for the harness and settings rules.
 - Over-block: a command feeding more than 64 heredocs to groups or subshells is refused.
+- From round 4 (fail-closed or open on main, sent to the backlog): the receiver-word class main already refuses once a
+  comment is cut; an ANSI-C quote in prose before a sourcing command with a later nested-quote substitution;
+  deliberately mangled quoting; a document heredoc with an unbalanced quote; an unbalanced quote or a heredoc inside
+  backquotes; compound array syntax errors.
+- Over-block: a group heredoc line whose tail holds a quote or `$` keeps the output redirection on the reader, as
+  before round 4.
 - `Path(".").name` is empty, so a few of main's name tests never match a bare `.`; left as main has it (HARN-041's
   readings test `.` on its own where it matters).
 
@@ -192,3 +211,14 @@ Known limitations (fail-closed, or no worse than main):
   - Out of scope, sent to the coordinator: compound array syntax errors (most of the differential's hits); a `;` in a
     double-quoted string inside an eval'd heredoc body hiding lines from the harness and settings rules; text the
     shell builds in an unquoted body.
+- Round 4 · head ad08a8f3c63cf1edde18286ed28c8f188c2c3da1 · 5 findings (the comment cut inside backquotes ignores quotes, so a quoted `#` there cuts past the closing quote and hides later lines again; the same mis-cut joins lines and over-blocks force-push with a later `rm -f`; the sourced in-place reading joins a body to its line and over-blocks a commit or PR body after `source …activate`; the in-place test fires on any `.` word in the command; the group heredoc reading moves the group's output redirection onto the reader and trips the existing source-redirect rule) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro checked against fresh loads of main 04ae252, the head and the
+    fix; the fix is the breaker's patch, applied to both guard copies.
+  - Fail-open of this story's cut: ESC-1141 (open on main). Over-blocks of this story's readings: ESC-1142, ESC-1143,
+    ESC-1144, ESC-1145.
+  - Speed: 197 serial shapes, main 812.8 s, head 934.3 s, fix 928.0 s, with no head or fix verdict difference there.
+  - After the fix, the pre-push verify timed out on the long-line test's sourced-heredoc shape (25 s alone, 1.75 times
+    main); a per-segment cache of runs_hooked_git brings it to 19 s, verdicts unchanged.
+  - The fix on a 136,009-command corpus and 23,535 sourcing rows: looser than the head on attacks 0, regressions
+    against main 0, new everyday over-blocks 0; the sourcing over-blocks went from 51 of 300 and 223 of 400 shapes to
+    none.
