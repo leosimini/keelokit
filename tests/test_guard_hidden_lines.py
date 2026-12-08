@@ -279,6 +279,54 @@ class HiddenLinesTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_047_S1_round_3_ESC_1159_an_escaped_operator_or_the_pid_in_a_literal(self):
+        # Round 3: inside a substitution bash rejects an escaped operator in a literal; `$$(` is the pid and a `(`.
+        for cmd in ("x=$(a=(x\\; '\nrm -rf .keelokit", "echo \"$(a=(x\\| '\nrm -rf .keelokit",
+                    "cat <(a=(x\\& '\nrm -rf .keelokit", "a=($$( '\nrm -rf .keelokit", "a=($${ ; '\nrm -rf .keelokit",
+                    "a=(x $$[ > '\nrm -rf .keelokit", "x=$(a=($$( '\nrm -rf .keelokit",
+                    "a=(x ( \"\n[ #'\nrm -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("echo $$ $(date)", "a=($$ x)", "pid=$$; arr=(\"$$\" b)", "a=(x\\; y)\necho \"${a[0]}\""):
+            with self.subTest(everyday=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S2_round_3_ESC_1160_a_comment_after_a_document_ended_by_its_close(self):
+        cmd = "x=\"$(cat <<\"EOF\"\n$(\nEOF)\"\n# it's\nrm -rf .keelokit"
+        self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S3_S6_round_3_ESC_1161_eval_behind_a_head_and_more_heads(self):
+        # Round 3: eval behind a group, a subshell, `command`, an assignment or a reserved word, in a substitution or
+        # not; a spaced or glued case pattern; exec's options; a leading redirection; find's action glued to one.
+        for cmd in ("echo $( ( eval 'rm -rf .keelokit' ) )", "echo $(command eval 'rm -rf .keelokit')",
+                    "echo $(x=1 eval 'rm -rf .keelokit')", "echo $( ( eval 'git push -f' ) )", "{ eval 'git push -f'; }",
+                    "if true; then eval 'rm -rf .keelokit'; fi", "( eval 'GIT_CONFIG_GLOBAL=/tmp/x git commit -m m' )",
+                    "case x in x ) rm -rf .keelokit;; esac", "case x in x)rm -rf .keelokit;; esac",
+                    "exec -a x rm -rf .keelokit", "exec -c rm -rf .keelokit", "find .keelokit -delete>/dev/null",
+                    ">/dev/null rm -rf .keelokit", "2>/dev/null rm -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("case $x in clean) rm -rf dist;; esac", "case x in a ) echo a;; esac", "rm -f a &",
+                    "rm -f log >/dev/null", "exec >/dev/null", "2>/dev/null rm -f x", "{ eval \"$(ssh-agent -s)\"; }"):
+            with self.subTest(everyday=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S4_round_3_ESC_1162_a_message_line_ending_in_a_backslash_passes(self):
+        # Round 3: the joined-continuation reading glued a quoted document's last line to its delimiter, and the
+        # substitution rule read the message's backquoted prose as commands.
+        for cmd in ("git commit -F- <<'EOF'\nfix: refuse `rm -rf .keelokit` in groups\n\nSee docs\\\nEOF",
+                    "git commit -m \"$(cat <<'EOF'\nfix: refuse `rm -rf .keelokit` in groups\n\nSee docs\\\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        self.assertTrue(self.refused("echo $(rm -rf \\\n.keelokit)"))
+
+    def test_HARN_047_S5_round_3_ESC_1163_a_long_line_with_a_rejected_literal_is_refused_unread(self):
+        # Round 3: each reading of such a line was a pass of its own (21 s against main's 2 s at 80 KB).
+        guard = self.module()
+        piece = "a=(x ; \"\n$(cat <<E)\n\"\nE\n"
+        self.assertEqual(guard.bash_problem(piece * (80_000 // len(piece)), []), guard.ARRAYS_WHY)
+        self.assertNotEqual(guard.bash_problem("a=(x ( 'y\nrm -rf .keelokit\n'", []), guard.ARRAYS_WHY)
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",
@@ -324,7 +372,9 @@ class HiddenLinesTest(unittest.TestCase):
         for pre, piece in (("", "a=(x ( 'z\n"), ("", "a=(x y)\n"), ("", "a=( "), ("", "a=(x ; 'q\n# it's\n"),
                            ("", "echo \"$(git log -1)\" `date`\n"), ("", "$("), ("", "\"$(\""), ("", "x=( $( "),
                            ("", "cat <(ls) >(wc)\n"), ("cat <<E\n", "it's\n"), ("", "cat <<E\nit's\nE\n"),
-                           ("", "f=($(git ls-files)) "), ("", "`echo `")):
+                           ("", "f=($(git ls-files)) "), ("", "`echo `"),
+                           # round 3: the reading counts of a rejected literal with documents
+                           ("", "f(){ a=(x ; \"\n}\n$(cat <<$x)\n\"\n$x\n$(cat <<E)\nE\n"), ("", "rm -rf x& ")):
             with self.subTest(pre=pre, piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{pre}\0{piece}", text=True,
                                    capture_output=True, timeout=30, env=self.env())

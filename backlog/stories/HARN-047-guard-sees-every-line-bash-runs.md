@@ -156,6 +156,26 @@ Round 2, fixes (all additive or narrowing this story's own readings):
   harness) and read past a comment: a spaced close at a group's end is no target now, a word that starts a comment
   ends the words, and the documents readings of the harness rule cut comments too. ESC-1158.
 
+Round 3, fixes (all additive or narrowing this story's own readings):
+- The array reading takes `$$` as one token (the pid: `$$(` is `$$` and a rejected `(`), and, inside a substitution,
+  an escaped operator in a literal for a rejected one, as bash 5.2 reads it there; the bracket cuts of HARN-046 also
+  run on the array readings. ESC-1159.
+- The harness rule also judges the documents texts cut by bash's comment rule (a comment's quote joined the next
+  line's segment). ESC-1160.
+- A shell or eval behind a group, a subshell, a reserved word, `command` or an assignment is read as such, in a
+  substitution and at the top level (`{ eval '…'; }`, `$( ( eval '…' ) )`); the head reading also skips a spaced or
+  glued case pattern, exec's options and a leading redirection, and reads find's action glued to a redirection.
+  ESC-1161.
+- A reading that joined continuations takes its substitutions and the harness rule's documents texts from the command
+  as written, with its documents dropped there and each text joined after (a commit or PR message whose last line ends
+  in a backslash was read past its delimiter, and its backquoted prose taken for commands); the harness rule's
+  documents readings are the bash-exact ones only (the fail-closed one kept a body where a line only starts with its
+  delimiter and read the prose as commands), and an inner command's own heredoc bodies are data. ESC-1162.
+- A command longer than 16 KB that holds an array literal bash rejects is refused unread (ARRAYS_WHY): each of its
+  readings was a pass of its own, 21 s against main's 2 s at 80 KB; such a literal is a syntax error, never an
+  everyday command. ESC-1163.
+
+Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
 - Words, names and programs the shell builds, and programs outside the runner list, as in HARN-041's limitations;
@@ -165,6 +185,13 @@ Round 2, fixes (all additive or narrowing this story's own readings):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 3 (out of scope, main's own class, or fail-closed): runners with options before the command (`env -i …`,
+  `sudo -u …`, `nice -n …`) and a script piped to a shell, top level and in substitutions; `. <(…)`; the env rule
+  inside a double-quoted substitution (main's class; HARN-032's rule reads the outer line); a CRLF document whose last
+  delimiter line has no carriage return (refused, nothing runs); a recursion error on a few thousand nested `"$(`
+  (fail-closed).
+- Stricter: an unquoted document holding a backquoted harness deletion is refused even where bash fails on an
+  unclosed `$(` earlier in the same body (without it, bash runs the backquote).
 - From round 2 (out of scope or main's own class): `xargs` as a runner inside a substitution; a `case` arm inside
   `$(…)` or backquotes (HARN-041's G1); deliberately mangled heredoc delimiters (a continuation joining the delimiter
   line, a trailing blank, `<<$` with odd bodies) inside substitutions.
@@ -193,3 +220,13 @@ Round 2, fixes (all additive or narrowing this story's own readings):
   - After the fix: the round's corpora and round 1's refused but the out-of-scope classes above; the everyday
     corpora 0 over-blocks beyond main's `find .` class and messages whose `EOF)` line bash really ends at; a nested
     literal on a long line was quadratic in the first fix (66 s at 80 KB), bounded to one level (0.7 s).
+- Round 3 · head 29c2ea171412dc7d98e70ac26c674b10e169dffb · 6 fail-open of this story's readings (an escaped operator or the pid in a literal, a comment after a document ended by its close, eval behind a head, more case and exec spellings, a bracket cut after a rejected literal), 1 everyday over-block (a message line ending in a backslash before its delimiter), 1 speed (a rejected literal with documents on a long line, 9.7 times main), 0 regressions: ESC-1159, ESC-1160, ESC-1161, ESC-1162, ESC-1163 · fixed in the commit that records this round
+  - About 99,000 inputs: 66,000 array (12,000 structured, 54,000 random literals), 12,700 substitution, 11,700
+    heredoc and 1,000 head shapes, every head-allowed one through bash 5 with a logging git stub; 15,100 everyday
+    inputs; 70 long-line shapes against main.
+  - The everyday over-block: `See docs\` as a message's last line, with a backquoted harness deletion in the prose.
+    The re-run of the round's corpora found three more of the same family (a body line that only starts with the
+    delimiter inside `"$(…)"`, the bare continuation reading, an inner command's own document), fixed the same way.
+  - After the fix: the three rounds' corpora refused but the out-of-scope classes; the everyday corpora 0
+    over-blocks beyond main's `find .` class and `EOF)` lines bash really ends at; the long-line shapes refused in
+    about 1 s.
