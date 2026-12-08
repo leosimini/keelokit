@@ -1,0 +1,125 @@
++++
+id = "HARN-047"
+epic = "HARN"
+title = "The harness and push rules see every line bash runs"
+wave = 51
+depends_on = ["HARN-046"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_hidden_lines.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-047-guard-sees-every-line-bash-runs.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
+origin = "HARN-046 breaker rounds 1 to 4 (pre-existing on main)"
++++
+## Context
+Three holes HARN-046's breakers found, open on main and confirmed with bash as the oracle:
+- A compound array assignment bash rejects (an unquoted `(`, `;`, `&`, `|`, `<` or `>` inside the array literal) is a
+  syntax error for that line only: bash drops the rest of the line, a quote that opens there included, and goes on
+  with the next lines. The guard kept reading that quote as open, so every later line was quoted text to every rule
+  family (harness deletion, force push, settings writes, the env rule, the location rule).
+- The harness-deletion rule splits the command with segments and shlex and knows no heredoc: a plain document
+  (`cat <<E` … `E`) whose body holds one quote hid every later line from that rule. The other rules read the same
+  command right (they use the heredoc lexer).
+- A harness deletion or a force push inside a command substitution was not refused where the outer words hid it (a
+  substitution's words on an `echo` line, a double-quoted one, a process substitution, nested ones). The settings-write
+  rule had the same gap inside double quotes.
+
+Does NOT do:
+- Change any reading the guard has: every new reading is judged beside them, and any refusal counts (the HARN-039,
+  040, 041 and 046 rule).
+- Read a `case` pattern inside a substitution, words the shell builds, programs outside the runner list, an unbalanced
+  quote or a heredoc inside backquotes (see Known limitations).
+- Fix main's over-blocks HARN-046 unhid (a receiver word with location words in a commit body, a conda hook
+  evaluated, `.env.local` writes, `git worktree list`): their own story.
+- The hook-side backstop (the commit hook judging the commit itself): its own story in the backlog.
+
+## User story
+As the person who owns the project, I want the guard's harness and push rules to read every line bash runs, so that
+an array literal bash rejects, a quote in a document or a command inside a substitution can't hide a harness deletion,
+a force push or a settings write.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] An array literal bash rejects hides no later line from any rule
+  Given a command holding an array assignment whose literal holds an unquoted `(`, `;`, `&`, `|`, `<` or `>` and then
+    a quote (on its own line, after another command, inside a substitution, an if body or a multi-line literal, after
+    a heredoc start or a continuation on that line, or followed by a comment with a quote)
+  When a later line holds a keelokit harness deletion, a force push, a settings write, an env setting for a
+    hook-running git or a location command
+  Then the Claude hook refuses it, as it refuses that line alone
+
+Scenario: [S2] A document's quote hides no later harness deletion
+  Given a heredoc that nothing runs as a script (`cat <<E`, quoted or not, `<<-`, piped, in a substitution, two on one
+    line) whose body holds one quote
+  When a later line deletes or moves .keelokit or .keelokit/bin
+  Then the Claude hook refuses it
+
+Scenario: [S3] A substitution's command is judged as a command of its own
+  Given a harness deletion, a force push, a hooks bypass or a settings write inside `$(…)`, backquotes, `<(…)` or
+    `>(…)`
+  When the substitution is an argument, in an assignment, in a double-quoted argument, nested in another, or in a test
+  Then the Claude hook refuses it
+
+Scenario: [S4] Everyday commands still pass
+  When a command assigns real arrays (`arr=(a b "c d")`, `files=($(git ls-files))`, `declare -a x=(1 2)`, multi-line
+    arrays with comments)
+  Or uses `echo "$(git rev-parse HEAD)"`, `x=$(git push --dry-run 2>&1)`, `$(git log -1 --format=%s)`,
+    `$(rm -f tmp.txt)`, `$(git push origin main)`, the test builtin with substitutions
+  Or a commit or PR heredoc names `rm -rf` and `--force` in prose, or `cat <<'EOF'` writes a document with
+    apostrophes before ordinary commands
+  Then the Claude hook lets it through
+
+Scenario: [S5] No slowdown on everyday commands
+  When a command holds no array literal bash rejects and no heredoc
+  Then it is read no more times than on main
+  And an 80 KB line of each new form is decided within the hook entry's budget
+```
+The guard still only blocks or lets a call through (INV-002). A dry run (`git push --dry-run`) pushes nothing and is
+no force push; `git push -f --dry-run` is still refused, as on main.
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| array_error_readings and array_end: bash's compound-assignment error, the line dropped from there | unit | tests/test_guard_hidden_lines.py |
+| harness_removal on documents_dropped and without_heredoc_bodies(drop) | unit | tests/test_guard_hidden_lines.py |
+| substitution_commands and substitution_problem: each inner command judged by the harness, hooks and settings rules | unit | tests/test_guard_hidden_lines.py |
+| sourcing_command: a named descriptor's redirection | unit | tests/test_guard_hidden_lines.py |
+| bash_problem and the Claude hook, every rule family | unit | tests/test_guard_hidden_lines.py |
+| bash 5 as the oracle: the hidden command runs | unit | tests/test_guard_hidden_lines.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+`Story: HARN-047` on the completing commit, its breaker rounds recorded below.
+
+## Result (2026-12-08)
+`bash_problem` and `rules_problem` add readings, never remove one:
+- `array_error_readings`, on the command as written and on every reading of a command holding `=(`: where an
+  assignment word (`a=(`, `a+=(`, `a[1]=(`, after `declare` and the like too) opens an array literal that holds an
+  unquoted `(`, `;`, `&`, `|`, `<` or `>` (found with bash 5: those, and only those, make it drop the line and go on;
+  `<(…)`, `>(…)`, quotes, substitutions, `${…}` and comments are words or part of the literal), two readings: the
+  command with that line dropped from the assignment (or from the outermost `$(…)`, process substitution or double
+  quote holding it) to its end, and with the whole line dropped (a `<<` before it on the line starts no heredoc,
+  since bash ran nothing of it). The newline stays; each later such line is dropped in the same pass. Heredoc bodies
+  and backquoted commands are not scanned there (a backquoted command is judged as a command of its own). Each
+  reading is also judged joined and with its comments cut.
+- The harness-deletion rule also judges the command with its documents dropped (`documents_dropped`, the text pieces
+  of heredoc_pieces) and as `without_heredoc_bodies(drop=True)` reads it (a body a shell reads joined to its line).
+- `substitution_problem`: each `$(…)`, backquoted, `<(…)` and `>(…)` command's inner text, inside double quotes too,
+  nested ones to the script depth, the heredoc documents dropped first, judged by the harness-deletion rule, the
+  hooks-bypass and force-push rules (GIT_NO_HOOKS, as rules_problem reads them) and the settings-write rule. Each
+  distinct inner text is judged once per process; inner texts longer in all than three times the command (deep
+  nesting on a long line, never an everyday shape) are refused without reading (SUBSTITUTIONS_WHY, fail-closed).
+- `sourcing_command` reads a named descriptor's redirection (`{fd}> f`, `{fd}>f`) as a redirection with its target
+  (HARN-046 round 5's note); no verdict changes elsewhere.
+
+Known limitations (fail-closed, or no worse than main):
+- A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
+  pattern's `)`.
+- Words, names and programs the shell builds, and programs outside the runner list, as in HARN-041's limitations;
+  the hook-side story in the backlog is their backstop.
+- An unbalanced quote or a heredoc inside backquotes.
+- An array literal rejected inside backquotes is read only by the backquoted command's own judgment.
+- With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
+  the reading drops the line there anyway (stricter).
+- Main's over-blocks HARN-046 unhid, listed above: their own story.
+
+## Breaker rounds
