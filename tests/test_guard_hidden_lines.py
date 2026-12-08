@@ -232,6 +232,53 @@ class HiddenLinesTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_047_S1_round_2_ESC_1154_a_literal_in_quotes_arithmetic_or_a_nested_literal(self):
+        # Round 2: a literal right after `"$(`, inside arithmetic or `${…}`, or inside another literal's substitution.
+        for cmd in ("echo \"$(echo \"$(a=(x ( 'y)\")\"\nrm -rf .keelokit\n'", "echo \"$(a=(x ( 'y\nrm -rf .keelokit\n'",
+                    "echo $(( $(a=(x ( 'y) ))\nrm -rf .keelokit\n'", "echo $[ $(a=(x ( 'y) ]\nrm -rf .keelokit\n'",
+                    "echo ${x[$(a=(x ( 'y)]}\nrm -rf .keelokit\n'", "echo $((1+$(a=(x ( 'y)))\nrm -rf .keelokit\n'",
+                    "echo ${x:-$(a=(x ( 'y\nrm -rf .keelokit\n'", "a=(x $(b=(y ( 'z\nrm -rf .keelokit\n'",
+                    "a=(x <(b=(y ( 'z\nrm -rf .keelokit\n'", "echo \"$(a=(x ( 'y\ngit push -f origin main\n'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S2_round_2_ESC_1155_a_heredoc_started_in_a_closed_substitution(self):
+        # Round 2: `$(cat <<EOF)`: bash reads the body from the next lines, then runs the rest.
+        for cmd in ("x=$(cat <<EOF)\nit's\nEOF\nrm -rf .keelokit", "x=$(cat <<'EOF')\nit's\nEOF\nrm -rf .keelokit",
+                    "diff <(cat <<EOF) f\nit's\nEOF\nrm -rf .keelokit", "echo \"$(cat <<EOF)\"\nit's\nEOF\nrm -rf .keelokit",
+                    "x=$(cat << \"$x\"\nit's\n$x)\nrm -rf .keelokit", "x=$(cat << ''\nit's\n)\n(rm -rf .keelokit)\n\""):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S3_round_2_ESC_1156_a_subshell_in_arithmetic_s_place_and_a_runner_s_escapes(self):
+        for cmd in ("echo $((rm -rf .keelokit) )", "x=$((rm -rf .keelokit); true)", "echo $(rm -rf .keelokit&)",
+                    "echo $(rm -rf .keelokit>/dev/null)", "echo `rm -rf .keelokit&`", "cat <(rm -rf .keelokit&)",
+                    "bash -lc \"echo \\$(rm -rf .keelokit)\"", "bash -xc \"echo \\$(rm -rf .keelokit)\""):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_2_ESC_1157_case_arms_heads_and_glued_operators(self):
+        for cmd in ("case x in x) rm -rf .keelokit;; esac", "case x in (x) rm -rf .keelokit;; esac",
+                    "case x in *) rm -rf .keelokit;; esac", "case x in a|x) rm -rf .keelokit;; esac",
+                    "true |& rm -rf .keelokit", "time -p rm -rf .keelokit", "exec rm -rf .keelokit", "!(rm -rf .keelokit)",
+                    "f () { rm -rf .keelokit; }; f", "f(){ rm -rf .keelokit;};f", "(find .keelokit -delete)",
+                    "coproc x { rm -rf .keelokit; }", "rm -rf .keelokit&", "rm -rf .keelokit>/dev/null",
+                    "rm -rf .keelokit</dev/null", "rm -rf .keelokit>&2", "(rm -rf .keelokit&)",
+                    "if :; then rm -rf .keelokit& fi"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S4_round_2_ESC_1158_a_spaced_close_or_a_comment_is_no_target(self):
+        # Round 2: round 1's glued-close reading took a lone `)` for a target (an empty word), and read past a comment.
+        for cmd in ("( rm -rf .cache )", "( rmdir build )", "(cd build && rm -rf out )", "( rm -rf \"$tmp\" )",
+                    "rm -f a )", "( mv .keelokit/notes.md /tmp/ )", "! rm -f x # rm -rf .keelokit is bad",
+                    "cat <<'EOF' > f.txt\nLeo's file\nEOF\ngit status # rm -rf .keelokit",
+                    "git commit -F - <<'END'\nfix: x\n\nEND) is not the end\n'\nDon't `rm -rf .keelokit` here.\n\"\nEND",
+                    "gh pr create --title t --body \"$(cat <<'END'\na=(x ( y) in docs\nEND handling: it's fine\n"
+                    "Don't `rm -rf .keelokit` here.\nEND\n)\"", "echo $((1+2)) ${x:-a} $[3]", "n=$(( $(wc -l < f) + 1 ))"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",

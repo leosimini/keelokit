@@ -137,7 +137,25 @@ Round 1, fixes (all additive or narrowing this story's own readings):
   (sent by round 1's breaker as main's own class; small and additive, so fixed here at the coordinator's word, S6).
   ESC-1153.
 
-Known limitations (fail-closed, or no worse than main):
+Round 2, fixes (all additive or narrowing this story's own readings):
+- The array reading scans inside arithmetic and `${…}` (each a frame), reads the word right after `"$(`, and takes a
+  rejected literal inside another literal's unclosed substitution for an error on that line (one level, at most four
+  words: each try may read to the end). Its heredoc bodies end where bash ends them (`EOF)` inside a substitution
+  only). ESC-1154.
+- documents_texts also reads a delimiter glued to a substitution's close (`$(cat <<EOF)`: bash reads the body from
+  the next lines), a `$` delimiter's line followed by `)`, and an empty quoted delimiter's `)` line; mode 3 (`EOF)`)
+  applies only to a heredoc started inside a substitution (a commit message's `END) is not the end` line is the
+  message's at the top level). ESC-1155.
+- substitution_commands also takes `$((…) )` that ends in no `))` as a substitution holding a subshell; a script a
+  shell runs is also judged with the escapes bash resolves in double quotes resolved (`bash -lc "… \$(…)"`). ESC-1156.
+- The harness rule's reading past what comes before the command (harness_command_words) also skips a case word and
+  its pattern, `|&`'s `&`, `time -p`, `exec`, `coproc NAME`, `!(`, `f ()` and `f(){`, reads find's action with a glued
+  close, and a target cut at a glued `&`, `|`, `;` or redirection; main's own reading of each segment stays as it was.
+  ESC-1157.
+- Round 1's glued-close reading took a lone `)` or `}` for a target (an empty word that reads as covering the
+  harness) and read past a comment: a spaced close at a group's end is no target now, a word that starts a comment
+  ends the words, and the documents readings of the harness rule cut comments too. ESC-1158.
+
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
 - Words, names and programs the shell builds, and programs outside the runner list, as in HARN-041's limitations;
@@ -147,6 +165,11 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 2 (out of scope or main's own class): `xargs` as a runner inside a substitution; a `case` arm inside
+  `$(…)` or backquotes (HARN-041's G1); deliberately mangled heredoc delimiters (a continuation joining the delimiter
+  line, a trailing blank, `<<$` with odd bodies) inside substitutions.
+- Over-block (main's own class, surfaced): main refuses `find . … -delete` (the tree holds the harness); a group, an
+  if body or a line after a document now reaches that rule too (`{ find . -name '*.pyc' -delete; }`).
 - From round 1 (fail-closed, or as main): `--force-with-lease=…` inside a substitution is allowed, as at top level
   (policy); a substitution nested about 1,500 deep raises a recursion error and the hook blocks the call; a line of
   many `cat <<E; ` starts is slow on main and head alike; unbalanced `$(` shapes on a long line are refused
@@ -163,3 +186,10 @@ Known limitations (fail-closed, or no worse than main):
     very deep nesting (fail-closed); a quadratic line of heredoc starts shared with main.
   - After the fix: the round's attack corpora all refused but the known backquote class and the allowed
     `--force-with-lease`; the everyday corpora (about 8,800 inputs) 0 over-blocks; speed equal to main.
+- Round 2 · head 54158b96e2411af8bbb395a2ecec4cbbc2539ea9 · 8 fail-open of this story's readings (a literal after `"$(`, in arithmetic or `${…}`, or nested in another literal; a heredoc started in a closed substitution; a subshell in arithmetic's place; a glued `&` or redirection; a runner's double-quoted escapes; case arms and other heads before a harness deletion), 2 everyday over-blocks of round 1's reading (a spaced close at a group's end, a comment after a head), 0 regressions, speed within budget: ESC-1154, ESC-1155, ESC-1156, ESC-1157, ESC-1158 · fixed in the commit that records this round
+  - About 35,000 inputs: 18,000 array, 6,000 heredoc, 3,800 substitution and 1,400 group shapes, every head-allowed
+    one through bash 5 with a logging git stub; 17,600 everyday inputs; 33 long-line shapes against main.
+  - The over-blocks: 203 of 214 in the everyday corpus were `( rm -rf .cache )` and the like.
+  - After the fix: the round's corpora and round 1's refused but the out-of-scope classes above; the everyday
+    corpora 0 over-blocks beyond main's `find .` class and messages whose `EOF)` line bash really ends at; a nested
+    literal on a long line was quadratic in the first fix (66 s at 80 KB), bounded to one level (0.7 s).

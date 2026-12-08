@@ -1098,46 +1098,96 @@ def protected_tree(word: str) -> str | None:
     return None
 
 
-def harness_removal(cmd: str) -> bool:
+def harness_removal(cmd: str, comments: bool = False) -> bool:
     """ESC-282, best effort like every shell rule: a command that deletes or moves .keelokit/ or .keelokit/bin/ whole
-    (rm, rmdir, git rm, mv as a source, find … -delete/-exec)."""
+    (rm, rmdir, git rm, mv as a source, find … -delete/-exec). HARN-047: each segment read as main read it, and also
+    past what may come before the command (harness_command_words)."""
     for segment in segments(cmd):
         try:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        # (HARN-047 round 1: and a group, subshell, reserved word or function head before it, `{ rm …; }`, `(rm …)`,
-        # `if …; then rm …`, `f() { rm …; }`: those run the command too)
-        while words and words[0] == "function":  # `function f { …`: the keyword and the name
-            words = words[2:]
-        while words and (words[0] in PREFIXES or words[0] in LEADING or words[0] == "function" or
-                         re.fullmatch(r"[\w.-]+\(\)", words[0]) or words[0][:1] in "({" and len(words[0]) > 1 or
-                         ("=" in words[0] and not words[0].startswith("-"))):
-            words = [words[0].lstrip("({")] + words[1:] if words[0][:1] in "({" and len(words[0]) > 1 and \
-                words[0] not in LEADING and not re.fullmatch(r"[\w.-]+\(\)", words[0]) else words[1:]
-            if words and not words[0]:
-                words = words[1:]
+        if comments:  # (round 2: a word that starts a comment, and every word after it, dropped)
+            words = words[:next((k for k, w in enumerate(words) if w.startswith("#")), len(words))]
+        main = list(words)
+        while main and (main[0] in PREFIXES or ("=" in main[0] and not main[0].startswith("-"))):
+            main = main[1:]
+        if harness_words(main) or harness_words(harness_command_words(words), True):
+            return True
+    return False
+
+
+HEAD_SKIP = PREFIXES | {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time",
+                        "builtin", "command", "eval", "exec", "&", "coproc", "-p", "--"}  # LEADING's words and more
+CASE_PATTERN = re.compile(r"\(?[^()\s]*\)")  # `x)`, `(x)`, `*)`, `a|x)`
+FUNCTION_HEAD = re.compile(r"[\w.-]+\(\)\{?")  # `f()`, `f(){`
+
+
+def harness_command_words(words: list[str]) -> list[str]:
+    """HARN-047 rounds 1 and 2: the words from the command a segment runs, past a group's or subshell's opener (glued
+    too, `(rm`, `!(rm`), reserved words, `!`, `time -p`, `exec`, a case pattern, a function head (`f()`, `f ()`,
+    `f(){`, `function f`), the `&` a `|&` leaves, prefixes and assignments: `{ rm …; }`, `if …; then rm …`, `x) rm …;;`
+    run the command too. Words from the first that starts a comment on are dropped."""
+    words = list(words)
+    for _ in range(64):
         if not words:
-            continue
-        name = Path(words[0]).name
-        if name == "git" and any(w in ("switch", "checkout") for w in words) and \
-                any(w == "--orphan" or w.startswith("--orphan=") for w in words):
-            return True  # an orphan branch empties the tree and HEAD of .keelokit at once (ESC-290)
-        if name == "git" and "mv" in words:
-            args = mv_sources(words[words.index("mv") + 1:])
-        elif name == "git" and "rm" in words:
-            args = words[words.index("rm") + 1:]
-        elif name in ("rm", "rmdir", "unlink", "shred", "trash"):
-            args = words[1:]
-        elif name == "mv":
-            args = mv_sources(words[1:])
-        elif name == "find" and any(w in ("-delete", "-exec", "-execdir", "-ok") for w in words):
-            args = words[1:]
+            break
+        w = words[0]
+        if w == "function":
+            words = words[2:]
+        elif w == "coproc" and len(words) > 2 and words[2][:1] in "{(":  # `coproc x { rm …; }`: the word and the name
+            words = words[2:]
+        elif w == "case" and "in" in words[2:4]:  # `case x in x) rm …`: the word and `in`, then the pattern
+            words = words[words.index("in", 2) + 1:]
+        elif len(words) > 1 and words[1] == "()" and re.fullmatch(r"[\w.-]+", w):
+            words = words[2:]
+        elif w in HEAD_SKIP or FUNCTION_HEAD.fullmatch(w) or ("=" in w and not w.startswith("-")) or \
+                (CASE_PATTERN.fullmatch(w) and len(words) > 1):
+            words = words[1:]
+        elif w[:1] in "({!" and len(w) > 1:
+            words = [w.lstrip("({!")] + words[1:]
+            if not words[0]:
+                words = words[1:]
         else:
+            break
+    cut = next((k for k, w in enumerate(words) if w.startswith("#")), len(words))
+    words = words[:cut]
+    while words and re.fullmatch(r"[)}&;|]+", words[-1]):  # (round 2: `( mv a/b /tmp/ )`: the close is no target)
+        words = words[:-1]
+    return words
+
+
+GLUED_END = re.compile(r"[)}&|;<>]")
+
+
+def harness_words(words: list[str], glued: bool = False) -> bool:
+    """harness_removal for one segment's words, the command first. With `glued` (HARN-047), a target is also read cut
+    at a close, `&`, `|`, `;` or a redirection glued to it (`(rm -rf .keelokit)`, `rm -rf .keelokit&`), never empty."""
+    if not words:
+        return False
+    name = Path(words[0]).name
+    if name == "git" and any(w in ("switch", "checkout") for w in words) and \
+            any(w == "--orphan" or w.startswith("--orphan=") for w in words):
+        return True  # an orphan branch empties the tree and HEAD of .keelokit at once (ESC-290)
+    if name == "git" and "mv" in words:
+        args = mv_sources(words[words.index("mv") + 1:])
+    elif name == "git" and "rm" in words:
+        args = words[words.index("rm") + 1:]
+    elif name in ("rm", "rmdir", "unlink", "shred", "trash"):
+        args = words[1:]
+    elif name == "mv":
+        args = mv_sources(words[1:])
+    elif name == "find" and any(w in ("-delete", "-exec", "-execdir", "-ok") or
+                                glued and w.rstrip(")};&") in ("-delete", "-exec", "-execdir", "-ok") for w in words):
+        args = words[1:]
+    else:
+        return False
+    for w in args:
+        if w.startswith("-"):
             continue
-        # (HARN-047 round 1: and a target glued to a subshell's or group's close, `(rm -rf .keelokit)`)
-        if any(protected_tree(w) or w.endswith((")", "}")) and protected_tree(w.rstrip(")}")) for w in args
-               if not w.startswith("-")):
+        if protected_tree(w):
+            return True
+        if glued and (m := GLUED_END.search(w)) and m.start() and protected_tree(w[:m.start()]):
             return True
     return False
 
@@ -4412,7 +4462,7 @@ def heredoc_span(cmd: str, i: int, delimiter: str, quoted: bool, tabs: bool, mod
         if candidate == delimiter:
             return i, min(j + 1, n)
         if mode == 3:  # HARN-047 round 1: bash's own end: the delimiter line, or (in a substitution) `EOF)`
-            if delimiter and candidate.startswith(delimiter + ")"):
+            if (delimiter or quoted) and candidate.startswith(delimiter + ")"):
                 return i, i + len(line) - len(candidate) + len(delimiter)
         elif delimiter and candidate.strip().startswith(delimiter):
             if mode == 2:  # round 15: a shell that ends there (`EOF)` in a substitution); the rest of the line is text
@@ -4531,7 +4581,7 @@ def heredoc_pieces(cmd: str, seal: bool = True, mode: int = 0) -> list[tuple[str
         elif c == "\n" and heredocs:
             i += 1
             for delimiter, quoted, tabs, where in heredocs:
-                span = heredoc_span(cmd, i, delimiter, quoted, tabs, mode)
+                span = heredoc_span(cmd, i, delimiter, quoted, tabs, mode if mode != 3 or "S" in stack else 1)  # (HARN-047 round 2)
                 work += (span[1] if span else n) - i
                 if span is None:
                     closed = seal  # round 13: no later `<<` starts a body inside these command lines
@@ -4758,7 +4808,23 @@ def array_word_end(cmd: str, i: int) -> int | None:
     return (m2.end() - 1) if (m2 := ARRAY_OPEN.match(cmd, j)) else None
 
 
-def array_end(cmd: str, i: int) -> tuple[str, int]:
+def nested_array_error(cmd: str, start: int, depth: int) -> int | None:
+    """HARN-047 round 2: where an array literal bash rejects stands in the unclosed substitution whose text starts at
+    cmd[start] (`a=(x $(b=(y ( 'z`): bash parses that literal first, rejects it and drops the line. At most 4 words,
+    one level deep."""
+    tries = 0
+    for j in range(start, min(len(cmd), start + 4096)):
+        if (j == start or cmd[j - 1] in ARRAY_WORD_START) and (paren := array_word_end(cmd, j)) is not None:
+            how, end = array_end(cmd, paren, 4)  # one level: each try may read to the end (linear, not 8 ** depth)
+            if how == "error":
+                return end
+            tries += 1
+            if tries >= 4:
+                break
+    return None
+
+
+def array_end(cmd: str, i: int, depth: int = 0) -> tuple[str, int]:
     """HARN-047: how the array literal whose `(` is at cmd[i] ends, as bash's compound-assignment parser reads it:
     ("close", after its `)`), ("error", where an unquoted `(`, `;`, `&`, `|`, `<` or `>` stands) or ("eof", len): a
     quote, a substitution or `${…}` that never ends. Newlines and comments are part of the literal."""
@@ -4783,7 +4849,9 @@ def array_end(cmd: str, i: int) -> tuple[str, int]:
             continue
         if c == "`" or cmd.startswith(("$(", "$'", "<(", ">("), i):
             end = substitution_end(cmd, i if c == "`" else i + 1)
-            if end > n or cmd[end - 1] not in ")`'":
+            if end > n or cmd[end - 1] not in (")" if cmd[i + 1:i + 2] == "(" else "`'"):
+                if c in "$<>" and cmd[i + 1] == "(" and depth < 1 and (e := nested_array_error(cmd, i + 2, depth)) is not None:
+                    return "error", e
                 return "eof", n
             i, prev = end, "a"
             continue
@@ -4887,16 +4955,24 @@ def array_error_readings(cmd: str) -> tuple[str, ...]:
         if c == "\\":
             prev, i = "a", i + 2
             continue
+        # (round 2: arithmetic and `${…}` are scanned inside, `$(( $(a=(…) ))`, `${x:-$(a=(…)}`, each a frame)
+        if top == "A" and cmd.startswith("))", i) or top == "B" and c == "]" or top == "{" and c == "}":
+            stack.pop()
+            prev, i = "a", i + (2 if top == "A" else 1)
+            continue
         if top == '"':
             if c == '"':
                 stack.pop()
             elif cmd.startswith("$(", i) and not cmd.startswith("$((", i):
                 stack.append(("S", i))
-                i += 2
+                prev, i = "(", i + 2  # (round 2: `"$(a=(…`, the word right after it)
                 continue
-            elif c == "`" or cmd.startswith(("${", "$((", "$["), i):
-                i = (substitution_end(cmd, i) if c == "`" else substitution_end(cmd, i + 1)
-                     if cmd.startswith("$((", i) else brace_end(cmd, i + 1))
+            elif cmd.startswith(("${", "$((", "$["), i):
+                stack.append(("A" if cmd.startswith("$((", i) else cmd[i + 1], i))
+                prev, i = "a", i + (3 if cmd.startswith("$((", i) else 2)
+                continue
+            elif c == "`":
+                i = substitution_end(cmd, i)
                 continue
             i += 1
             continue
@@ -4908,11 +4984,12 @@ def array_error_readings(cmd: str) -> tuple[str, ...]:
             stack.append(('"', i))
             prev, i = "a", i + 1
             continue
-        if c == "`" or cmd.startswith(("$'", "$(("), i):
+        if c == "`" or cmd.startswith("$'", i):
             prev, i = "a", substitution_end(cmd, i if c == "`" else i + 1)
             continue
-        if cmd.startswith(("${", "$["), i):
-            prev, i = "a", brace_end(cmd, i + 1)
+        if cmd.startswith(("${", "$((", "$["), i):
+            stack.append(("A" if cmd.startswith("$((", i) else cmd[i + 1], i))
+            prev, i = "a", i + (3 if cmd.startswith("$((", i) else 2)
             continue
         if cmd.startswith(("$(", "<(", ">("), i):
             stack.append(("S", i))
@@ -4947,7 +5024,7 @@ def array_error_readings(cmd: str) -> tuple[str, ...]:
         elif c == "\n" and heredocs:
             i += 1
             for delimiter, quoted, tabs in heredocs:
-                span = heredoc_span(cmd, i, delimiter, quoted, tabs)
+                span = heredoc_span(cmd, i, delimiter, quoted, tabs, 3 if any(f == "S" for f, _ in stack) else 1)
                 if span is None:
                     break  # the lines after are read as commands
                 i = span[1]
@@ -5007,6 +5084,8 @@ def substitution_commands(cmd: str, depth: int = 0) -> list[str]:
             continue
         if cmd.startswith(("$((", "$["), i):  # (round 1: a substitution inside arithmetic runs too, `$(( $(…) ))`)
             end = substitution_end(cmd, i + 1) if cmd.startswith("$((", i) else brace_end(cmd, i + 1)
+            if cmd.startswith("$((", i) and cmd[end - 2:end] != "))":
+                out.append(cmd[i + 2:end - 1])  # (round 2: `$((rm …) )` is a substitution holding a subshell)
             if depth < MAX_SCRIPT_DEPTH:
                 out += substitution_commands(cmd[i + 2:min(end, n)], depth + 1)
             i, prev = end, "a"
@@ -5049,13 +5128,14 @@ def literal_delimiters(cmd: str) -> str:
         token = f"KEELOKIT_DELIMITER_{k}"
         rest = cmd[m.end():]
         tabs = r"\t*" if m.group(1) else ""
-        line = re.compile(r"(?m)^" + tabs + re.escape(literal) + "$")
+        line = re.compile(r"(?m)^" + tabs + re.escape(literal) + r"(?=\)?$)")  # (round 2: `$x)` in a substitution)
         rest = line.sub(token, rest, count=1)
         cmd = cmd[:m.start(2)] + (f"'{token}'" if word != literal else token) + rest
     return cmd
 
 
 _DOCS: dict[str, tuple[str, ...]] = {}
+CLOSED_DELIMITER = re.compile(r"(<<-?[^\S\n]*(?:'[^'\n]*'|\"[^\"\n]*\"|[\w.-])+)\)")
 
 
 def documents_texts(cmd: str) -> tuple[str, ...]:
@@ -5068,8 +5148,12 @@ def documents_texts(cmd: str) -> tuple[str, ...]:
     if (hit := _DOCS.get(cmd)) is not None:
         return hit
     literal = literal_delimiters(cmd)
+    # (round 2: and a delimiter glued to a substitution's close, `$(cat <<EOF)`: bash reads the body from the next line)
+    sources = [cmd, literal]
+    if ")" in cmd:
+        sources += [CLOSED_DELIMITER.sub(r"\1 )", c) for c in (cmd, literal)]
     texts = tuple(dict.fromkeys("".join(t for t, op in heredoc_pieces(c, mode=mode) if op < 0)
-                                for c in dict.fromkeys((cmd, literal)) for mode in (1, 3)))
+                                for c in dict.fromkeys(sources) for mode in (1, 3)))
     if len(_DOCS) > 4096:
         _DOCS.clear()
     _DOCS[cmd] = texts
@@ -5907,12 +5991,18 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
             for script in inner:
                 if why := bash_problem(script, allow, depth + 1):
                     return why
+                # (HARN-047 round 2: and with the escapes bash resolves in double quotes resolved, `bash -lc "echo
+                # \\$(…)"`: shlex keeps the backslash, so the substitution read as escaped)
+                if "\\" in script and (plain := re.sub(r"\\([$`\"\\])", r"\1", script)) != script and \
+                        (why := bash_problem(plain, allow, depth + 1)):
+                    return why
     if harness_removal(cmd) or interpreter_removal(cmd):
         return HARNESS_WHY
     # HARN-047: and with the documents dropped, as the other rules read heredocs (a quote in a document hid the later
     # lines from this rule), and each substitution's command judged as a command of its own
-    if "<<" in cmd and any(harness_removal(t) for t in dict.fromkeys((documents_dropped(cmd), *documents_texts(cmd),
-                                                                       without_heredoc_bodies(cmd, drop=True)))):
+    # (round 2: each of those with its comments cut, as bash cuts them: `git status # rm -rf …` after a document)
+    if "<<" in cmd and any(harness_removal(t, True) for t in dict.fromkeys((
+            documents_dropped(cmd), *documents_texts(cmd), without_heredoc_bodies(cmd, drop=True)))):
         return HARNESS_WHY
     if why := substitution_problem(cmd, allow, depth):
         return why
