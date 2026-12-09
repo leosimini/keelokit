@@ -1,0 +1,118 @@
++++
+id = "HARN-048"
+epic = "HARN"
+title = "The guard splits a command where bash does"
+wave = 52
+depends_on = ["HARN-047"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_split.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-048-guard-splits-a-command-where-bash-does.md"]
+dimensions = ["security", "integrity"]
+invariants = ["INV-002"]
+risky = true
+origin = "HARN-047 breaker rounds 6 and 8 (pre-existing on main)"
++++
+## Context
+Two holes HARN-047's breakers found, open on main and confirmed with bash as the oracle. The guard's segments() splits
+a command at `;`, `&&`, `||`, `|` and newlines, but not everywhere bash splits:
+- A lone `&` (run in the background and go on) split nothing for segments(), spaced or glued, so every rule that reads
+  per segment missed the command after it: the harness-deletion rule (rm, mv or git rm of .keelokit, eval and runners
+  too) and the env rule (a git configuration variable before a git command, after a glued `&` or `|&`). The force-push,
+  settings, hooks-bypass and location rules already refused those lines (they read the whole line).
+- A separator or a newline inside an unquoted `$(…)`, backquotes, `<(…)`, `${…}` or arithmetic split the outer command
+  for segments() and not for bash: the outer command's later arguments landed in a segment no rule judged as that
+  command's arguments (a deletion target, a force flag, a hooks-bypass flag, an env setting's git, an eval script).
+  The double-quoted forms were refused already.
+
+Does NOT do:
+- Change any reading the guard has: every new reading is judged beside them, and any refusal counts (the HARN-039,
+  040, 041, 046 and 047 rule).
+- Read a `case … in x)` pattern inside `$(…)`, a comment inside backquotes, the head-reading long tail of HARN-047
+  (exotic coprocesses, a pipe of both streams with quoted closes), words, names and programs the shell builds, or
+  programs outside the runner list (see Known limitations).
+- Fix main's over-blocks HARN-046 unhid: their own story.
+
+## User story
+As the person who owns the project, I want the guard to split a command where bash splits it, so that a command run
+after a background `&`, or the arguments after a substitution holding a `;`, can't hide a harness deletion, a force
+push, a hooks bypass or an env setting from the rules.
+
+## Acceptance criteria
+```gherkin
+Scenario: [S1] A lone background `&` hides no later command from any rule
+  Given a command after a lone `&` (spaced, glued, after a background group or subshell, after `!`, `time`, an if
+    or a loop, inside a substitution, behind a comment or a document with a quote)
+  When it deletes or moves .keelokit, runs eval or a runner with such a deletion, or sets a git configuration
+    variable for a hook-running git
+  Then the Claude hook refuses it, as it refuses that command alone
+
+Scenario: [S2] A separator inside a substitution hides no later argument
+  Given an unquoted `$(…)`, backquotes, `<(…)`, `$[…]` or `$((…))` holding a `;`, a pipe, `&&`, a lone `&` or a newline
+  When a later argument of the outer command is a harness target, a force flag, a hooks-bypass flag, the git an env
+    setting reaches, or an eval script
+  Then the Claude hook refuses it
+
+Scenario: [S3] Everyday commands still pass
+  When a command runs jobs in the background or redirects (`npm run dev & npm test`, `sleep 1 & wait`, `make -j4 2>&1 |
+    tee log &`, `cmd &> out`, `cmd >&2`, `exec 3>&1`, `make |& tee log`)
+  Or uses quotes, tests and substitutions (`echo "a & b"`, `[[ $a && $b ]]`, `echo $(date; whoami) done`,
+    `files=$(git ls-files | grep py) && echo $files`, `for f in $(ls); do echo $f; done`,
+    `git log --format="%h" $(git merge-base a b)..HEAD`)
+  Or is a commit or PR heredoc whose prose holds `&` and `$(…)` with `;`
+  Or uses job control (`kill %1`, `wait $!`, `nohup x &`, `disown`)
+  Then the Claude hook lets it through
+
+Scenario: [S4] No slowdown on everyday commands
+  When a command holds no lone `&` and no substitution holding a separator
+  Then it is read no more times than on main
+  And an 80 KB line of each new form is decided within the hook entry's budget
+```
+The guard still only blocks or lets a call through (INV-002).
+
+## Testable units
+| Unit | Test type | File |
+|---|---|---|
+| bash_split: a lone `&` and `|&` as bash splits them, each substitution holding a separator as one word | unit | tests/test_guard_split.py |
+| split_readings and bash_problem, every rule family | unit | tests/test_guard_split.py |
+| per_call and the per-call script memo: the same verdicts, within the budget | unit | tests/test_guard_split.py |
+| bash 5 as the oracle: the hidden command runs | unit | tests/test_guard_split.py |
+
+## Definition of done
+`scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
+`Story: HARN-048` on the completing commit, its breaker rounds recorded below.
+
+## Result (2026-12-09)
+`bash_problem` adds readings, never removes one:
+- `split_readings`: when the command holds a lone `&` (not `&&`, `>&`, `<&`, `&>`) or a substitution and a
+  separator, each reading (its heredoc documents dropped as bash ends them, documents_texts) is also judged as
+  `bash_split` reads it: each lone `&` outside quotes, `${…}` and arithmetic as `;`, inside substitutions too (so
+  HARN-047's inner-command reading sees the command after it), each `|&` as a pipe; and then also with each outermost
+  `$(…)`, backquoted command, process substitution, `${…}` or arithmetic expansion that holds a separator as one plain
+  one (`$(:)`, a backquoted one too, `<(:)`, `${_}`, `$((0))`), so the outer command keeps its later arguments for every rule.
+  Its inner commands are judged on the other readings, as HARN-047 S3 judges them. An unclosed substitution (a syntax
+  error to bash) ends the split there.
+- Speed: each new reading is a whole pass of the rules, as long as main's on the same line with `;`. `per_call`
+  keeps the per-word filesystem answers (protected_why, in_plugin, claude_settings, claude_dir, settings_dir,
+  mentions_settings) for the rest of one top-level call, and a script a shell or eval runs is judged once per call and
+  depth (`eval x & eval x & …`); outside a call nothing is kept. Both are pure functions of their arguments, the files
+  and the environment within one call; no rule changed.
+
+Other places where bash and segments() split differently, classified:
+- `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
+  reading reads it as a pipe (fixed).
+- `;&` and `;;&` (case fall-through): already refused on main; the split reading reads the `&` as `;`.
+- A newline or `&&` inside `[[ … ]]`, `;` or `|` inside `((…))`, a case pattern `a|b)`: segments() splits more than
+  bash there; nothing runs inside those, and the head reading skips case patterns (HARN-047), so no command hides.
+- A coprocess: no split mismatch (`coproc` is read by HARN-047's head reading).
+- `${…}` and `$((…))` holding a separator: an over-split that cut the outer command; read whole on the opaque reading
+  (fixed with the substitutions).
+
+Known limitations (fail-closed, or no worse than main):
+- A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): the substitution ends at the pattern's `)`.
+- A comment inside backquotes; the head-reading long tail of HARN-047 (exotic coprocesses, a pipe of both streams
+  with quoted closes).
+- Words, names and programs the shell builds, and programs outside the runner list (`xargs`), as in HARN-041's
+  limitations; an alias defined after a `&` (main's class).
+- Fail-closed: two substitutions holding separators as a command word and its first argument (`$(a;b) $(c;d)`) read
+  as main reads a built command word and argument, and are refused (main refuses `$(a) $(b)`).
+- Main's over-blocks HARN-046 unhid: their own story.
+
+## Breaker rounds

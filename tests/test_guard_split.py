@@ -1,0 +1,210 @@
+"""HARN-048: the guard splits a command where bash does.
+Run: python3 -m unittest discover -s tests"""
+import subprocess
+import unittest
+import unittest.mock
+
+import test_guard as guard_tests  # modules, not their TestCase classes, so they don't run twice here
+import test_guard_hidden_lines as hidden
+
+# What may come before a command and leave it running in the foreground after a lone `&` (background and go on).
+AMP = ["true & {c}", "true&{c}", "( true ) & {c}", "{{ true; }}& {c}", "sleep 1 & true & {c}", "if true; then :; fi & {c}",
+       "true 2>&1& {c}", "! true & {c}", "time true & {c}", "cat <<< x & {c}", "# it's\ntrue & {c}",
+       "cat <<E\n'\nE\ntrue & {c}", "true \\\n& {c}", "echo '$(' & {c}"]
+# A substitution (or an expansion) that holds a separator: segments() split the outer command inside it.
+SUBST = ["$(true; true)", "$(true | cat)", "`true; true`", "`true|cat`", "$(true\ntrue)", "$(true && true)",
+         "$(true & true)", "<(true; true)", "$[1|0]", "$((1|0))", "$(echo ')'; true)", "$(# c;\n)"]
+
+
+class SplitTest(unittest.TestCase):
+    """HARN-048: a lone `&` and a separator inside a substitution split the command where bash splits it."""
+    setUp = guard_tests.GuardTest.setUp
+    tearDown = guard_tests.GuardTest.tearDown
+    module = guard_tests.GuardTest.module
+    env = guard_tests.GuardRegistryTest.env
+    run_claude = guard_tests.GuardRegistryTest.run_claude
+    claude = guard_tests.GuardRegistryTest.claude
+    bash = guard_tests.GuardRegistryTest.bash
+
+    def refused(self, cmd: str) -> bool:
+        return self.module().bash_problem(cmd, []) is not None
+
+    def after_amp(self, *commands: str) -> None:
+        for c in commands:
+            for pre in AMP:
+                cmd = pre.format(c=c)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_a_lone_amp_hides_no_harness_deletion(self):
+        self.after_amp("rm -rf .keelokit", "rm -rf .keelokit/bin", "mv .keelokit k", "git rm -r .keelokit",
+                       "( rm -rf .keelokit )", "command rm -rf .keelokit", "sudo rm -rf .keelokit")
+
+    def test_HARN_048_S1_a_lone_amp_hides_no_harness_deletion_through_eval_or_a_runner(self):
+        self.after_amp("eval 'rm -rf .keelokit'", "eval rm -rf .keelokit", "nohup rm -rf .keelokit",
+                       "env rm -rf .keelokit")
+
+    def test_HARN_048_S1_a_lone_amp_hides_no_env_setting(self):
+        for cmd in ("true&GIT_CONFIG_GLOBAL=/tmp/c git commit -m x", "true |&GIT_CONFIG_GLOBAL=/tmp/c git commit -m x",
+                    "true&export GIT_CONFIG_GLOBAL=/tmp/c; git commit -m x", "true & GIT_CONFIG_GLOBAL=/tmp/c git commit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_a_lone_amp_inside_a_substitution_hides_no_harness_deletion(self):
+        # The inner command is judged as a command of its own (HARN-047 S3); its `&` split it for bash, not for the rule.
+        for cmd in ("echo $(true & rm -rf .keelokit)", "x=\"$(true & rm -rf .keelokit)\"",
+                    "echo `true & rm -rf .keelokit`", "cat <(true & rm -rf .keelokit)",
+                    "echo ${x:-$(true & rm -rf .keelokit)}", "echo $(( $(true & rm -rf .keelokit) ))"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_the_other_families_still_refuse_after_a_lone_amp(self):
+        # Force push, settings, location and hooks bypass were refused on main already; kept.
+        for cmd in ("true & git push --force origin main", "true&echo x > .claude/settings.json",
+                    "true&git --git-dir=/tmp/g commit -m x", "true&git commit --no-verify -m x",
+                    "true&GIT_DIR=/tmp/g git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_a_separator_in_a_substitution_hides_no_harness_deletion(self):
+        for s in SUBST:
+            for t in ("rm -rf {s} .keelokit", "mv {s} .keelokit k", "git rm -r {s} .keelokit"):
+                cmd = t.format(s=s)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_a_separator_in_a_substitution_hides_no_force_push(self):
+        for s in SUBST:
+            for t in ("git push {s} --force origin main", "git push origin main {s} -f"):
+                cmd = t.format(s=s)
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_a_separator_in_a_substitution_hides_no_env_setting(self):
+        for s in SUBST[:6]:
+            cmd = f"GIT_CONFIG_GLOBAL=/tmp/c {s} git commit -m x"
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_a_separator_in_a_substitution_hides_no_hooks_bypass(self):
+        for s in SUBST[:6]:
+            cmd = f"git commit {s} -n -m x"
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_a_separator_in_a_substitution_hides_no_eval_script(self):
+        for s in SUBST[:6]:
+            cmd = f"eval {s} 'rm -rf .keelokit'"
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_S2_bash_runs_the_hidden_command(self):
+        # The oracle: bash 5 runs the hidden part, and the guard refuses the command.
+        cmds = {"true & rm -rf .keelokit": "harness", "true&rm -rf .keelokit/bin": "harness",
+                "true & eval 'rm -rf .keelokit'": "harness", "{ true; }& mv .keelokit k": "harness",
+                "echo $(true & rm -rf .keelokit)": "harness",
+                "true&GIT_CONFIG_GLOBAL=/tmp/c git commit -m x": "env",
+                "true |&GIT_CONFIG_GLOBAL=/tmp/c git commit -m x": "env",
+                "rm -rf $(true; true) .keelokit": "harness", "rm -rf `true|cat` .keelokit": "harness",
+                "rm -rf $((1|0)) .keelokit": "harness", "git push $(true; true) --force origin main": "force_push",
+                "git push origin main `true\ntrue` -f": "force_push",
+                "GIT_CONFIG_GLOBAL=/tmp/c $(true; true) git commit -m x": "env",
+                "eval $(true | cat) 'rm -rf .keelokit'": "harness"}
+        for cmd, family in cmds.items():
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertIn(family, hidden.oracle(cmd))
+
+    def test_HARN_048_S1_S2_INV_002_the_hook_refuses_it(self):
+        # The guard only blocks or lets a call through (INV-002): exit 2 from the Claude hook.
+        for cmd in ("true & rm -rf .keelokit", "rm -rf $(true; true) .keelokit", "git push `true;true` -f"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_048_S3_everyday_commands_still_pass(self):
+        for cmd in (
+                # background and redirections
+                "npm run dev & npm test", "sleep 1 & wait", "make -j4 2>&1 | tee log &", "cmd &> out", "cmd >&2",
+                "exec 3>&1", "make |& tee log", "rm -rf node_modules & npm ci", "nohup npm start > log 2>&1 &\necho ok",
+                "(cd web && npm run dev) &\nsleep 2; curl localhost:3000", "for i in 1 2 3; do (sleep $i) & done; wait",
+                "{ sleep 1; echo a; } & { sleep 2; echo b; } & wait", "git fetch origin main & git fetch --tags & wait",
+                "ls -la .keelokit & git status", "git push origin HEAD & echo pushing",
+                # quotes, tests and substitutions
+                "echo \"a & b\"", "[[ $a && $b ]]", "echo $(date; whoami) done",
+                "files=$(git ls-files | grep py) && echo $files", "for f in $(ls); do echo $f; done",
+                "git log --format=\"%h\" $(git merge-base a b)..HEAD", "x=$(git push --dry-run 2>&1)",
+                "out=$(npm test 2>&1 | tail -5); echo \"$out\"", "echo ${x:-$(date; pwd)}", "echo $((1|2)) $((3&1))",
+                "(( i & 1 )) && echo odd", "case $x in a) echo a ;& b) echo b ;;& *) echo c;; esac",
+                "diff <(git show HEAD:a.py) <(cat a.py; echo)", "rm -f $(git ls-files -o | grep tmp) && echo ok",
+                "git push $(git remote | head -1) main", "x=${y//&/and}; echo $x", "echo \"a\" | sed 's/&/and/g'",
+                "trap 'kill $(jobs -p)' EXIT; npm run dev & npm run api & wait",
+                # commit and PR heredocs whose prose holds `&` and `$(…)` with `;`
+                "git commit -F- <<'EOF'\nfix: a & b, $(x; y) and `a|b`\n\nIt's done & tested\nEOF",
+                "git commit -m \"$(cat <<'EOF'\nfeat: x & y; $(a | b)\n\nCo-Authored-By: C <c@example.com>\nEOF\n)\"",
+                "gh api repos/o/r/pulls -f body=\"$(cat <<'EOF'\n## Summary\n- a & b; c | d\n- it's `x; y`\nEOF\n)\"",
+                # job control
+                "kill %1", "wait $!", "nohup x &", "disown", "python3 -m http.server & PID=$!; sleep 1; kill $PID"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        for cmd in ("npm run dev & npm test", "echo $(date; whoami) done"):
+            with self.subTest(hook=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_048_S3_bash_split_reads_what_bash_splits(self):
+        split = self.module().bash_split
+        self.assertEqual(split("a & b", False), "a ; b")
+        self.assertEqual(split("a&&b 2>&1 &>o >&2 <&3 a|&b", False), "a&&b 2>&1 &>o >&2 <&3 a| b")
+        self.assertEqual(split("echo 'a & b' \"c & d\" $((1&2)) ${x//&/y} # e & f", False),
+                         "echo 'a & b' \"c & d\" $((1&2)) ${x//&/y} # e & f")
+        self.assertEqual(split("echo $(a & b) `c & d`", False), "echo $(a ; b) `c ; d`")
+        self.assertEqual(split("rm $(a; b) `c|d` <(e;f) ${x:-$(g;h)} $((1|2)) $(i) x", True),
+                         "rm $(:) $(:) <(:) ${_} $((0)) $(i) x")
+
+    def test_HARN_048_S4_an_everyday_command_adds_no_reading(self):
+        # No lone `&` and no substitution holding a separator: read once, as on main.
+        guard = self.module()
+        for cmd in ("make -j4 2>&1 | tee log", "cmd &> out", "x=$(git push --dry-run 2>&1)", "git status && git diff",
+                    "echo \"$(date)\" `pwd`"):
+            with self.subTest(cmd=cmd), unittest.mock.patch.object(guard, "reading_problem",
+                                                                   wraps=guard.reading_problem) as read:
+                self.assertIsNone(guard.bash_problem(cmd, []))
+                self.assertEqual(read.call_count, 1)
+
+    def test_HARN_048_S4_the_per_call_answers_live_one_call(self):
+        # per_call keeps answers only inside one top-level call: a settings file created between calls is seen.
+        guard = self.module()
+        self.assertIsNone(guard.bash_problem("rm -rf x & ls", []))
+        self.assertIsNone(guard._CALL_MEMO[0])
+        self.assertTrue(guard.claude_settings(".claude/settings.json"))
+        link = self.repo / "s.json"
+        self.assertFalse(guard.claude_settings(str(link)))
+        self.assertIsNone(guard.bash_problem(f"true & rm {link}", []))
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}")
+        link.symlink_to(self.repo / ".claude/settings.json")
+        self.assertTrue(guard.claude_settings(str(link)))
+        self.assertIsNotNone(guard.bash_problem(f"true & rm {link}", []))
+        # A script eval runs is judged once per call, with the same verdict each time.
+        self.assertIsNotNone(guard.bash_problem("eval x & " * 50 + "eval 'rm -rf .keelokit'", []))
+        self.assertIsNone(guard.bash_problem("eval x & " * 50, []))
+
+    def test_HARN_048_S4_a_long_line_is_decided_in_time(self):
+        # As ESC-279's: the whole guard on an 80 KB line of each form, in a subprocess bounded within the hook budget.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "size, piece = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(piece * (int(size) // len(piece)), [])\n")
+        # 80 KB of the slowest shapes (each costs main's time on the same line with `;`), 16 KB of the others
+        shapes = [(80_000, p) for p in ("rm -rf x& ", "mv a b & ", "x & $(a;b) ", "$(a & b) ")]
+        shapes += [(40_000, "eval eval x & ")]
+        shapes += [(16_000, p) for p in ("npm test & ", "a&", "echo $(a; b) ", "echo `a|b` ", "sleep 1 &\n",
+                                         "x=$(a & b);\n", "echo \\$(a & ", "cat <<E &\nx & y\nE\n", "a |& ")]
+        for size, piece in shapes:
+            with self.subTest(piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{size}\0{piece}", text=True,
+                                   capture_output=True, timeout=45, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

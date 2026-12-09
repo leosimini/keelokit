@@ -528,6 +528,26 @@ ACCEPT_WHY = ("QA-4: `ledger.py backfill --accept` approves ledger corrections a
               "terminal: propose the rows and ask in chat")
 
 
+_CALL_MEMO: list[dict | None] = [None]  # (HARN-048 speed: alive only inside one top-level bash_problem call)
+
+
+def per_call(fn):
+    """HARN-048 speed: keep fn's answers for the rest of the top-level bash_problem call (the split readings repeat the
+    words of the others); outside such a call, fn runs as it is. Only for functions of their arguments, the files
+    and the environment, which no part of one call changes."""
+    @functools.wraps(fn)
+    def kept(*args):
+        memo = _CALL_MEMO[0]
+        if memo is None:
+            return fn(*args)
+        key = (fn.__name__, args)
+        if key not in memo:
+            memo[key] = fn(*args)
+        return memo[key]
+    return kept
+
+
+@per_call
 def protected_why(target: str) -> str | None:
     """Why a write to this path (or to a file of that name, once the shell may be elsewhere) is the human's: the
     registry, git's own config and hooks, the plugin's code. The corrections file has its own, narrower reading of a
@@ -957,6 +977,7 @@ def plugin_trees() -> list[str]:
             if not (root == tr or root.startswith(tr.rstrip("/") + "/") or tr.startswith(root.rstrip("/") + "/"))]
 
 
+@per_call
 def in_plugin(word: str) -> bool:
     p = expand_word(word)
     if not posixpath.isabs(p):
@@ -3082,6 +3103,7 @@ def lands_as_settings(directory: str, pattern: str) -> bool:
     return any(fnmatch.fnmatchcase(n, pattern) for n in names)
 
 
+@per_call
 def claude_settings(target: str) -> bool:
     """Claude Code's settings by the name given, in any case, or a glob over their names, or by what it reaches
     through a link (round 9 of HARN-032: a directory link to .claude, or a link to the file, gave the settings another
@@ -3113,6 +3135,7 @@ def claude_settings(target: str) -> bool:
     return False
 
 
+@per_call
 def claude_dir(word: str, moved: bool = False) -> bool:
     """The word names the project's `.claude` directory as a whole, in any case, as a glob the shell expands to it or
     through a link; once the shell may be elsewhere (moved), any `.claude` (HARN-034; round 1: another project's,
@@ -3137,6 +3160,7 @@ def claude_dir(word: str, moved: bool = False) -> bool:
         return False
 
 
+@per_call
 def settings_dir(word: str, moved: bool = False) -> bool:
     """A directory whose files Claude Code reads as settings: the project's `.claude` (claude_dir), the user's and
     CLAUDE_CONFIG_DIR's, a managed-settings.d, and the managed file's own directory (HARN-034, round 1)."""
@@ -3167,6 +3191,7 @@ def option_values(word: str) -> list[str]:
     return [v for v in values if v]
 
 
+@per_call
 def mentions_settings(word: str, moved: bool) -> bool:
     """A word that mentions a `.claude` anywhere (any case, an option's value included), or gives a settings file or
     a settings directory (round 5: a conservative token rule, no option parsing)."""
@@ -5976,12 +6001,132 @@ def scripts_problem(scripts: list[str], allow: list[dict], depth: int) -> str | 
     return None
 
 
+# HARN-048: where bash splits a command and segments() did not: a lone `&` (background and go on; not `&&`, `>&`, `<&`,
+# `&>`), `|&` (a pipe of both streams), and the separators inside an unquoted `$(…)`, backquotes, `<(…)`, `>(…)`,
+# `${…}` or arithmetic, which split the outer command for segments() and not for bash
+LONE_AMP = re.compile(r"(?<![&<>])&(?![&>])")
+SEPARATOR = re.compile(r"[;\n]|(?<!>)\||(?<![<>])&(?!>)")
+SUBST_OPENER = re.compile(r"[$<>]\(|`|\$\{|\$\[")
+MAX_SPLIT_DEPTH = 8  # nested substitutions read for a lone `&` (substitution_commands reads four)
+
+
+def bash_split(cmd: str, opaque: bool, amp: bool = True, depth: int = 0) -> str:
+    """HARN-048: the text as bash splits it, for the rules' own splitters: each lone `&` outside quotes, `${…}` and
+    arithmetic (inside substitutions too) as `;`, each `|&` as `| `; with `opaque`, each outermost substitution,
+    `${…}` or arithmetic expansion that holds a separator as one plain one (`$(:)`, a backquoted one too, `<(:)`,
+    `${_}`, `$((0))`), so the outer command keeps its later arguments (its inner commands are judged on their own,
+    HARN-047 S3). Comments, single quotes and `$'…'` are kept as they are; the caller drops the heredoc documents first."""
+    out: list[str] = []
+    i, n, dq, prev = 0, len(cmd), False, "\n"
+    while i < n:
+        c = cmd[i]
+        if c == "\\" or cmd.startswith("$$", i):
+            out.append(cmd[i:i + 2])
+            i, prev = i + 2, "a"
+            continue
+        if c == '"':
+            out.append(c)
+            dq, i, prev = not dq, i + 1, "a"
+            continue
+        if not dq and c == "'":
+            end = cmd.find("'", i + 1)
+            end = n if end < 0 else end + 1
+            out.append(cmd[i:end])
+            i, prev = end, "a"
+            continue
+        if not dq and cmd.startswith("$'", i):
+            end = substitution_end(cmd, i + 1)
+            out.append(cmd[i:end])
+            i, prev = end, "a"
+            continue
+        if not dq and c == "#" and prev in COMMENT_AFTER:
+            end = cmd.find("\n", i)
+            end = n if end < 0 else end
+            out.append(cmd[i:end])
+            i, prev = end, "#"
+            continue
+        kind = ""
+        if cmd.startswith(("$((", "$["), i):
+            end = substitution_end(cmd, i + 1) if cmd[i + 1] == "(" else brace_end(cmd, i + 1)
+            kind = "arith" if cmd[i + 1] == "[" or cmd[end - 2:end] == "))" else "subst"
+            start, close = (i + 3, 2) if kind == "arith" and cmd[i + 1] == "(" else (i + 2, 1)
+        elif cmd.startswith("$(", i) or (not dq and cmd.startswith(("<(", ">("), i)):
+            end, kind, start, close = substitution_end(cmd, i + 1), "subst", i + 2, 1
+        elif c == "`":
+            end, kind, start, close = substitution_end(cmd, i), "subst", i + 1, 1
+        elif cmd.startswith("${", i):
+            end, kind, start, close = brace_end(cmd, i + 1), "brace", i + 2, 1
+        elif not dq and cmd.startswith("((", i):
+            end = substitution_end(cmd, i)
+            if cmd[end - 2:end] == "))" and end <= n:
+                kind, start, close = "arith", i + 2, 2
+        if kind:
+            if end > n or (kind == "subst" and cmd[end - 1] not in ")`"):  # unclosed: a syntax error to bash
+                out.append(cmd[i:])
+                break
+            inner = cmd[start:end - close]
+            if opaque and SEPARATOR.search(inner):  # (a backquoted one as `$(:)`: main reads `for f in `…`` as a setter)
+                out.append("$(:)" if c == "`" else
+                           cmd[i:start] + {"subst": ":", "brace": "_", "arith": "0"}[kind] + cmd[end - close:end])
+            elif opaque or depth >= MAX_SPLIT_DEPTH:
+                out.append(cmd[i:end])
+            else:
+                out.append(cmd[i:start] + bash_split(inner, False, kind == "subst", depth + 1) + cmd[end - close:end])
+            i, prev = end, "a"
+            continue
+        if amp and not dq and c == "|" and cmd.startswith("|&", i) and cmd[i - 1:i] != ">":
+            out.append("| ")
+            i, prev = i + 2, "|"
+            continue
+        if amp and not dq and c == "&":
+            if cmd.startswith("&&", i):
+                out.append("&&")
+                i, prev = i + 2, "&"
+                continue
+            if cmd[i + 1:i + 2] != ">" and cmd[i - 1:i] not in ("<", ">"):
+                c = ";"
+        out.append(c)
+        i, prev = i + 1, c
+    return "".join(out)
+
+
+def split_readings(readings: list[str]) -> list[str]:
+    """HARN-048: each reading (its heredoc documents dropped as bash ends them, documents_texts) split where bash
+    splits it (bash_split): a lone `&` as `;`, and then also each substitution holding a separator as one word."""
+    out: list[str] = []
+    for reading in readings:
+        for text in (documents_texts(reading) or (reading,)):
+            amp = bash_split(text, False) if LONE_AMP.search(text) else text
+            more = [amp]
+            if SUBST_OPENER.search(amp) and SEPARATOR.search(amp):
+                more.append(bash_split(amp, True))
+            out += [t for t in more if t != reading and t not in out]
+    return out
+
+
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
     """Why the guard refuses a shell command, or None. HARN-039: the command is read with its continuations as bash
     reads them (join_continuations), and, where that differs, also as before, each continuation a blank (ESC-293), and,
     once it holds a continuation, bare (bare_reading; round 4, replacing round 2's naive join): no quote, comment or
     heredoc the lexer misreads can hide a word from every reading. A command of more than MAX_CONTINUATIONS
     continuations is refused, and so is one bare_reading can't bound."""
+    if _CALL_MEMO[0] is None:  # (HARN-048 speed: the per-word answers kept for this call, per_call)
+        _CALL_MEMO[0] = {}
+        try:
+            return bash_problem(cmd, allow, depth)
+        finally:
+            _CALL_MEMO[0] = None
+    if depth:  # (and a script judged once per call: `eval x & eval x & …` runs the same script thousands of times)
+        key = ("bash_problem", cmd, depth, json.dumps(allow, sort_keys=True, default=str))
+        memo = _CALL_MEMO[0]
+        if key not in memo:
+            memo[key] = _bash_problem(cmd, allow, depth)
+        return memo[key]
+    return _bash_problem(cmd, allow, depth)
+
+
+def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
+    """bash_problem's readings and rules, for one command at one depth."""
     if cmd.count("\\\n") > MAX_CONTINUATIONS:  # every one, a heredoc's included: the lexer isn't trusted to count
         return CONTINUATIONS_WHY
     allow = committed_registry() if allow is None else allow
@@ -6066,6 +6211,10 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         for reading in dict.fromkeys(t for r in sources for t in (r, *([r.replace("[", "_")] if "[" in r else []))):
             for opened in group_heredoc_readings(reading):  # each also cut, its body now read as a script
                 readings += [r for r in dict.fromkeys((opened, comments_cut(opened, 0, False))) if r not in readings]
+    if LONE_AMP.search(cmd) or (SUBST_OPENER.search(cmd) and SEPARATOR.search(cmd)):
+        # HARN-048: and each reading split where bash splits it (split_readings): after a lone `&` and past a
+        # substitution holding a separator, the rules read the command as bash runs it; any refusal counts
+        readings += [t for t in split_readings(readings) if t not in readings]
     for reading in readings:
         if why := reading_problem(reading, cmd, allow, depth):
             return why
