@@ -6014,34 +6014,65 @@ SPLIT_WHY = ("QA-2: this command nests background jobs in more command substitut
              "write the inner commands as commands of their own")
 
 
+_PARENS: dict[str, dict[int, int]] = {}
+
+
+def paren_matches(cmd: str) -> dict[int, int]:
+    """HARN-048 round 2: each `(` of the text and the `)` that closes it, in one pass (round 2: arith_end scanned to the
+    end from every `((`, quadratic on a long unclosed line): quotes, `$'…'`, escapes and backquoted text skipped, as
+    bash's matched-pair scan skips them (round 2: a quoted `))` closed nothing), and inside double quotes only the
+    parentheses of a `$(…)` counted."""
+    if (hit := _PARENS.get(cmd)) is not None:
+        return hit
+    out: dict[int, int] = {}
+    stack: list[int | str] = []  # an open `(`'s index, or "dq" inside double quotes (where only `$(` opens one)
+    i, n = 0, len(cmd)
+    while i < n:
+        c = cmd[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "`":
+            i = substitution_end(cmd, i)
+            continue
+        if stack and stack[-1] == "dq":
+            if c == '"':
+                stack.pop()
+            elif cmd.startswith("$(", i):
+                stack.append(i + 1)
+                i += 2
+                continue
+            i += 1
+            continue
+        if c == "'":
+            i = cmd.find("'", i + 1) + 1 or n
+            continue
+        if cmd.startswith("$'", i):
+            i = substitution_end(cmd, i + 1)
+            continue
+        if c == '"':
+            stack.append("dq")
+        elif c == "(":
+            stack.append(i)
+        elif c == ")" and stack:
+            out[stack.pop()] = i  # (the top is an index here: "dq" is handled above)
+        i += 1
+    if len(_PARENS) > 4096:
+        _PARENS.clear()
+    _PARENS[cmd] = out
+    return out
+
+
 def arith_end(cmd: str, j: int) -> int | None:
     """HARN-048 round 1: where an arithmetic `$((`/`((` whose inside starts at cmd[j] ends (the index after its `))`),
     or None where bash reads it as a substitution or subshells instead: a `)` that closes its first `(` and is not
     followed by another (`$((true) & (rm …))`)."""
-    depth, n = 0, len(cmd)
-    while j < n:
-        c = cmd[j]
-        if c == "\\":
-            j += 2
-            continue
-        if c == "`" or cmd.startswith("$(", j):
-            end = substitution_end(cmd, j if c == "`" else j + 1)
-            if end > n:
-                return None
-            j = end
-            continue
-        if c == "(":
-            depth += 1
-        elif c == ")":
-            if depth:
-                depth -= 1
-            else:
-                return j + 2 if cmd[j + 1:j + 2] == ")" else None
-        j += 1
-    return None
+    k = paren_matches(cmd).get(j - 1)
+    return k + 2 if k is not None and cmd[k + 1:k + 2] == ")" else None
 
 
-def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0) -> str:
+def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, collect: list[str] | None = None,
+               escapes: bool = False) -> str:
     """HARN-048: the text as bash splits it, for the rules' own splitters: each lone `&` outside quotes, `${…}` and
     arithmetic (inside substitutions too) as `;`, each `|&` as `| `. With `opaque`, each outermost substitution,
     `${…}` or arithmetic expansion that holds a separator or a quote as one plain one (`$(:)`, a backquoted one too,
@@ -6049,7 +6080,10 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0) -
     own, HARN-047 S3); with `opaque="inner"` (round 1), from the innermost out, each one whose own text still holds a
     separator once its own substitutions are read so (a nested one as nothing), so a substitution's command keeps
     its later arguments too (`$(git push $(a;b) -f)`). Comments, single quotes and `$'…'` are kept as they are; the
-    caller drops the heredoc documents first. A lone `&` nested deeper than MAX_SPLIT_DEPTH raises TooDeep (fail-closed)."""
+    caller drops the heredoc documents first. With `collect` (round 2), the inner reading also gathers each nested
+    substitution's text as it read it, for split_readings to judge as a command of its own; with `escapes` (round 2),
+    a backquoted command is read as `$(…)` with its escapes resolved wherever that reads whole. A lone `&` nested
+    deeper than MAX_SPLIT_DEPTH raises TooDeep (fail-closed)."""
     out: list[str] = []
     i, n, dq, prev = 0, len(cmd), False, "\n"
     while i < n:
@@ -6098,10 +6132,13 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0) -
                 break
             inner = cmd[start:end - close]
             if opaque == "inner" and depth < MAX_SPLIT_DEPTH:
-                inner = bash_split(inner, "inner", kind == "subst", depth + 1)
+                inner = bash_split(inner, "inner", kind == "subst", depth + 1, collect)
+                if depth and kind == "subst" and collect is not None:
+                    collect.append(inner)
             if opaque == "inner" and depth and QUOTED_INNER.search(inner):
-                # (round 1: in the inner reading a nested one is nothing, `$(eval $(a;b) '…')`: the inner command reads
-                # its script as bash runs it on an empty output, and its quotes hide none of the inner command's words)
+                # (round 1: in the inner reading a nested one is nothing, `$(eval $(a;b) '…')`: the inner command
+                # reads its script as bash runs it on an empty output, and its quotes hide none of the inner
+                # command's words)
                 out.append("")
             elif opaque is True and QUOTED_INNER.search(inner):
                 # (a backquoted one as `$(:)`: main reads `for f in `…`` as a setter)
@@ -6112,19 +6149,20 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0) -
             elif opaque:
                 out.append(cmd[i:end])
             elif depth >= MAX_SPLIT_DEPTH:
-                if "&" in inner:
+                if LONE_AMP.search(inner):
                     raise TooDeep(cmd)
                 out.append(cmd[i:end])
             else:  # (round 1: `$((` bash reads as a substitution spelled `$( (`, so no reader takes it for arithmetic)
                 opener, closer = cmd[i:start], cmd[end - close:end]
                 if cmd.startswith("$((", i) and kind == "subst":
                     opener, inner = "$( (", inner[1:]
-                elif c == "`" and not re.search(r"[()'\"]", inner):  # (round 1: as `$(…)`, bash's escapes resolved)
-                    opener, closer, inner = "$(", ")", re.sub(r"\\([\\`$])", r"\1", inner)
-                out.append(opener + bash_split(inner, False, kind == "subst", depth + 1) + closer)
+                elif c == "`" and (escapes or not re.search(r"[()'\"]", inner)) and substitution_end(
+                        f"$({(plain := re.sub(r'\\([\\`$])', r'\1', inner))})", 1) == len(plain) + 3:
+                    opener, closer, inner = "$(", ")", plain  # (round 1: as `$(…)`, bash's escapes resolved)
+                out.append(opener + bash_split(inner, False, kind == "subst", depth + 1, None, escapes) + closer)
             i, prev = end, "a"
             continue
-        if amp and not dq and c == "|" and prev != ">":  # (round 1: after an escaped `>`, spaced: no `>|` for the rules)
+        if amp and not dq and c == "|" and prev != ">":  # (round 1: spaced after an escaped `>`: no `>|` for the rules)
             out.append(" | " if cmd.startswith("|&", i) else " |" if cmd[i - 1:i] == ">" else "|")
             i, prev = i + (2 if cmd.startswith("|&", i) else 1), "|"
             continue
@@ -6149,10 +6187,18 @@ def split_readings(readings: list[str]) -> list[str]:
     out: list[str] = []
     for reading in readings:
         for text in (documents_texts(reading) or (reading,)):
-            amp = bash_split(text, False) if "&" in text else text
+            amp = bash_split(text, False) if "&" in text or "\\>|" in text else text  # (round 2: `echo \>|rm …`)
             more = [amp]
+            if "`" in text and "\\" in text:  # (round 2: and every backquoted command with its escapes resolved)
+                more.append(bash_split(text, False, escapes=True))
             if SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp):
-                more += [bash_split(amp, True), bash_split(amp, "inner")]
+                nested: list[str] = []
+                more += [bash_split(amp, True), bash_split(amp, "inner", collect=nested)]
+                # (round 2: and each nested substitution's own command, its own nested ones read as nothing, as a
+                # substitution of its own: the inner reading emptied a level that held a separator, and with it its
+                # arguments, `$(echo $(true; rm -rf $(true;) .keelokit))`)
+                if nested:
+                    more.append("\n".join(f": $({t})" for t in dict.fromkeys(nested)))
             out += [t for t in more if t != reading and t not in out]
     return out
 
@@ -6264,7 +6310,8 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
         for reading in dict.fromkeys(t for r in sources for t in (r, *([r.replace("[", "_")] if "[" in r else []))):
             for opened in group_heredoc_readings(reading):  # each also cut, its body now read as a script
                 readings += [r for r in dict.fromkeys((opened, comments_cut(opened, 0, False))) if r not in readings]
-    if LONE_AMP.search(cmd) or (SUBST_OPENER.search(cmd) and (SEPARATOR.search(cmd) or "'" in cmd or '"' in cmd)):
+    if LONE_AMP.search(cmd) or "\\>|" in cmd or \
+            (SUBST_OPENER.search(cmd) and (SEPARATOR.search(cmd) or "'" in cmd or '"' in cmd)):
         # HARN-048: and each reading split where bash splits it (split_readings): after a lone `&` and past a
         # substitution holding a separator (or a quote, round 1), the rules read the command as bash runs it; any
         # refusal counts

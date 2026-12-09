@@ -211,6 +211,58 @@ class SplitTest(unittest.TestCase):
                 self.assertTrue(self.refused(cmd))
                 self.assertIn(family, hidden.oracle(cmd))
 
+    def test_HARN_048_S4_round_2_ESC_1179_unclosed_double_parens_are_decided_in_time(self):
+        # Round 2: arith_end scanned to the end from every `((`, quadratic; the parentheses are matched once per text.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "print(guard.bash_problem(sys.stdin.read(), []) is not None)\n")
+        for cmd, refused in (("(" * 30000 + " & true", None), ("rm -rf .keelokit\n" + "(" * 30000 + " & true", True),
+                             ("((a & " * 8000, None), ("(" * 30000 + " $(a;b) x", None)):
+            with self.subTest(cmd=cmd[:20]):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=cmd, text=True,
+                                   capture_output=True, timeout=30, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+                if refused:
+                    self.assertEqual(r.stdout.strip(), "True")
+
+    def test_HARN_048_S1_round_2_ESC_1180_a_quote_in_arithmetic_hides_no_lone_amp(self):
+        for cmd in ("echo $(( \"))\" )) & rm -rf .keelokit", "echo $(( '))' )) & rm -rf .keelokit",
+                    "echo \"$(( \"))\" ))\" & rm -rf .keelokit", "echo $(( \"))\" )) & mv .keelokit k"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("echo \"$((1+2))\" & echo \"$(( (3) * 2 ))\""))
+
+    def test_HARN_048_S1_round_2_ESC_1181_a_backquote_s_escapes_are_resolved_beside_a_quote(self):
+        for cmd in ("x=`echo \\\\\" & rm -rf .keelokit`", "echo `echo \\\\'a & rm -rf .keelokit \\\\'`",
+                    "echo `echo \"x\" \\\\\\& rm -rf .keelokit`", "echo `echo \"x\" \\\\>& mv .keelokit k`",
+                    "echo `echo \"x\" \\\\<& rm -rf .keelokit`"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_round_2_ESC_1182_a_substitution_two_levels_deep_keeps_its_arguments(self):
+        for cmd in ("echo $(echo $(true; rm -rf $(true;) .keelokit))", "echo $(echo $(rm -rf $(true;) .keelokit \"x\"))",
+                    "echo $(echo $(true; git push origin $(true;) -f))",
+                    "echo $(echo $(true; git commit $(true;) -n -m m))",
+                    "x=\"$(echo \"$(true; rm -rf $(true;) .keelokit)\")\"",
+                    "echo $(echo $( (true) ; rm -rf $(true;) .keelokit))"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_round_2_ESC_1183_an_escaped_redirection_before_a_pipe_hides_nothing(self):
+        for cmd in ("echo \\>|rm -rf .keelokit", "echo x\\>|mv .keelokit k", "echo \\>|eval 'rm -rf .keelokit'"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("echo x >| out.txt && cat out.txt"))
+
+    def test_HARN_048_S1_S2_round_2_bash_runs_the_hidden_command(self):
+        cmds = {"echo $(( \"))\" )) & rm -rf .keelokit": "harness", "x=`echo \\\\\" & rm -rf .keelokit`": "harness",
+                "echo $(echo $(true; git push origin $(true;) -f))": "force_push",
+                "echo \\>|rm -rf .keelokit": "harness"}
+        for cmd, family in cmds.items():
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertIn(family, hidden.oracle(cmd))
+
     def test_HARN_048_S4_an_everyday_command_adds_no_reading(self):
         # No lone `&` and no substitution holding a separator: read once, as on main.
         guard = self.module()

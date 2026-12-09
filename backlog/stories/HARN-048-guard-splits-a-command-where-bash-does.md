@@ -112,6 +112,18 @@ Round 1, fixes (all additive or narrowing this story's own readings):
   quote of the other kind (`"$(printf "it's")"`) opened a quote for segments() to the end of the line, after any
   separator (main's own class, fixed here as S1 names quotes as decoys). ESC-1178.
 
+Round 2, fixes (all additive or narrowing this story's own readings):
+- `paren_matches` matches the parentheses once per text, quotes, `$'…'`, escapes and backquoted text skipped, and
+  inside double quotes only a substitution's; arith_end looks its answer up (it scanned to the end from every `((`,
+  70 s on 30 KB of unclosed ones), and a quoted `))` closes no arithmetic (`$(( "))" )) & rm …`). ESC-1179, ESC-1180.
+- A further split reading reads every backquoted command as `$(…)` with its escapes resolved wherever that reads
+  whole (`` x=`echo \\" & rm …` ``); the first split reading keeps round 1's narrower rule. ESC-1181.
+- The inner reading also gathers each nested substitution's text as it read it (its own nested ones as nothing), and
+  split_readings judges them as substitutions of their own (`: $(…)` lines): a level two deep keeps its arguments.
+  ESC-1182.
+- The split reading is also made for an escaped `>` before a pipe (`echo \>|rm …`), which it spaces; and the depth
+  bound refuses only a lone `&`. ESC-1183.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -133,8 +145,10 @@ Known limitations (fail-closed, or no worse than main):
 - Main's over-blocks HARN-046 unhid: their own story.
 - From round 1 (out of scope or main's own class): the env rule inside a double-quoted substitution
   (`"$(GIT_CONFIG_GLOBAL=x git commit …)"`, main's class as in HARN-047); a case arm inside `$(…)`; a backquoted command
-  holding parentheses keeps its escapes unresolved on the split reading; main's `find … -exec` over-block, now also
-  after a `&`.
+  holding parentheses keeps its escapes unresolved on the split reading (round 2 resolves them wherever the command
+  reads whole); main's `find … -exec` over-block, now also after a `&`.
+- From round 2 (out of scope or main's own class): a target the shell builds (`.keelokit${x#*}`, `.keelokit"$()"`);
+  a case arm inside `$(…)`; the env rule inside a double-quoted substitution or backquotes.
 
 ## Breaker rounds
 - Round 1 · head acb8c1213be00ff6af1b3e33ce6fe010f4e11a64 · 7 fail-open of this story's scope, all open on main (a double parenthesis bash reads as a substitution, a substitution nested in another, an escaped redirection or ampersand before a lone ampersand, an escaped redirection before a pipe, a lone ampersand nested past the depth bound, a quote of the other kind in a double-quoted substitution), 0 regressions, 0 everyday over-blocks, speed within budget: ESC-1174, ESC-1175, ESC-1176, ESC-1177, ESC-1178 · fixed in the commit that records this round
@@ -145,3 +159,13 @@ Known limitations (fail-closed, or no worse than main):
   - After the fix: the round's 584 damage repros all refused but the out-of-scope classes (the env rule inside a
     double-quoted substitution, a case arm inside `$(…)`); 0 everyday over-blocks; the worst long line 22.6 s against
     main's 7.8 s (`eval "$(a;b)" &` repeated, a third split reading's pass), the others at most 15.6 s.
+- Round 2 · head 4af32d5aa0e31bab1206b56236d7b922a83edc23 · 1 speed regression of this story's reading (round 1's arithmetic test, quadratic on unclosed double parentheses: 70 s on 30 KB, past the hook's timeout), 3 fail-open of this story's scope (a quote inside arithmetic, backquote escapes beside a quote, a substitution two levels deep emptied whole), 0 regressions against main, 0 everyday over-blocks: ESC-1179, ESC-1180, ESC-1181, ESC-1182, ESC-1183 · fixed in the commit that records this round
+  - A cold breaker: about 150,000 attacks (six token-fuzzer seeds, an arithmetic fuzzer, nesting, backquote-escape,
+    escape-context, heredoc and S2 grids, about 150 by hand), every head-allowed one through bash 5 with a logging
+    git stub; 2,068 new everyday commands and round 1's 861; round 1's repros as regressions.
+  - Also fixed from its notes: an escaped `>` before a pipe with no `&` (main's class, ESC-1183), and the depth bound
+    firing on `&&` or `2>&1`.
+  - After the fix: the two rounds' 4,023 repros and grids all refused but the out-of-scope classes (targets the
+    shell builds, case arms inside `$(…)`, the env rule inside double-quoted substitutions), and never looser than
+    4af32d5; 0 everyday over-blocks beyond main's `find … -exec` class; 30 KB of unclosed parentheses decided at
+    once; the worst long line 21.7 s against main's 8.6 s.
