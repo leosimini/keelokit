@@ -227,6 +227,10 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 8 (main's own class or exotic, non-blocking): a separator or newline inside an unquoted command
+  substitution or backquotes splits the command, so later arguments are judged by no rule (main's own class; the
+  quoted forms are refused; to be a separate story); a comment inside backquotes behind a head (exotic, open on
+  main); a coprocess named like a deletion command also reaches past a quoted hash (round 7's fail-closed class).
 - From round 7 (fail-closed, exotic and open on main, or older than this story): a coprocess named like a deletion
   command is refused; a pipe of both streams glued to a command whose first argument is a quoted close, and
   `coproc` glued to a subshell with an empty-pair argument, are read as on main; a subshell's comment glued to its
@@ -322,3 +326,7 @@ Known limitations (fail-closed, or no worse than main):
     like a deletion command; 0 looser on 78,651 attacks; 0 regressions against main on 101,647 diff, fuzz and
     regression inputs; 576 guard tests OK on both.
   - ESC-1170 (fail-open, open on main) and ESC-1171 (speed, a regression of this story's round 6).
+- Round 8 · head d45d82ac9fd0740fdeba36053d933b2c5c1d1a60 · clean
+  - The coordinator's final cold breaker; no blocking finding. 0 regressions against main and against fe2c44f on
+    about 94,000 diff, fuzz and regression inputs and about 45,000 everyday commands; 582 guard tests OK.
+  - Speed: worst case 30.9 s against main's 28.2 s; round 7's speed shapes take at most 1.5 times main.
