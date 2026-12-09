@@ -470,6 +470,37 @@ class HiddenLinesTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_047_S6_round_7_ESC_1170_a_quoted_hash_in_a_group_hides_nothing(self):
+        # Round 7: round 2's comment cut read a `#` that shlex had dequoted as a comment, so the target after it was cut.
+        self.assertTrue(self.refused("( rm -rf \"#old\" .keelokit )"))
+
+    def test_HARN_047_S6_round_7_ESC_1170_a_quoted_hash_in_an_if_body_hides_nothing(self):
+        self.assertTrue(self.refused("if :; then rm \"#x\" -rf .keelokit; fi"))
+
+    def test_HARN_047_S6_round_7_ESC_1170_an_escaped_hash_hides_nothing(self):
+        self.assertTrue(self.refused("( rm \\# -rf .keelokit )"))
+
+    def test_HARN_047_S3_round_7_ESC_1170_a_quoted_hash_in_a_substitution_s_subshell_hides_nothing(self):
+        self.assertTrue(self.refused("echo $( (rm \"#\" -rf .keelokit) )"))
+
+    def test_HARN_047_S5_round_7_ESC_1171_many_dropped_words_are_decided_in_time(self):
+        # Round 7: round 6's reading of the dropped words checked every argument again for each one; bounded within
+        # the hook budget, and allowed.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "print(guard.bash_problem(sys.stdin.read(), []) is None)\n")
+        for cmd in ("( " + "rm ) " * 1600 + "x )", "rm () " * 1350 + "x"):
+            with self.subTest(cmd=cmd[:12]):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=cmd, text=True,
+                                   capture_output=True, timeout=15, env=self.env())
+                self.assertEqual((r.returncode, r.stdout.strip()), (0, "True"), r.stderr)
+
+    def test_HARN_047_S4_round_7_everyday_hashes_still_pass(self):
+        for cmd in ("echo \"# title\" && ls", "git commit -m \"fix #12\"", "(make test)# comment",
+                    "( cd x && rm -rf \"#build\" )"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",

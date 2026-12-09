@@ -209,6 +209,14 @@ than the head):
   a close, a glued remainder of a pipe of both streams is stripped, and a named descriptor's brace survives the
   subshell strip. ESC-1169.
 
+Round 7, fixes (the coordinator's final breaker; its patch, applied to both guard copies; additive, never looser
+than the head):
+- harness_removal reads each segment that holds a `#` a second time, with each `#` that starts no comment (quoted,
+  escaped, or not at a word's start) as a plain character (plain_hashes), and either reading's refusal counts:
+  round 2's comment cut no longer cuts at a `#` that shlex has dequoted. ESC-1170.
+- harness_removal keeps each word's protected-tree answer for the call, so the round 6 reading of the dropped words
+  no longer checks every argument again for each of them. ESC-1171.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
@@ -219,6 +227,10 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 7 (fail-closed, exotic and open on main, or older than this story): a coprocess named like a deletion
+  command is refused; a pipe of both streams glued to a command whose first argument is a quoted close, and
+  `coproc` glued to a subshell with an empty-pair argument, are read as on main; a subshell's comment glued to its
+  close and followed by a harness path is refused, as before this story.
 - From round 6 (main's own class, or fail-closed): a command after a lone background separator is judged by no
   rule (main's own class, out of this story's scope, its own story); the case-arm branches can refuse an exotic
   unquoted substitution followed by a close and a deletion word (fail-closed).
@@ -299,3 +311,14 @@ Known limitations (fail-closed, or no worse than main):
   - The fix against the head: 0 looser and 0 stricter on 103,215 everyday commands; 0 looser on 59,869 attacks;
     0 regressions against main or 652bb21 on the diff, fuzz and grammar corpora; 569 guard tests OK on both.
   - ESC-1168 (a regression of this story's reading) and ESC-1169 (fail-open, open on main).
+- Round 7 · head fe2c44fb82cc08009ae72a7c81a1bb80adc66d9b · 2 findings (a quoted, escaped or mid-word `#` before the target reads as a comment once shlex has removed the quotes, so a harness deletion inside a group, an if or loop body, a case arm or a subshell in a substitution is cut off; the round 6 reading of the words the head pass dropped checks every argument's protected tree again for each dropped word, about 40 times main's time on long lines with many of them) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro re-run with fresh loads of main a95f7f4, 377a9a9, the head
+    and the fix; bash deletes the directory in every repro of the first finding, which main, 377a9a9 and the head
+    all let through (it dates from round 2's comment cut).
+  - Speed: the two 8 KB shapes of many dropped words took 34.3 s and 44.6 s on the head (74.7 s for the first at
+    16 KB, past the hook's limit) against 0.8 s with the fix and 0.7 s and 1.2 s on main; 2,000 short commands
+    main 18.0 s, fix 19.0 s; the worst serial shape fix 29.4 s against main 15.3 s (a known shape, within budget).
+  - The fix against the head: 0 looser on 137,694 everyday commands, stricter only on 4 shapes of a coprocess named
+    like a deletion command; 0 looser on 78,651 attacks; 0 regressions against main on 101,647 diff, fuzz and
+    regression inputs; 576 guard tests OK on both.
+  - ESC-1170 (fail-open, open on main) and ESC-1171 (speed, a regression of this story's round 6).

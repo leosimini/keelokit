@@ -1103,24 +1103,54 @@ def harness_removal(cmd: str, comments: bool = False) -> bool:
     """ESC-282, best effort like every shell rule: a command that deletes or moves .keelokit/ or .keelokit/bin/ whole
     (rm, rmdir, git rm, mv as a source, find … -delete/-exec). HARN-047: each segment read as main read it, and also
     past what may come before the command (harness_command_words)."""
+    memo: dict[str, str | None] = {}  # (R7 speed: each word's protected_tree once per call, the alts repeat them)
     for segment in segments(cmd):
-        try:
-            words = shlex.split(segment, posix=True)
-        except ValueError:
-            words = segment.split()
-        if comments:  # (round 2: a word that starts a comment, and every word after it, dropped)
-            words = words[:next((k for k, w in enumerate(words) if w.startswith("#")), len(words))]
-        main = list(words)
-        while main and (main[0] in PREFIXES or ("=" in main[0] and not main[0].startswith("-"))):
-            main = main[1:]
-        alts: list[list[str]] = []
-        if harness_words(main) or harness_words(harness_command_words(words, alts=alts), True):
-            return True
-        # (R6: and each word the head reading dropped on what follows it, `x )`, `f ()`, `f ( )`, read as the command
-        # there, as before R5: shlex leaves no quotes, and `( rm ")" -rf .keelokit )` deletes the harness)
-        if any(harness_words(command_tail(alt), True) for alt in alts):
-            return True
+        # (R7: and with each `#` that starts no comment, quoted, escaped or inside a word, read as a plain character:
+        # shlex leaves no quotes, and `( rm -rf "#old" .keelokit )` deletes the harness past the comment cut)
+        for text in ([segment, plain_hashes(segment)] if "#" in segment else [segment]):
+            if text is not segment and text == segment:
+                continue
+            try:
+                words = shlex.split(text, posix=True)
+            except ValueError:
+                words = text.split()
+            if comments:  # (round 2: a word that starts a comment, and every word after it, dropped)
+                words = words[:next((k for k, w in enumerate(words) if w.startswith("#")), len(words))]
+            main = list(words)
+            while main and (main[0] in PREFIXES or ("=" in main[0] and not main[0].startswith("-"))):
+                main = main[1:]
+            alts: list[list[str]] = []
+            if harness_words(main, memo=memo) or harness_words(harness_command_words(words, alts=alts), True, memo):
+                return True
+            # (R6: and each word the head reading dropped on what follows it, `x )`, `f ()`, `f ( )`, read as the
+            # command there, as before R5: shlex leaves no quotes, and `( rm ")" -rf .keelokit )` deletes the harness)
+            if any(harness_words(command_tail(alt), True, memo) for alt in alts):
+                return True
     return False
+
+
+def plain_hashes(segment: str) -> str:
+    """The segment with each `#` that starts no comment (quoted, escaped, or not at a word's start) as `\x01`."""
+    out, quote, i, start = [], "", 0, True
+    while i < len(segment):
+        c = segment[i]
+        if c == "\\" and quote != "'" and i + 1 < len(segment):
+            out.append(c + ("\x01" if segment[i + 1] == "#" else segment[i + 1]))
+            i, start = i + 2, False
+            continue
+        if quote:
+            quote = "" if c == quote else quote
+            out.append("\x01" if c == "#" else c)
+        elif c in "'\"":
+            quote = c
+            out.append(c)
+        elif c == "#" and not start:
+            out.append("\x01")
+        else:
+            out.append(c)
+        start = not quote and c in " \t\n;&|()<>"  # (an operator ends a word: `(x)# …` is a comment)
+        i += 1
+    return "".join(out)
 
 
 HEAD_SKIP = PREFIXES | {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time",
@@ -1213,7 +1243,7 @@ def command_tail(words: list[str]) -> list[str]:
 GLUED_END = re.compile(r"[)}&|;<>]")
 
 
-def harness_words(words: list[str], glued: bool = False) -> bool:
+def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | None] | None = None) -> bool:
     """harness_removal for one segment's words, the command first. With `glued` (HARN-047), a target is also read cut
     at a close, `&`, `|`, `;` or a redirection glued to it (`(rm -rf .keelokit)`, `rm -rf .keelokit&`), never empty."""
     if not words:
@@ -1235,12 +1265,13 @@ def harness_words(words: list[str], glued: bool = False) -> bool:
         args = words[1:]
     else:
         return False
+    tree = protected_tree if memo is None else (lambda x: memo[x] if x in memo else memo.setdefault(x, protected_tree(x)))
     for w in args:
         if w.startswith("-"):
             continue
-        if protected_tree(w):
+        if tree(w):
             return True
-        if glued and (m := GLUED_END.search(w)) and m.start() and protected_tree(w[:m.start()]):
+        if glued and (m := GLUED_END.search(w)) and m.start() and tree(w[:m.start()]):
             return True
     return False
 
