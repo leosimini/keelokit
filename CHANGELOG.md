@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The guard sees every line bash runs (HARN-047).** An array assignment bash rejects (`a=(x ( 'y`) drops the rest
+  of its line for bash, which then runs the next lines; the guard read the dropped quote as open and missed every later
+  line. It now also reads the command with that line dropped. A quote in a plain document (`cat <<E`) no longer hides
+  a later deletion of .keelokit from the harness rule, and a harness deletion, force push, hooks bypass or settings
+  write inside `$(…)`, backquotes or a process substitution is refused, in double quotes and nested too. Real arrays,
+  substitutions such as `"$(git rev-parse HEAD)"` and `$(git push --dry-run)`, and commit or PR heredocs pass as
+  before.
+
 - **The guard reads a command with its comments cut (HARN-046).** A quote inside a shell comment (`# it's`) no
   longer hides the lines after it from the guard: each command is also read with its comments cut as bash cuts them,
   in a script a heredoc feeds a shell, `source`, `eval` or `.` too, and a group or subshell whose heredoc is
