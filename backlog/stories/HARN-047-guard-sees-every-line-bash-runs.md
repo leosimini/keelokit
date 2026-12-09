@@ -188,6 +188,17 @@ story's own readings):
   repeat most of their texts, so HARN-046's long-line timing test passed its limit on a slower CI runner (about 20%
   over main on that input); with the cache it is within about 1 s of main. No rule changed.
 
+Round 5, fixes (the coordinator's final breaker; its patch, applied to both guard copies; additive, never looser
+than the head):
+- The head reading skips more group, subshell and function head spellings: options of `time` glued to a subshell,
+  spaced function heads, a function or coproc name glued to its subshell, a subshell after a pipe of both streams,
+  a later case arm glued to its pattern, a case pattern with blanks before its close, and a brace body after an
+  arithmetic for. Each branch fires only where the loop used to stop; a word before a lone close is skipped only
+  when it holds no brackets, braces, bang or backquote (without that limit eval scripts were read twice). ESC-1166.
+- The long-line refusal of a rejected array literal skips the blank-continuation reading and what is built from it
+  alone, as round 4 skips the bare ones (a quoted message whose last line ends in a backslash ran into its delimiter
+  line there); the command as written, the joined reading and the documents still count. ESC-1167.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
@@ -198,6 +209,9 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 5 (main's own class, or fail-closed): main's settings-file class reached inside a substitution (a
+  settings read with its errors redirected inside `$(…)`); unended documents whose delimiter line is broken stay
+  refused on long lines; a case arm inside `$(…)` (as from round 2).
 - From round 4 (main's own class or out of scope): the head reading on quoted document prose written to a file;
   `$'…'` heredoc delimiters; an unbalanced `$'` in prose as a decoy for the substitution reading; a `#` inside
   `${…}` or `((…))` read as a comment; main's find-action class inside a substitution; the eval-behind-a-group reading
@@ -255,3 +269,11 @@ Known limitations (fail-closed, or no worse than main):
   - The fix against the head: 0 differences on 33,165 everyday commands, 743 attacks, 288 long attack shapes and
     11,162 long, redirection or glued inputs; 549 guard tests OK on both.
   - ESC-1164 (an everyday over-block, 22 shapes at 20, 40 and 80 KB) and ESC-1165 (fail-open, open on main).
+- Round 5 · head 303cb91c30aa6e1ce5ebe54ee913782f7640d0d1 · 2 findings (the head pass misses more group, subshell and function head spellings: `time -p(`, `f ()(`, `f ( ) {`, `function f(`, `coproc NAME(`, `|&(`, a later case arm glued to its pattern, a spaced case pattern `x | y )`, and a brace body after an arithmetic for; a quoted message over 16 KB whose last line ends in a backslash ran into its delimiter line in the blank-continuation reading, so prose that reads as a rejected array literal was refused unread) · fixed in the commit that records this round
+  - The coordinator's final cold breaker on 303cb91's guard, every repro re-run with fresh loads of main, 652bb21
+    and the fix; bash deletes the directory in every fail-open repro. 0 regressions (main and 6e8d108 behave the
+    same). 652bb21's caches give the same verdict as 303cb91 on 39,960 inputs.
+  - Speed: 115 serial shapes, main at most 18.3 s, head 26.5 s, 652bb21 24.7 s, fix 25.8 s (within budget).
+  - The fix against the head: 0 differences on 80,497 everyday commands; on 28,897 attacks looser on 0 and
+    stricter on 320 (all ESC-1166 spellings); 0 differences on 244 long attacks; 558 guard tests OK on both.
+  - ESC-1166 (fail-open, open on main) and ESC-1167 (an everyday over-block, 24 of 576 message shapes).

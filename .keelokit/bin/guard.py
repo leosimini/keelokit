@@ -1137,9 +1137,13 @@ def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str
         if keep_eval and w == "eval":  # (round 3: for shell_scripts, which reads eval's words as its script)
             break
         if w == "function":
-            words = words[2:]
+            # (R5: and a subshell glued to the name, `function f(rm …)`, `function f()(rm …)`: the name only)
+            rest = re.sub(r"^[^(){}\s]+", "", words[1]) if len(words) > 1 else ""
+            words = ([rest] if rest else []) + words[2:]
         elif w == "coproc" and len(words) > 2 and words[2][:1] in "{(":  # `coproc x { rm …; }`: the word and the name
             words = words[2:]
+        elif w == "coproc" and len(words) > 1 and (m := re.match(r"[\w.-]+(?=[({])", words[1])):  # (R5: `coproc x(rm`)
+            words = [words[1][m.end():]] + words[2:]
         elif w == "case" and "in" in words[2:4]:  # `case x in x) rm …`: the word and `in`, then the pattern
             words = words[words.index("in", 2) + 1:]
             # (round 3: the pattern up to its `)`, spaced `x )` or glued to the command `x)rm`)
@@ -1152,13 +1156,25 @@ def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str
         elif m := re.fullmatch(r"(?:[0-9]*|\{\w+\}|&)(?:[<>]+[&|]?)(\S*)", w):  # (round 3: a leading redirection)
             # (R4: its target glued only when a word follows the operator: `>> log rm …`, `>& log`, `<<< x` are spaced)
             words = words[1:] if m.group(1) else words[2:]
-        elif len(words) > 1 and words[1] == "()" and re.fullmatch(r"[\w.-]+", w):
-            words = words[2:]
+        elif len(words) > 1 and words[1].startswith("()") and re.fullmatch(r"[\w.-]+", w):
+            words = ([words[1][2:]] if words[1][2:] else []) + words[2:]  # (R5: and `f ()(rm …)`)
+        elif len(words) > 2 and words[1] == "(" and words[2].startswith(")") and re.fullmatch(r"[\w.-]+", w):
+            words = ([words[2][1:]] if words[2][1:] else []) + words[3:]  # (R5: `f ( ) { rm …; }`)
         elif w in HEAD_SKIP or FUNCTION_HEAD.fullmatch(w) or ("=" in w and not w.startswith("-")) or \
                 (CASE_PATTERN.fullmatch(w) and len(words) > 1):
             words = words[1:]
-        elif m := re.match(r"(?:if|then|else|elif|do|while|until|time|[\w.-]+\(\)\{?)(?=\()", w):
+        elif len(words) > 1 and (words[1] == ")" or words[1][:2] in (")(", "){")) and \
+                re.fullmatch(r"[^(){}!`]+|[\w.-]+\(", w):  # (not a substitution's word, `$(cat) )`)
+            # (R5: a word before a spaced close, a case pattern `x | y ) rm …` or a function head `f( ) { rm …; }`)
+            words = ([words[1][1:]] if words[1][1:] else []) + words[2:]
+        elif m := re.match(r"(?:if|then|else|elif|do|while|until|time|coproc|-p|--|[\w.-]+\(\)\{?)(?=\()", w):
             words = [w[m.end():]] + words[1:]  # (R4: a reserved word or function head glued to a subshell, `then(rm …)`)
+        elif w.startswith("()") and len(w) > 2:  # (R5: what `function f()(rm …)` leaves, `()(rm …)`)
+            words = [w[2:]] + words[1:]
+        elif (m := re.match(r"\(?[^()]*\)", w)) and m.end() < len(w):
+            words = [w[m.end():]] + words[1:]  # (R5: a later case arm's pattern glued to its command, `x)rm`, `x)(rm`)
+        elif re.match(r"&[({]", w):  # (R5: `|&(rm …)`)
+            words = [w[1:]] + words[1:]
         elif w[:1] in "({!" and len(w) > 1:
             words = [w.lstrip("({!")] + words[1:]
             if not words[0]:
@@ -5917,11 +5933,16 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         return CONTINUATIONS_WHY
     allow = committed_registry() if allow is None else allow
     readings = [cmd]  # no continuation and no backslash at the end: read once, as written, as main read it
+    # (R5: the readings bash never reads, each continuation a blank and what is built from it alone, kept out of the
+    # array readings' long-line refusal with the bare ones: a quoted message whose last line ends in a backslash ran
+    # into its delimiter line there, and its prose `a=(x (y)` read as a rejected literal)
+    blanks: set[str] = set()
     if "\\\n" in cmd or cmd.endswith("\\"):
         readings = []
         for reading in (join_continuations(cmd), re.sub(r"\\\r?\n", " ", cmd)):
             if reading not in readings:  # each distinct text judged once
                 readings.append(reading)
+        blanks.update(readings[1:])
     if EXPANDS.search(cmd):  # HARN-040: the words bash builds by expansion, every reading spelled out three ways
         for reading in list(readings):
             for defaults in (None, "word", "empty"):
@@ -5935,6 +5956,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
                 for text in (spelled, stateless(reading, defaults)):
                     if text not in readings:
                         readings.append(text)
+                        if reading in blanks:
+                            blanks.add(text)
     bares: set[str] = set()  # (R4: the bare readings and their cuts, for the array readings' long-line refusal)
     if "\\\n" in cmd:
         for text in (cmd, *([stateless(cmd, d) for d in (None, "word", "empty")] if EXPANDS.search(cmd) else [])):
@@ -5958,6 +5981,8 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
             for cut in (comments_cut(reading, 0, *mode) for mode in modes):
                 if cut not in readings:
                     readings.append(cut)
+                    if reading in blanks:
+                        blanks.add(cut)
                 if reading in bares:
                     bares.add(cut)
     if "=(" in cmd:
@@ -5966,7 +5991,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         for reading in dict.fromkeys((cmd, *readings, *documents_texts(cmd))):
             # (R4: not the bare reading of a long line: it holds no quote that could hide a line, and its `$ (`, a
             # heredoc body's text read as commands, made every `files=($(…))` or prose `a=(x` a rejected literal)
-            if len(cmd) > MAX_ARRAY_ERROR_LINE and reading in bares and reading != cmd:
+            if len(cmd) > MAX_ARRAY_ERROR_LINE and (reading in bares or reading in blanks) and reading != cmd:
                 continue
             if len(cmd) > MAX_ARRAY_ERROR_LINE and array_error_readings(reading):
                 return ARRAYS_WHY  # round 3: each reading of such a line is a pass of its own (fail-closed)

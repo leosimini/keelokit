@@ -377,6 +377,66 @@ class HiddenLinesTest(unittest.TestCase):
         cont = "echo " + "y " * 9_000 + "\\\n  z\na=(x ( 'q\nrm -rf .keelokit\n'"
         self.assertTrue(self.refused(cont))
 
+    def test_HARN_047_S6_round_5_ESC_1166_time_with_options_glued_to_a_subshell_hides_nothing(self):
+        for cmd in ("time -p(rm -rf .keelokit)", "time --(rm -rf .keelokit)", "! time -p(rm -rf .keelokit)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_a_spaced_function_head_hides_nothing(self):
+        for cmd in ("f ()(rm -rf .keelokit); f", "f ( ) { rm -rf .keelokit; }; f"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_function_with_a_glued_subshell_hides_nothing(self):
+        for cmd in ("function f(rm -rf .keelokit); f", "function f()(rm -rf .keelokit); f"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_coproc_with_a_glued_subshell_hides_nothing(self):
+        for cmd in ("coproc x(rm -rf .keelokit)", "coproc(rm -rf .keelokit)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_a_subshell_after_a_pipe_of_both_streams_hides_nothing(self):
+        self.assertTrue(self.refused("true|&(rm -rf .keelokit)"))
+
+    def test_HARN_047_S6_round_5_ESC_1166_a_later_case_arm_glued_to_its_pattern_hides_nothing(self):
+        for cmd in ("case x in y) :;; x)rm -rf .keelokit;; esac", "case x in y) :;; x)(rm -rf .keelokit);; esac"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_a_spaced_case_pattern_hides_nothing(self):
+        for cmd in ("case x in x | y ) rm -rf .keelokit;; esac", "case x in \"x\"|\"y z\")rm -rf .keelokit;; esac"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_5_ESC_1166_a_brace_body_after_an_arithmetic_for_hides_nothing(self):
+        self.assertTrue(self.refused("for((i=0;i<1;i++)){ rm -rf .keelokit; }"))
+
+    def test_HARN_047_S3_round_5_ESC_1166_the_new_heads_inside_eval_a_runner_or_a_substitution(self):
+        for cmd in ("eval 'time -p(rm -rf .keelokit)'", "bash -c 'f ()(rm -rf .keelokit); f'",
+                    "echo \"$(coproc x(rm -rf .keelokit))\""):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S4_round_5_ESC_1167_a_long_message_ending_in_a_backslash_passes(self):
+        # Round 5: the blank-continuation reading ran a quoted message's last line into its delimiter line, and on a
+        # command over 16 KB its prose read as a rejected array literal and was refused unread.
+        body = "Plain words about the change. " * 620 + "\n    args=(a | b)\nC:\\tmp\\\n"
+        for cmd in ("gh pr create --title t --body-file - <<'EOF'\n" + body + "EOF",
+                    "git commit -m \"$(cat <<'EOF'\n" + body + "EOF\n)\"",
+                    "git commit -F - <<'EOF'\n" + body + "EOF",
+                    "gh pr create --title t --body \"$(cat <<'EOF'\n" + body + "EOF\n)\""):
+            with self.subTest(form=cmd[:24]):
+                self.assertGreater(len(cmd), 16_384)
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_047_S4_round_5_everyday_heads_still_pass(self):
+        for cmd in ("time (make test)", "f() ( echo hi ); f", "case $x in a | b ) echo ab;; esac",
+                    "for((i=0;i<3;i++)){ echo $i; }"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",
