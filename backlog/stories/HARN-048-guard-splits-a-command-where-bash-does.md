@@ -95,6 +95,23 @@ The guard still only blocks or lets a call through (INV-002).
   depth (`eval x & eval x & …`); outside a call nothing is kept. Both are pure functions of their arguments, the files
   and the environment within one call; no rule changed.
 
+Round 1, fixes (all additive or narrowing this story's own readings):
+- `arith_end` tells arithmetic from a substitution as bash does (a `)` closing the first `(` and not followed by
+  another makes `$((`/`((` a substitution or subshells, `$((true) & (rm …))`); such a one is spelled `$( (` on the
+  split reading, so HARN-047's inner reading takes it for a substitution too. ESC-1174.
+- A third split reading, `bash_split(…, "inner")`: from the innermost out, each nested substitution holding a separator
+  or a quote reads as nothing, so a substitution's own command keeps its later arguments (`$(git push $(a;b) -f)`,
+  `$(eval $(a;b) '…')`, `$(echo "$(echo "'")" & rm …)`); the lone `&` reads as `; ` (HARN-047's inner reading finds eval
+  by its blanks). ESC-1175.
+- The gates and bash_split read a `>`, `<` or `&` behind a backslash as plain (`echo \>& rm …`, `echo \&& rm …`,
+  `$(echo \>|cat)`); a pipe after an escaped `>` is spaced (segments() read `\>|` as `>|`); a backquoted command
+  without parentheses is read as `$(…)` with bash's backquote escapes resolved. ESC-1176.
+- A lone `&` nested deeper than MAX_SPLIT_DEPTH substitutions refuses the command (SPLIT_WHY, fail-closed) instead of
+  being kept as written. ESC-1177.
+- The opaque reading also reads a substitution holding a quote as one word: a double-quoted substitution holding a
+  quote of the other kind (`"$(printf "it's")"`) opened a quote for segments() to the end of the line, after any
+  separator (main's own class, fixed here as S1 names quotes as decoys). ESC-1178.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -114,5 +131,17 @@ Known limitations (fail-closed, or no worse than main):
 - Fail-closed: two substitutions holding separators as a command word and its first argument (`$(a;b) $(c;d)`) read
   as main reads a built command word and argument, and are refused (main refuses `$(a) $(b)`).
 - Main's over-blocks HARN-046 unhid: their own story.
+- From round 1 (out of scope or main's own class): the env rule inside a double-quoted substitution
+  (`"$(GIT_CONFIG_GLOBAL=x git commit …)"`, main's class as in HARN-047); a case arm inside `$(…)`; a backquoted command
+  holding parentheses keeps its escapes unresolved on the split reading; main's `find … -exec` over-block, now also
+  after a `&`.
 
 ## Breaker rounds
+- Round 1 · head acb8c1213be00ff6af1b3e33ce6fe010f4e11a64 · 7 fail-open of this story's scope, all open on main (a double parenthesis bash reads as a substitution, a substitution nested in another, an escaped redirection or ampersand before a lone ampersand, an escaped redirection before a pipe, a lone ampersand nested past the depth bound, a quote of the other kind in a double-quoted substitution), 0 regressions, 0 everyday over-blocks, speed within budget: ESC-1174, ESC-1175, ESC-1176, ESC-1177, ESC-1178 · fixed in the commit that records this round
+  - A cold breaker: about 52,700 attacks (a decoy, separator and attack grid, a nesting fuzzer, a token fuzzer, about
+    500 by hand), every head-allowed one through bash 5 with a logging git stub; 889 everyday commands; 33 long-line
+    shapes timed against main; the head against a copy without the per-call memo, 0 differences on 5,820 inputs.
+  - Everyday: the only head-only refusals were main's `find … -exec` class after a `&` (main refuses it alone).
+  - After the fix: the round's 584 damage repros all refused but the out-of-scope classes (the env rule inside a
+    double-quoted substitution, a case arm inside `$(…)`); 0 everyday over-blocks; the worst long line 22.6 s against
+    main's 7.8 s (`eval "$(a;b)" &` repeated, a third split reading's pass), the others at most 15.6 s.

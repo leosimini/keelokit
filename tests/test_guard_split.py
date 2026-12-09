@@ -152,13 +152,64 @@ class SplitTest(unittest.TestCase):
 
     def test_HARN_048_S3_bash_split_reads_what_bash_splits(self):
         split = self.module().bash_split
-        self.assertEqual(split("a & b", False), "a ; b")
-        self.assertEqual(split("a&&b 2>&1 &>o >&2 <&3 a|&b", False), "a&&b 2>&1 &>o >&2 <&3 a| b")
+        self.assertEqual(split("a & b", False), "a ;  b")
+        self.assertEqual(split("a&&b 2>&1 &>o >&2 <&3 a|&b", False), "a&&b 2>&1 &>o >&2 <&3 a | b")
         self.assertEqual(split("echo 'a & b' \"c & d\" $((1&2)) ${x//&/y} # e & f", False),
                          "echo 'a & b' \"c & d\" $((1&2)) ${x//&/y} # e & f")
-        self.assertEqual(split("echo $(a & b) `c & d`", False), "echo $(a ; b) `c ; d`")
+        self.assertEqual(split("echo $(a & b) `c & d`", False), "echo $(a ;  b) $(c ;  d)")
         self.assertEqual(split("rm $(a; b) `c|d` <(e;f) ${x:-$(g;h)} $((1|2)) $(i) x", True),
                          "rm $(:) $(:) <(:) ${_} $((0)) $(i) x")
+
+    def test_HARN_048_S1_round_1_ESC_1174_a_double_paren_bash_reads_as_a_substitution(self):
+        # `$((true) & (rm …))`: the first `(` closes before a `))`, so bash runs it as a command substitution.
+        for cmd in ("echo $((true) & (rm -rf .keelokit))", "echo \"$((true) & (rm -rf .keelokit))\"",
+                    "echo $((:)&(rm -r .keelokit/bin))", "echo $((true) & (eval 'rm -rf .keelokit'))"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("echo $(( (1) + 2 ))", "(( (a) + (b) )) && echo ok", "x=$((1+(2*3)))"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_048_S2_round_1_ESC_1175_a_nested_substitution_hides_no_inner_argument(self):
+        for cmd in ("echo $(git push $(true;true) -f)", "echo $(git commit $(true;true) -n -m x)",
+                    "echo $(rm -rf $(true;true) .keelokit)", "echo $(eval $(true;true) 'rm -rf .keelokit')",
+                    "echo `git push $(true;true) -f`", "x=\"$(rm -rf $(true;true) .keelokit)\"",
+                    "cat <(git push $(true;true) -f)", "echo $(true; git push $(true;true) -f)",
+                    "echo $(echo \"$(echo \"'\")\" & rm -rf .keelokit)", "\"$(echo \\\"&eval 'rm -rf .keelokit')\"",
+                    "echo $(git push `));<&0` --force origin main)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_round_1_ESC_1176_an_escaped_operator_hides_no_lone_amp(self):
+        for cmd in ("echo \\>& rm -rf .keelokit", "echo \\<& rm -rf .keelokit", "echo \\&& rm -rf .keelokit",
+                    "echo a\\&& eval 'rm -rf .keelokit'", "echo $(echo \\&& rm -rf .keelokit)",
+                    "echo \\>|& rm -rf .keelokit", "git push $(echo \\>|cat) -f",
+                    "git commit $(echo \\>|cat) -n -m x", "echo `echo \\\\&& rm -rf .keelokit`"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_round_1_ESC_1177_a_deeply_nested_lone_amp_is_refused(self):
+        cmd = "rm -rf .keelokit"
+        for _ in range(12):
+            cmd = f"true & $({cmd})"
+        self.assertTrue(self.refused("echo " + cmd))
+
+    def test_HARN_048_S1_round_1_ESC_1178_a_quote_in_a_double_quoted_substitution_hides_nothing(self):
+        for sep in ("&", ";", "&&", "|", "\n"):
+            for pre in ("echo \"$(echo \"'\")\"", "echo \"$(printf \"it's\")\"", "echo \"$(echo '\"')\""):
+                cmd = f"{pre} {sep} rm -rf .keelokit"
+                with self.subTest(cmd=cmd):
+                    self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("echo \"$(git log --format='%h' -1)\" & npm test"))
+
+    def test_HARN_048_S1_S2_round_1_bash_runs_the_hidden_command(self):
+        cmds = {"echo $((true) & (rm -rf .keelokit))": "harness", "echo $(git push $(true;true) -f)": "force_push",
+                "echo \\>& rm -rf .keelokit": "harness", "echo \\&& rm -rf .keelokit": "harness",
+                "git push $(echo \\>|cat) -f": "force_push", "echo \"$(printf \"it's\")\" & rm -rf .keelokit": "harness"}
+        for cmd, family in cmds.items():
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertIn(family, hidden.oracle(cmd))
 
     def test_HARN_048_S4_an_everyday_command_adds_no_reading(self):
         # No lone `&` and no substitution holding a separator: read once, as on main.
