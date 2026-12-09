@@ -199,6 +199,16 @@ than the head):
   alone, as round 4 skips the bare ones (a quoted message whose last line ends in a backslash ran into its delimiter
   line there); the command as written, the joined reading and the documents still count. ESC-1167.
 
+Round 6, fixes (the coordinator's final breaker; its patch, applied to both guard copies; additive, never looser
+than the head):
+- Each head branch that drops a word because of the word after it (a spaced close, `f ()`, `f ( )`, `coproc NAME
+  {`) records the words at that point, and harness_removal also judges each recorded list as the command, as
+  before round 5: a quoted close or empty pair as a command's first argument no longer hides its arguments.
+  ESC-1168.
+- Function names take any word bash takes for one (FN_NAME), the spaced-close branch takes any word starting with
+  a close, a glued remainder of a pipe of both streams is stripped, and a named descriptor's brace survives the
+  subshell strip. ESC-1169.
+
 Known limitations (fail-closed, or no worse than main):
 - A `case … in x)` pattern inside `$(…)` (HARN-041 round 21's G1): substitution_commands ends the inner text at the
   pattern's `)`.
@@ -209,6 +219,9 @@ Known limitations (fail-closed, or no worse than main):
 - With extended globs on (off in the shell the hook's commands run in), `@(…)` in an array literal is a word to bash;
   the reading drops the line there anyway (stricter).
 - Main's over-blocks HARN-046 unhid, listed above: their own story.
+- From round 6 (main's own class, or fail-closed): a command after a lone background separator is judged by no
+  rule (main's own class, out of this story's scope, its own story); the case-arm branches can refuse an exotic
+  unquoted substitution followed by a close and a deletion word (fail-closed).
 - From round 5 (main's own class, or fail-closed): main's settings-file class reached inside a substitution (a
   settings read with its errors redirected inside `$(…)`); unended documents whose delimiter line is broken stay
   refused on long lines; a case arm inside `$(…)` (as from round 2).
@@ -277,3 +290,12 @@ Known limitations (fail-closed, or no worse than main):
   - The fix against the head: 0 differences on 80,497 everyday commands; on 28,897 attacks looser on 0 and
     stricter on 320 (all ESC-1166 spellings); 0 differences on 244 long attacks; 558 guard tests OK on both.
   - ESC-1166 (fail-open, open on main) and ESC-1167 (an everyday over-block, 24 of 576 message shapes).
+- Round 6 · head 377a9a9fe29fd56fd5e8b46be376b2038c92609a · 2 findings (the round 5 head branches for a spaced close, `f ()` and `f ( )` drop the command word when its first argument is a quoted close or `()`, so its arguments are never read, which round 5's head did read; function names outside word characters, a later case arm's spaced close glued to its command, a subshell glued to a named descriptor redirection and a pipe of both streams glued to the command still hide a harness deletion) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro re-run with fresh loads of main a95f7f4, 652bb21, the head
+    and the fix; bash deletes the directory in every repro. 1 regression against 652bb21 (ESC-1168), none
+    against main; no everyday over-block.
+  - Speed: worst case fix 27.4 s, head 26.9 s, main 14.5 s (within budget); 2,000 short commands main 18.6 s,
+    fix 19.5 s; the slowest 80 KB shape fix 17.0 s against main 10.8 s.
+  - The fix against the head: 0 looser and 0 stricter on 103,215 everyday commands; 0 looser on 59,869 attacks;
+    0 regressions against main or 652bb21 on the diff, fuzz and grammar corpora; 569 guard tests OK on both.
+  - ESC-1168 (a regression of this story's reading) and ESC-1169 (fail-open, open on main).

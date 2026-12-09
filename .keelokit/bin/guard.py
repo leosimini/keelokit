@@ -1113,7 +1113,12 @@ def harness_removal(cmd: str, comments: bool = False) -> bool:
         main = list(words)
         while main and (main[0] in PREFIXES or ("=" in main[0] and not main[0].startswith("-"))):
             main = main[1:]
-        if harness_words(main) or harness_words(harness_command_words(words), True):
+        alts: list[list[str]] = []
+        if harness_words(main) or harness_words(harness_command_words(words, alts=alts), True):
+            return True
+        # (R6: and each word the head reading dropped on what follows it, `x )`, `f ()`, `f ( )`, read as the command
+        # there, as before R5: shlex leaves no quotes, and `( rm ")" -rf .keelokit )` deletes the harness)
+        if any(harness_words(command_tail(alt), True) for alt in alts):
             return True
     return False
 
@@ -1121,10 +1126,12 @@ def harness_removal(cmd: str, comments: bool = False) -> bool:
 HEAD_SKIP = PREFIXES | {"{", "}", "(", ")", "then", "do", "else", "elif", "if", "while", "until", "!", "time",
                         "builtin", "command", "eval", "exec", "&", "coproc", "-p", "--"}  # LEADING's words and more
 CASE_PATTERN = re.compile(r"\(?[^()]*\)")  # `x)`, `(x)`, `*)`, `a|x)`, (R4) `"a b")`
-FUNCTION_HEAD = re.compile(r"[\w.-]+\(\)\{?")  # `f()`, `f(){`
+# (R6: a function's name is any word bash takes for one, `:()`, `a:b()`, `@x()`, `a/b()`, not only `[\w.-]+`)
+FN_NAME = r"[^\s()<>;&|'\"\\$`={}#!][^\s()<>;&|'\"\\$`={}]*"
+FUNCTION_HEAD = re.compile(FN_NAME + r"\(\)\{?")  # `f()`, `f(){`
 
 
-def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str]:
+def harness_command_words(words: list[str], keep_eval: bool = False, alts: list[list[str]] | None = None) -> list[str]:
     """HARN-047 rounds 1 and 2: the words from the command a segment runs, past a group's or subshell's opener (glued
     too, `(rm`, `!(rm`), reserved words, `!`, `time -p`, `exec`, a case pattern, a function head (`f()`, `f ()`,
     `f(){`, `function f`), the `&` a `|&` leaves, prefixes and assignments: `{ rm …; }`, `if …; then rm …`, `x) rm …;;`
@@ -1141,8 +1148,10 @@ def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str
             rest = re.sub(r"^[^(){}\s]+", "", words[1]) if len(words) > 1 else ""
             words = ([rest] if rest else []) + words[2:]
         elif w == "coproc" and len(words) > 2 and words[2][:1] in "{(":  # `coproc x { rm …; }`: the word and the name
+            if alts is not None:
+                alts.append(words[1:])  # (R6: `coproc rm "()" …` too: the name read as the command there as well)
             words = words[2:]
-        elif w == "coproc" and len(words) > 1 and (m := re.match(r"[\w.-]+(?=[({])", words[1])):  # (R5: `coproc x(rm`)
+        elif w == "coproc" and len(words) > 1 and (m := re.match(FN_NAME + r"(?=[({])", words[1])):  # (R5: `coproc x(rm`)
             words = [words[1][m.end():]] + words[2:]
         elif w == "case" and "in" in words[2:4]:  # `case x in x) rm …`: the word and `in`, then the pattern
             words = words[words.index("in", 2) + 1:]
@@ -1156,31 +1165,44 @@ def harness_command_words(words: list[str], keep_eval: bool = False) -> list[str
         elif m := re.fullmatch(r"(?:[0-9]*|\{\w+\}|&)(?:[<>]+[&|]?)(\S*)", w):  # (round 3: a leading redirection)
             # (R4: its target glued only when a word follows the operator: `>> log rm …`, `>& log`, `<<< x` are spaced)
             words = words[1:] if m.group(1) else words[2:]
-        elif len(words) > 1 and words[1].startswith("()") and re.fullmatch(r"[\w.-]+", w):
+        elif len(words) > 1 and words[1].startswith("()") and re.fullmatch(FN_NAME, w):
+            if alts is not None:
+                alts.append(list(words))  # (R6: `rm "()x" …` too: the word read as the command there as well)
             words = ([words[1][2:]] if words[1][2:] else []) + words[2:]  # (R5: and `f ()(rm …)`)
-        elif len(words) > 2 and words[1] == "(" and words[2].startswith(")") and re.fullmatch(r"[\w.-]+", w):
+        elif len(words) > 2 and words[1] == "(" and words[2].startswith(")") and re.fullmatch(FN_NAME, w):
+            if alts is not None:
+                alts.append(list(words))
             words = ([words[2][1:]] if words[2][1:] else []) + words[3:]  # (R5: `f ( ) { rm …; }`)
         elif w in HEAD_SKIP or FUNCTION_HEAD.fullmatch(w) or ("=" in w and not w.startswith("-")) or \
                 (CASE_PATTERN.fullmatch(w) and len(words) > 1):
             words = words[1:]
-        elif len(words) > 1 and (words[1] == ")" or words[1][:2] in (")(", "){")) and \
-                re.fullmatch(r"[^(){}!`]+|[\w.-]+\(", w):  # (not a substitution's word, `$(cat) )`)
-            # (R5: a word before a spaced close, a case pattern `x | y ) rm …` or a function head `f( ) { rm …; }`)
+        elif len(words) > 1 and words[1].startswith(")") and \
+                re.fullmatch(r"[^(){}!`]+|" + FN_NAME + r"\(", w):  # (not a substitution's word, `$(cat) )`)
+            # (R5: a word before a spaced close, a case pattern `x | y ) rm …` or a function head `f( ) { rm …; }`;
+            # R6: and a close glued to the command, a later arm's `b|a )rm …`, which segments split at its `|`)
+            if alts is not None:
+                alts.append(list(words))
             words = ([words[1][1:]] if words[1][1:] else []) + words[2:]
-        elif m := re.match(r"(?:if|then|else|elif|do|while|until|time|coproc|-p|--|[\w.-]+\(\)\{?)(?=\()", w):
+        elif m := re.match(r"(?:if|then|else|elif|do|while|until|time|coproc|-p|--|" + FN_NAME + r"\(\)\{?)(?=\()", w):
             words = [w[m.end():]] + words[1:]  # (R4: a reserved word or function head glued to a subshell, `then(rm …)`)
         elif w.startswith("()") and len(w) > 2:  # (R5: what `function f()(rm …)` leaves, `()(rm …)`)
             words = [w[2:]] + words[1:]
         elif (m := re.match(r"\(?[^()]*\)", w)) and m.end() < len(w):
             words = [w[m.end():]] + words[1:]  # (R5: a later case arm's pattern glued to its command, `x)rm`, `x)(rm`)
-        elif re.match(r"&[({]", w):  # (R5: `|&(rm …)`)
+        elif w.startswith("&") and len(w) > 1:  # (R5: `|&(rm …)`; R6: and `|&rm …`, a redirection `&>` read above)
             words = [w[1:]] + words[1:]
         elif w[:1] in "({!" and len(w) > 1:
-            words = [w.lstrip("({!")] + words[1:]
+            rest = w.lstrip("(!")  # (R6: a brace that names a descriptor stays, `({fd}>f rm …)`)
+            words = [rest if re.match(r"\{\w+\}[<>]", rest) else w.lstrip("({!")] + words[1:]
             if not words[0]:
                 words = words[1:]
         else:
             break
+    return command_tail(words)
+
+
+def command_tail(words: list[str]) -> list[str]:
+    """harness_command_words' end: words from the first that starts a comment on dropped, and trailing closes."""
     cut = next((k for k, w in enumerate(words) if w.startswith("#")), len(words))
     words = words[:cut]
     while words and re.fullmatch(r"[)}&;|]+", words[-1]):  # (round 2: `( mv a/b /tmp/ )`: the close is no target)

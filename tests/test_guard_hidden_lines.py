@@ -437,6 +437,39 @@ class HiddenLinesTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_047_S6_round_6_ESC_1168_a_quoted_close_as_the_first_argument_hides_nothing(self):
+        # Round 6: round 5's spaced-close branch dropped the command word when its first argument was a quoted close,
+        # so the arguments were never read (652bb21 refused these).
+        for cmd in ("( rm \")\" -rf .keelokit )", "if :; then rm \")\" -rf .keelokit; fi", "! rm \\) -rf .keelokit",
+                    "case a in a) rm \")(\" -rf .keelokit;; esac", "time -p rm \"(\" \")x\" -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_6_ESC_1168_an_empty_pair_as_the_first_argument_hides_nothing(self):
+        for cmd in ("( rm \"()x\" -rf .keelokit )", "( rm \"()\" -rf .keelokit )", "coproc rm \"()\" -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_6_ESC_1169_function_names_outside_word_characters_hide_nothing(self):
+        for cmd in (":() { rm -rf .keelokit; }; :", "a:b() ( rm -rf .keelokit ); a:b", "@x () { rm -rf .keelokit; }; @x",
+                    "a/b( ) { rm -rf .keelokit; }; a/b"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_047_S6_round_6_ESC_1169_a_later_arm_s_spaced_close_glued_to_its_command_hides_nothing(self):
+        self.assertTrue(self.refused("case a in b|a )rm -rf .keelokit;;esac"))
+
+    def test_HARN_047_S6_round_6_ESC_1169_a_subshell_glued_to_a_named_descriptor_hides_nothing(self):
+        self.assertTrue(self.refused("({fd}>f rm -rf .keelokit)"))
+
+    def test_HARN_047_S6_round_6_ESC_1169_a_pipe_of_both_streams_glued_to_the_command_hides_nothing(self):
+        self.assertTrue(self.refused("true|&rm -rf .keelokit"))
+
+    def test_HARN_047_S4_round_6_everyday_names_closes_and_pipes_still_pass(self):
+        for cmd in ("a:b() { echo; }", "echo \"()\" \")\"", "make |& tee log", "exec 3>&1 {fd}>f"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_047_S4_everyday_commands_still_pass(self):
         for cmd in ("arr=(a b \"c d\")\ngit status", "files=($(git ls-files))\necho \"${#files[@]}\"",
                     "declare -a x=(1 2)\necho ok", "arr=(\n  one\n  two # it's\n)\ngit status",
