@@ -6009,6 +6009,7 @@ LONE_AMP = re.compile(r"(?<!(?<!\\)[&<>])&(?![&>])")
 SEPARATOR = re.compile(r"[;\n]|(?<!(?<!\\)>)\||(?<!(?<!\\)[<>])&(?!>)")
 QUOTED_INNER = re.compile(r"[;\n|&'\"]")  # (round 1: a substitution read whole when it holds a separator or a quote)
 SUBST_OPENER = re.compile(r"[$<>]\(|`|\$\{|\$\[")
+PLAIN_RUN = re.compile(r"[^\\$\"'#<>`(|&]+")  # (round 6 speed: characters bash_split copies as they are, one run at once)
 MAX_SPLIT_DEPTH = 8  # nested substitutions read for a lone `&`; deeper, a lone `&` there is refused (fail-closed)
 SPLIT_WHY = ("QA-2: this command nests background jobs in more command substitutions than the guard reads (HARN-048); "
              "write the inner commands as commands of their own")
@@ -6065,6 +6066,13 @@ def paren_matches(cmd: str) -> dict[int, int]:
 
 _FIRST_CLOSE = [False]  # (round 4: the split readings made again with each `${…}` and `$((` substitution ended as
 # bash ends it)
+_DIVERGED = [False]  # (round 6: whether a reading made again took, somewhere, another end than the first pass would)
+
+
+def diverged() -> bool:
+    """Round 6: notes that the readings made again ended something where the first pass would not (always True)."""
+    _DIVERGED[0] = True
+    return True
 
 
 def dollar_brace_end(cmd: str, i: int) -> int:
@@ -6169,13 +6177,18 @@ def dollar_paren_end(text: str, i: int) -> int:
     (fallback_end), as bash counts them for one wherever it is, nested in a `$(…)` or `${…}` too
     (`$(echo $((echo ) $[${y%%]*}] $[)) & rm …`), and so its `$( (` respelling past the text as written, as bash_split
     ends one; any other `$(` by split_subst_end."""
-    return fallback_end(text, i + 1) if text.startswith("$((", i) or (
-        _FIRST_CLOSE[0] is True and text.startswith("$( (", i)) else split_subst_end(text, i + 1)
+    return fallback_end(text, i + 1) if (text.startswith("$((", i) or (
+        _FIRST_CLOSE[0] is True and text.startswith("$( (", i))) and diverged() else split_subst_end(text, i + 1)
 
 
 def split_brace_end(cmd: str, i: int) -> int:
     """brace_end for bash_split and split_subst_end; on the round 4 readings a `${…}` ends as bash ends it."""
-    return dollar_brace_end(cmd, i) if _FIRST_CLOSE[0] and cmd[i] == "{" else brace_end(cmd, i)
+    if _FIRST_CLOSE[0] and cmd[i] == "{":
+        end = dollar_brace_end(cmd, i)
+        if not _DIVERGED[0] and end != brace_end(cmd, i):
+            _DIVERGED[0] = True
+        return end
+    return brace_end(cmd, i)
 
 
 def split_subst_end(text: str, i: int) -> int:
@@ -6187,7 +6200,7 @@ def split_subst_end(text: str, i: int) -> int:
         c = text[i]
         if quote == "'":
             quote = "" if c == "'" else quote
-        elif c == "\\" or (_FIRST_CLOSE[0] and text.startswith("$$", i)):  # (round 4: `$$'\'` is no `$'`)
+        elif c == "\\" or (_FIRST_CLOSE[0] and text.startswith("$$", i) and diverged()):  # (round 4: `$$'\'` is no `$'`)
             i += 1
         elif text.startswith(("${", "$["), i):
             i = split_brace_end(text, i + 1) - 1
@@ -6232,6 +6245,11 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
     out: list[str] = []
     i, n, dq, prev = 0, len(cmd), False, "\n"
     while i < n:
+        if plain := PLAIN_RUN.match(cmd, i):  # (round 6 speed: none of these starts anything below)
+            out.append(plain.group())
+            i = plain.end()
+            prev = cmd[i - 1]
+            continue
         c = cmd[i]
         if c == "\\" or cmd.startswith("$$", i):
             out.append(cmd[i:i + 2])
@@ -6271,7 +6289,7 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
             # written, in the text itself, is a command bash parses, its `${…}` read whole: `$( (echo ${x%%(*}) )
             # ${y%%{*} & rm …`, `$(( $(echo ${x%%(*}) + 1 )) ${y%%{*} & rm …`)
             end = fallback_end(cmd, i + 1) if _FIRST_CLOSE[0] and (cmd.startswith("$((", i) or (
-                _FIRST_CLOSE[0] is True and cmd.startswith("$( (", i))) else split_subst_end(cmd, i + 1)
+                _FIRST_CLOSE[0] is True and cmd.startswith("$( (", i))) and diverged() else split_subst_end(cmd, i + 1)
             kind, start, close = "subst", i + 2, 1
         elif c == "`":
             end, kind, start, close = substitution_end(cmd, i), "subst", i + 1, 1
@@ -6359,9 +6377,8 @@ def written_differs(text: str) -> bool:
     return False
 
 
-def split_more(text: str, again: bool | str = False) -> list[str]:
-    """split_readings for one text (its documents dropped); `again` (round 4): the readings made again; "plain"
-    (round 6): the same readings with every expansion ended as on the first pass, to tell whether they differ."""
+def split_more(text: str, again: bool = False) -> list[str]:
+    """split_readings for one text (its documents dropped); `again` (round 4): the readings made again."""
     if again is True:  # (round 5: the text as written: each `$( (` in it is one bash parses as a command)
         _FIRST_CLOSE[0] = "written"
     try:
@@ -6411,14 +6428,14 @@ def split_readings(readings: list[str], size: int = 0) -> list[str]:
             if "${" in text or "$((" in text or "$$'" in text:  # (round 4: as bash ends them; round 6: whenever one is
                 # written: a pre-check scanning the raw text stopped at a `${` bash never reads, in quotes, backquotes
                 # or a comment, `echo '${'; echo ${y%%{*} & rm …`; a reading equal to one already made is dropped,
-                # and so are all of them when each equals its own made with every expansion ended as on the first
-                # pass: they differ from those only in spelling, each a whole pass of the rules on a long line)
-                _FIRST_CLOSE[0] = True
+                # and so are all of them when none took another end than the first pass would (_DIVERGED): they
+                # differ from those only in spelling, each a whole pass of the rules on a long line)
+                _FIRST_CLOSE[0], _DIVERGED[0] = True, False
                 try:
                     again = split_more(text, True)
                 finally:
                     _FIRST_CLOSE[0] = False
-                if any(t not in more for t in again) and ("$( (" in text or again != split_more(text, "plain")):
+                if _DIVERGED[0] or "$( (" in text:
                     more += again
             for t in more:
                 if t != reading and t not in out:

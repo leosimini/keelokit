@@ -170,6 +170,9 @@ Round 6, fixes (the coordinator's final breaker; its patch, applied to both guar
   in a `$(…)` or a `${…}` too. ESC-1199.
 - split_more gets a third mode, built from the base readings and run only where `written_differs` finds a `$( (`
   that ends elsewhere parsed as a command than by its parentheses: a written `$( (` is parsed as a command. ESC-1200.
+- Speed only, same output: the "again only when it differs" check is now a flag set during the again pass
+  (`_DIVERGED`, wherever it takes another end than the first pass would), and bash_split copies a run of plain
+  characters at once (`PLAIN_RUN`); HARN-046's long-line test is back within 9e3c07f's time on a slow runner.
 
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
