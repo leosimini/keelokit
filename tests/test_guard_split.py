@@ -376,11 +376,36 @@ class SplitTest(unittest.TestCase):
         self.oracle_refused("echo \"${x,, $'\\''}\"&rm -rf .keelokit",
                             "echo \"${line%% $'\\''*}\"&eval 'rm -rf .keelokit'")
 
+    def test_HARN_048_S1_round_6_ESC_1197_a_brace_bash_never_reads_leaves_the_readings_made_again(self):
+        # A `${` in quotes, backquotes or a comment before a bare-brace expansion: the pre-check scanned the raw text
+        # and stopped at it.
+        self.oracle_refused("echo '${'; echo ${y%%{*} & rm -rf .keelokit",
+                            "echo `${`; echo ${z#$(echo ${x%%(*})}&rm -rf .keelokit",
+                            "echo '${x'\necho ${y%%{*} & rm -rf .keelokit")
+
+    def test_HARN_048_S1_round_6_ESC_1198_an_ansi_string_in_a_double_paren_substitution_is_read_whole(self):
+        # A `$((` that is no arithmetic, holding a `$'…'`, or a `${…}` in double quotes, with a quote after a bare-brace
+        # expansion; a pid before a brace opens nothing there.
+        self.oracle_refused(": $((echo a)\"${x:-{[}\" $'\\'')&bash -c 'rm -rf .keelokit'",
+                            ": $((echo a) \"${x:-{}\" \"${y#\"'\"}\" ${z) & find .keelokit -delete",
+                            "rm $(: ; echo $((\"$${\"))) -rf .keelokit #'")
+
+    def test_HARN_048_S1_round_6_ESC_1199_a_double_paren_nested_in_a_substitution_ends_by_its_parentheses(self):
+        # A `$((` nested in a `$(…)` is ended by its parentheses.
+        self.oracle_refused("true $(echo $((echo ) $[${y%%]*}] $[)) & rm -rf .keelokit")
+
+    def test_HARN_048_S2_round_6_ESC_1200_a_written_subshell_substitution_is_parsed_as_a_command(self):
+        # A written `$( (` is parsed as a command, its `${…}` read whole, so the outer command keeps its arguments.
+        self.oracle_refused("rm -rf $( (echo ${x%%({*}) ;:) .keelokit",
+                            "rm $( (echo ${x%%{(*}) |:) -rf .keelokit")
+
     def test_HARN_048_S3_round_4_everyday_braces_and_arithmetic_still_pass(self):
         for cmd in ("echo \"${x:-{a,b}}\"", "echo ${HOME}/{a,b}", "x=${y:-{}}; echo $x", "echo $(( 1+2 )) ${a}",
                     "echo $$ $$x", "ls ${d:-.}/{src,test} & wait", "echo \"$((n+1))\" & echo $!",
                     "v=${VERSION:-$(git describe --tags)} & wait", "echo ${f#$(dirname \"$f\")/} & wait",
-                    "echo $(( $(nproc) * 2 )) & wait", "x=$( (cd sub && pwd) ) & wait", "echo \"${s//$'\\n'/ }\" & wait"):
+                    "echo $(( $(nproc) * 2 )) & wait", "x=$( (cd sub && pwd) ) & wait", "echo \"${s//$'\\n'/ }\" & wait",
+                    "echo '${'; echo ${x:-{}} & wait", "out=$((cd src && ls) | wc -l) & wait",
+                    "rm -f $( (echo ${x%%.*}; :) ).tmp & wait"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 

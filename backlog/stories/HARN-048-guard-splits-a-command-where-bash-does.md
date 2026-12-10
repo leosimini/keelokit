@@ -157,6 +157,20 @@ Round 5, fixes (the coordinator's final breaker; its patch, applied to both guar
   with each inner `$(…)` as bash ends it; a `$( (` written in the text itself is read with split_subst_end
   (`_FIRST_CLOSE` "written" in split_more). ESC-1195.
 
+Round 6, fixes (the coordinator's final breaker; its patch, applied to both guard copies; only adds refusals):
+- first_close_differs is gone: split_readings makes its readings again whenever `${`, `$((` or `$$'` is written (a
+  pre-check scanning the raw text stopped at a `${` bash never reads, in quotes, backquotes or a comment); a reading
+  equal to one already made is dropped, and the again pass is skipped when its readings differ only in spelling
+  from the same readings made with every expansion ended as on the first pass (`split_more(…, "plain")`): without
+  that, HARN-046's long-line test ran past its limit and an 80 KB line main allows was refused at the deadline.
+  ESC-1197.
+- fallback_end reads a `$'…'` whole outside quotes, a `${…}` or `$[…]` whole inside double quotes, and skips `$$`.
+  ESC-1198.
+- `dollar_paren_end` ends a `$((` (and on the respelled readings a `$( (`) by its parentheses wherever it is nested,
+  in a `$(…)` or a `${…}` too. ESC-1199.
+- split_more gets a third mode, built from the base readings and run only where `written_differs` finds a `$( (`
+  that ends elsewhere parsed as a command than by its parentheses: a written `$( (` is parsed as a command. ESC-1200.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -236,3 +250,11 @@ Known limitations (fail-closed, or no worse than main):
     0 regressions on 54,676 differential inputs; 136 realistic long inputs of 16.5 to 100 KB pass, as on main.
   - Speed: 2,000 short commands 12.7 s against main's 14.6 s; heavy lines up to 16 KB 20.0 s against 9.3 s, under
     budget.
+- Round 6 · head 9e3c07ff3ee12bbcb25d0884f9e40213df160d95 · 4 findings (the first-close pre-check scanned the raw text and stopped at an expansion opener that bash never reads, inside quotes, backquotes or a comment, so the readings made again never ran; the fallback end of a non-arithmetic double-paren substitution read an ANSI-C string and a double-quoted expansion differently from bash; a double-paren substitution nested in a command substitution or an expansion was ended by the substitution scanner instead of its parentheses; a written subshell inside a command substitution was ended by its parentheses on the opaque reading where bash parses it as a command) · fixed in the commit that records this round
+  - The coordinator's cold breaker, every repro re-run with fresh loads of main c2860c1, 828c8c9, the head and the
+    fix; bash deletes the directory in every harness repro; main allows every one. ESC-1197 to ESC-1200.
+  - The fix: 0 hits on grids of 17,850, 33,750, 910 and 15,552 inputs; 0 regressions against 828c8c9 on the fuzz
+    seeds; on the full corpus of 90,846, 0 looser and 2,338 stricter, all with bash damage, none main-refused; the
+    everyday corpora (about 30,000) equal to 828c8c9.
+  - Speed: the worst long shape 23.2 s against main's 9.7 s, under budget; 2,000 short commands 18.9 s against
+    16.1 s; the long-input deadline refusals the same as the head's (round 4's class).

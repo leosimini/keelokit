@@ -6088,7 +6088,7 @@ def dollar_brace_end(cmd: str, i: int) -> int:
             if i < 0:
                 return n + 1
         elif c == "`" or cmd.startswith("$(", i):  # (round 5: a `$(…)` as bash ends it, `${z#$(echo ${x%%(*})}`)
-            end = substitution_end(cmd, i) if c == "`" else split_subst_end(cmd, i + 1)
+            end = substitution_end(cmd, i) if c == "`" else dollar_paren_end(cmd, i)
             if end > n or cmd[end - 1] not in ")`":
                 return n + 1
             i = end - 1
@@ -6120,7 +6120,7 @@ def first_close_quote_end(cmd: str, i: int) -> int:
         elif c == '"':
             return i + 1
         elif c == "`" or cmd.startswith("$(", i):  # (round 5: a `$(…)` as bash ends it, `${z#$(echo ${x%%(*})}`)
-            end = substitution_end(cmd, i) if c == "`" else split_subst_end(cmd, i + 1)
+            end = substitution_end(cmd, i) if c == "`" else dollar_paren_end(cmd, i)
             if end > n or cmd[end - 1] not in ")`":
                 return n + 1
             i = end
@@ -6140,10 +6140,16 @@ def fallback_end(text: str, i: int) -> int:
         c = text[i]
         if quote == "'":
             quote = "" if c == "'" else quote
-        elif c == "\\":
+        elif c == "\\" or text.startswith("$$", i):  # (round 6: a pid opens nothing after it, `"$${"`, `$$'\'`)
             i += 1
         elif c == "$" and text[i + 1:i + 2] == "(" and depth:
-            i = split_subst_end(text, i + 1) - 1
+            i = dollar_paren_end(text, i) - 1
+        elif c == "$" and text[i + 1:i + 2] == "'" and not quote:  # (round 6: a `$'…'` whole, as bash reads it here,
+            # `$((echo a)"${x:-{[}" $'\'') & rm …`)
+            i = substitution_end(text, i + 1) - 1
+        elif quote == '"' and text.startswith(("${", "$["), i):  # (round 6: and in double quotes a `${…}` or `$[…]`
+            # whole, its own quotes read, as bash reads them there, `$(( ) "${"'"}" ${) & rm …`)
+            i = split_brace_end(text, i + 1) - 1
         elif c == "`":
             i = substitution_end(text, i) - 1
         elif c in "'\"" and (not quote or quote == c):
@@ -6158,39 +6164,18 @@ def fallback_end(text: str, i: int) -> int:
     return i
 
 
+def dollar_paren_end(text: str, i: int) -> int:
+    """Round 6: the end of the `$(` at text[i] as bash ends it on the readings made again: a `$((` by its parentheses
+    (fallback_end), as bash counts them for one wherever it is, nested in a `$(…)` or `${…}` too
+    (`$(echo $((echo ) $[${y%%]*}] $[)) & rm …`), and so its `$( (` respelling past the text as written, as bash_split
+    ends one; any other `$(` by split_subst_end."""
+    return fallback_end(text, i + 1) if text.startswith("$((", i) or (
+        _FIRST_CLOSE[0] is True and text.startswith("$( (", i)) else split_subst_end(text, i + 1)
+
+
 def split_brace_end(cmd: str, i: int) -> int:
     """brace_end for bash_split and split_subst_end; on the round 4 readings a `${…}` ends as bash ends it."""
     return dollar_brace_end(cmd, i) if _FIRST_CLOSE[0] and cmd[i] == "{" else brace_end(cmd, i)
-
-
-def first_close_differs(text: str) -> bool:
-    """Round 4: whether some `${…}` holding a bare `{` ends elsewhere for bash than for brace_end, or some `$((` bash
-    reads as a substitution ends elsewhere by its parentheses alone than for split_subst_end (`$((:;:) ${x) -f`)."""
-    if "$$'" in text:  # (`$$` then a quote, which split_subst_end read as a `$'…'`)
-        return True
-    i, n = text.find("$(("), len(text)
-    while i >= 0:  # (each once, up to the first one left open: linear on a long line)
-        if arith_end(text, i + 3) is None:
-            if (end := split_subst_end(text, i + 1)) != substitution_end(text, i + 1):
-                return True
-            if end >= n:
-                break
-        i = text.find("$((", i + 3)
-    if "$${" in text or "\\${" in text:  # (round 5: a `{` after `$$` or `\$` opens nothing, `"${x:-$${}" & rm …`;
-        # the count and the scan below both took it for a `${`)
-        return True
-    if text.count("{") <= text.count("${") and "$'" not in text and "$[" not in text and "$(" not in text:
-        # (round 5: a `$'…'`, `$[…]` or `$(…)` inside one is read whole by bash, `"${x,, $'\\''}"&rm …`,
-        # `${z#$(echo ${x%%(*})} & rm …`)
-        return False
-    i, n = text.find("${"), len(text)
-    while i >= 0:  # (each outermost one once: linear on a long line)
-        if (end := brace_end(text, i + 1)) != dollar_brace_end(text, i + 1):
-            return True
-        if end > n:
-            return False
-        i = text.find("${", end)
-    return False
 
 
 def split_subst_end(text: str, i: int) -> int:
@@ -6209,7 +6194,8 @@ def split_subst_end(text: str, i: int) -> int:
         elif text.startswith("$'", i) and not quote:
             i = substitution_end(text, i + 1) - 1
         elif text.startswith("$(", i) or c == "`":
-            i = (split_subst_end(text, i + 1) if c == "$" else substitution_end(text, i)) - 1
+            i = ((dollar_paren_end(text, i) if _FIRST_CLOSE[0] else split_subst_end(text, i + 1)) if c == "$" else
+                 substitution_end(text, i)) - 1
         elif c in "'\"" and (not quote or quote == c):
             quote = "" if quote else c
         elif not quote and c == "(":
@@ -6361,9 +6347,22 @@ SPLIT_LONG_WHY = ("QA-2: this long command needs more readings where bash splits
                   "(HARN-048); split it into shorter commands")
 
 
-def split_more(text: str, again: bool = False) -> list[str]:
-    """split_readings for one text (its documents dropped); `again` (round 4): the readings made again."""
-    if again:  # (round 5: the text as written: each `$( (` in it is one bash parses as a command)
+def written_differs(text: str) -> bool:
+    """Round 6: whether some `$( (` of the text ends elsewhere parsed as a command (split_subst_end) than by its
+    parentheses (fallback_end), as the readings made again end the `$( (` they respell a `$((` as; each once, and an
+    unclosed one counts as differing (linear on a long line)."""
+    i, n = text.find("$( ("), len(text)
+    while i >= 0:
+        if (end := split_subst_end(text, i + 1)) != fallback_end(text, i + 1) or end >= n:
+            return True
+        i = text.find("$( (", i + 4)
+    return False
+
+
+def split_more(text: str, again: bool | str = False) -> list[str]:
+    """split_readings for one text (its documents dropped); `again` (round 4): the readings made again; "plain"
+    (round 6): the same readings with every expansion ended as on the first pass, to tell whether they differ."""
+    if again is True:  # (round 5: the text as written: each `$( (` in it is one bash parses as a command)
         _FIRST_CLOSE[0] = "written"
     try:
         amp = bash_split(text, False) if again or "&" in text or "\\>|" in text else text  # (round 2: `echo \>|rm …`)
@@ -6372,14 +6371,23 @@ def split_more(text: str, again: bool = False) -> list[str]:
         if "`" in text and "\\" in text:  # (round 2: and every backquoted command with its escapes resolved)
             more.append(escaped := bash_split(text, False, escapes=True))
             bases.append(escaped)  # (round 3: its substitutions read whole too, `` `rm \$(a;) .keelokit` ``)
+        written = again is True and "$( (" in text and written_differs(text)
     finally:
-        if again:
+        if again is True:
             _FIRST_CLOSE[0] = True
-    for amp in dict.fromkeys(bases):
+    # (round 6: made again, also with each `$( (` parsed as a command, as one written in the text is, where the
+    # respelled reading ends every `$( (` by its parentheses: `rm -rf $( (echo ${x%%({*}) ;:) .keelokit`)
+    for amp, mode in dict.fromkeys([(t, True) for t in bases] + [(t, "written") for t in bases if written]):
         if not (SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp)):
             continue
-        nested: list[str] = []
-        more += [bash_split(amp, True), bash_split(amp, "inner", collect=nested)]
+        if again is True:
+            _FIRST_CLOSE[0] = mode
+        try:
+            nested: list[str] = []
+            more += [bash_split(amp, True), bash_split(amp, "inner", collect=nested)]
+        finally:
+            if again is True:
+                _FIRST_CLOSE[0] = True
         # (round 2: and each nested substitution's own command, its own nested ones read as nothing, as a
         # substitution of its own: the inner reading emptied a level that held a separator, and with it its
         # arguments, `$(echo $(true; rm -rf $(true;) .keelokit))`)
@@ -6400,12 +6408,18 @@ def split_readings(readings: list[str], size: int = 0) -> list[str]:
     for reading in readings:
         for text in (documents_texts(reading) or (reading,)):
             more = split_more(text)
-            if ("${" in text or "$((" in text or "$$'" in text) and first_close_differs(text):  # (round 4: as bash ends them)
+            if "${" in text or "$((" in text or "$$'" in text:  # (round 4: as bash ends them; round 6: whenever one is
+                # written: a pre-check scanning the raw text stopped at a `${` bash never reads, in quotes, backquotes
+                # or a comment, `echo '${'; echo ${y%%{*} & rm …`; a reading equal to one already made is dropped,
+                # and so are all of them when each equals its own made with every expansion ended as on the first
+                # pass: they differ from those only in spelling, each a whole pass of the rules on a long line)
                 _FIRST_CLOSE[0] = True
                 try:
-                    more += split_more(text, True)
+                    again = split_more(text, True)
                 finally:
                     _FIRST_CLOSE[0] = False
+                if any(t not in more for t in again) and ("$( (" in text or again != split_more(text, "plain")):
+                    more += again
             for t in more:
                 if t != reading and t not in out:
                     out.append(t)
