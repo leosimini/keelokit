@@ -137,6 +137,17 @@ Round 3, fixes (all additive, narrowing this story's own readings, or fail-close
   everyday scripts with `&`, substitutions and comments stay far below it; heredoc documents are dropped before it
   counts. ESC-1188.
 
+Round 4, fixes (the coordinator's final breaker; its patch, applied to both guard copies; additive, or fail-closed):
+- `dollar_brace_end` ends a `${…}` as bash does (nested only by another `${`, quotes, substitutions, `$[…]`,
+  escapes and `$$` skipped); `first_close_differs`, a linear pre-check, has split_readings make its readings again
+  (`split_more(…, again=True)` with `_FIRST_CLOSE`) wherever a `${…}` holding a bare `{` ends elsewhere for bash than
+  for brace_end, or a `$((` that is no arithmetic ends elsewhere by its parentheses alone, or `$$'` is in the text;
+  on those readings `split_brace_end` uses it, such a `$((` (or its `$( (` spelling) is ended by substitution_end, and
+  `$$` is skipped. It only adds readings. ESC-1189, ESC-1190, ESC-1191.
+- Round 3's volume cap counts against the base readings too (max of the command and their sum), and past 16 KB a
+  split reading not begun SPLIT_SECONDS (30 s) into the call refuses the command (SPLIT_LONG_WHY, fail-closed under
+  the 45 s budget): realistic long scripts pass whole. ESC-1192.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -163,8 +174,9 @@ Known limitations (fail-closed, or no worse than main):
 - From round 3 (out of scope, main's own class, or fail-closed): an eval glued to a subshell's open with an
   expansion argument (`(eval $(:) '…')`, main's class with or without a separator; its own story); a command word
   built from a substitution's output; a `\"` bash resolves inside a double-quoted backquote; a backquoted `)` in
-  arithmetic at command position whose subshell the inner reader misreads; a long line (past 16 KB) needing more
-  than eight times its length in split readings is refused (fail-closed, SPLIT_LONG_WHY).
+  arithmetic at command position whose subshell the inner reader misreads.
+- From round 4 (fail-closed, or not realistic): past 16 KB the heaviest split shapes refuse at the 30 s deadline;
+  some syntax-error junk in arithmetic contexts still splits differently from bash.
 - From round 2 (out of scope or main's own class): a target the shell builds (`.keelokit${x#*}`, `.keelokit"$()"`);
   a case arm inside `$(…)`; the env rule inside a double-quoted substitution or backquotes.
 
@@ -198,3 +210,10 @@ Known limitations (fail-closed, or no worse than main):
     backquoted close in arithmetic at command position, and junk glued to a force flag, which git rejects); 0
     everyday over-blocks in the three corpora (4,464 commands) beyond main's `find … -exec` class; the round's slow
     lines refused in about 1 s, and the worst of 92 long-line inputs 29.4 s against main's 15.0 s.
+- Round 4 · head 6851c5a1cc219337e28210320ec3fa2a5ecfba20 · 4 findings (a bare brace inside a parameter expansion was counted as nesting where bash closes the expansion at the first close brace, so what follows was never split; a `$((` that is no arithmetic was split as if an expansion inside it opened something; a PID expansion followed by a quote was read as an ANSI-C string; the long-line cap counted readings per byte and refused realistic long scripts at once) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro re-run with fresh loads of main c2860c1, 01b2155, the head
+    and the fix; bash deletes or moves the directory in every harness repro. ESC-1189 to ESC-1192.
+  - The fix against the head: 0 looser and 34 stricter (all attack probes) on 26,011 inputs; 0 regressions on the
+    diff, fuzz and grammar corpora; 17 everyday `${…{…}` commands equal to main.
+  - Speed: the suites' worst 8.1 s against main's 24.0 s; 2,000 short commands 13.0 s against 15.4 s; realistic long
+    scripts at 17 and 80 KB pass in 4.3 and 19.1 s; the heaviest 80 KB shapes refuse at the 30 s deadline.

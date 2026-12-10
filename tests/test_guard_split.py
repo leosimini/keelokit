@@ -294,19 +294,33 @@ class SplitTest(unittest.TestCase):
         self.assertFalse(self.refused("echo $(( `echo 1` + 2 )) & wait"))
 
     def test_HARN_048_S4_round_3_ESC_1188_a_long_line_of_many_split_readings_is_refused_in_time(self):
-        # Round 3: each split reading is a pass of the rules; past 16 KB, readings past eight times the command refuse
-        # it at once (SPLIT_LONG_WHY), while long everyday scripts still pass.
-        code = ("import sys; sys.argv = ['g']\n"
-                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
-                "print(guard.bash_problem(sys.stdin.read(), []))\n")
+        # Round 3: past 16 KB a long line's split readings are judged while SPLIT_SECONDS of the call are left, then
+        # SPLIT_LONG_WHY refuses it (fail-closed). Round 4 (ESC-1192): the cap is in seconds, not in readings per
+        # byte, so the sink runs out of a budget cut to nothing here while long everyday scripts pass whole.
         sink = "echo ${xK:-a} `aK\\$b` $(c $(d $(e;f))) & echo k # q\n"
         script = "npm run build & pid=$!\necho \"$(date; whoami)\" # it's done\nwait $pid\n"
-        for cmd, refused in ((sink * (80_000 // len(sink)), True), (script * (20_000 // len(script)), False)):
+        deploy = ('set -euo pipefail\nROOT=$(git rev-parse --show-toplevel)\ncd "$ROOT"\n'
+                  'DIR="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"\necho "building $(git rev-parse --short HEAD)"\n'
+                  'for pkg in packages/api packages/web; do\n'
+                  '  (cd "$pkg" && pnpm install --frozen-lockfile && pnpm build) > "logs/$(basename $pkg).log" 2>&1 &\n'
+                  'done\nwait\nnpm run start > server.log 2>&1 &\nSERVER=$!\n'
+                  'curl -sf "http://localhost:3000/health?deep=0" || { echo "server down"; kill $SERVER; exit 1; }\n'
+                  'echo "${CI:-local}"\ndocker run --rm \\\n  -v "$PWD":/app \\\n  -w /app node:20 npm test\n'
+                  'kill $SERVER\n')
+        for cmd, seconds, refused in ((sink * (80_000 // len(sink)), 0, True), (script * (20_000 // len(script)), None, False),
+                                      (deploy * (17_000 // len(deploy) + 1), None, False)):
+            code = ("import sys; sys.argv = ['g']\n"
+                    f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                    + (f"guard.SPLIT_SECONDS = {seconds}\n" if seconds is not None else "")
+                    + "print(guard.bash_problem(sys.stdin.read(), []) or 'None')\n")
             with self.subTest(cmd=cmd[:20]):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=cmd, text=True,
-                                   capture_output=True, timeout=30, env=self.env())
+                                   capture_output=True, timeout=60, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
-                self.assertEqual(r.stdout.strip() != "None", refused, r.stdout)
+                if refused:
+                    self.assertTrue(r.stdout.startswith("QA-2:"), r.stdout)
+                else:
+                    self.assertEqual(r.stdout.strip(), "None")
 
     def test_HARN_048_S1_S2_round_3_bash_runs_the_hidden_command(self):
         cmds = {"echo $(basename ${f%(*}) & rm -rf .keelokit": "harness", "x=`git push \\$(true;) -f`": "force_push",
@@ -315,6 +329,32 @@ class SplitTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
                 self.assertIn(family, hidden.oracle(cmd))
+
+    def test_HARN_048_S1_S2_round_4_ESC_1189_a_bare_brace_in_a_parameter_expansion_hides_nothing(self):
+        # bash closes `${…}` at its first close brace: a bare `{` inside opens nothing.
+        for cmd in ("true ${x:-{[}&rm -rf .keelokit #}", "echo ${x//{/[} & rm -rf .keelokit # }",
+                    "true ${x:-{[} & mv .keelokit k2 #}", "true ${x:-{[} & eval 'rm -rf .keelokit' #}",
+                    "echo ${x:-\"${x:-{[}\"}&bash -c 'rm -rf .keelokit'", "git push '('${x-{[;>} -f",
+                    "rm -rf $(: ${x#{};) .keelokit # }", "rm -rf $(: ${x:-[{};) .keelokit #}",
+                    "rm -rf $(: ${x/{/[};) .keelokit #}"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_round_4_ESC_1190_a_double_paren_that_is_no_arithmetic_hides_nothing(self):
+        for cmd in ("git push $((:;:) ${x) -f", "git push $((:)|${x) --force", "rm -rf $((:;:) ${x) .keelokit",
+                    "mv $((:;:) ${x) .keelokit k2", "eval $((:;:) ${x) 'rm -rf .keelokit'", "git push $((:;:) $[x) -f",
+                    "echo $((:) ${x) & rm -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_round_4_ESC_1191_a_pid_expansion_before_a_quote_is_no_ansi_string(self):
+        self.assertTrue(self.refused("git push $(echo $$'\\';) -f"))
+
+    def test_HARN_048_S3_round_4_everyday_braces_and_arithmetic_still_pass(self):
+        for cmd in ("echo \"${x:-{a,b}}\"", "echo ${HOME}/{a,b}", "x=${y:-{}}; echo $x", "echo $(( 1+2 )) ${a}",
+                    "echo $$ $$x", "ls ${d:-.}/{src,test} & wait", "echo \"$((n+1))\" & echo $!"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
 
     def test_HARN_048_S4_an_everyday_command_adds_no_reading(self):
         # No lone `&` and no substitution holding a separator: read once, as on main.
