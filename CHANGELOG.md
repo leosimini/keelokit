@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The guard splits a command where bash does (HARN-048).** A command after a lone background `&` (`true & …`,
+  glued or after a group) was read by no rule that reads command by command, and a `;`, pipe or newline inside an
+  unquoted `$(…)`, backquotes or arithmetic cut the outer command, so its later arguments (a deletion target, a force
+  flag) were judged as no command's. The guard now also reads the command split where bash splits it. Background
+  jobs, redirections such as `2>&1` and `&>`, `|&`, substitutions such as `$(date; whoami)` and commit or PR heredocs
+  pass as before.
 - **The guard sees every line bash runs (HARN-047).** An array assignment bash rejects (`a=(x ( 'y`) drops the rest
   of its line for bash, which then runs the next lines; the guard read the dropped quote as open and missed every later
   line. It now also reads the command with that line dropped. A quote in a plain document (`cat <<E`) no longer hides
