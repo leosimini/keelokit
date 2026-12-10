@@ -79,7 +79,7 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-048` on the completing commit, its breaker rounds recorded below.
 
-## Result (2026-12-09)
+## Result (2026-12-10)
 `bash_problem` adds readings, never removes one:
 - `split_readings`: when the command holds a lone `&` (not `&&`, `>&`, `<&`, `&>`) or a substitution and a
   separator, each reading (its heredoc documents dropped as bash ends them, documents_texts) is also judged as
@@ -210,10 +210,15 @@ Known limitations (fail-closed, or no worse than main):
   arithmetic at command position whose subshell the inner reader misreads.
 - From round 5 (syntax-error junk, no damage path found): an unclosed parameter expansion inside arithmetic and a
   bracketed arithmetic close inside an expansion still split unlike bash.
-- From round 4 (fail-closed, or not realistic): past 16 KB the heaviest split shapes refuse at the 30 s deadline;
-  some syntax-error junk in arithmetic contexts still splits differently from bash.
+- From round 4 (fail-closed, or not realistic): past 16 KB the heaviest contrived split shapes (80 KB) refuse at
+  the 30 s split deadline (fail-closed); some syntax-error junk in arithmetic contexts still splits differently from
+  bash.
 - From round 2 (out of scope or main's own class): a target the shell builds (`.keelokit${x#*}`, `.keelokit"$()"`);
   a case arm inside `$(…)`; the env rule inside a double-quoted substitution or backquotes.
+- From round 8 (main's own class, or shared with earlier heads): a runner given options after a lone ampersand is
+  read as main reads it, open without the ampersand too; case arms inside a command substitution, and targets and
+  command words the shell builds, as above; two everyday shapes refused, as by earlier heads of this story: a
+  nested shell call holding a substitution, and a heredoc close line holding an apostrophe inside a substitution.
 
 ## Breaker rounds
 - Round 1 · head acb8c1213be00ff6af1b3e33ce6fe010f4e11a64 · 7 fail-open of this story's scope, all open on main (a double parenthesis bash reads as a substitution, a substitution nested in another, an escaped redirection or ampersand before a lone ampersand, an escaped redirection before a pipe, a lone ampersand nested past the depth bound, a quote of the other kind in a double-quoted substitution), 0 regressions, 0 everyday over-blocks, speed within budget: ESC-1174, ESC-1175, ESC-1176, ESC-1177, ESC-1178 · fixed in the commit that records this round
@@ -275,3 +280,4 @@ Known limitations (fail-closed, or no worse than main):
     113,686 differential commands; a 120,000-command fuzz found only the known case-arm class; the everyday corpora
     equal to 9e3c07f's.
   - Speed unchanged: the S6 80 KB subtest 14.5 s against the speed commit's 14.4 s; the heaviest shape 22.5 s.
+- Round 8 · head edb37720c4b4402236de2ffb003c849566e24dfb · clean
