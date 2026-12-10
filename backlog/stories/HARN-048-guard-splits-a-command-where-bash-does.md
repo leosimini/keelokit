@@ -148,6 +148,15 @@ Round 4, fixes (the coordinator's final breaker; its patch, applied to both guar
   split reading not begun SPLIT_SECONDS (30 s) into the call refuses the command (SPLIT_LONG_WHY, fail-closed under
   the 45 s budget): realistic long scripts pass whole. ESC-1192.
 
+Round 5, fixes (the coordinator's final breaker; its patch, applied to both guard copies; only adds refusals):
+- dollar_brace_end reads a `$'…'` whole, and it and the double-quote end it uses end a `$(…)` with split_subst_end
+  (`${z#$(echo ${x%%(*})} & …`). ESC-1193, ESC-1196.
+- first_close_differs always makes the readings again on `$${` or `\${`, and its count gate no longer skips a text
+  holding `$'`, `$[` or `$(`. ESC-1194, ESC-1196.
+- `fallback_end` ends a `$((` that is no arithmetic, or a `$( (`, on the readings made again by its parentheses
+  with each inner `$(…)` as bash ends it; a `$( (` written in the text itself is read with split_subst_end
+  (`_FIRST_CLOSE` "written" in split_more). ESC-1195.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -175,6 +184,8 @@ Known limitations (fail-closed, or no worse than main):
   expansion argument (`(eval $(:) '…')`, main's class with or without a separator; its own story); a command word
   built from a substitution's output; a `\"` bash resolves inside a double-quoted backquote; a backquoted `)` in
   arithmetic at command position whose subshell the inner reader misreads.
+- From round 5 (syntax-error junk, no damage path found): an unclosed parameter expansion inside arithmetic and a
+  bracketed arithmetic close inside an expansion still split unlike bash.
 - From round 4 (fail-closed, or not realistic): past 16 KB the heaviest split shapes refuse at the 30 s deadline;
   some syntax-error junk in arithmetic contexts still splits differently from bash.
 - From round 2 (out of scope or main's own class): a target the shell builds (`.keelokit${x#*}`, `.keelokit"$()"`);
@@ -217,3 +228,11 @@ Known limitations (fail-closed, or no worse than main):
     diff, fuzz and grammar corpora; 17 everyday `${…{…}` commands equal to main.
   - Speed: the suites' worst 8.1 s against main's 24.0 s; 2,000 short commands 13.0 s against 15.4 s; realistic long
     scripts at 17 and 80 KB pass in 4.3 and 19.1 s; the heaviest 80 KB shapes refuse at the 30 s deadline.
+- Round 5 · head 828c8c9304193f582633ed8a15ef324e525547b9 · 4 findings (a substitution inside a parameter expansion, its own expansion holding a parenthesis, was ended where bash does not end it; a brace after a PID expansion or an escaped dollar was counted as an expansion opener by the pre-check; a subshell substitution or a non-arithmetic double parenthesis holding such an expansion was ended by plain parenthesis matching; an ANSI-C string inside a double-quoted expansion was not read whole; in each the command after a lone ampersand was never split out) · fixed in the commit that records this round
+  - The coordinator's final cold breaker, every repro re-run with fresh loads of main c2860c1, 6851c5a, the head
+    and the fix; bash deletes the directory in every repro; none a regression (main, 6851c5a and the head all allow
+    them). ESC-1193 to ESC-1196.
+  - The fix against the head: identical on 23,648 everyday commands; on 1,010 attacks 0 looser and 906 stricter;
+    0 regressions on 54,676 differential inputs; 136 realistic long inputs of 16.5 to 100 KB pass, as on main.
+  - Speed: 2,000 short commands 12.7 s against main's 14.6 s; heavy lines up to 16 KB 20.0 s against 9.3 s, under
+    budget.

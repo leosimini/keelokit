@@ -6078,12 +6078,17 @@ def dollar_brace_end(cmd: str, i: int) -> int:
         if c == "\\" or cmd.startswith("$$", i):
             i += 2
             continue
+        if cmd.startswith("$'", i):  # (round 5: a `$'…'` whole, its escapes read, as bash reads it here, in double
+            # quotes too: `"${x,, $'\\''}"`)
+            if (i := substitution_end(cmd, i + 1)) > n:
+                return n + 1
+            continue
         if c == "'":
             i = cmd.find("'", i + 1)
             if i < 0:
                 return n + 1
-        elif c == "`" or cmd.startswith("$(", i):
-            end = substitution_end(cmd, i if c == "`" else i + 1)
+        elif c == "`" or cmd.startswith("$(", i):  # (round 5: a `$(…)` as bash ends it, `${z#$(echo ${x%%(*})}`)
+            end = substitution_end(cmd, i) if c == "`" else split_subst_end(cmd, i + 1)
             if end > n or cmd[end - 1] not in ")`":
                 return n + 1
             i = end - 1
@@ -6114,8 +6119,8 @@ def first_close_quote_end(cmd: str, i: int) -> int:
             i += 2
         elif c == '"':
             return i + 1
-        elif c == "`" or cmd.startswith("$(", i):
-            end = substitution_end(cmd, i if c == "`" else i + 1)
+        elif c == "`" or cmd.startswith("$(", i):  # (round 5: a `$(…)` as bash ends it, `${z#$(echo ${x%%(*})}`)
+            end = substitution_end(cmd, i) if c == "`" else split_subst_end(cmd, i + 1)
             if end > n or cmd[end - 1] not in ")`":
                 return n + 1
             i = end
@@ -6124,6 +6129,33 @@ def first_close_quote_end(cmd: str, i: int) -> int:
         else:
             i += 1
     return n + 1
+
+
+def fallback_end(text: str, i: int) -> int:
+    """Round 5: substitution_end for a `$((` that is no arithmetic, at the `(` of text[i], as bash ends it: by its
+    parentheses alone (a `${` at its own level opening nothing, `$((:;:) ${x) -f`), but each inner `$(…)` as bash ends
+    it (split_subst_end), `$(( $(echo ${x%%(*}) + 1 ))`."""
+    depth, quote, n = 0, "", len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif c == "$" and text[i + 1:i + 2] == "(" and depth:
+            i = split_subst_end(text, i + 1) - 1
+        elif c == "`":
+            i = substitution_end(text, i) - 1
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        elif not quote and c == "(":
+            depth += 1
+        elif not quote and c == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return i
 
 
 def split_brace_end(cmd: str, i: int) -> int:
@@ -6144,7 +6176,12 @@ def first_close_differs(text: str) -> bool:
             if end >= n:
                 break
         i = text.find("$((", i + 3)
-    if text.count("{") <= text.count("${"):
+    if "$${" in text or "\\${" in text:  # (round 5: a `{` after `$$` or `\$` opens nothing, `"${x:-$${}" & rm …`;
+        # the count and the scan below both took it for a `${`)
+        return True
+    if text.count("{") <= text.count("${") and "$'" not in text and "$[" not in text and "$(" not in text:
+        # (round 5: a `$'…'`, `$[…]` or `$(…)` inside one is read whole by bash, `"${x,, $'\\''}"&rm …`,
+        # `${z#$(echo ${x%%(*})} & rm …`)
         return False
     i, n = text.find("${"), len(text)
     while i >= 0:  # (each outermost one once: linear on a long line)
@@ -6244,8 +6281,11 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
         elif cmd.startswith("$(", i) or (not dq and cmd.startswith(("<(", ">("), i)):
             # (round 4: a `$((` that is no arithmetic bash ends by its parentheses alone, a `${` inside opening nothing)
             # (and so the `$( (` it is respelled as on the split reading)
-            end = substitution_end(cmd, i + 1) if _FIRST_CLOSE[0] and cmd.startswith(("$((", "$( ("), i) else \
-                split_subst_end(cmd, i + 1)
+            # (round 5: by its parentheses and its inner `$(…)` as bash ends them, fallback_end; and a `$( (` as
+            # written, in the text itself, is a command bash parses, its `${…}` read whole: `$( (echo ${x%%(*}) )
+            # ${y%%{*} & rm …`, `$(( $(echo ${x%%(*}) + 1 )) ${y%%{*} & rm …`)
+            end = fallback_end(cmd, i + 1) if _FIRST_CLOSE[0] and (cmd.startswith("$((", i) or (
+                _FIRST_CLOSE[0] is True and cmd.startswith("$( (", i))) else split_subst_end(cmd, i + 1)
             kind, start, close = "subst", i + 2, 1
         elif c == "`":
             end, kind, start, close = substitution_end(cmd, i), "subst", i + 1, 1
@@ -6323,12 +6363,18 @@ SPLIT_LONG_WHY = ("QA-2: this long command needs more readings where bash splits
 
 def split_more(text: str, again: bool = False) -> list[str]:
     """split_readings for one text (its documents dropped); `again` (round 4): the readings made again."""
-    amp = bash_split(text, False) if again or "&" in text or "\\>|" in text else text  # (round 2: `echo \>|rm …`)
-    more = [amp]
-    bases = [amp]
-    if "`" in text and "\\" in text:  # (round 2: and every backquoted command with its escapes resolved)
-        more.append(escaped := bash_split(text, False, escapes=True))
-        bases.append(escaped)  # (round 3: its substitutions read whole too, `` `rm \$(a;) .keelokit` ``)
+    if again:  # (round 5: the text as written: each `$( (` in it is one bash parses as a command)
+        _FIRST_CLOSE[0] = "written"
+    try:
+        amp = bash_split(text, False) if again or "&" in text or "\\>|" in text else text  # (round 2: `echo \>|rm …`)
+        more = [amp]
+        bases = [amp]
+        if "`" in text and "\\" in text:  # (round 2: and every backquoted command with its escapes resolved)
+            more.append(escaped := bash_split(text, False, escapes=True))
+            bases.append(escaped)  # (round 3: its substitutions read whole too, `` `rm \$(a;) .keelokit` ``)
+    finally:
+        if again:
+            _FIRST_CLOSE[0] = True
     for amp in dict.fromkeys(bases):
         if not (SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp)):
             continue

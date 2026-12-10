@@ -350,9 +350,37 @@ class SplitTest(unittest.TestCase):
     def test_HARN_048_S2_round_4_ESC_1191_a_pid_expansion_before_a_quote_is_no_ansi_string(self):
         self.assertTrue(self.refused("git push $(echo $$'\\';) -f"))
 
+    def oracle_refused(self, *cmds: str) -> None:
+        # Round 5: bash closes each expansion where it does, the command after the `&` runs, and the guard refuses it.
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertIn("harness", hidden.oracle(cmd))
+
+    def test_HARN_048_S1_round_5_ESC_1193_a_substitution_inside_a_parameter_expansion_ends_where_bash_ends_it(self):
+        # A `$(…)` inside `${…}` whose own `${…}` holds a parenthesis.
+        self.oracle_refused("echo ${z#$(echo ${x%%(*})} & rm -rf .keelokit",
+                            "echo ${z%$(basename ${f%(*})} & eval 'rm -rf .keelokit'")
+
+    def test_HARN_048_S1_round_5_ESC_1194_a_brace_after_a_pid_or_an_escaped_dollar_opens_nothing(self):
+        # A `{` after `$$` or `\$`, which the bare-brace count took for a `${`.
+        self.oracle_refused('echo "${x:-$${}" & rm -rf .keelokit', "echo ${x//$${}&rm -rf .keelokit #}")
+
+    def test_HARN_048_S1_round_5_ESC_1195_a_subshell_or_double_paren_substitution_ends_where_bash_ends_it(self):
+        # A `$( (` or a `$((` that is no arithmetic, whose `${…}` holds a parenthesis beside a bare brace elsewhere.
+        self.oracle_refused("echo $( (echo ${x%%(*}) ) ${y%%{*} & rm -rf .keelokit",
+                            "echo $(( $(echo ${x%%(*}) + 1 )) ${y%%{*} & rm -rf .keelokit")
+
+    def test_HARN_048_S1_round_5_ESC_1196_an_ansi_string_in_a_double_quoted_expansion_is_read_whole(self):
+        # A `$'…'` holding a quote inside a double-quoted `${…}`.
+        self.oracle_refused("echo \"${x,, $'\\''}\"&rm -rf .keelokit",
+                            "echo \"${line%% $'\\''*}\"&eval 'rm -rf .keelokit'")
+
     def test_HARN_048_S3_round_4_everyday_braces_and_arithmetic_still_pass(self):
         for cmd in ("echo \"${x:-{a,b}}\"", "echo ${HOME}/{a,b}", "x=${y:-{}}; echo $x", "echo $(( 1+2 )) ${a}",
-                    "echo $$ $$x", "ls ${d:-.}/{src,test} & wait", "echo \"$((n+1))\" & echo $!"):
+                    "echo $$ $$x", "ls ${d:-.}/{src,test} & wait", "echo \"$((n+1))\" & echo $!",
+                    "v=${VERSION:-$(git describe --tags)} & wait", "echo ${f#$(dirname \"$f\")/} & wait",
+                    "echo $(( $(nproc) * 2 )) & wait", "x=$( (cd sub && pwd) ) & wait", "echo \"${s//$'\\n'/ }\" & wait"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
