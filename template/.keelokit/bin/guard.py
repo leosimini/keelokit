@@ -6063,6 +6063,35 @@ def paren_matches(cmd: str) -> dict[int, int]:
     return out
 
 
+def split_subst_end(text: str, i: int) -> int:
+    """HARN-048 round 3: substitution_end for the `(` of a `$(…)` or process substitution at text[i], as bash ends it:
+    also past a `${…}`, `$[…]` or `$'…'` whole, whose parentheses close nothing (`$(basename ${f%(*})`); the
+    shared substitution_end is left as it is."""
+    depth, quote, n = 0, "", len(text)
+    while i < n:
+        c = text[i]
+        if quote == "'":
+            quote = "" if c == "'" else quote
+        elif c == "\\":
+            i += 1
+        elif text.startswith(("${", "$["), i):
+            i = brace_end(text, i + 1) - 1
+        elif text.startswith("$'", i) and not quote:
+            i = substitution_end(text, i + 1) - 1
+        elif text.startswith("$(", i) or c == "`":
+            i = (split_subst_end(text, i + 1) if c == "$" else substitution_end(text, i)) - 1
+        elif c in "'\"" and (not quote or quote == c):
+            quote = "" if quote else c
+        elif not quote and c == "(":
+            depth += 1
+        elif not quote and c == ")":
+            depth -= 1
+            if not depth:
+                return i + 1
+        i += 1
+    return i
+
+
 def arith_end(cmd: str, j: int) -> int | None:
     """HARN-048 round 1: where an arithmetic `$((`/`((` whose inside starts at cmd[j] ends (the index after its `))`),
     or None where bash reads it as a substitution or subshells instead: a `)` that closes its first `(` and is not
@@ -6116,10 +6145,11 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
         kind = ""
         if cmd.startswith("$[", i):
             end, kind, start, close = brace_end(cmd, i + 1), "arith", i + 2, 1
-        elif cmd.startswith("$((", i) and (end := arith_end(cmd, i + 3)) is not None:
+        elif cmd.startswith("$((", i) and (end := arith_end(cmd, i + 3)) is not None and \
+                (opaque or "`" not in cmd[i + 3:end]):  # (round 3: a backquoted `)` makes it a substitution to bash)
             kind, start, close = "arith", i + 3, 2
         elif cmd.startswith("$(", i) or (not dq and cmd.startswith(("<(", ">("), i)):
-            end, kind, start, close = substitution_end(cmd, i + 1), "subst", i + 2, 1
+            end, kind, start, close = split_subst_end(cmd, i + 1), "subst", i + 2, 1
         elif c == "`":
             end, kind, start, close = substitution_end(cmd, i), "subst", i + 1, 1
         elif cmd.startswith("${", i):
@@ -6131,6 +6161,8 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
                 out.append(cmd[i:])
                 break
             inner = cmd[start:end - close]
+            if opaque == "inner" and depth >= MAX_SPLIT_DEPTH and SEPARATOR.search(inner):
+                raise TooDeep(cmd)  # (round 3: a separator nested deeper than the bound, fail-closed)
             if opaque == "inner" and depth < MAX_SPLIT_DEPTH:
                 inner = bash_split(inner, "inner", kind == "subst", depth + 1, collect)
                 if depth and kind == "subst" and collect is not None:
@@ -6156,9 +6188,11 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
                 opener, closer = cmd[i:start], cmd[end - close:end]
                 if cmd.startswith("$((", i) and kind == "subst":
                     opener, inner = "$( (", inner[1:]
-                elif c == "`" and (escapes or not re.search(r"[()'\"]", inner)) and substitution_end(
-                        f"$({(plain := re.sub(r'\\([\\`$])', r'\1', inner))})", 1) == len(plain) + 3:
-                    opener, closer, inner = "$(", ")", plain  # (round 1: as `$(…)`, bash's escapes resolved)
+                elif c == "`" and (escapes or not re.search(r"[()'\"]", inner)) and (whole := next(
+                        (t for t in (re.sub(r'\\([\\`$])', r'\1', inner),) for t in (t, t + " ")
+                         if split_subst_end(f"$({t}).", 1) == len(t) + 3), None)) is not None:
+                    # (round 1: as `$(…)`, bash's escapes resolved; round 3: a last lone backslash kept as a word)
+                    opener, closer, inner = "$(", ")", whole
                 out.append(opener + bash_split(inner, False, kind == "subst", depth + 1, None, escapes) + closer)
             i, prev = end, "a"
             continue
@@ -6180,18 +6214,30 @@ def bash_split(cmd: str, opaque: bool | str, amp: bool = True, depth: int = 0, c
     return "".join(out)
 
 
-def split_readings(readings: list[str]) -> list[str]:
+MAX_SPLIT_LINE = 16_384  # longer, and split readings past MAX_SPLIT_VOLUME times the command refuse it (round 3)
+MAX_SPLIT_VOLUME = 8
+SPLIT_LONG_WHY = ("QA-2: this long command needs more readings where bash splits it than the guard reads in its budget "
+                  "(HARN-048); split it into shorter commands")
+
+
+def split_readings(readings: list[str], size: int = 0) -> list[str]:
     """HARN-048: each reading (its heredoc documents dropped as bash ends them, documents_texts) split where bash
     splits it (bash_split): a lone `&` as `;`, and then also each substitution holding a separator or a quote as one
-    word, from the outermost and from the innermost."""
+    word, from the outermost and from the innermost. Round 3: on a command of `size` past MAX_SPLIT_LINE, readings
+    past MAX_SPLIT_VOLUME times it raise TooLong (each is a pass of the rules; fail-closed)."""
     out: list[str] = []
+    volume = 0
     for reading in readings:
         for text in (documents_texts(reading) or (reading,)):
             amp = bash_split(text, False) if "&" in text or "\\>|" in text else text  # (round 2: `echo \>|rm …`)
             more = [amp]
+            bases = [amp]
             if "`" in text and "\\" in text:  # (round 2: and every backquoted command with its escapes resolved)
-                more.append(bash_split(text, False, escapes=True))
-            if SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp):
+                more.append(escaped := bash_split(text, False, escapes=True))
+                bases.append(escaped)  # (round 3: its substitutions read whole too, `` `rm \$(a;) .keelokit` ``)
+            for amp in dict.fromkeys(bases):
+                if not (SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp)):
+                    continue
                 nested: list[str] = []
                 more += [bash_split(amp, True), bash_split(amp, "inner", collect=nested)]
                 # (round 2: and each nested substitution's own command, its own nested ones read as nothing, as a
@@ -6199,8 +6245,17 @@ def split_readings(readings: list[str]) -> list[str]:
                 # arguments, `$(echo $(true; rm -rf $(true;) .keelokit))`)
                 if nested:
                     more.append("\n".join(f": $({t})" for t in dict.fromkeys(nested)))
-            out += [t for t in more if t != reading and t not in out]
+            for t in more:
+                if t != reading and t not in out:
+                    out.append(t)
+                    volume += len(t)
+                    if size > MAX_SPLIT_LINE and volume > MAX_SPLIT_VOLUME * size:
+                        raise TooLong(t)
     return out
+
+
+class TooLong(Exception):
+    """HARN-048 round 3: split readings past the budget of a long command."""
 
 
 def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> str | None:
@@ -6316,9 +6371,11 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
         # substitution holding a separator (or a quote, round 1), the rules read the command as bash runs it; any
         # refusal counts
         try:
-            readings += [t for t in split_readings(readings) if t not in readings]
+            readings += [t for t in split_readings(readings, len(cmd)) if t not in readings]
         except (TooDeep, RecursionError):
             return SPLIT_WHY
+        except TooLong:
+            return SPLIT_LONG_WHY
     for reading in readings:
         if why := reading_problem(reading, cmd, allow, depth):
             return why

@@ -124,6 +124,19 @@ Round 2, fixes (all additive or narrowing this story's own readings):
 - The split reading is also made for an escaped `>` before a pipe (`echo \>|rm …`), which it spaces; and the depth
   bound refuses only a lone `&`. ESC-1183.
 
+Round 3, fixes (all additive, narrowing this story's own readings, or fail-closed):
+- `split_subst_end`: bash_split ends a `$(…)` or process substitution reading a `${…}`, `$[…]` or `$'…'` whole, whose
+  parentheses close nothing (`$(basename ${f%(*}) & rm …`); the shared substitution_end is left as it is. ESC-1184.
+- The opaque and inner readings are also built from the escapes reading (`` `rm \$(a;) .keelokit` ``), and a
+  backquoted command whose last backslash would escape the close is read with it as a word. ESC-1185.
+- The inner reading refuses a separator nested deeper than MAX_SPLIT_DEPTH (SPLIT_WHY). ESC-1186.
+- A `$((` whose text holds a backquote is read as a substitution on the split reading (a backquoted `)` makes it one
+  to bash). ESC-1187.
+- Past MAX_SPLIT_LINE (16 KB), split readings longer in all than MAX_SPLIT_VOLUME (8) times the command refuse it
+  at once (SPLIT_LONG_WHY, fail-closed): each is a pass of the rules, and every base reading got its own. Long
+  everyday scripts with `&`, substitutions and comments stay far below it; heredoc documents are dropped before it
+  counts. ESC-1188.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -147,6 +160,11 @@ Known limitations (fail-closed, or no worse than main):
   (`"$(GIT_CONFIG_GLOBAL=x git commit …)"`, main's class as in HARN-047); a case arm inside `$(…)`; a backquoted command
   holding parentheses keeps its escapes unresolved on the split reading (round 2 resolves them wherever the command
   reads whole); main's `find … -exec` over-block, now also after a `&`.
+- From round 3 (out of scope, main's own class, or fail-closed): an eval glued to a subshell's open with an
+  expansion argument (`(eval $(:) '…')`, main's class with or without a separator; its own story); a command word
+  built from a substitution's output; a `\"` bash resolves inside a double-quoted backquote; a backquoted `)` in
+  arithmetic at command position whose subshell the inner reader misreads; a long line (past 16 KB) needing more
+  than eight times its length in split readings is refused (fail-closed, SPLIT_LONG_WHY).
 - From round 2 (out of scope or main's own class): a target the shell builds (`.keelokit${x#*}`, `.keelokit"$()"`);
   a case arm inside `$(…)`; the env rule inside a double-quoted substitution or backquotes.
 
@@ -169,3 +187,14 @@ Known limitations (fail-closed, or no worse than main):
     shell builds, case arms inside `$(…)`, the env rule inside double-quoted substitutions), and never looser than
     4af32d5; 0 everyday over-blocks beyond main's `find … -exec` class; 30 KB of unclosed parentheses decided at
     once; the worst long line 21.7 s against main's 8.6 s.
+- Round 3 · head 01b2155a009882059f78d5cbf92d31dd8ddad65f · 1 speed finding (an 80 KB line mixing expansions, backquotes, nested substitutions, a lone ampersand and a comment took about 50 s against main's 10, every base reading getting its own split readings), 4 fail-open of this story's scope (a parenthesis inside a brace or arithmetic expansion in a substitution, an escaped substitution in backquotes, a separator nested past the bound, a backquoted close in arithmetic), 0 regressions against main or 4af32d5, 0 everyday over-blocks: ESC-1184, ESC-1185, ESC-1186, ESC-1187, ESC-1188 · fixed in the commit that records this round
+  - A cold breaker: about 108,000 attacks (a paren-matcher fuzzer, a grammar fuzzer of nested substitutions, quotes,
+    escapes, comments and heredocs, a backquote-escape grid, a nested-level grid, about 200 by hand, and the earlier
+    rounds' 3,857 repros), every head-allowed one through bash 5 with a logging git stub; 1,535 new everyday
+    commands plus the earlier 2,929.
+  - After the fix: 7,240 repros and grids of the three rounds never looser than main or 01b2155; all refused but the
+    out-of-scope classes (targets and command words the shell builds, an eval glued to a subshell's open, case arms
+    inside `$(…)`, the env rule inside double-quoted substitutions, a `\"` in a double-quoted backquote, a
+    backquoted close in arithmetic at command position, and junk glued to a force flag, which git rejects); 0
+    everyday over-blocks in the three corpora (4,464 commands) beyond main's `find … -exec` class; the round's slow
+    lines refused in about 1 s, and the worst of 92 long-line inputs 29.4 s against main's 15.0 s.

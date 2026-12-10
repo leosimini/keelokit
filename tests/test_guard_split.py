@@ -263,6 +263,59 @@ class SplitTest(unittest.TestCase):
                 self.assertTrue(self.refused(cmd))
                 self.assertIn(family, hidden.oracle(cmd))
 
+    def test_HARN_048_S1_S2_round_3_ESC_1184_a_brace_s_parenthesis_ends_no_substitution(self):
+        # bash reads `${…}` and `$[…]` whole inside `$(…)`: their parentheses close and open nothing.
+        for cmd in ("echo $(basename ${f%(*}) & rm -rf .keelokit", "echo $(echo ${x#(}) & mv .keelokit k",
+                    "echo $(echo $[ ( ]) & rm -rf .keelokit", "rm -rf $(true ${x#)} ;) .keelokit",
+                    "git push $(true ${x#)} ;) --force", "git commit $(true ${x#(} ;) -n -m m"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("echo $(basename ${f%.*}) & echo ${x//(/[}"))
+
+    def test_HARN_048_S2_round_3_ESC_1185_an_escaped_substitution_in_backquotes_keeps_the_arguments(self):
+        for cmd in ("echo `rm -rf \\$(true;) .keelokit`", "x=`git push \\$(true;) -f`",
+                    "x=`git commit -m m \\$(true;) -n`", "echo `eval \\$(true;) 'rm -rf .keelokit'`",
+                    "x=$(`mv \\`true;\\` .keelokit k`)", "echo \"`git push origin \\`true;\\` --force`\"",
+                    "echo \"`rm -rf \\$(true;) .keelokit`\"", "x=`eval \\$(true|true) 'rm -rf .keelokit' \\\\`"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S2_round_3_ESC_1186_a_separator_nested_past_the_bound_is_refused(self):
+        for inner in ("rm -rf $(true;) .keelokit", "git push $(true;) -f", "mv $(true;) .keelokit k"):
+            cmd = "echo " + "$(: x " * 8 + f"$({inner})" + ")" * 8
+            with self.subTest(cmd=inner):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_048_S1_round_3_ESC_1187_a_backquoted_close_in_arithmetic_makes_a_substitution(self):
+        for cmd in ("echo $((true `))` & rm -rf .keelokit))", "echo $(( (true `)`) & rm -rf .keelokit))",
+                    "echo \"$((true `))` & mv .keelokit k))\""):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertFalse(self.refused("echo $(( `echo 1` + 2 )) & wait"))
+
+    def test_HARN_048_S4_round_3_ESC_1188_a_long_line_of_many_split_readings_is_refused_in_time(self):
+        # Round 3: each split reading is a pass of the rules; past 16 KB, readings past eight times the command refuse
+        # it at once (SPLIT_LONG_WHY), while long everyday scripts still pass.
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "print(guard.bash_problem(sys.stdin.read(), []))\n")
+        sink = "echo ${xK:-a} `aK\\$b` $(c $(d $(e;f))) & echo k # q\n"
+        script = "npm run build & pid=$!\necho \"$(date; whoami)\" # it's done\nwait $pid\n"
+        for cmd, refused in ((sink * (80_000 // len(sink)), True), (script * (20_000 // len(script)), False)):
+            with self.subTest(cmd=cmd[:20]):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=cmd, text=True,
+                                   capture_output=True, timeout=30, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+                self.assertEqual(r.stdout.strip() != "None", refused, r.stdout)
+
+    def test_HARN_048_S1_S2_round_3_bash_runs_the_hidden_command(self):
+        cmds = {"echo $(basename ${f%(*}) & rm -rf .keelokit": "harness", "x=`git push \\$(true;) -f`": "force_push",
+                "echo $((true `))` & rm -rf .keelokit))": "harness"}
+        for cmd, family in cmds.items():
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertIn(family, hidden.oracle(cmd))
+
     def test_HARN_048_S4_an_everyday_command_adds_no_reading(self):
         # No lone `&` and no substitution holding a separator: read once, as on main.
         guard = self.module()
