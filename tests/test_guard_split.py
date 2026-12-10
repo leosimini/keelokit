@@ -399,13 +399,24 @@ class SplitTest(unittest.TestCase):
         self.oracle_refused("rm -rf $( (echo ${x%%({*}) ;:) .keelokit",
                             "rm $( (echo ${x%%{(*}) |:) -rf .keelokit")
 
+    def test_HARN_048_S1_S2_round_7_ESC_1201_a_pid_before_a_bracket_or_paren_opens_nothing(self):
+        # `$$[` or `$$(` inside a `$(…)`: a pid then a plain bracket or parenthesis, no substitution.
+        self.oracle_refused("rm -rf $(echo $$[;:) .keelokit", "echo $(echo $$[)& rm -rf .keelokit",
+                            "rm -rf $(echo \"$$(\";:) .keelokit", "rm $(echo $$[;:) -rf .keelokit")
+
+    def test_HARN_048_S2_round_7_ESC_1202_a_written_subshell_beside_a_double_paren_ends_where_bash_ends_both(self):
+        # A written `$( (` beside a `$((` that is no arithmetic: one reading ends both where bash does.
+        self.oracle_refused("rm -rf $((:;:) ${x) $( (echo ${x%%({*}) ;:) .keelokit",
+                            "rm -rf $(echo $( (echo ${x%%(*}) )) $((:;:) ${x) .keelokit")
+
     def test_HARN_048_S3_round_4_everyday_braces_and_arithmetic_still_pass(self):
         for cmd in ("echo \"${x:-{a,b}}\"", "echo ${HOME}/{a,b}", "x=${y:-{}}; echo $x", "echo $(( 1+2 )) ${a}",
                     "echo $$ $$x", "ls ${d:-.}/{src,test} & wait", "echo \"$((n+1))\" & echo $!",
                     "v=${VERSION:-$(git describe --tags)} & wait", "echo ${f#$(dirname \"$f\")/} & wait",
                     "echo $(( $(nproc) * 2 )) & wait", "x=$( (cd sub && pwd) ) & wait", "echo \"${s//$'\\n'/ }\" & wait",
                     "echo '${'; echo ${x:-{}} & wait", "out=$((cd src && ls) | wc -l) & wait",
-                    "rm -f $( (echo ${x%%.*}; :) ).tmp & wait"):
+                    "rm -f $( (echo ${x%%.*}; :) ).tmp & wait", "echo \"pid $$ (main)\" & wait",
+                    "x=$(echo $$) & wait"):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 

@@ -6377,6 +6377,18 @@ def written_differs(text: str) -> bool:
     return False
 
 
+def dparen_differs(text: str) -> bool:
+    """Round 7: whether some `$((` of the text ends elsewhere by its parentheses (fallback_end) than parsed as a
+    command (split_subst_end), as the written readings end the `$( (` they respell one that is no arithmetic as; each
+    once, and an unclosed one counts as differing (linear on a long line)."""
+    i, n = text.find("$(("), len(text)
+    while i >= 0:
+        if (end := split_subst_end(text, i + 1)) != fallback_end(text, i + 1) or end >= n:
+            return True
+        i = text.find("$((", i + 3)
+    return False
+
+
 def split_more(text: str, again: bool = False) -> list[str]:
     """split_readings for one text (its documents dropped); `again` (round 4): the readings made again."""
     if again is True:  # (round 5: the text as written: each `$( (` in it is one bash parses as a command)
@@ -6389,12 +6401,17 @@ def split_more(text: str, again: bool = False) -> list[str]:
             more.append(escaped := bash_split(text, False, escapes=True))
             bases.append(escaped)  # (round 3: its substitutions read whole too, `` `rm \$(a;) .keelokit` ``)
         written = again is True and "$( (" in text and written_differs(text)
+        raw = written and "$((" in text and dparen_differs(text)
     finally:
         if again is True:
             _FIRST_CLOSE[0] = True
     # (round 6: made again, also with each `$( (` parsed as a command, as one written in the text is, where the
     # respelled reading ends every `$( (` by its parentheses: `rm -rf $( (echo ${x%%({*}) ;:) .keelokit`)
-    for amp, mode in dict.fromkeys([(t, True) for t in bases] + [(t, "written") for t in bases if written]):
+    # (round 7: and, there, the text itself, its `$((` not respelled: each written `$( (` parsed as a command and each
+    # `$((` that is no arithmetic ended by its parentheses in the same reading, where the respelled readings end both
+    # alike, `rm -rf $((:;:) ${x) $( (echo ${x%%({*}) ;:) .keelokit`)
+    for amp, mode in dict.fromkeys([(t, True) for t in bases] + [(t, "written") for t in bases if written] +
+                                   ([(text, "written")] if raw else [])):
         if not (SUBST_OPENER.search(amp) and QUOTED_INNER.search(amp)):
             continue
         if again is True:
@@ -6425,9 +6442,12 @@ def split_readings(readings: list[str], size: int = 0) -> list[str]:
     for reading in readings:
         for text in (documents_texts(reading) or (reading,)):
             more = split_more(text)
-            if "${" in text or "$((" in text or "$$'" in text:  # (round 4: as bash ends them; round 6: whenever one is
-                # written: a pre-check scanning the raw text stopped at a `${` bash never reads, in quotes, backquotes
-                # or a comment, `echo '${'; echo ${y%%{*} & rm …`; a reading equal to one already made is dropped,
+            if "${" in text or "$((" in text or "$$'" in text or "$$[" in text or "$$(" in text:  # (round 4: as bash
+                # ends them; round 7: and a `$$[` or `$$(`, a pid then a plain `[` or `(` that split_subst_end reads as
+                # a `$[…]` or `$(…)` on the first pass, `rm -rf $(echo $$[;:) .keelokit`, `rm -rf $(echo "$$(";:) …`;
+                # round 6: whenever one is written: a pre-check scanning the raw text stopped at a `${` bash never
+                # reads, in quotes, backquotes or a comment, `echo '${'; echo ${y%%{*} & rm …`; a reading equal to one
+                # already made is dropped,
                 # and so are all of them when none took another end than the first pass would (_DIVERGED): they
                 # differ from those only in spelling, each a whole pass of the rules on a long line)
                 _FIRST_CLOSE[0], _DIVERGED[0] = True, False

@@ -174,6 +174,13 @@ Round 6, fixes (the coordinator's final breaker; its patch, applied to both guar
   (`_DIVERGED`, wherever it takes another end than the first pass would), and bash_split copies a run of plain
   characters at once (`PLAIN_RUN`); HARN-046's long-line test is back within 9e3c07f's time on a slow runner.
 
+Round 7, fixes (the coordinator's final breaker; its patch, applied to both guard copies; only adds readings):
+- The readings are also made again when the text holds `$$[` or `$$(` (a pid then a plain bracket or parenthesis,
+  read as an opener on the first pass); the `$$` skip sets the divergence flag, so they are kept. ESC-1201.
+- split_more gets one more written reading built from the text itself, its `$((` not respelled, gated by
+  written_differs and the new `dparen_differs`: a written `$( (` and a `$((` that is no arithmetic each end where
+  bash ends them in one reading. ESC-1202.
+
 Other places where bash and segments() split differently, classified:
 - `|&` (a pipe of both streams): segments() split at the pipe and left the `&` glued to the next command; the split
   reading reads it as a pipe (fixed).
@@ -261,3 +268,10 @@ Known limitations (fail-closed, or no worse than main):
     everyday corpora (about 30,000) equal to 828c8c9.
   - Speed: the worst long shape 23.2 s against main's 9.7 s, under budget; 2,000 short commands 18.9 s against
     16.1 s; the long-input deadline refusals the same as the head's (round 4's class).
+- Round 7 · head 8e5eb58fd593a7f476335ac42eeee432af2caa17 · 2 findings (a pid followed by a plain bracket or parenthesis inside a command substitution was read as an arithmetic or command substitution opener on the first pass, and the readings made again did not run on it, so the substitution swallowed the rest of the line; a written subshell beside a double-paren substitution that is no arithmetic was ended alike in every reading made again, so no reading ended both where bash does and the outer command lost its later arguments) · fixed in the commit that records this round
+  - The coordinator's cold breaker, every repro re-run with fresh loads of main, 9e3c07f, 8e5eb58 and the fix; bash
+    deletes the directory in every harness repro; main allows every one. ESC-1201 and ESC-1202.
+  - The fix: verdicts equal to the breaker's own fix on 91,336 corpus commands; 0 regressions against main on
+    113,686 differential commands; a 120,000-command fuzz found only the known case-arm class; the everyday corpora
+    equal to 9e3c07f's.
+  - Speed unchanged: the S6 80 KB subtest 14.5 s against the speed commit's 14.4 s; the heaviest shape 22.5 s.
