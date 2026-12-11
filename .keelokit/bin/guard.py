@@ -247,8 +247,8 @@ GIT_NO_HOOKS = [
 # and no `-…n` flag costs no scan per word (HARN-039 round 1; the scan is the same where the flag is there).
 GIT_NO_HOOKS_NEEDS = {"QA-2: `commit -n` skips the git hooks": re.compile(r"\s-[aeiopqsvz]*n")}
 _GIT_ARGS = re.compile(GIT_ARGS)
-# The run of git's own options and redirections after a `git` (GIT's loop, possessive: each piece has one reading).
-GIT_RUN = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT_REDIRECT})*+"
+# One piece of the run of git's own options and redirections after a `git` (GIT's loop: each piece has one reading).
+GIT_PIECE = rf"(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT_REDIRECT})"
 
 
 @functools.lru_cache(maxsize=64)
@@ -262,26 +262,27 @@ def _git_rule_parts(pattern: str) -> tuple | None:
     if GIT_ARGS in pattern:
         head, body = pattern.split(GIT_ARGS, 1)
         cut = (re.compile(head), re.compile(flags + GIT_ARGS + body))
-    return re.compile(flags + r"\bgit"), re.compile(flags + GIT_RUN), re.compile(pattern), cut
+    return re.compile(flags + r"\bgit"), re.compile(flags + GIT_PIECE), re.compile(pattern), cut
 
 
 def git_rule_search(pattern: str, text: str) -> bool:
     """Whether re.search(pattern, text) finds a match, for a pattern that starts with GIT, in linear time on a long
     segment of many git commands (HARN-049: `git push x git push x …` was quadratic, each git's arguments scanned to
     the segment's end, and widening GIT_ARGS over `>|` made more lines so; round 2: and `git>git>…`, each git's
-    options and redirections scanned to the run's end). A `git` that starts inside the option run of an earlier one
-    that matched nothing is skipped, and so is one whose name ends inside the arguments of such an earlier one: its
-    run (or its arguments) ends where the earlier one's ends, every place the rest of the pattern could start from it
-    is one it could start from the earlier one (both read the same pieces from there on: a piece ends at a blank, or a
-    redirection's target at an operator, and a `git` that is no piece's end can't go on)."""
+    options and redirections scanned to the run's end). A `git` whose name ends where a piece of an earlier one's run
+    ended, that earlier one having matched nothing, is skipped, and so is one whose name ends inside the arguments of
+    such an earlier one: both read the same pieces from there on (each piece has one reading), so every place the rest
+    of the pattern could start from it is one it could start from the earlier one. (Round 3: only at a piece's end; a
+    `git` glued inside an option's value, `-C dir-git>`, reads pieces of its own from there and is judged.)"""
     parts = _git_rule_parts(pattern)
     if parts is None:
         return re.search(pattern, text) is not None
-    gits, run, whole, cut = parts
-    run_end = args_end = -1
+    gits, piece, whole, cut = parts
+    bounds: set[int] = set()  # where a piece of a run that matched nothing ended
+    args_end = -1
     for g in gits.finditer(text):
         s = g.start()
-        if s < run_end:
+        if g.end() in bounds:
             continue
         if cut is None:
             if whole.match(text, s):
@@ -290,7 +291,11 @@ def git_rule_search(pattern: str, text: str) -> bool:
             if cut[1].match(text, m.end()):
                 return True
             args_end = max(args_end, _GIT_ARGS.match(text, m.end()).end())
-        run_end = max(run_end, run.match(text, s).end())
+        pos = g.end()
+        while (p := piece.match(text, pos)) and pos not in bounds:
+            bounds.add(pos)
+            pos = p.end()
+        bounds.add(pos)
     return False
 
 
@@ -1836,9 +1841,11 @@ def past_redirect(words: list[str], i: int, braces: bool = False, pieces: bool =
 
 # HARN-049: what makes the word readers (shlex) read a redirection otherwise than bash: an operator glued to the word
 # before it (`rm>f`, `git>|f`; bash ends the word there unless it is all digits, an fd), a target holding a quote, an
-# escape or an expansion (`>|'a b'` is one word to shlex, and a word holding a blank is dropped), a duplication whose
-# word starts with `-`, a redirection right after a git option that takes a value (round 1: `git -C 2>&1 . push`).
-REDIRECT_GATE = re.compile(r"[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*['\"\\$`]|(?<![&\\])[<>]&[ \t]*-"
+# escape or an expansion anywhere (`>|'a b'` is one word to shlex, and a word holding a blank is dropped; round 3:
+# `>o$(true)`), a duplication whose word starts with `-`, a redirection right after a git option that takes a value
+# (round 1: `git -C 2>&1 . push`).
+REDIRECT_GATE = re.compile(r"[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*[^\s;&|()<>'\"\\$`]*+['\"\\$`]"
+                           r"|(?<![&\\])[<>]&[ \t]*-"
                            rf"|\s-{GIT_TAKES}[ \t]*(?:[0-9]+|\{{\w+\}}|&)?[<>]")
 REDIRECT_OPS = ("&>>", "&>", "<<<", "<<-", "<<", "<>", ">>", ">|", ">&", "<&", ">", "<")
 
@@ -1881,19 +1888,21 @@ def redirections_read(text: str) -> str:
     split words without knowing redirections: the operator, its fd number or `{name}`, and its target read as one
     shell word (quotes, escapes and expansions in it) are a blank (`rm>f -rf x` → `rm  -rf x`, `git -C 2>&1 . push`
     → `git -C  . push`), and a duplication's word that starts with `-` is the close, taken out, and the word after it
-    (`>&---force` → ` --force`). A heredoc's operator and delimiter, a target across lines, a process substitution and
+    (`>&---force` → ` --force`). A heredoc's operator and delimiter, a process substitution and
     the text inside quotes are kept, and the commands inside a substitution are read the same way. (Round 1: taken
     out, not written `_`, so a redirection between an option and its value hides neither.) Round 2: a heredoc's body
     and a comment are copied as written (a quote in them opened nothing for bash, but did here, and hid every later
-    redirection), so are the operators inside `${…}` and arithmetic, and a target holding a substitution is also read
-    on a line of its own at the end (`: <target>`), its commands judged."""
+    redirection), so are the operators inside `${…}`, and a target holding a substitution is also read on a line of
+    its own at the end (`: <target>`), its commands judged. Round 3: a target across lines is taken out too, a
+    heredoc's body starts at a newline of the frame it was opened in and only where its delimiter line comes, and
+    arithmetic is read as commands (a `$((` bash reads as subshells is one)."""
     out: list[str] = []
     # "cmd" (commands: the top, `$(…)`, `<(…)`), "`" (backquoted commands), '"' (double quotes), "{" (a `${…}`),
     # "a" (arithmetic, `$((…))` and `((…))`)
     stack = ["cmd"]
     depth = [0]  # the plain `(` (or `{` in a "{" frame) open in each frame that a close closes first
     word = [""]  # the current word's text so far, per frame
-    pending: list[tuple[str, bool]] = []  # heredocs whose bodies start at the next line: delimiter, tabs stripped
+    pending: list[tuple[str, bool, int]] = []  # heredocs whose bodies start at the next line: delimiter, tabs, frame
     targets: list[str] = []  # targets holding a substitution
     i, n = 0, len(text)
     while i < n:
@@ -1951,6 +1960,9 @@ def redirections_read(text: str) -> str:
                 out.append("))")
                 i += 2
                 continue
+            else:  # (round 3: `$((cd .) && …)`: no arithmetic, a subshell in a substitution, as bash reads it)
+                stack[-1] = "cmd"
+            word[-1] = ""
             out.append(c)
             i += 1
             continue
@@ -1969,7 +1981,8 @@ def redirections_read(text: str) -> str:
             out.append(c)
             i += 1
             continue
-        if mode in ("a", "{"):  # inside `${…}` and arithmetic, `<` and `>` and a `#` are no operators
+        if mode == "{":  # inside `${…}`, `<` and `>` and a `#` are no operators (round 3: arithmetic is read as
+            # commands, as a `$((` bash reads as subshells would be; an operator taken out of real arithmetic is harmless)
             word[-1] += c
             out.append(c)
             i += 1
@@ -1993,7 +2006,7 @@ def redirections_read(text: str) -> str:
                 k = j
                 while k < n and text[k] not in " \t\n;&|()<>":
                     k = quoted_end(text, k)
-                pending.append((re.sub(r"['\"\\]", "", text[j:k]), op == "<<-"))
+                pending.append((re.sub(r"['\"\\]", "", text[j:k]), op == "<<-", len(stack)))
                 out.append(("" if fd or not w else " ") + text[start:k])
                 i = k
                 continue
@@ -2007,30 +2020,34 @@ def redirections_read(text: str) -> str:
                 # (round 1: a backquoted command's closing backquote ends the target, as bash ends it there)
                 while k < n and text[k] not in " \t\n;&|()<>" and not (text[k] == "`" and mode == "`"):
                     k = quoted_end(text, k)
-                if "\n" in text[i:k]:  # (round 1: a target across lines kept as written, a heredoc's close with it)
-                    out.append(("" if fd or not w else " ") + text[start:k])
-                    i = k
-                    continue
                 if any(x in text[j:k] for x in ("$(", "`", "<(", ">(")):
                     targets.append(text[j:k])  # (round 2: its commands run as bash expands the name)
                 j = k
             if fd:  # the fd number or `{name}` is the redirection's: taken out of the words with it
                 del out[len(out) - len(w):]
-            out.append(" ")
+            out.append(" ")  # (round 3: a target across lines too: one word to bash, whatever it holds)
             i = j
             continue
-        if c == "\n" and pending:  # the heredocs' bodies, each to its delimiter line, copied as written (round 2)
+        if c == "\n" and pending and pending[0][2] == len(stack):
+            # the heredocs' bodies, each to its delimiter line, copied as written (round 2); round 3: only at a newline
+            # of the frame the heredoc was opened in (bash reads a substitution's lines first), and only where its
+            # delimiter line comes: otherwise the rest is read on as commands (`$[1<<2]`, a body ended by `E)`)
             out.append(c)
             i += 1
-            for delim, tabs in pending:
-                while i < n:
-                    j = text.find("\n", i)
-                    j = n if j < 0 else j + 1
-                    line = text[i:j].rstrip("\n")
-                    out.append(text[i:j])
-                    i = j
+            for delim, tabs, _ in pending:
+                end, j = None, i
+                while j < n:
+                    k = text.find("\n", j)
+                    k = n if k < 0 else k + 1
+                    line = text[j:k].rstrip("\n")
                     if (line.lstrip("\t") if tabs else line) == delim:
+                        end = k
                         break
+                    j = k
+                if end is None:
+                    break
+                out.append(text[i:end])
+                i = end
             pending = []
             word[-1] = ""
             continue
@@ -4231,11 +4248,15 @@ def inline_config_key_refused(segment: str) -> bool:
                     (config_key(key) or "").startswith("alias.") and value is not None and value not in ALIAS_SAFE)
                     for key, value in pairs):
                 return True  # read as git reads it, by the same list (the coordinator's call)
+    clean: set[int] = set()  # (HARN-049 round 3: where a scan that found nothing went: the rest from there is clean)
     for k, w in enumerate(raw):
         if not is_git_word(w):
             continue
-        j = k + 1
+        j, visited = k + 1, []
         while j < len(raw) and (raw[j].startswith("-") or past_redirect(raw, j)):
+            if j in clean:  # a scan from j depends only on the words from j on: `git -C git -C …` stays linear
+                break
+            visited.append(j)
             if not raw[j].startswith("-"):
                 j = past_redirect(raw, j)  # HARN-049
                 continue
@@ -4254,6 +4275,7 @@ def inline_config_key_refused(segment: str) -> bool:
             key, eq, value = setting.partition("=")
             if not config_key_allowed(key, value if eq else None, env) or (env and not eq):
                 return True
+        clean.update(visited)
     return False
 
 

@@ -121,6 +121,21 @@ Round 2, fixes (all additive or narrowing this story's own readings):
 - git_rule_search covers every pattern that starts with GIT (the allowtamper ones too) and also skips a `git` that
   starts inside the option run of an earlier one that matched nothing: `git>git>…` was quadratic. ESC-1214.
 
+Round 3, fixes (all additive or narrowing this story's own readings, or the same answer faster):
+- REDIRECT_GATE fires on a quote, an escape or an expansion anywhere in a target word (`2>log-$(date +%s).txt`):
+  the reading was not made and GIT stops at the substitution's parenthesis (main's class). ESC-1215.
+- A target across lines is taken out as one word too (round 1 kept it as written, and its blank-holding word hid the
+  subcommand from the word readers; main's class). ESC-1216.
+- A heredoc's body starts only at a newline of the frame the heredoc was opened in, and only where its delimiter line
+  comes; otherwise the text is read on as commands (`$[1<<2]`, a body ended by a substitution's close, a newline inside
+  a substitution on the heredoc's line; main's class). ESC-1217.
+- Arithmetic is read as commands, a lone close making its frame a subshell's (`$((cd .) && …)` is no arithmetic to
+  bash; main's class). ESC-1218.
+- Speed and exactness: inline_config_key_refused's option walk stops at a position an earlier clean walk visited
+  (`git > git > …` was quadratic once redirections were skipped); git_rule_search skips a `git` only where an earlier
+  failed run had a piece boundary right after it (a `git` glued inside an option's value reads pieces of its own).
+  ESC-1219.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -136,6 +151,8 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   it without the redirection); an alias set after a heredoc body holding a quote, or inside a substitution (with or
   without a redirection); a `timeout` runner; a few main over-blocks of commands that redirect (`git rm old 2>/dev/null`)
   and that main refuses without the redirection's help too.
+- From round 3 (main's own classes): a git name the shell builds (`$(which git)`); an alias set inside a subshell or a
+  substitution after a redirection, as without one.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -156,3 +173,11 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     round 2's corpora: 0 regressions, 0 everyday over-blocks beyond main's classes; git_rule_search against re.search
     on 30,000 texts with glued tokens, 0 differences; runs of `git>` at 80 KB 2.3 s against main's 2.0 s, the slowest
     new 80 KB shape 16.4 s against main's 9.0 s.
+- Round 3 · head 050ffa45fd210dc7db3e8e525a966e3459a67a5d · 5 fail-open of this story's scope, all open on main (a substitution later in a target word made no reading; a target across lines kept whole hid the subcommand; a heredoc body taken from a newline inside a substitution or up to a delimiter that never comes; a double parenthesis bash reads as subshells read as arithmetic), 1 speed regression (the inline-config walk quadratic on git words separated by redirections: 54 s on 80 KB against main's 1.6 s), 0 regressions, 0 everyday over-blocks; also a skip in the linear search wider than its proof, unreachable through the guard: ESC-1215 to ESC-1219 · fixed in the commit that records this round
+  - A cold breaker: about 250 commands by hand and about 1,000 hider and payload combinations through bash 5 with a
+    logging git stub, 400,000 regex-level and 8,000 guard-level differential texts; 917 everyday commands and scripts
+    (120 commit, PR and issue heredocs); about 40 timing shapes of 60 to 80 KB.
+  - After the fix: the round's repros refused but an alias set inside a subshell or substitution (main's class); the
+    breaker's 400,000 search texts 0 differences (7 before); the three rounds' corpora: 0 regressions, 0 everyday
+    over-blocks beyond main's classes; the slowest 80 KB shape 16.5 s against main's 8.9 s, `git > git > …` 2.0 s
+    against main's 1.7 s, HARN-046 S6 equal to main's on every shape.

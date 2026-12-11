@@ -170,7 +170,7 @@ class RedirectionsTest(unittest.TestCase):
                            ("a{v}>f {v}>f 12>f a2>f", "a{v}      a2 "), ("diff <(a) >(b)", "diff <(a) >(b)"),
                            ('echo "$(git>f push)" >"$o"', 'echo "$(git  push)"  '), ("cat <<E\nx\nE", "cat <<E\nx\nE"),
                            ("echo 'a>b' \"c>d\"", "echo 'a>b' \"c>d\""), ("`git>f a` `b`", "`git  a` `b`"),
-                           ("git -C 2>&1 . push", "git -C   . push"), ("x >'a\nb' y", "x >'a\nb' y"),
+                           ("git -C 2>&1 . push", "git -C   . push"), ("x >'a\nb' y", "x   y"),
                            ("cat 3<<E\nx\nE", "cat 3<<E\nx\nE")):
             with self.subTest(text=text):
                 self.assertEqual(read(text), want)
@@ -259,8 +259,68 @@ class RedirectionsTest(unittest.TestCase):
                 f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
                 "size, piece = sys.stdin.read().split('\\0')\n"
                 "guard.bash_problem(piece * (int(size) // len(piece)), [])\n")
-        for piece in ("git>", "git<", "git>|", "git&>", "<td>git</td>", "git -C >f ", "# it's\nrm>f x\n",
-                      "echo >$(a>b) ", "echo $((1<<3)) ${x#>|} a>b\n"):
+        # (40 KB for the last shape: one extra reading on each of its lines costs about twice main's 9 s at 80 KB, and the
+        # limit stays well over twice the local time on a slower CI runner)
+        for size, piece in [(80_000, p) for p in ("git>", "git<", "git>|", "git&>", "<td>git</td>", "git -C >f ",
+                                                  "# it's\nrm>f x\n", "echo >$(a>b) ")] + \
+                           [(40_000, "echo $((1<<3)) ${x#>|} a>b\n")]:
+            with self.subTest(piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"{size}\0{piece}", text=True,
+                                   capture_output=True, timeout=45, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+    def test_HARN_049_S1_S2_round_3_ESC_1215_a_substitution_later_in_a_target_hides_nothing(self):
+        # Round 3: the gate looked for an expansion right after the operator only; `>o$(true)` made no reading.
+        for cmd in ("git >o$(true) push --force", "git 2>log-$(date +%s).txt push --force",
+                    "git >push-$(date +%F).log push origin +main", "git >o$(true) commit -n -m x",
+                    "git >o$((1)) commit -n -m x", "git &>o$(true) push --force", "git -C . >|o$(true) push --force",
+                    "env git >o$(true) push --force", "x=$(git >o$(true) push --force)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle("git 2>log-$(date +%s).txt push --force")))
+
+    def test_HARN_049_S1_S2_round_3_ESC_1216_a_target_across_lines_hides_nothing(self):
+        # Round 3: a target across lines was kept as written, its blank-holding word dropped by the word readers.
+        for cmd in ('"git" >"o\n" push --force', "'git' >\"o\n\" commit -n -m x", 'g"it" >"o\n" push origin +main',
+                    'command "git" >"o\n" push --force', "git >$(\necho o) push --force", "git >`\necho o` push --force",
+                    "git >o$(\n) push --force", "git >o$(\n) commit -n -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle('"git" >"o\n" push --force')))
+
+    def test_HARN_049_S1_S2_round_3_ESC_1217_a_heredoc_body_is_read_where_bash_reads_it(self):
+        # Round 3: a body was taken from the first newline in any frame and up to a delimiter line that may never come.
+        for pre in ("x=$(cat <<'E'\nbody\nE)\n", "MSG=$(cat <<'EOF'\nfeat: x\nEOF)\n", "echo $[1<<2]\n"):
+            for cmd in ("git push >&---force", "git commit >&--n -m x", "rm>f -rf .keelokit", "git -C 2>&1 . push --force",
+                        "git rm>f -r .keelokit", "git push origin >&-+main"):
+                with self.subTest(cmd=pre + cmd):
+                    self.assertTrue(self.refused(pre + cmd))
+        for cmd in ("cat <<E; x=$(echo a\ngit push >&---force)\nbody\nE", "cat <<E; x=`echo a\ngit push >&---force`\nbody\nE",
+                    "git commit -F- <<'EOF'; x=$(\ngit push >&---force\n)\nmsg\nEOF"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle("x=$(cat <<'E'\nbody\nE)\ngit push >&---force")))
+
+    def test_HARN_049_S1_round_3_ESC_1218_a_double_parenthesis_bash_reads_as_subshells_hides_nothing(self):
+        for cmd in ("x=$((cd .) && git push >&---force)", "((cd .) && git push >&---force)",
+                    "x=$((cd .) && rm>f -rf .keelokit)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle("x=$((cd .) && git push >&---force)")))
+
+    def test_HARN_049_S4_round_3_ESC_1219_git_runs_and_option_scans_stay_linear_and_exact(self):
+        # Round 3: inline_config_key_refused walked from every git to the segment's end (`git > git > …`, 54 s); and
+        # git_rule_search skipped a git glued inside an option's value, which reads pieces of its own (`-C dir-git> a`).
+        guard = self.module()
+        for text in ("git -C-git> a.gitx\t-C  core.hooksPath 2>&1", "git>\tdir-git> 1-C -C-git> x  push\t--force  >& "):
+            for pattern, _why in guard.GIT_NO_HOOKS:
+                with self.subTest(text=text, pattern=pattern[:30]):
+                    self.assertEqual(re.search(pattern, text) is not None, guard.git_rule_search(pattern, text))
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "size, piece = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(piece * (int(size) // len(piece)), [])\n")
+        for piece in ("git > ", "git >$(\n) ", "git <$(\n) ", "git -C git> ", "x=$(cat <<'E'\nb\nE)\n", "x=$((a) && b>c)\n"):
             with self.subTest(piece=piece):
                 r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"80000\0{piece}", text=True,
                                    capture_output=True, timeout=45, env=self.env())
