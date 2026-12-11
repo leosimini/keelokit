@@ -435,6 +435,44 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def check_round_6(self, cmds: tuple[str, ...]):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+                self.assertTrue(any(forced(args) for args in oracle(cmd)))
+
+    def test_HARN_049_S1_round_6_ESC_1234_a_substitution_s_heredoc_closed_on_a_later_line_keeps_its_body(self):
+        # Round 6: the substitution's `)` stood on a later line than its `<<`, past a newline in quotes, backquotes,
+        # arithmetic or an inner substitution; the exact reading, which keeps the heredoc pending, was never made.
+        self.check_round_6(("x=$(cat <<E; echo \"\n\")\nit's\nE\ngit push >&---force",
+                            "x=$(cat <<E; echo '\n')\nit's\nE\ngit push >&---force",
+                            "x=$(cat <<E; echo `\n`)\nit's\nE\ngit push >&---force",
+                            "x=$(cat <<E; echo $((1+\n0)))\nit's\nE\ngit push >&---force",
+                            "x=$(cat <<E; echo $(\n))\nit's\nE\ngit push >&---force",
+                            "cat <(cat <<E; echo \"\n\")\nit's\nE\ngit push >&---force",
+                            "x=\"$(cat <<E; echo \"\n\")\"\nit's\nE\ngit push >&---force"))
+
+    def test_HARN_049_S1_round_6_ESC_1235_any_escape_resolved_in_backquotes_keeps_its_quote_apart(self):
+        # Round 6: round 5's escaped-backquote reading was made only for an escaped backquote; `\\`, `\$` and, in
+        # double quotes, `\"` are resolved in backquotes as well.
+        self.check_round_6(("echo `echo \\\\'`; echo $'\\''\ngit push >&---force",
+                            "echo `echo \\$'`; echo $'\\''\ngit push >&---force",
+                            "echo \"`echo \\\"'`\"; echo $'\\''\ngit push >&---force"))
+
+    def test_HARN_049_S1_round_6_ESC_1236_a_hash_in_an_assignment_subscript_is_no_comment(self):
+        # Round 6 (open since round 2): bash reads an assignment's subscript to its `]`; a `#` in it was a comment.
+        self.check_round_6(("declare -A m; m[ # ' ]=1\n' ]=2\ngit push >&---force",))
+
+    def test_HARN_049_S1_round_6_ESC_1237_a_hash_in_a_regex_group_is_no_comment(self):
+        # Round 6: in `[[ … =~ ( … ) ]]` bash reads the group to its `)`; a `#` in it was a comment.
+        self.check_round_6(("[[ a =~ ( #' ) ]]\n' ) ]] ; true\ngit push >&---force",))
+
+    def test_HARN_049_S3_round_6_everyday_neighbours_still_pass(self):
+        for cmd in ("declare -A m; m[key]=1; echo \"${m[key]}\"", "ls file[0-9].txt", "[[ $v =~ ^v([0-9]+) ]] && echo ok",
+                    "x=$(cat <<'EOF'\nline (one)\nEOF\n)", "echo \"`echo \\\"a\\\"`\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()

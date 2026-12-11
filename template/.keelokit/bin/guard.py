@@ -1960,7 +1960,8 @@ def exact_differs(text: str) -> bool:
     a `)` after a `<<` on its line (a substitution's unterminated heredoc), or a delimiter whose quotes the other
     reading removes otherwise than bash or that holds what GIT_REDIRECT stops at (`$(…)`, a quoted blank), or a
     `<<-` apart from its word (GIT_REDIRECT reads `<<` and `-`), or an escaped backquote. (Linear: a line is searched once for its first heredoc.)"""
-    return "$[" in text or ("((" in text and "#" in text) or re.search(r"<<-[ \t]", text) is not None or "\\`" in text or \
+    return "$[" in text or ("((" in text and "#" in text) or ("=~" in text and "#" in text) or re.search(r"\w\[[^][#]*[\s;&|()<>]#", text) is not None or \
+        re.search(r"<<-[ \t]", text) is not None or "\\`" in text or \
         any((m := HEREDOC_OP.search(line)) and ")" in line[m.end():] for line in text.split("\n") if "<<" in line) or \
         any(heredoc_delimiter(w) != re.sub(r"['\"\\]", "", w) or re.search(r"[^\w.\-'\"\\]", w)
             for w in HEREDOC_WORD.findall(text)) or \
@@ -1977,7 +1978,8 @@ def early_body_end(text: str) -> bool:
                for line in text.split("\n") if "(" in line or ")" in line) if delims else False
 
 
-def redirections_read(text: str, exact: bool = False, parts: list[str] | None = None) -> str:
+def redirections_read(text: str, exact: bool = False, parts: list[str] | None = None,
+                      dropped: list[bool] | None = None) -> str:
     """HARN-049: the text with each redirection taken out of the words as bash takes it out, for the readers that
     split words without knowing redirections: the operator, its fd number or `{name}`, and its target read as one
     shell word (quotes, escapes and expansions in it) are a blank (`rm>f -rf x` → `rm  -rf x`, `git -C 2>&1 . push`
@@ -2006,6 +2008,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
     renamed: dict[str, str] = {}  # (round 5, exact) heredoc delimiters written as a plain word
     aopen: dict[int, int] = {}  # (round 5, exact) per arithmetic frame's level, where its inner `(` stands
     closes: list[dict[int, int]] = []  # (round 5, exact) each `(`'s matching `)`, quotes skipped, no comment read
+    rx = [0]  # (round 6, exact) 1 after a `=~` word, 2 in the word after it (a `[[` regex)
     i, n = 0, len(text)
 
     def pop() -> None:  # (round 4: and the heredocs opened in the frame closed: no later line is their body)
@@ -2015,6 +2018,10 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
         # (round 5, exact: but a substitution's unterminated heredoc takes its body from the next line read, in any
         # frame, as bash 5 reads `x=$(cat <<E)` then the body: frame -1; arithmetic's own shift opens none)
         keep = exact and closed not in ("a", "[")
+        if dropped is not None and closed not in ("a", "[") and any(p[2] > len(stack) for p in pending):
+            dropped.append(True)  # (round 6: a heredoc left pending by its substitution's close, whose `)` may stand on a
+            # later line than its `<<`, past a newline in quotes, backquotes, arithmetic or an inner substitution: the
+            # exact reading is made for it, as exact_differs's own `)`-on-its-line test misses it)
         pending[:] = [p if p[2] <= len(stack) else (p[0], p[1], -1) for p in pending if keep or p[2] <= len(stack)]
 
     def real_arith() -> bool:
@@ -2048,10 +2055,12 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
         j = min(j, n)
         raw = text[i + 1:j]
         if (inner := re.sub(r'\\([\\`$"])' if dq else r"\\([\\`$])", r"\1", raw)) != raw:
-            resolved.append(redirections_read(inner, exact))
+            resolved.append(redirections_read(inner, exact, None, dropped))
+            if dropped is not None:  # (round 6: and for any escape bash resolves in backquotes, `\\` and `\$` (and
+                dropped.append(True)  # `\"` in double quotes) as well as exact_differs's escaped backquote)
             if exact:  # (round 5: in place, the escapes kept would make the readers' quotes lose their place: its
                 raw = ""  # commands are read at the end, resolved, and in place in the other reading)
-        return "`" + redirections_read(raw, exact) + ("`" if j < n else ""), min(j + 1, n)
+        return "`" + redirections_read(raw, exact, None, dropped) + ("`" if j < n else ""), min(j + 1, n)
 
     while i < n:
         c, mode = text[i], stack[-1]
@@ -2099,6 +2108,12 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             read, i = backquoted(i)
             out.append(read)
             continue
+        if exact and c == "[" and mode in ("cmd", "`") and re.fullmatch(r"[A-Za-z_]\w*", word[-1]):
+            word[-1] += c  # (round 6, exact: an assignment's subscript, `m[ # ' ]=1`: no comment or operator in it, as
+            stack.append("["), depth.append(0), word.append("")  # bash reads it to its `]`)
+            out.append(c)
+            i += 1
+            continue
         if text.startswith(("$(", "<(", ">(", "${"), i) or (exact and text.startswith("$[", i)) or \
                 (c == "`" and mode != "`"):
             word[-1] += "x"  # (round 5, exact: and `$[…]`, old arithmetic: no comment, operator or heredoc in it either)
@@ -2107,6 +2122,13 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             depth.append(0), word.append("")
             out.append(text[i:i + k])
             i += k
+            continue
+        if exact and rx[0] and c == "(" and mode in ("cmd", "`"):
+            rx[0] = 2  # (round 6, exact: a `[[ … =~ … ]]` regex's group, `( #' )`: no comment or operator in it, as
+            word[-1] += c  # bash reads it to its `)`)
+            stack.append("r"), depth.append(0), word.append("")
+            out.append(c)
+            i += 1
             continue
         if mode == "a" and c in "()":
             if c == "(":
@@ -2124,8 +2146,8 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             out.append(c)
             i += 1
             continue
-        if (mode == "{" and c in "{}") or (mode == "[" and c in "[]"):
-            if c in "{[":
+        if (mode == "{" and c in "{}") or (mode == "[" and c in "[]") or (mode == "r" and c in "()"):
+            if c in "{[(":
                 depth[-1] += 1
             elif depth[-1]:
                 depth[-1] -= 1
@@ -2139,7 +2161,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             out.append(c)
             i += 1
             continue
-        if mode in ("{", "["):  # inside `${…}`, `<` and `>` and a `#` are no operators (round 3: arithmetic is read as
+        if mode in ("{", "[", "r"):  # inside `${…}`, `<` and `>` and a `#` are no operators (round 3: arithmetic is read as
             # commands, as a `$((` bash reads as subshells would be; an operator taken out of real arithmetic is harmless)
             word[-1] += c
             out.append(c)
@@ -2251,6 +2273,8 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             pending.clear()
             word[-1] = ""
             continue
+        if exact and mode in ("cmd", "`"):
+            rx[0] = 1 if c in " \t" and (word[-1] == "=~" or rx[0] == 1) else 2 if rx[0] and c not in " \t\n;&|()" else 0
         if c in " \t\n;&|()":
             if mode == "cmd" and len(stack) > 1:
                 depth[-1] += (c == "(") - (c == ")" and depth[-1] > 0)
@@ -2262,8 +2286,19 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
     if parts is not None:  # (round 5, exact: the backquoted commands' resolved readings apart, so that a quote in
         parts += resolved  # one pairs with none before it: `echo `echo \\\`'`; echo $'\''` then a line)
         resolved.clear()
-    return "".join(out) + "".join(" " + m for m in moved) + "".join("\n: " + redirections_read(t, exact) for t in targets) + \
+    return "".join(out) + "".join(" " + m for m in moved) + "".join("\n: " + redirections_read(t, exact, None, dropped) for t in targets) + \
         "".join("\n" + r for r in resolved)
+
+
+def redirection_readings(text: str, parts: list[str]) -> list[str]:
+    """HARN-049 round 6: redirections_read's readings of a text: the other one, and the exact one where exact_differs
+    says it can differ, or the other one dropped a heredoc its substitution's close left pending (`x=$(cat <<E; echo "`
+    then `")` and the body: bash reads the body from the next line) or resolved a backslash in backquotes."""
+    dropped: list[bool] = []
+    out = [redirections_read(text, False, None, dropped)]
+    if dropped or exact_differs(text):
+        out.append(redirections_read(text, True, parts))
+    return out
 
 
 BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
@@ -7077,9 +7112,8 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
             # joined readings join on into the next line, as bash never does; and each also read exactly, `exact`)
             written = [cmd][:any(heredoc_delimiter(w).endswith("\\") for w in HEREDOC_WORD.findall(cmd))]
             parts: list[str] = []
-            readings += [t for t in dict.fromkeys(redirections_read(r, exact, parts if exact else None)
-                                                  for r in dict.fromkeys((*readings, *written))
-                                                  for exact in (False, True)[:1 + exact_differs(r)]) if t not in readings]
+            readings += [t for t in dict.fromkeys(t for r in dict.fromkeys((*readings, *written))
+                                                  for t in redirection_readings(r, parts)) if t not in readings]
             readings += [t for t in dict.fromkeys(parts) if t not in readings]
         except RecursionError:
             return SPLIT_WHY  # (round 2: targets nested past Python's depth, fail-closed)

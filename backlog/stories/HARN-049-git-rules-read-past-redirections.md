@@ -171,6 +171,15 @@ where exact_differs says it can differ):
 - A backquoted command with escapes is blanked in place in the exact reading and its resolved commands are read
   apart, so a quote in them pairs with none before. ESC-1233.
 
+Round 6 (the coordinator's cold round), fixes (additive: more readings only, through redirection_readings):
+- A heredoc a substitution leaves pending at its close, where the `)` stands on a later line than the `<<` (past a
+  newline in quotes, backquotes, arithmetic or an inner substitution), now also makes the exact reading, which gives
+  it its body from the lines after the substitution. ESC-1234.
+- Any escape bash resolves in backquotes (a backslash, a dollar, a double quote inside double quotes) now also makes
+  the exact reading, as an escaped backquote did since round 5. ESC-1235.
+- In the exact reading an assignment's subscript is read to its `]`, a `#` in it no comment. ESC-1236.
+- In the exact reading a group in a `[[ … =~ … ]]` regex is read to its `)`, a `#` in it no comment. ESC-1237.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -197,6 +206,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   subshell (open on main); an alias set inside a substitution, or after a quoted heredoc body in a group; the
   arithmetic look-ahead is quadratic on a contrived repeat of unclosed arithmetic holding heredoc operators (bounded,
   not realistic); a 20 KB shape of many substitution heredocs followed by a redirection is as slow on main.
+- From round 6 (over-reads, no refusal found in commit or PR idioms, no damage in bash): the early heredoc end also
+  fires on a line that starts with the delimiter and holds only an opening parenthesis, where bash needs a closing
+  one (more is read, not less); a heredoc body left pending at frame -1 is read from a newline inside arithmetic,
+  old bracket arithmetic, a parameter expansion or a double bracket test, where bash reads on to the line's end.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -249,3 +262,15 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     unchanged; 2,000 short everyday commands at most 0.20 s each.
   - This session found the early heredoc end left open where the parenthesis is only on a later line (the exact
     reading was not made); fixed in the same commit by early_body_end, no cost measurable at 80 KB.
+- Round 6 · head 5b5e7db6e8aca4037cac4936992a5945e48ece36 · 4 fail-open of this story's scope, each open on main (a substitution's pending heredoc whose closing parenthesis stands on a later line than its operator, past a newline in quotes, backquotes, arithmetic or an inner substitution; an escape other than an escaped backquote resolved in backquotes, hiding a later quote's place; a hash inside an assignment's subscript read as a comment, open since round 2; a hash inside a double bracket regex group read as a comment), 0 regressions against main or round 4, 0 everyday over-blocks, speed within budget: ESC-1234 to ESC-1237 · fixed in the commit that records this round
+  - The coordinator's cold breaker: 17 repros, each run by bash 5 with a logging git stub; main, round 4 and round 5
+    allow them all and the fix refuses them all; round 5's 25 repros stay refused and 12 everyday commands pass on
+    every version. A grid of 4,320 substitution heredoc shapes: 180 open at the round 5 head, 0 at the fix.
+  - After the fix: the gate corpus (356,000 commands, 9,076 where the versions can differ) 0 differences from the
+    round 5 head; the everyday corpora (4,487 and 2,041 commands, smaller sets, and 38 new redirection-heavy ones)
+    0 refused beyond the round 4 head and none beyond main apart from the known prose class; the regression corpora (about 108,000)
+    0 differences from main; git_rule_search against re.search on 5.1 million texts and the inline-config memo, 0
+    differences; an exception and hang fuzz of about 1.1 million commands, 0 findings.
+  - Speed within noise of the round 5 head: HARN-046 S6 19.0 s against main's 17.9 s; worst ratios 2.6x (13.2 s)
+    and 2.1x (18.3 s); 2,000 short commands 17.9 s against main's 15.1 s. early_body_end: no gaps found, worst
+    built case 0.38 s a reading at 80 KB.
