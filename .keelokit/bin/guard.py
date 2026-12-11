@@ -218,7 +218,8 @@ GIT = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT
 # The rest of that git command: up to a shell separator, or `--`, after which come paths.
 # A redirection (`2>&1`, `>>`) is read through, as one token (possessive: one reading), so a flag after it is still
 # this command's (ESC-300); HARN-049: the clobber `>|`, `&>` and `&>>` too, whose `|` or `&` is no separator.
-GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:&?+[<>]++[&|]?+|[^|;&\n<>]))*"
+# HARN-049 round 4: and a target `--` with it (`git push > -- --force`: the `--` is the file, no end of options)
+GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:&?+[<>]++[&|]?+(?:[ \t]*+--(?![^\s;&|]))?+|[^|;&\n<>]))*"
 # A short-option bundle ends at the token's end (-nm"msg" is emptied to -nm'').
 BUNDLE_END = r"(?![^\s;&|<>()])"
 GIT_NO_HOOKS = [
@@ -1829,15 +1830,14 @@ def past_redirect(words: list[str], i: int, braces: bool = False, pieces: bool =
     m = (REDIRECT_OP if braces else PLAIN_REDIRECT_OP).match(w)
     if not m or ("{" in w and not braces):
         return None
-    if m.end() == len(w):
-        return i + 2
     j = i + 1
     for piece in (p for p in re.split(r"[()<>;&|`{}]", w) if p and pieces):
         if j < len(words) and words[j] == piece:
             j += 1
         else:
             break
-    return j
+    # (round 4: an operator whose target stands apart past its own pieces, `2>` then `2` then the target)
+    return j + 1 if m.end() == len(w) else j
 
 # HARN-049: what makes the word readers (shlex) read a redirection otherwise than bash: an operator glued to the word
 # before it (`rm>f`, `git>|f`; bash ends the word there unless it is all digits, an fd), a target holding a quote, an
@@ -1864,10 +1864,18 @@ def quoted_end(text: str, i: int) -> int:
         while j < n and text[j] != "'":
             j += 2 if text[j] == "\\" else 1
         return min(j + 1, n)
-    if text[i] in "\"`":
+    if text[i] == "`":
         j = i + 1
-        while j < n and text[j] != text[i]:
+        while j < n and text[j] != "`":
             j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text[i] == '"':  # (round 4: its substitutions nest, `"$(echo ")")"`, as bash reads them)
+        j = i + 1
+        while j < n and text[j] != '"':
+            if text[j] == "`" or text.startswith(("$(", "${"), j):
+                j = quoted_end(text, j)
+            else:
+                j += 2 if text[j] == "\\" else 1
         return min(j + 1, n)
     if text.startswith(("$(", "${"), i):
         opener, closer = text[i + 1], ")" if text[i + 1] == "(" else "}"
@@ -1881,6 +1889,31 @@ def quoted_end(text: str, i: int) -> int:
             j += 1
         return j
     return i + 1
+
+
+# HARN-049 round 4: a git option that takes the next word as its value, at the end of the text read so far (with the fd
+# number or `{name}` of a redirection glued to what follows)
+GIT_TAKES_END = re.compile(rf"(?:^|\s)-{GIT_TAKES}[ \t]*(?:[0-9]+|\{{\w+\}})?$")
+
+
+def arith_closed(text: str, k: int, d: int) -> bool:
+    """HARN-049 round 4: whether the arithmetic frame read at text[k], `d` plain parentheses open in it, ends with
+    `))` (real arithmetic, as bash tries it first) rather than a lone `)` (a subshell); an unclosed one counts as
+    arithmetic (bash runs none of it)."""
+    n = len(text)
+    while k < n:
+        c = text[k]
+        if c in "\\'\"`" or text.startswith(("$'", "$(", "${"), k):
+            k = quoted_end(text, k)
+            continue
+        if c == "(":
+            d += 1
+        elif c == ")":
+            if not d:
+                return text.startswith("))", k)
+            d -= 1
+        k += 1
+    return True
 
 
 def redirections_read(text: str) -> str:
@@ -1904,7 +1937,28 @@ def redirections_read(text: str) -> str:
     word = [""]  # the current word's text so far, per frame
     pending: list[tuple[str, bool, int]] = []  # heredocs whose bodies start at the next line: delimiter, tabs, frame
     targets: list[str] = []  # targets holding a substitution
+    moved: list[str] = []  # (round 4) heredocs between a git option and its value, written at their line's end
+    resolved: list[str] = []  # (round 4) backquoted commands with their escapes resolved, read at the end
     i, n = 0, len(text)
+
+    def pop() -> None:  # (round 4: and the heredocs opened in the frame closed: no later line is their body)
+        stack.pop(), depth.pop(), word.pop()
+        pending[:] = [p for p in pending if p[2] <= len(stack)]
+
+    def backquoted(i: int, dq: bool = False) -> tuple[str, int]:
+        """Round 4: a backquoted command ends at the next unescaped backquote, whatever quote or comment comes
+        before it (bash finds its end first, then reads it): its text read on its own, and where it ends. With its
+        escapes resolved as bash resolves them first (a backslash before a backslash, a backquote or a `$`, and before
+        `"` in double quotes), it is also read on a line of its own at the end, as the commands bash runs."""
+        j = i + 1
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        j = min(j, n)
+        raw = text[i + 1:j]
+        if (inner := re.sub(r'\\([\\`$"])' if dq else r"\\([\\`$])", r"\1", raw)) != raw:
+            resolved.append(redirections_read(inner))
+        return "`" + redirections_read(raw) + ("`" if j < n else ""), min(j + 1, n)
+
     while i < n:
         c, mode = text[i], stack[-1]
         if mode == '"':
@@ -1912,13 +1966,16 @@ def redirections_read(text: str) -> str:
                 out.append(text[i:i + 2])
                 i += 2
             elif c == '"':
-                stack.pop(), depth.pop(), word.pop()
+                pop()
                 out.append(c)
                 i += 1
-            elif text.startswith("$(", i) or c == "`":
-                stack.append("cmd" if c == "$" else "`"), depth.append(0), word.append("")
-                out.append(text[i:i + (2 if c == "$" else 1)])
-                i += 2 if c == "$" else 1
+            elif c == "`":
+                read, i = backquoted(i, True)
+                out.append(read)
+            elif text.startswith(("$(", "${"), i):  # (round 4: a `${…}` too, its quotes nesting as bash reads them)
+                stack.append("cmd" if text[i + 1] == "(" else "{"), depth.append(0), word.append("")
+                out.append(text[i:i + 2])
+                i += 2
             else:
                 out.append(c)
                 i += 1
@@ -1942,6 +1999,11 @@ def redirections_read(text: str) -> str:
             out.append(text[i:i + k])
             i += k
             continue
+        if c == "`" and mode != "`":
+            word[-1] += "x"
+            read, i = backquoted(i)
+            out.append(read)
+            continue
         if text.startswith(("$(", "<(", ">(", "${"), i) or (c == "`" and mode != "`"):
             word[-1] += "x"
             k = 1 if c == "`" else 2
@@ -1956,7 +2018,7 @@ def redirections_read(text: str) -> str:
             elif depth[-1]:
                 depth[-1] -= 1
             elif text.startswith("))", i):
-                stack.pop(), depth.pop(), word.pop()
+                pop()
                 out.append("))")
                 i += 2
                 continue
@@ -1972,12 +2034,12 @@ def redirections_read(text: str) -> str:
             elif depth[-1]:
                 depth[-1] -= 1
             else:
-                stack.pop(), depth.pop(), word.pop()
+                pop()
             out.append(c)
             i += 1
             continue
         if (c == "`" and mode == "`") or (c == ")" and len(stack) > 1 and mode == "cmd" and not depth[-1]):
-            stack.pop(), depth.pop(), word.pop()
+            pop()
             out.append(c)
             i += 1
             continue
@@ -1990,6 +2052,8 @@ def redirections_read(text: str) -> str:
         if c == "#" and not word[-1]:  # a comment, to the end of its line (round 2)
             j = text.find("\n", i)
             j = n if j < 0 else j
+            if mode == "a" and (k := text.find("))", i, j)) >= 0:
+                j = k  # (round 4: in arithmetic, no further than a `))` on its line: `(( 1 #)); rm>f …`)
             out.append(text[i:j])
             i = j
             continue
@@ -2006,7 +2070,19 @@ def redirections_read(text: str) -> str:
                 k = j
                 while k < n and text[k] not in " \t\n;&|()<>":
                     k = quoted_end(text, k)
-                pending.append((re.sub(r"['\"\\]", "", text[j:k]), op == "<<-", len(stack)))
+                if k > j:  # (round 4: no delimiter, no heredoc: `(( x <<` then a newline is arithmetic)
+                    pending.append((re.sub(r"['\"\\]", "", text[j:k]), op == "<<-", len(stack)))
+                before, b = "", len(out)
+                while b and len(before) < 40:
+                    b -= 1
+                    before = out[b][-40:] + before
+                if GIT_TAKES_END.search(before):  # (round 4: `git -C <<E . push -f`: the value is the word after it)
+                    if fd:
+                        del out[len(out) - len(w):]
+                    out.append(" ")
+                    moved.append(text[start:k])
+                    i = k
+                    continue
                 out.append(("" if fd or not w else " ") + text[start:k])
                 i = k
                 continue
@@ -2028,10 +2104,15 @@ def redirections_read(text: str) -> str:
             out.append(" ")  # (round 3: a target across lines too: one word to bash, whatever it holds)
             i = j
             continue
+        if c == "\n" and pending and pending[0][2] == len(stack) and mode == "a" and arith_closed(text, i, depth[-1]):
+            pending[:] = [p for p in pending if p[2] < len(stack)]  # (round 4: a shift in real arithmetic, no heredoc)
         if c == "\n" and pending and pending[0][2] == len(stack):
             # the heredocs' bodies, each to its delimiter line, copied as written (round 2); round 3: only at a newline
             # of the frame the heredoc was opened in (bash reads a substitution's lines first), and only where its
             # delimiter line comes: otherwise the rest is read on as commands (`$[1<<2]`, a body ended by `E)`)
+            if moved:
+                out.append(" " + " ".join(moved))
+                moved.clear()
             out.append(c)
             i += 1
             for delim, tabs, _ in pending:
@@ -2048,7 +2129,7 @@ def redirections_read(text: str) -> str:
                     break
                 out.append(text[i:end])
                 i = end
-            pending = []
+            pending.clear()
             word[-1] = ""
             continue
         if c in " \t\n;&|()":
@@ -2059,7 +2140,8 @@ def redirections_read(text: str) -> str:
             word[-1] += c
         out.append(c)
         i += 1
-    return "".join(out) + "".join("\n: " + redirections_read(t) for t in targets)
+    return "".join(out) + "".join(" " + m for m in moved) + "".join("\n: " + redirections_read(t) for t in targets) + \
+        "".join("\n" + r for r in resolved)
 
 
 BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
@@ -3631,9 +3713,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     if any("{" in w for w in rest[:1]):
         return True  # a brace where git names its subcommand (round 11)
     i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < n and (rest[i].startswith("-") or past_redirect(rest, i, pieces=True)):
-        if not rest[i].startswith("-"):
-            i = past_redirect(rest, i, pieces=True)  # HARN-049: `git <f checkout …`
+    while i < n and (rest[i].startswith("-") or past_redirect(rest, i, braces=True, pieces=True)):
+        if not rest[i].startswith("-"):  # (round 4: a `{name}` one too, `git --no-pager {v}>f clean -fdx`)
+            i = past_redirect(rest, i, braces=True, pieces=True)  # HARN-049: `git <f checkout …`
             continue
         w = rest[i]
         if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \

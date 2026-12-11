@@ -326,6 +326,66 @@ class RedirectionsTest(unittest.TestCase):
                                    capture_output=True, timeout=45, env=self.env())
                 self.assertEqual(r.returncode, 0, r.stderr)
 
+    def check_round_4(self, cmds: tuple[str, ...], damage: str):
+        for cmd in cmds:
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle(damage)))
+
+    def test_HARN_049_S1_S2_round_4_ESC_1220_a_comment_or_quote_in_backquotes_ends_at_the_backquote(self):
+        # Round 4: a comment or a quote inside backquotes was read past the closing backquote (bash finds it first).
+        self.check_round_4(("echo `true #`; git push >&---force", "echo `true # x`; rm>f -rf .keelokit",
+                            "echo `echo '`; git push >&---force", 'x=`echo "`; rm>f -rf .keelokit'),
+                           "echo `true #`; git push >&---force")
+
+    def test_HARN_049_S1_S2_round_4_ESC_1221_a_hash_in_arithmetic_ends_at_its_double_parenthesis(self):
+        # Round 4: `#` inside `((…))` was read as a comment eating the `))` and the rest of the line.
+        self.check_round_4(("(( 1 #)); rm>f -rf .keelokit", "(( 1 #)); git push >&---force"),
+                           "(( 1 #)); git push >&---force")
+
+    def test_HARN_049_S1_S2_round_4_ESC_1222_an_arithmetic_shift_opens_no_heredoc(self):
+        # Round 4: a shift in arithmetic left a pending heredoc that a later substitution's lines were taken as.
+        self.check_round_4(("echo $((1<<x)); y=$(\ngit push >&---force\nx\n)",
+                            "(( y = 1<<x )); z=$(\nrm>f -rf .keelokit\nx\n)",
+                            "echo $((1<<x)); y=$(\nrm>f -rf .keelokit\nx\n)"),
+                           "echo $((1<<x)); y=$(\ngit push >&---force\nx\n)")
+
+    def test_HARN_049_S1_S2_round_4_ESC_1223_a_double_quoted_target_nests_its_substitutions(self):
+        # Round 4: a double-quoted target or here-string ended at a quote inside its own substitution.
+        self.check_round_4(("echo >\"$(echo \")'\")\"; rm>f -rf .keelokit", "echo >\"$(echo \")'\")\"; git push >&---force",
+                            "cat <<<\"$(echo \")'\")\"; git push >&---force"),
+                           "cat <<<\"$(echo \")'\")\"; git push >&---force")
+
+    def test_HARN_049_S1_S2_round_4_ESC_1224_a_double_dash_target_ends_no_options(self):
+        # Round 4 (open on main): a spaced `--` as a redirection's target was taken as the end of git's options.
+        self.check_round_4(("git push > -- --force", "git commit > -- -n -m x", "git push > -- --mirror",
+                            "x=$(git push > -- --force)"),
+                           "git push > -- --force")
+        self.assertTrue(any(forced(args) for args in oracle("git commit > -- -n -m x")))
+
+    def test_HARN_049_S2_round_4_ESC_1225_a_spaced_redirection_with_an_fd_before_the_subcommand_hides_nothing(self):
+        # Round 4 (open on main): `2> f` or `{v}>f` between git and its subcommand, read as the subcommand's pieces.
+        for cmd in ("git 2> f clean -fdx", "git 0< /dev/null checkout -- .claude/settings.json",
+                    "git --no-pager {v}>f clean -fdx"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertIn(["clean", "-fdx"], oracle("git 2> f clean -fdx"))
+
+    def test_HARN_049_S1_round_4_ESC_1226_a_heredoc_between_an_option_and_its_value_hides_no_force(self):
+        # Round 4 (open on main): the heredoc operator was taken as -C's value; bash takes the word after it.
+        self.check_round_4(("git -C <<E . push --force\nbody\nE", "git --namespace <<E x push --force\nbody\nE",
+                            "git -C <<E . commit -n -m x\nbody\nE", "git --attr-source <<E HEAD push --force\nbody\nE"),
+                           "git -C <<E . push --force\nbody\nE")
+
+    def test_HARN_049_S3_round_4_everyday_neighbours_still_pass(self):
+        for cmd in ("x=`date +%s`; echo $x > t.txt", "echo $((1<<3)) > n.txt", "(( n > 3 )) && echo big",
+                    "git -C sub status 2>/dev/null", "git push 2>&1 >|log", "echo `git rev-parse HEAD` > sha.txt",
+                    "x=$(( y << 2 ))\necho $x\n", "cat <<<\"$(git log -1 --format=%s)\" > msg.txt",
+                    "git -C sub log -1 > -- 2>&1", "git 2> err.log status", "git -C <<E . status\nbody\nE",
+                    "(( i++ )) # count\necho $i"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()

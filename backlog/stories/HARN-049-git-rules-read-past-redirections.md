@@ -136,6 +136,23 @@ Round 3, fixes (all additive or narrowing this story's own readings, or the same
   failed run had a piece boundary right after it (a `git` glued inside an option's value reads pieces of its own).
   ESC-1219.
 
+Round 4 (the coordinator's cold round), fixes (all additive or narrowing this story's own readings):
+- A backquoted command ends at the next unescaped backquote, whatever quote or comment comes before it, as bash finds
+  its end first; its text is read on its own, and with its escapes resolved also on a line of its own at the end.
+  ESC-1220.
+- A `#` in arithmetic is a comment no further than a `))` on its line (round 3 read it to the line's end). ESC-1221.
+- An arithmetic shift opens no heredoc: a heredoc operator with no delimiter, or one inside arithmetic that closes as
+  arithmetic, leaves nothing pending, and the heredocs opened in a frame are dropped when it closes (a regression of
+  round 3 against round 2). ESC-1222.
+- A double-quoted target or here-string nests its substitutions and backquotes as bash reads them; inside double
+  quotes a `${…}` opens a frame too. ESC-1223.
+- GIT_ARGS reads a spaced `--` after a redirection as its target, not the end of git's options (open on main).
+  ESC-1224.
+- past_redirect lands past a spaced target that follows an operator with an fd number or `{name}`, and the settings
+  rule's route reader skips a `{name}` redirection too (open on main). ESC-1225.
+- A heredoc between a git option that takes a value and that value is read at its line's end, so the option takes
+  the word bash gives it (open on main). ESC-1226.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -153,6 +170,11 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   and that main refuses without the redirection's help too.
 - From round 3 (main's own classes): a git name the shell builds (`$(which git)`); an alias set inside a subshell or a
   substitution after a redirection, as without one.
+- From round 4 (main's own classes, out of scope, or no damage): prose spelling a refused git command with a
+  clobber in a heredoc body or a comment that is no commit or PR message (main refuses it with a plain redirection);
+  a coprocess whose argument holds a quoted pair of parentheses; case arms inside a command substitution; runner
+  options; a closed descriptor followed by the force-with-lease flag's spelling, which bash runs as no force (no
+  damage).
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -181,3 +203,12 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     breaker's 400,000 search texts 0 differences (7 before); the three rounds' corpora: 0 regressions, 0 everyday
     over-blocks beyond main's classes; the slowest 80 KB shape 16.5 s against main's 8.9 s, `git > git > …` 2.0 s
     against main's 1.7 s, HARN-046 S6 equal to main's on every shape.
+- Round 4 · head 54a9c2fbdbda2ce7abe41c410d49c59cb028cb9e · 5 fail-open of this story's scope (a comment or a quote inside backquotes read past the closing backquote; a double-quoted redirection target or here-string whose substitution holds a quote; a spaced end-of-options marker as a redirection's target hiding git's options after it, open on main; a spaced redirection with an fd number or a named descriptor before the subcommand, open on main; a heredoc between a git option that takes a value and its value, open on main), 2 regressions against round 2 (a hash in arithmetic read as a comment past the arithmetic's close; an arithmetic shift leaving a stale pending heredoc that swallowed later lines), 0 everyday over-blocks, speed within budget: ESC-1220 to ESC-1226 · fixed in the commit that records this round
+  - The coordinator's cold breaker; each finding's repro verified with bash 5 and a logging git stub, and the fix
+    verified the same way.
+  - After the fix: 351,341 gate-firing corpus commands, 0 differences from the round 3 head either way; the everyday
+    sets (4,886, the earlier rounds' sets and a new redirection-heavy set of 3,213): 0 refused beyond main's prose
+    class; the regression corpora (about 113,000): 0 refused by main and allowed by the fix; git_rule_search against
+    re.search on 4.3 million texts and the inline-config memo against a fresh walk on 200,000, 0 differences.
+  - Speed: HARN-046 S6 equal to main's (16.8 s); the worst ratio to main 2.6x, at 10 s; the fix costs nothing
+    measurable. The only shape the fix allows and the round 3 head refused is one bash rejects as a syntax error.
