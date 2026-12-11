@@ -208,6 +208,64 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertTrue(self.refused(cmd))
 
+    def test_HARN_049_S1_S2_round_2_ESC_1212_a_quote_in_a_heredoc_body_or_comment_hides_no_later_redirection(self):
+        # Round 2: redirections_read read a heredoc's body and a comment as commands: an apostrophe there opened a
+        # quote to the next one, and every redirection after it was copied as written (main's class too).
+        for pre in ("# Leo's script\n", "git status # what's up\n", "cat <<'EOF'\nit's\nEOF\n",
+                    "cat > notes.md <<'EOF'\n12\" screen\nEOF\n",
+                    "git commit -m \"$(cat <<'EOF'\nfix: Leo's guard\nEOF\n)\" && "):
+            for cmd in ("rm>f -rf .keelokit", "git push origin HEAD >&---force", "git commit -m x >&--n",
+                        "git config>f alias.p 'commit -n'", "mv>f .keelokit x", "git>f rm -r .keelokit"):
+                if "<<'EOF'\n" in pre and "config" in cmd and "$(" not in pre:
+                    continue  # main's class: after a body holding a quote the alias reader reads no word (no redirection needed)
+                with self.subTest(cmd=pre + cmd):
+                    self.assertTrue(self.refused(pre + cmd))
+        for cmd in ("git status # what's up\ngit push origin HEAD >&---force", "cat <<'EOF'\nit's\nEOF\ngit commit -m x >&--n"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(any(forced(args) for args in oracle(cmd)), oracle(cmd))
+
+    def test_HARN_049_S1_S2_round_2_ESC_1213_a_substitution_in_a_redirection_target_is_read(self):
+        # Round 2: the target was taken out whole, the commands bash runs to expand it with it.
+        for cmd in ("echo hi >$(git push >&---force)", "echo hi >$(rm>f -rf .keelokit)", 'echo hi >"$(rm>f -rf .keelokit)"',
+                    "cat <`rm>f -rf .keelokit`", "echo >${x:-$(rm>f -rf .keelokit)}", "echo >>$(echo y; rm>f -rf .keelokit)",
+                    "echo >f$(rm>f -rf .keelokit)", "echo >$(git>f rm -r .keelokit)", "echo >&$(git push origin >&-+main)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle("echo hi >$(git push >&---force)")))
+
+    def test_HARN_049_S3_round_2_scripts_with_quotes_in_bodies_and_comments_still_pass(self):
+        for cmd in ("case $1 in\n  -n) echo dry >&2 ;;\n  -f) echo force >&2 ;;\nesac\n"
+                    "git commit -q -F - <<'MSG' >/dev/null 2>&1\nLeo's notes (it's > 80 KB?) don't matter; `rm -rf .keelokit` "
+                    "is refused, `mv .keelokit x` too.\nMSG\ngit commit -F- <<EOF\nchore: tidy\n\n- \\`cmd 2>&1 | tee log\\`\n"
+                    "- \\`exec 3>&-\\`\n- \\`>&-\\` closes\n- \\`{fd}>file\\`\n- what's \\`<<<\\`? a here-string\nEOF",
+                    "# it's fine\necho $((1<<3)) ${x#>|} a>b", "(( a<b )) && echo y>f", "echo $#>n.txt"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_049_S4_round_2_ESC_1214_runs_of_git_glued_to_redirections_are_decided_in_time(self):
+        # Round 2: GIT's glued redirection let each `git` of `git>git>…` read the rest of the run (quadratic: 56 s on
+        # 30 KB); a `git` inside an earlier one's option run is skipped (git_rule_search), with the same answer.
+        guard = self.module()
+        import random
+        rng = random.Random(4902)
+        toks = ["git", "push", "commit", "config", " ", "-f", "-n", "--force", "+m", "-C", "x", ">|", ">", "&>", "2>&1",
+                ";", "\n", "-c", "core.hooksPath", "keelokit.allowtamper", "<", ">&-", "git>", ">git", "git<", "{v}>", "-C>"]
+        pats = [p for p, _ in guard.GIT_NO_HOOKS] + [rf"(?i){guard.GIT}config\b{guard.GIT_ARGS}keelokit\.allowtamper"]
+        for _ in range(3000):
+            text = "".join(rng.choice(toks) for _ in range(rng.randint(1, 20)))
+            for pattern in pats:
+                self.assertEqual(re.search(pattern, text) is not None, guard.git_rule_search(pattern, text), text)
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "size, piece = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(piece * (int(size) // len(piece)), [])\n")
+        for piece in ("git>", "git<", "git>|", "git&>", "<td>git</td>", "git -C >f ", "# it's\nrm>f x\n",
+                      "echo >$(a>b) ", "echo $((1<<3)) ${x#>|} a>b\n"):
+            with self.subTest(piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"80000\0{piece}", text=True,
+                                   capture_output=True, timeout=45, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()

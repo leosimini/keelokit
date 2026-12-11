@@ -111,6 +111,16 @@ Round 1, fixes (all additive or narrowing this story's own readings):
 - past_redirect skips the pieces after a glued target only for the settings readers, whose words with_pieces made;
   the alias-config reader no longer skips a plain next word equal to the target (main's class). ESC-1211.
 
+Round 2, fixes (all additive or narrowing this story's own readings):
+- redirections_read copies a heredoc's body to its delimiter line and a comment to the end of its line as written,
+  and reads `<`, `>` and `#` inside `${…}` and arithmetic as text: a quote in a body or a comment no longer opens a
+  quote that hides every later redirection (main's class). ESC-1212.
+- A target holding a command substitution is also read on a line of its own at the end of the reading (`: <target>`),
+  so the commands bash runs to expand the name are judged; a target nested past Python's depth refuses the command
+  (SPLIT_WHY, fail-closed). ESC-1213.
+- git_rule_search covers every pattern that starts with GIT (the allowtamper ones too) and also skips a `git` that
+  starts inside the option run of an earlier one that matched nothing: `git>git>…` was quadratic. ESC-1214.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -122,6 +132,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   inside a substitution; runners outside the list (`timeout`, `xargs`); a file inside .keelokit/bin removed alone;
   an alias whose value force-pushes; the location rule on subcommands that run no hooks; a long `git config` line
   is as slow as on main (its word reader, not a redirection).
+- From round 2 (main's own classes): heredoc prose spelling a refused command with a redirection in it (main refuses
+  it without the redirection); an alias set after a heredoc body holding a quote, or inside a substitution (with or
+  without a redirection); a `timeout` runner; a few main over-blocks of commands that redirect (`git rm old 2>/dev/null`)
+  and that main refuses without the redirection's help too.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -134,3 +148,11 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     main's own class (main refuses each with `>` in place of the clobber).
   - Speed: the worst 80 KB shape 3.5 s against main's 1.4 s; many git commands in one segment 1.4 s against main's
     70 s; a long glued `git config` line 52.5 s against main's 54 s (main's word reader).
+- Round 2 · head e64b701d0c85b5d01e3c678b425e3d2ced6f8c54 · 2 fail-open of this story's scope, both open on main (a quote in a heredoc body or a comment made the redirections reading lose its place, hiding every later redirection; a command substitution inside a redirection target was taken out unread), 1 speed regression (runs of git words glued to redirections, quadratic in the option prefix: 56 s on 30 KB against main's half second), 1 over-block of the same desync in a contrived three-command script, 0 regressions: ESC-1212, ESC-1213, ESC-1214 · fixed in the commit that records this round
+  - A cold breaker: 7,100 top-level redirection variants and 119,150 inside 17 wrappers, 58,784 closed-descriptor
+    variants, about 250 by hand, every head-allowed one through bash 5 with a logging git stub; 397 everyday commands,
+    1,500 heredoc prose messages, 3,500 random multi-command scripts; git_rule_search against re.search on 60,000 texts.
+  - After the fix: the round's repros refused but an alias set inside a substitution (main's class); round 1's and
+    round 2's corpora: 0 regressions, 0 everyday over-blocks beyond main's classes; git_rule_search against re.search
+    on 30,000 texts with glued tokens, 0 differences; runs of `git>` at 80 KB 2.3 s against main's 2.0 s, the slowest
+    new 80 KB shape 16.4 s against main's 9.0 s.
