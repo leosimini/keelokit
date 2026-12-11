@@ -1799,11 +1799,12 @@ def without_redirects(words: list[str]) -> list[str]:
     return out
 
 
-def past_redirect(words: list[str], i: int, braces: bool = False) -> int | None:
-    """HARN-049: where git's words go on past the redirection at words[i] (its target too, when apart, and the pieces
-    with_pieces added after it), or None when words[i] is none: bash takes it out of git's words, so a reader of git's
-    options and subcommand skips it. (Each reader stopped there before, at a word no subcommand: never looser.) A
-    `{name}>` one only with `braces`, for a reader that adds this reading to its own."""
+def past_redirect(words: list[str], i: int, braces: bool = False, pieces: bool = False) -> int | None:
+    """HARN-049: where git's words go on past the redirection at words[i] (its target too, when apart, and with
+    `pieces` the pieces with_pieces added after it), or None when words[i] is none: bash takes it out of git's words,
+    so a reader of git's options and subcommand skips it. (Each reader stopped there before, at a word no subcommand:
+    never looser.) A `{name}>` one only with `braces`, for a reader that adds this reading to its own. (Round 1: the
+    pieces only where with_pieces made them: a plain next word equal to a glued target is a word of its own.)"""
     w = words[i]
     m = (REDIRECT_OP if braces else PLAIN_REDIRECT_OP).match(w)
     if not m or ("{" in w and not braces):
@@ -1811,7 +1812,7 @@ def past_redirect(words: list[str], i: int, braces: bool = False) -> int | None:
     if m.end() == len(w):
         return i + 2
     j = i + 1
-    for piece in (p for p in re.split(r"[()<>;&|`{}]", w) if p):
+    for piece in (p for p in re.split(r"[()<>;&|`{}]", w) if p and pieces):
         if j < len(words) and words[j] == piece:
             j += 1
         else:
@@ -1821,8 +1822,9 @@ def past_redirect(words: list[str], i: int, braces: bool = False) -> int | None:
 # HARN-049: what makes the word readers (shlex) read a redirection otherwise than bash: an operator glued to the word
 # before it (`rm>f`, `git>|f`; bash ends the word there unless it is all digits, an fd), a target holding a quote, an
 # escape or an expansion (`>|'a b'` is one word to shlex, and a word holding a blank is dropped), a duplication whose
-# word starts with `-`.
-REDIRECT_GATE = re.compile(r"[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*['\"\\$`]|(?<![&\\])[<>]&[ \t]*-")
+# word starts with `-`, a redirection right after a git option that takes a value (round 1: `git -C 2>&1 . push`).
+REDIRECT_GATE = re.compile(r"[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*['\"\\$`]|(?<![&\\])[<>]&[ \t]*-"
+                           rf"|\s-{GIT_TAKES}[ \t]*(?:[0-9]+|\{{\w+\}}|&)?[<>]")
 REDIRECT_OPS = ("&>>", "&>", "<<<", "<<-", "<<", "<>", ">>", ">|", ">&", "<&", ">", "<")
 
 
@@ -1860,12 +1862,13 @@ def quoted_end(text: str, i: int) -> int:
 
 
 def redirections_read(text: str) -> str:
-    """HARN-049: the text with each redirection as bash reads it, for the readers that split words without knowing
-    redirections: an operator glued to the word before it is spaced from it (`rm>f` → `rm >_`; not after an fd
-    number or `{name}`), its target read as one shell word (quotes, escapes and expansions in it) is `_`, and a
-    duplication's word that starts with `-` is the `-` that closes and, apart, the word after it (`>&---force` →
-    `>&- --force`). A heredoc's delimiter, a process substitution and the text inside quotes are kept, as are the
-    commands inside a substitution, which are read the same way."""
+    """HARN-049: the text with each redirection taken out of the words as bash takes it out, for the readers that
+    split words without knowing redirections: the operator, its fd number or `{name}`, and its target read as one
+    shell word (quotes, escapes and expansions in it) are a blank (`rm>f -rf x` → `rm  -rf x`, `git -C 2>&1 . push`
+    → `git -C  . push`), and a duplication's word that starts with `-` is the close, taken out, and the word after it
+    (`>&---force` → ` --force`). A heredoc's operator and delimiter, a target across lines, a process substitution and
+    the text inside quotes are kept, and the commands inside a substitution are read the same way. (Round 1: taken
+    out, not written `_`, so a redirection between an option and its value hides neither.)"""
     out: list[str] = []
     stack = ["cmd"]  # "cmd" (commands: the top, `$(…)`, `<(…)`), "`" (backquoted commands), '"' (double quotes)
     depth = [0]  # the plain `(` open in each "cmd" frame that a `)` closes first
@@ -1917,26 +1920,29 @@ def redirections_read(text: str) -> str:
             op = next(o for o in REDIRECT_OPS if text.startswith(o, i))
             if op == ">" and text.startswith(">&", i):
                 op = ">&"
-            w = word[-1]
-            if w and not re.fullmatch(r"[0-9]+|\{\w+\}", w):
-                out.append(" ")
-            out.append(op)
+            w, start = word[-1], i
+            fd = bool(w) and re.fullmatch(r"[0-9]+|\{\w+\}", w) is not None
             i += len(op)
             word[-1] = ""
-            if op in ("<<", "<<-"):
-                continue
-            while i < n and text[i] in " \t":
-                out.append(text[i])
-                i += 1
-            if op.endswith("&") and i < n and text[i] == "-":
-                out.append("- ")
-                i += 1
+            if op in ("<<", "<<-"):  # a heredoc: its delimiter kept, so its body still ends where bash ends it
+                out.append(op if fd or not w else " " + op)
                 continue
             j = i
-            while j < n and text[j] not in " \t\n;&|()<>":
-                j = quoted_end(text, j)
-            if j > i:
-                out.append("_")
+            while j < n and text[j] in " \t":
+                j += 1
+            if op.endswith("&") and j < n and text[j] == "-":
+                j += 1  # a close: the rest of its word is a word of its own
+            else:
+                # (round 1: a backquoted command's closing backquote ends the target, as bash ends it there)
+                while j < n and text[j] not in " \t\n;&|()<>" and not (text[j] == "`" and mode == "`"):
+                    j = quoted_end(text, j)
+                if "\n" in text[i:j]:  # (round 1: a target across lines kept as written, a heredoc's close with it)
+                    out.append(("" if fd or not w else " ") + text[start:j])
+                    i = j
+                    continue
+            if fd:  # the fd number or `{name}` is the redirection's: taken out of the words with it
+                del out[len(out) - len(w):]
+            out.append(" ")
             i = j
             continue
         if c in " \t\n;&|()":
@@ -3517,9 +3523,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     if any("{" in w for w in rest[:1]):
         return True  # a brace where git names its subcommand (round 11)
     i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < n and (rest[i].startswith("-") or past_redirect(rest, i)):
+    while i < n and (rest[i].startswith("-") or past_redirect(rest, i, pieces=True)):
         if not rest[i].startswith("-"):
-            i = past_redirect(rest, i)  # HARN-049: `git <f checkout …`
+            i = past_redirect(rest, i, pieces=True)  # HARN-049: `git <f checkout …`
             continue
         w = rest[i]
         if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \
@@ -4180,9 +4186,9 @@ def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
     i = 0  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < len(args) and (args[i].startswith("-") or past_redirect(args, i)):
+    while i < len(args) and (args[i].startswith("-") or past_redirect(args, i, pieces=True)):
         if not args[i].startswith("-"):
-            i = past_redirect(args, i)  # HARN-049
+            i = past_redirect(args, i, pieces=True)  # HARN-049
             continue
         if "{" in args[i]:
             return True

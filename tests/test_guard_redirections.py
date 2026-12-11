@@ -38,6 +38,8 @@ def oracle(cmd: str) -> list[list[str]]:
 
 def forced(args: list[str]) -> bool:
     """git push with a force flag or a `+ref`, or git commit skipping its hooks, as git reads its arguments."""
+    while args and args[0].startswith("-"):  # git's own options, and the value of those that take one
+        args = args[2:] if args[0] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--attr-source") else args[1:]
     if args[:1] == ["push"]:
         return any(re.fullmatch(r"-[46dnquv]*f[46dfnquv]*(o.*)?|--force(?!-w).*|--mirror|\+.+", a) for a in args[1:])
     if args[:1] == ["commit"]:
@@ -163,13 +165,48 @@ class RedirectionsTest(unittest.TestCase):
 
     def test_HARN_049_S3_redirections_read_as_bash_reads_them(self):
         read = self.module().redirections_read
-        for text, want in (("rm>f -rf .keelokit", "rm >_ -rf .keelokit"), ("git push >&---force", "git push >&- --force"),
-                           ("git>|'a b' commit", "git >|_ commit"), ("cmd 2>&1 | tee x", "cmd 2>&_ | tee x"),
-                           ("a{v}>f {v}>f 12>f a2>f", "a{v} >_ {v}>_ 12>_ a2 >_"), ("diff <(a) >(b)", "diff <(a) >(b)"),
-                           ('echo "$(git>f push)" >"$o"', 'echo "$(git >_ push)" >_'), ("cat <<E\nx\nE", "cat <<E\nx\nE"),
-                           ("echo 'a>b' \"c>d\"", "echo 'a>b' \"c>d\""), ("`git>f a`", "`git >_ a`")):
+        for text, want in (("rm>f -rf .keelokit", "rm  -rf .keelokit"), ("git push >&---force", "git push  --force"),
+                           ("git>|'a b' commit", "git  commit"), ("cmd 2>&1 | tee x", "cmd   | tee x"),
+                           ("a{v}>f {v}>f 12>f a2>f", "a{v}      a2 "), ("diff <(a) >(b)", "diff <(a) >(b)"),
+                           ('echo "$(git>f push)" >"$o"', 'echo "$(git  push)"  '), ("cat <<E\nx\nE", "cat <<E\nx\nE"),
+                           ("echo 'a>b' \"c>d\"", "echo 'a>b' \"c>d\""), ("`git>f a` `b`", "`git  a` `b`"),
+                           ("git -C 2>&1 . push", "git -C   . push"), ("x >'a\nb' y", "x >'a\nb' y"),
+                           ("cat 3<<E\nx\nE", "cat 3<<E\nx\nE")):
             with self.subTest(text=text):
                 self.assertEqual(read(text), want)
+
+    def test_HARN_049_S3_round_1_ESC_1209_a_heredoc_s_code_span_with_a_redirection_still_passes(self):
+        # Round 1: a backquoted span's closing backquote was read as the start of the redirection's target, which ran
+        # to the next backquote or the end, past the heredoc's close: its prose was then read as commands.
+        for cmd in ("git commit -F - <<'EOF'\ndocs: explain why git push -f is refused\n\n"
+                    "Run `scripts/verify.sh >verify.log 2>&1` first.\nEOF",
+                    "git commit -m \"$(cat <<'EOF'\nguard: --no-verify stays refused\n\nRun `pnpm test >out.txt`.\nEOF\n)\"",
+                    "gh pr create --title \"Guard: read redirections\" --body \"$(cat <<'EOF'\n## Summary\nThe guard now "
+                    "protects .claude/settings.json when a command writes `>|`.\n\n## Test plan\n- [x] `scripts/verify.sh "
+                    "2>&1`\nEOF\n)\"",
+                    "gh pr create --title G --body \"$(cat <<'EOF'\n## Summary\n- `git push --force` is still refused.\n\n"
+                    "## Test plan\n- `cmd>out 2>&1`\nEOF\n)\"", "echo `ls >f` `date`"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
+    def test_HARN_049_S1_round_1_ESC_1210_a_redirection_between_an_option_and_its_value_hides_no_force(self):
+        # Round 1: GIT took the redirection word as -C's value, so the value read as the subcommand (main's class).
+        self.all_refused(["git -C {r} . push -f", "git -C{r} . push origin +main", "git --namespace {r} x push -f",
+                          "git --attr-source {r} HEAD commit -n -m x", "git -C {r} . commit -anm x"],
+                         redirections=["2>&1", ">log", "<&-", ">&2", ">f", "&>f", ">|f", "<f", "<<<x", "2>/dev/null"],
+                         places=["{c}", "true | {c}", "eval '{c}'", "echo `{c}`", "( {c} )"])
+        for cmd in ("git -C 2>&1 . push -f", "git --namespace >f x push -f"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(any(forced(args) for args in oracle(cmd)), oracle(cmd))
+
+    def test_HARN_049_S2_round_1_ESC_1211_a_glued_target_equal_to_the_next_word_hides_no_config_key(self):
+        # Round 1: the alias reader skipped a next word equal to a glued target, as if with_pieces had made it.
+        for cmd in ("git config >alias.ci alias.ci 'commit --no-verify'", "git config >>alias.ci alias.ci 'commit -n'",
+                    "git config &>include.path include.path /tmp/x", "git -C . config >|alias.c alias.c 'commit -n'",
+                    "git config >remote.origin.push remote.origin.push +refs/heads/*:refs/heads/*",
+                    "( git config >alias.ci alias.ci \"commit --no-verify\" )"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
 
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.

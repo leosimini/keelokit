@@ -88,10 +88,11 @@ The guard still only blocks or lets a call through (INV-002).
   starting unlike the others: a line of them naming no subcommand still fails in linear time, ESC-279), and an
   option's value runs to the next blank (it always did: only a blank followed it). ESC-1204.
 - `redirections_read`, a new reading made only when the text holds a redirection glued to a word, a target holding a
-  quote, an escape or an expansion, or a closed descriptor's word (REDIRECT_GATE): each operator spaced from the word
-  before it unless that word is an fd number or `{name}`, each target read as one shell word and written `_`, a
-  closed descriptor's `-word` written as the `-` and the word apart; heredoc delimiters, process substitutions and
-  quoted text kept, substitutions' commands read the same way. ESC-1205, ESC-1206.
+  quote, an escape or an expansion, or a closed descriptor's word (REDIRECT_GATE): each redirection taken out of the
+  words as bash takes it out (its operator, fd number or `{name}` and target, read as one shell word, a blank; an
+  operator glued to a word ends the word unless that word is an fd), a closed descriptor's `-word` read as the close
+  and the word apart; heredoc delimiters, process substitutions and quoted text kept, substitutions' commands read
+  the same way (round 1: taken out rather than written `_`). ESC-1205, ESC-1206.
 - `past_redirect`: the env rule's git reader, the settings rule's git routes, the inline-config reader and the
   has_ansi slot reader skip a redirection (and the pieces with_pieces added after it) where they stopped at it; the
   alias-config reader reads the key both as before and with the redirections taken out. ESC-1207.
@@ -100,11 +101,36 @@ The guard still only blocks or lets a call through (INV-002).
   segment of many git commands, where main was quadratic (47 s on 80 KB of one shape, longer on another) and the
   widened token reached more lines. ESC-1208.
 
+Round 1, fixes (all additive or narrowing this story's own readings):
+- redirections_read takes each redirection out of the words (its operator, fd number or `{name}` and target become a
+  blank) instead of writing the target `_`, and REDIRECT_GATE also makes it after a git option that takes a value
+  followed by a redirection: `git -C 2>&1 . push -f` reads `.` as -C's value (main's class). ESC-1210.
+- Its target ends at a backquoted command's closing backquote, and a target across lines is kept as written: a
+  commit or PR heredoc's code span ending in a redirection no longer swallows the heredoc's close (an over-block of
+  the build). ESC-1209.
+- past_redirect skips the pieces after a glued target only for the settings readers, whose words with_pieces made;
+  the alias-config reader no longer skips a plain next word equal to the target (main's class). ESC-1211.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
   word split differs from the written one (what runs is another command).
 - `git config >|f --get core.hooksPath`: refused (the read-only look-ahead still stops at the clobber's `|`, as on
   main; widening it would let a line main refuses through).
+- From round 1 (main's own classes, or out of scope): a heredoc body read as commands where a line naming a push is
+  followed by a line starting with a plus refspec (main refuses the same text without the clobber); an alias set
+  inside a substitution; runners outside the list (`timeout`, `xargs`); a file inside .keelokit/bin removed alone;
+  an alias whose value force-pushes; the location rule on subcommands that run no hooks; a long `git config` line
+  is as slow as on main (its word reader, not a redirection).
 
 ## Breaker rounds
+- Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
+  - A cold breaker: about 25,500 fuzzed attacks in 22 contexts, about 300 by hand, an option-value grid of 1,008 and
+    a duplicate-target scan of 2,628, every head-allowed one through bash 5 with a logging git stub; 661 everyday
+    commands, 2,213 prose commands and 168 commit and PR heredocs; git_rule_search against re.search on 360,000 texts,
+    0 differences.
+  - After the fix: the round's repros all refused; the option-value grid (864 with bash) 0 open and 0 regressions; the
+    duplicate-target scan clean; 0 of 168 heredocs over-blocked; 3 of 2,213 prose commands refused beyond main, all
+    main's own class (main refuses each with `>` in place of the clobber).
+  - Speed: the worst 80 KB shape 3.5 s against main's 1.4 s; many git commands in one segment 1.4 s against main's
+    70 s; a long glued `git config` line 52.5 s against main's 54 s (main's word reader).
