@@ -2037,6 +2037,9 @@ def redirections_read(text: str, exact: bool | str = False, parts: list[str] | N
         redirection list begun at "R" (likewise), False none; pending: "coproc", "time", "-p", "function", "case",
         "case2" (its word), "pat" (a case pattern: no command until its `)`)."""
         st, pend = ctx[-1][0], ctx[-1][3]
+        # (round 10: after `]]`, `((…))`, `}`, `fi`, `done`, `esac` bash reads reserved words: `if [[ 1 ]] then m[`)
+        closer = (w == "]]" and ctx[-1][2]) or w == "((x))" or (st in ("R", "N") and w in ("}", "fi", "done", "esac")) or \
+            (pend == "pat" and w == "esac")
         if w == "[[" and st in ("R", "N"):
             ctx[-1][2] = True
         elif w == "]]":
@@ -2050,6 +2053,12 @@ def redirections_read(text: str, exact: bool | str = False, parts: list[str] | N
             st, new = False, "case2"
         elif pend == "case2":
             st, new = False, ("pat" if w == "in" else False)
+        elif pend == "for":  # (round 10: `for NAME`, `select NAME`, `for ((…))`: a `do` or `{` right after is reserved)
+            st, new = False, "for2"
+        elif pend == "for2" and w in ("do", "{"):
+            st = "R"
+        elif st in ("R", "N") and w in ("for", "select"):
+            st, new = False, "for"
         elif st and re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S):
             st = "A"
         elif st == "R" and pend == "coproc" and (w not in BASH_RESERVED or w == "time"):
@@ -2061,6 +2070,8 @@ def redirections_read(text: str, exact: bool | str = False, parts: list[str] | N
             new = w if w in ("coproc", "time", "function", "case") else False
         else:
             st = False
+        if closer and not new:
+            st = "R"
         ctx[-1][0], ctx[-1][3] = st, new
 
     def pop() -> None:  # (round 4: and the heredocs opened in the frame closed: no later line is their body)
@@ -2153,7 +2164,7 @@ def redirections_read(text: str, exact: bool | str = False, parts: list[str] | N
             continue
         if text.startswith("$((", i) or (text.startswith("((", i) and not word[-1] and mode in ("cmd", "`")):
             k = 3 if c == "$" else 2
-            word[-1] += "x"
+            word[-1] += "((x))" if exact == "bash" and k == 2 else "x"  # (round 10: an arithmetic command, for the bash reading)
             stack.append("a"), depth.append(0), word.append("")
             aopen[len(stack)] = i + k - 1
             out.append(text[i:i + k])

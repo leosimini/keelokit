@@ -200,6 +200,11 @@ states for where a subscript stands: reserved words read, after a coprocess's or
 is, after `time -p` or `time --`, after an assignment, a redirection list begun where reserved words are read, and a
 case statement's pattern states. The flat reading reads no subscript at all, against any over-read. ESC-1243.
 
+Round 10 (the coordinator's cold round), fix (additive, in the bash reading only): reserved words are read right
+after a for or select name and an arithmetic for (a `do` or a brace), and right after a closing word (a double
+bracket test's or an arithmetic command's close, a group's closing brace, fi, done, esac), where bash reads a
+subscript; the bash reading marks an arithmetic command for it. ESC-1244.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -241,6 +246,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   before its `in` is read rightly by the flat reading only; a backslash-newline before a subscript or before `-p` is
   caught only through the other readings; two contrived shapes are refused with no damage in bash (a subscript-like
   pattern after a case arm's `;;`, and an argument spelled as a compound assignment before an unclosed bracket).
+- From round 10 (main's own class, or bash syntax errors with no damage): case arms inside a command substitution
+  with a subscript hider, the known case-arms-in-substitution class (an assignment of such a substitution is
+  refused); a for loop with a brace and no list, and an arithmetic spelled as an argument, open a subscript in the
+  bash reading where bash reports a syntax error.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -339,3 +348,12 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     memo, 0 differences.
   - Speed: HARN-046 S6 14.9 s against main's 16.3 s; worst ratio 2.6x (10.5 s); 2,000 short commands 16.4 s, as at
     the round 8 head.
+- Round 10 · head 0d72238da1415c670faeba251fd62cbb8bb0021e · the bash reading's reserved-word positions after for/select names and after closing words · fixed in the commit that records this round
+  - The coordinator's cold breaker: 12 repros, each run by bash 5 with a logging git stub; main, the round 8 head
+    and the round 9 head allow them, the fix refuses them; the 82 earlier repros stay refused, and 12 everyday
+    commands pass on every version.
+  - After the fix: a grid of 207,164 prefixes, each decided by bash's syntax check: 85 misses at the round 9 head,
+    0 at the fix; 14,484 new everyday commands (6,522 holding a bracket) the same verdict as the round 9 head; the
+    grammar sweeps' damaging cases refused at both; the regression corpora (about 108,000) 0; git_rule_search
+    against re.search on 1.46 million texts and the inline-config memo, 0 differences.
+  - Speed: no cost; HARN-046 S6 16.06 s against main's 15.95 s.

@@ -557,6 +557,22 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_049_S1_round_10_ESC_1244_reserved_words_after_for_names_and_closers(self):
+        # Round 10: the bash reading missed reserved-word positions right after a for or select name, an arithmetic
+        # for, and a closing word (a test's or arithmetic's close, a group's brace, fi, done, esac), where bash reads
+        # a subscript.
+        self.check_round_6(("declare -A m; for x do m[ # ' ]=1\n' ]=2\ndone\ngit push >&---force",
+                            "declare -A m; for ((i=0;i<1;i++)) do m[ # ' ]=1\n' ]=2\ndone\ngit push >&---force",
+                            "declare -A m; for ((i=0;i<1;i++)) { m[ # ' ]=1\n' ]=2\n}\ngit push >&---force",
+                            "declare -A m; if [[ 1 ]] then m[ # ' ]=1\n' ]=2\nfi\ngit push >&---force",
+                            "declare -A m; if ((1)) then m[ # ' ]=1\n' ]=2\nfi\ngit push >&---force",
+                            "declare -A m; if { :; } then m[ # ' ]=1\n' ]=2\nfi\ngit push >&---force",
+                            "declare -A m; if case a in esac then m[ # ' ]=1\n' ]=2\nfi\ngit push >&---force"))
+        for cmd in ("for f in \"${files[@]}\"; do m[$f]=1 >o; done", "if [[ -n ${m[k]} ]]; then m[k]=2; fi 2>/dev/null",
+                    "while ((n++ < 3)); do arr[n]=$n; done >log"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()
