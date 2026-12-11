@@ -194,6 +194,12 @@ Round 8 (the coordinator's cold round), fix: the exact reading keeps command pos
 NAME word, where bash 5.2 still reads an array subscript, its quotes read on across lines (round 7 ended command
 position there, a regression against round 6). ESC-1242.
 
+Round 9 (the coordinator's cold round), fix (additive: the round 7 and 8 exact reading is unchanged): where the exact
+reading is made and the text holds a bracket, two more readings are made. The bash reading follows bash 5.2's lexer
+states for where a subscript stands: reserved words read, after a coprocess's or a function's name whatever word it
+is, after `time -p` or `time --`, after an assignment, a redirection list begun where reserved words are read, and a
+case statement's pattern states. The flat reading reads no subscript at all, against any over-read. ESC-1243.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -231,6 +237,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   patterns, function and select definitions and the like were checked by the breaker, with no damaging divergence
   from bash found), not derived from a tokenizer faithful to bash; a follow-up story is to replace the per-rule word
   logic with one shared tokenizer.
+- From round 9 (caught by another reading, or contrived with no damage in bash): a case word followed by a newline
+  before its `in` is read rightly by the flat reading only; a backslash-newline before a subscript or before `-p` is
+  caught only through the other readings; two contrived shapes are refused with no damage in bash (a subscript-like
+  pattern after a case arm's `;;`, and an argument spelled as a compound assignment before an unclosed bracket).
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -318,3 +328,14 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     round 7 head; the grammar sweep (4,680 texts) the same verdict as the round 7 head on every text; 17,214
     everyday commands (coprocesses with a name and a group, a plain coprocess, a coprocess assignment) 0 new
     refusals; speed within 1.01x to 1.08x of the round 7 head.
+- Round 9 · head 5e682c7616a56721df2c6dffebd76a661cc74b4b · the command-position context's guesses against bash, both ways: 1 regression against the round 7 head (round 8's coprocess name rule read a subscript where bash reads none, after a redirection around the coprocess's name or an assignment before the keyword), 2 fail-open of this story's scope (a subscript missed after any word as a coprocess's name, after `time -p` or `time --` and after a function's name; a subscript read after a redirection or a reserved word that follows an assignment, after a compound assignment's argument, and in case patterns) · fixed in the commit that records this round
+  - The coordinator's cold breaker: 18 repros, each run by bash 5 with a logging git stub; the round 8 head allows
+    them all and the fix refuses them all; the 64 repros of rounds 5 to 8 stay refused, and 12 everyday commands
+    pass on every version. The bash reading matches bash on all 6,422 three-token prefixes (the round 8 context
+    mismatched 1,233); context sweeps of 21,780 texts: 764 open at the round 8 head, 0 at the fix.
+  - After the fix: 10,840 everyday commands, 2,994 of them holding a bracket, the same verdict as the round 8 head,
+    none refused beyond main apart from the known prose class; the regression corpora (108,467) 0; the gate corpus 0
+    differences from the round 8 head; git_rule_search against re.search on 2.92 million texts and the inline-config
+    memo, 0 differences.
+  - Speed: HARN-046 S6 14.9 s against main's 16.3 s; worst ratio 2.6x (10.5 s); 2,000 short commands 16.4 s, as at
+    the round 8 head.

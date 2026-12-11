@@ -529,6 +529,34 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_049_S1_round_9_ESC_1243_a_subscript_where_bash_reads_one_and_only_there(self):
+        # Round 9: the exact reading's command-position context guessed otherwise than bash 5.2 both ways: a
+        # subscript missed after `time -p`, `time --`, a function's name or any coprocess name (under), and read
+        # after a redirection or a reserved word following an assignment, a compound assignment or in case patterns
+        # (over, round 8's coprocess rule a regression). The bash and flat readings are made as well.
+        under = ("declare -A m; time -p m[ # ' ]=1\n' ]=2\ngit push >&---force",
+                 "declare -A m; time -- m[ # ' ]=1\n' ]=2\ngit push >&---force",
+                 "declare -A m; function f { m[ # ' ]=1\n' ]=2\n}; f; git push >&---force",
+                 "declare -A m; time -p [[ a =~ ( #' ) ]]\n' ) ]] ; true\ngit push >&---force")
+        over = ("x=1 >f m[ ; (( a # it's ))\n' ))\ngit push >&---force",
+                "x=1 2>/dev/null m[; (( a # it's ))\n' ))\ngit -C 2>&1 . push -f",
+                ">/dev/null ! m[; (( a # it's ))\n' ))\ngit push >&---force",
+                "x=1 time m[; (( a # it's ))\n' ))\ngit push >&---force",
+                "declare x=(1) m[; (( a # it's ))\n' ))\ngit push >&---force",
+                "case a in\nm[|a) (( a # it's ))\n' ))\ngit push >&---force;; esac",
+                "case a in b) :;& m[|a) (( a # it's ))\n' ))\ngit push >&---force;; esac",
+                "x=1 >f m[ ; echo $[ 1 # ' ]\n' ]\ngit push >&---force")
+        self.check_round_6(under + over)
+        for cmd in ("coproc ./c m[ # ' ]=1\n' ]=2\ngit push >&---force", "coproc 'c' m[ # ' ]=1\n' ]=2\ngit push >&---force",
+                    "coproc c >/dev/null m[; (( a # it's ))\n' ))\ngit push >&---force",
+                    "coproc >f c m[\n(( a # it's ))\n' ))\ngit push >&---force"):
+            with self.subTest(cmd=cmd):  # (a coprocess: bash runs it asynchronously, so the refusal only)
+                self.assertTrue(self.refused(cmd))
+        for cmd in ("coproc srv { python3 -m http.server >/dev/null 2>&1; }", "time -p make test 2>&1 | tee t.log",
+                    "declare -A m; m[$k]=1 >/dev/null", "case $x in a) m[k]=1 >o;; esac", "x=( a [1]=b ) >o"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()

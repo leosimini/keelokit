@@ -1950,6 +1950,8 @@ def heredoc_delimiter(word: str) -> str:
     return "".join(out)
 
 
+# HARN-049 round 9: the words bash reads as reserved where a command begins (`case` apart)
+BASH_RESERVED = ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time", "coproc", "function")
 # HARN-049 round 5: a heredoc's delimiter word, quotes and all (no here-string's)
 HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
 HEREDOC_WORD = re.compile(r"""(?<!<)<<(?!<)-?[ \t]*((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()<>'"\\])+)""")
@@ -1978,7 +1980,7 @@ def early_body_end(text: str) -> bool:
                for line in text.split("\n") if "(" in line or ")" in line) if delims else False
 
 
-def redirections_read(text: str, exact: bool = False, parts: list[str] | None = None,
+def redirections_read(text: str, exact: bool | str = False, parts: list[str] | None = None,
                       dropped: list[bool] | None = None) -> str:
     """HARN-049: the text with each redirection taken out of the words as bash takes it out, for the readers that
     split words without knowing redirections: the operator, its fd number or `{name}`, and its target read as one
@@ -2014,7 +2016,9 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
     # assignment's) position and a `[` at a word's start only in a compound assignment, a `=~` regex only in `[[`
 
     def word_end(w: str) -> None:  # (round 7, exact) what the word that ends leaves for the next one
-        if w:
+        if w and exact == "bash":
+            bash_word_end(w)
+        elif w:
             if w == "[[" and ctx[-1][0]:
                 ctx[-1][2] = True
             elif w == "]]":
@@ -2024,6 +2028,40 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             ctx[-1][0] = ctx[-1][0] and (name or w in ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time", "coproc")
                                          or re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S) is not None)
     i, n = 0, len(text)
+
+    def bash_word_end(w: str) -> None:
+        """Round 9, the `bash` reading: where bash 5.2's lexer reads `name[` as a subscript (after a word at a command's
+        position, an assignment, a redirection there, `coproc`'s NAME whatever word it is, `time -p`/`--`, `function`'s
+        NAME), its states: "R" reserved words read, "N" after `coproc NAME` or `function NAME` (reserved words but
+        `time` read, no redirection list), "A" after an assignment (an assignment or a subscript only), "L" a
+        redirection list begun at "R" (likewise), False none; pending: "coproc", "time", "-p", "function", "case",
+        "case2" (its word), "pat" (a case pattern: no command until its `)`)."""
+        st, pend = ctx[-1][0], ctx[-1][3]
+        if w == "[[" and st in ("R", "N"):
+            ctx[-1][2] = True
+        elif w == "]]":
+            ctx[-1][2] = False
+        new = False
+        if pend == "pat":
+            st, new = False, (False if w == "esac" else "pat")
+        elif pend == "function":
+            st = "N"
+        elif pend == "case":
+            st, new = False, "case2"
+        elif pend == "case2":
+            st, new = False, ("pat" if w == "in" else False)
+        elif st and re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S):
+            st = "A"
+        elif st == "R" and pend == "coproc" and (w not in BASH_RESERVED or w == "time"):
+            st = "N"  # (`coproc time …`: `time` is its NAME)
+        elif st == "R" and ((pend == "time" and w in ("-p", "--")) or (pend == "-p" and w == "--")):
+            new = "-p" if w == "-p" else False
+        elif st in ("R", "N") and w in BASH_RESERVED + ("case",) and not (st == "N" and w == "time"):
+            st = False if w in ("function", "case") else "R"
+            new = w if w in ("coproc", "time", "function", "case") else False
+        else:
+            st = False
+        ctx[-1][0], ctx[-1][3] = st, new
 
     def pop() -> None:  # (round 4: and the heredocs opened in the frame closed: no later line is their body)
         aopen.pop(len(stack), None)
@@ -2081,7 +2119,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
         if exact:
             del ctx[len(stack):]
             while len(ctx) < len(stack):
-                ctx.append([True, False, False, False])
+                ctx.append(["R" if exact == "bash" else True, False, False, False, False])
         if mode == '"':
             if c == "\\":
                 out.append(text[i:i + 2])
@@ -2126,7 +2164,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             read, i = backquoted(i)
             out.append(read)
             continue
-        if exact and c == "[" and mode in ("cmd", "`") and not ctx[-1][2] and \
+        if exact and exact != "flat" and c == "[" and mode in ("cmd", "`") and not ctx[-1][2] and \
                 ((ctx[-1][0] and re.fullmatch(r"[A-Za-z_]\w*", word[-1])) or (ctx[-1][1] and not word[-1])):
             word[-1] += c  # (round 6, exact: an assignment's subscript, `m[ # ' ]=1`: no comment or operator in it, as
             stack.append("["), depth.append(0), word.append("")  # bash reads it to its `]`)
@@ -2162,7 +2200,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             else:  # (round 3: `$((cd .) && …)`: no arithmetic, a subshell in a substitution, as bash reads it)
                 stack[-1] = "cmd"
                 if exact:
-                    ctx[-1][0] = True
+                    ctx[-1][0] = "R" if exact == "bash" else True
             word[-1] = ""
             out.append(c)
             i += 1
@@ -2202,6 +2240,9 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             fd = bool(w) and re.fullmatch(r"[0-9]+|\{\w+\}", w) is not None
             if exact and not fd:
                 word_end(w)
+            if exact == "bash":  # (round 9: a redirection list only where reserved words are read: `x=1 >f m[` is none)
+                ctx[-1][0] = "L" if ctx[-1][0] in ("R", "L") else False
+                ctx[-1][3] = False
             i += len(op)
             word[-1] = ""
             if op in ("<<", "<<-"):  # a heredoc: its operator and delimiter kept, its body copied as written
@@ -2296,14 +2337,32 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
             pending.clear()
             if exact and mode in ("cmd", "`"):
                 word_end(word[-1])
-                ctx[-1][0] = True
+                ctx[-1][0] = "R" if exact == "bash" else True
+                if exact == "bash" and ctx[-1][3] != "pat":
+                    ctx[-1][3] = False
             word[-1] = ""
             continue
         if exact and mode in ("cmd", "`"):
             rx[0] = 1 if c in " \t" and (word[-1] == "=~" or rx[0] == 1) else 2 if rx[0] and c not in " \t\n;&()" else 0
             if not ctx[-1][2]:
                 rx[0] = 0  # (round 7: a regex only in `[[ … ]]`, where a `|` is in its word: `=~ a|( #' )`)
-        if exact and mode in ("cmd", "`") and c in " \t\n;&|()" and not (c == "|" and rx[0] == 2):
+        if exact == "bash" and mode in ("cmd", "`") and c in " \t\n;&|()" and not (c == "|" and rx[0] == 2):
+            if c == "(" and re.fullmatch(r"[A-Za-z_]\w*(?:\[.*\])?\+?=", word[-1], re.S):
+                ctx[-1][1], ctx[-1][4] = True, ("A" if ctx[-1][0] else False)  # (round 9: what it leaves after it)
+                ctx[-1][0], word[-1] = False, ""  # (no `name[` subscript inside it, a `[` at a word's start only)
+            elif c == ")" and ctx[-1][1]:
+                word_end(word[-1])
+                ctx[-1][0], ctx[-1][1] = ctx[-1][4], False
+            else:
+                word_end(word[-1])
+                if ctx[-1][3] == "pat":  # a case pattern: its `)` begins the arm's commands
+                    if c == ")":
+                        ctx[-1][0], ctx[-1][3] = "R", False
+                elif c == ";" and text.startswith((";;", ";&"), i):
+                    ctx[-1][0], ctx[-1][3] = False, "pat"  # (`;;`, `;&`, `;;&`: a pattern comes next)
+                elif c not in " \t":
+                    ctx[-1][0], ctx[-1][3] = "R", False
+        elif exact and mode in ("cmd", "`") and c in " \t\n;&|()" and not (c == "|" and rx[0] == 2):
             if c == "(" and re.fullmatch(r"[A-Za-z_]\w*(?:\[.*\])?\+?=", word[-1], re.S):
                 ctx[-1][1] = True  # (round 7: a compound assignment, `declare -A m=([ # ' ]=1 …)`)
                 word[-1] = ""
@@ -2337,6 +2396,8 @@ def redirection_readings(text: str, parts: list[str]) -> list[str]:
     out = [redirections_read(text, False, None, dropped)]
     if dropped or exact_differs(text):
         out.append(redirections_read(text, True, parts))
+        if "[" in text:  # (round 9: and with bash's own command positions, and with no subscript read)
+            out += [redirections_read(text, "bash", parts), redirections_read(text, "flat", parts)]
     return out
 
 
