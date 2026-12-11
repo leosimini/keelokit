@@ -204,16 +204,21 @@ TAMPER = [
     (r"continue-on-error:\s*(?i:['\"]?(?:true\b|\$\{\{\s*true\s*\}\}))", "continue-on-error in CI"),
 ]
 # git's own options come before the subcommand, and -C, -c and these long ones take the next word
-# as their value (`git -C dir commit -n`). A value may be quoted ('' by now) or hold `\ `.
-GIT_VALUE = r"(?:\\.|[^\s\\])+"
+# as their value (`git -C dir commit -n`). A value may be quoted ('' by now) or hold `\ `; it runs to the next blank
+# (possessive, HARN-049: only a blank ever followed it, and now a redirection may follow it glued).
+GIT_VALUE = r"(?:\\.|[^\s\\])++"
 # ESC-279: an option that takes the next word is never also read as a bare `-word` (the look-ahead), so each option
 # has one reading and a command that doesn't match fails in linear time (`git -C -C -C …` took minutes).
 GIT_TAKES = r"(?:[Cc]|-(?:git-dir|work-tree|namespace|config-env|attr-source))"  # after the option's first dash
-GIT = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE})*?\s+"
+# HARN-049: a redirection there is read through too, with its target (`git 2>&1 push`, `git>|f -C d push`): bash
+# takes it out of git's words wherever it stands. Each piece is possessive and starts unlike the others, so a line of
+# them that names no subcommand still fails in linear time (ESC-279).
+GIT_REDIRECT = r"(?:\s++(?:[0-9]++|\{\w+\}|&)?+|&?+)[<>]++[&|]?+\s*+(?:\\.|[^\s\\<>;&|()])*+"
+GIT = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT_REDIRECT})*?\s+"
 # The rest of that git command: up to a shell separator, or `--`, after which come paths.
 # A redirection (`2>&1`, `>>`) is read through, as one token (possessive: one reading), so a flag after it is still
-# this command's (ESC-300).
-GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:[<>]++&?+|[^|;&\n<>]))*"
+# this command's (ESC-300); HARN-049: the clobber `>|`, `&>` and `&>>` too, whose `|` or `&` is no separator.
+GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:&?+[<>]++[&|]?+|[^|;&\n<>]))*"
 # A short-option bundle ends at the token's end (-nm"msg" is emptied to -nm'').
 BUNDLE_END = r"(?![^\s;&|<>()])"
 GIT_NO_HOOKS = [
@@ -241,6 +246,39 @@ GIT_NO_HOOKS = [
 # What a pattern above can't match without: a text that lacks it is not searched, so a line of many `commit` words
 # and no `-…n` flag costs no scan per word (HARN-039 round 1; the scan is the same where the flag is there).
 GIT_NO_HOOKS_NEEDS = {"QA-2: `commit -n` skips the git hooks": re.compile(r"\s-[aeiopqsvz]*n")}
+_GIT_ARGS = re.compile(GIT_ARGS)
+
+
+@functools.lru_cache(maxsize=64)
+def _git_rule_parts(pattern: str) -> tuple[re.Pattern, re.Pattern] | None:
+    """A GIT_NO_HOOKS pattern cut where its GIT_ARGS starts: the git command it names, and the rest."""
+    if GIT_ARGS not in pattern:
+        return None
+    head, body = pattern.split(GIT_ARGS, 1)
+    return re.compile(head), re.compile(("(?i)" if head.startswith("(?i)") else "") + GIT_ARGS + body)
+
+
+def git_rule_search(pattern: str, text: str) -> bool:
+    """Whether re.search(pattern, text) finds a match, for a GIT_NO_HOOKS pattern, in linear time on a long segment of
+    many git commands (HARN-049: `git push x git push x …` was quadratic, each git's arguments scanned to the segment's
+    end, and widening GIT_ARGS over `>|` made more lines so). A git command whose name ends inside the arguments of an
+    earlier one that matched nothing is skipped: its arguments end where those end, a suffix of them, and the match
+    the rest of the pattern could find there it would have found from the earlier one (both read the same tokens from
+    there on: a redirection token never holds a letter)."""
+    parts = _git_rule_parts(pattern)
+    if parts is None:
+        return re.search(pattern, text) is not None
+    head, body = parts
+    pos, end = 0, -1
+    while m := head.search(text, pos):
+        if m.end() > end:
+            if body.match(text, m.end()):
+                return True
+            end = max(end, _GIT_ARGS.match(text, m.end()).end())
+        pos = m.start() + 1
+    return False
+
+
 WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\btruncate\b|\brm\b|\btouch\b|\bln\b|\bdd\b)")
 
 
@@ -1379,9 +1417,12 @@ def config_problem(cmd: str) -> str | None:
                 pairs.append(w[len("--config-env="):].partition("=")[::2])
         if "config" in words and any(Path(w).name == "git" for w in words[:words.index("config")]) and \
                 not any(w in ("--get", "--get-all", "--get-regexp", "--list", "-l") for w in words):
-            rest = [w for w in words[words.index("config") + 1:] if not w.startswith("-")]
-            if rest:
-                pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
+            after = words[words.index("config") + 1:]
+            # (HARN-049: and with the redirections bash takes out of git's words skipped, `git config >|f alias.x …`)
+            for kept in dict.fromkeys((tuple(after), tuple(without_redirects(after)))):
+                rest = [w for w in kept if not w.startswith("-")]
+                if rest:
+                    pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
         if "config" in words and any(w in ("--remove-section", "--rename-section") for w in words):
             section = next((w for w in words[words.index("config") + 1:] if not w.startswith("-")), "")
             if section.lower() == "core":
@@ -1445,7 +1486,10 @@ def runs_hooked_git(segment: str, depth: int = 0) -> bool:
             return True
         i += 1
         if "git" in names:
-            while i < len(words) and words[i].startswith("-"):
+            while i < len(words) and (words[i].startswith("-") or REDIRECT_OP.match(words[i])):
+                if m := REDIRECT_OP.match(words[i]):  # HARN-049: a redirection, and its target when apart
+                    i += 2 if m.end() == len(words[i]) else 1
+                    continue
                 i += 2 if words[i] in GIT_OPTION_TAKES else 1
             if i < len(words) and any(n in HOOKED_GIT for n in parts(words[i])):
                 return True
@@ -1738,6 +1782,172 @@ def line_heredoc_join(cmd: str) -> str:
 
 
 REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
+# A redirection word (`2>&1`, `>|f`, `&>>f`, `{fd}>f`), its target glued or not, for the word-based git readers.
+REDIRECT_OP = re.compile(r"(?:[0-9]*|\{\w+\}|&)[<>]+[&|]?")
+PLAIN_REDIRECT_OP = re.compile(r"(?:[0-9]*|&)[<>]+[&|]?")  # (no `{name}`: a brace keeps each reader's own rule)
+
+
+def without_redirects(words: list[str]) -> list[str]:
+    """HARN-049: git's words with each redirection (past_redirect, `{name}>` too) taken out, as bash takes them out."""
+    out, i = [], 0
+    while i < len(words):
+        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True)):
+            i = j
+            continue
+        out.append(words[i])
+        i += 1
+    return out
+
+
+def past_redirect(words: list[str], i: int, braces: bool = False) -> int | None:
+    """HARN-049: where git's words go on past the redirection at words[i] (its target too, when apart, and the pieces
+    with_pieces added after it), or None when words[i] is none: bash takes it out of git's words, so a reader of git's
+    options and subcommand skips it. (Each reader stopped there before, at a word no subcommand: never looser.) A
+    `{name}>` one only with `braces`, for a reader that adds this reading to its own."""
+    w = words[i]
+    m = (REDIRECT_OP if braces else PLAIN_REDIRECT_OP).match(w)
+    if not m or ("{" in w and not braces):
+        return None
+    if m.end() == len(w):
+        return i + 2
+    j = i + 1
+    for piece in (p for p in re.split(r"[()<>;&|`{}]", w) if p):
+        if j < len(words) and words[j] == piece:
+            j += 1
+        else:
+            break
+    return j
+
+# HARN-049: what makes the word readers (shlex) read a redirection otherwise than bash: an operator glued to the word
+# before it (`rm>f`, `git>|f`; bash ends the word there unless it is all digits, an fd), a target holding a quote, an
+# escape or an expansion (`>|'a b'` is one word to shlex, and a word holding a blank is dropped), a duplication whose
+# word starts with `-`.
+REDIRECT_GATE = re.compile(r"[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*['\"\\$`]|(?<![&\\])[<>]&[ \t]*-")
+REDIRECT_OPS = ("&>>", "&>", "<<<", "<<-", "<<", "<>", ">>", ">|", ">&", "<&", ">", "<")
+
+
+def quoted_end(text: str, i: int) -> int:
+    """Where the quote, escape or expansion that starts at text[i] ends (one past it), roughly as bash ends it: an
+    escape, '…', $'…', "…" (escapes skipped), `…`, ${…} and $(…) (nesting counted, quotes skipped); else i + 1."""
+    n = len(text)
+    if text[i] == "\\":
+        return min(i + 2, n)
+    if text[i] == "'":
+        j = text.find("'", i + 1)
+        return n if j < 0 else j + 1
+    if text.startswith("$'", i):
+        j = i + 2
+        while j < n and text[j] != "'":
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text[i] in "\"`":
+        j = i + 1
+        while j < n and text[j] != text[i]:
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text.startswith(("$(", "${"), i):
+        opener, closer = text[i + 1], ")" if text[i + 1] == "(" else "}"
+        depth, j = 1, i + 2
+        while j < n and depth:
+            c = text[j]
+            if c in "\\'\"`" or text.startswith("$'", j):
+                j = quoted_end(text, j)
+                continue
+            depth += (c == opener) - (c == closer)
+            j += 1
+        return j
+    return i + 1
+
+
+def redirections_read(text: str) -> str:
+    """HARN-049: the text with each redirection as bash reads it, for the readers that split words without knowing
+    redirections: an operator glued to the word before it is spaced from it (`rm>f` → `rm >_`; not after an fd
+    number or `{name}`), its target read as one shell word (quotes, escapes and expansions in it) is `_`, and a
+    duplication's word that starts with `-` is the `-` that closes and, apart, the word after it (`>&---force` →
+    `>&- --force`). A heredoc's delimiter, a process substitution and the text inside quotes are kept, as are the
+    commands inside a substitution, which are read the same way."""
+    out: list[str] = []
+    stack = ["cmd"]  # "cmd" (commands: the top, `$(…)`, `<(…)`), "`" (backquoted commands), '"' (double quotes)
+    depth = [0]  # the plain `(` open in each "cmd" frame that a `)` closes first
+    word = [""]  # the current word's text so far, per frame
+    i, n = 0, len(text)
+    while i < n:
+        c, mode = text[i], stack[-1]
+        if mode == '"':
+            if c == "\\":
+                out.append(text[i:i + 2])
+                i += 2
+            elif c == '"':
+                stack.pop(), depth.pop(), word.pop()
+                out.append(c)
+                i += 1
+            elif text.startswith("$(", i) or c == "`":
+                stack.append("cmd" if c == "$" else "`"), depth.append(0), word.append("")
+                out.append(text[i:i + (2 if c == "$" else 1)])
+                i += 2 if c == "$" else 1
+            else:
+                out.append(c)
+                i += 1
+            continue
+        if c == "\\" or c == "'" or text.startswith(("$'", "${"), i):
+            j = quoted_end(text, i)
+            out.append(text[i:j])
+            word[-1] += text[i:j]
+            i = j
+            continue
+        if c == '"':
+            word[-1] += c
+            stack.append('"'), depth.append(0), word.append("")
+            out.append(c)
+            i += 1
+            continue
+        if text.startswith(("$(", "<(", ">("), i) or (c == "`" and mode != "`"):
+            word[-1] += "x"
+            k = 1 if c == "`" else 2
+            stack.append("`" if c == "`" else "cmd"), depth.append(0), word.append("")
+            out.append(text[i:i + k])
+            i += k
+            continue
+        if (c == "`" and mode == "`") or (c == ")" and len(stack) > 1 and mode == "cmd" and not depth[-1]):
+            stack.pop(), depth.pop(), word.pop()
+            out.append(c)
+            i += 1
+            continue
+        if c in "<>" or text.startswith("&>", i):
+            op = next(o for o in REDIRECT_OPS if text.startswith(o, i))
+            if op == ">" and text.startswith(">&", i):
+                op = ">&"
+            w = word[-1]
+            if w and not re.fullmatch(r"[0-9]+|\{\w+\}", w):
+                out.append(" ")
+            out.append(op)
+            i += len(op)
+            word[-1] = ""
+            if op in ("<<", "<<-"):
+                continue
+            while i < n and text[i] in " \t":
+                out.append(text[i])
+                i += 1
+            if op.endswith("&") and i < n and text[i] == "-":
+                out.append("- ")
+                i += 1
+                continue
+            j = i
+            while j < n and text[j] not in " \t\n;&|()<>":
+                j = quoted_end(text, j)
+            if j > i:
+                out.append("_")
+            i = j
+            continue
+        if c in " \t\n;&|()":
+            if mode == "cmd" and len(stack) > 1:
+                depth[-1] += (c == "(") - (c == ")" and depth[-1] > 0)
+            word[-1] = ""
+        else:
+            word[-1] += c
+        out.append(c)
+        i += 1
+    return "".join(out)
 BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
              "(HARN-032); spell it out")
 
@@ -3307,7 +3517,10 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     if any("{" in w for w in rest[:1]):
         return True  # a brace where git names its subcommand (round 11)
     i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < n and rest[i].startswith("-"):
+    while i < n and (rest[i].startswith("-") or past_redirect(rest, i)):
+        if not rest[i].startswith("-"):
+            i = past_redirect(rest, i)  # HARN-049: `git <f checkout …`
+            continue
         w = rest[i]
         if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \
                 (n - i > 1 and w in GIT_OPTION_TAKES and n - i > 2 and "{" in rest[i + 2]):
@@ -3520,7 +3733,11 @@ def ansi_c_command(segment: str) -> bool:
 
     def git_slot(rest: list[str]) -> bool:
         i = 0
-        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i]):
+        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i] or
+                                 past_redirect(rest, i)):
+            if (j := past_redirect(rest, i)) and not rest[i].startswith("-") and not has_ansi(rest[i]):
+                i = j  # HARN-049
+                continue
             if has_ansi(rest[i]) or (rest[i] in GIT_OPTION_TAKES and i + 1 < len(rest) and has_ansi(rest[i + 1])):
                 return True
             i += 2 if rest[i] in GIT_OPTION_TAKES else 1
@@ -3921,7 +4138,10 @@ def inline_config_key_refused(segment: str) -> bool:
         if not is_git_word(w):
             continue
         j = k + 1
-        while j < len(raw) and raw[j].startswith("-"):
+        while j < len(raw) and (raw[j].startswith("-") or past_redirect(raw, j)):
+            if not raw[j].startswith("-"):
+                j = past_redirect(raw, j)  # HARN-049
+                continue
             opt = raw[j]
             if opt in ("-c", "--config-env"):
                 setting = raw[j + 1] if j + 1 < len(raw) else ""
@@ -3960,7 +4180,10 @@ def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
     i = 0  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < len(args) and args[i].startswith("-"):
+    while i < len(args) and (args[i].startswith("-") or past_redirect(args, i)):
+        if not args[i].startswith("-"):
+            i = past_redirect(args, i)  # HARN-049
+            continue
         if "{" in args[i]:
             return True
         i += 2 if args[i] in GIT_OPTION_TAKES else 1
@@ -5285,7 +5508,7 @@ def hooks_bypassed(cmd: str) -> str | None:
     for pattern, why in GIT_NO_HOOKS:
         if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
             continue
-        if re.search(pattern, bare) or re.search(pattern, words_read):
+        if git_rule_search(pattern, bare) or git_rule_search(pattern, words_read):
             return why
     return None
 
@@ -6522,6 +6745,11 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
                         readings.append(text)
                         if reading in blanks:
                             blanks.add(text)
+    if REDIRECT_GATE.search(cmd):
+        # HARN-049: and with each redirection read as bash reads it (redirections_read): an operator glued to a word
+        # ends it, a target with quotes or a blank is one word, and a duplication's `-word` closes and leaves the word
+        # apart (bash runs `git push >&---force` as `git push --force`, and `rm>f -rf …` as rm); any refusal counts
+        readings += [t for t in dict.fromkeys(redirections_read(r) for r in readings) if t not in readings]
     bares: set[str] = set()  # (R4: the bare readings and their cuts, for the array readings' long-line refusal)
     if "\\\n" in cmd:
         for text in (cmd, *([stateless(cmd, d) for d in (None, "word", "empty")] if EXPANDS.search(cmd) else [])):
@@ -6640,7 +6868,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
     for pattern, why in GIT_NO_HOOKS:
         if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
             continue
-        if re.search(pattern, bare) or re.search(pattern, words_read):
+        if git_rule_search(pattern, bare) or git_rule_search(pattern, words_read):
             return why
     if alias_bypass(cmd):
         return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"

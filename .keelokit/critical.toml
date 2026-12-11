@@ -33,7 +33,7 @@ tests = ["tests/test_guard.py", "tests/test_guard_trusted.py", "tests/test_guard
          "tests/test_guard_mutants.py", "tests/test_guard_commit_tree.py", "tests/test_guard_continuations.py",
          "tests/test_guard_expansions.py", "tests/test_guard_location.py",
          "tests/test_guard_comments.py", "tests/test_guard_hidden_lines.py",
-         "tests/test_guard_split.py"]
+         "tests/test_guard_split.py", "tests/test_guard_redirections.py"]
 sample = 4 # 1 mutant in 4: see the 95% interval above
 
 [[area]]

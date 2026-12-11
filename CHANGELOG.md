@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The guard's git rules read past every redirection bash accepts (HARN-049).** A clobber `>|`, `&>` or `&>>` among
+  a git command's arguments, any redirection between `git` and its subcommand (`2>&1` included), a closed descriptor's
+  word (`>&-word`), a redirection glued to a word or a quoted target with a blank hid a force push, a hooks bypass, an
+  env setting, a harness deletion, a settings checkout or an alias from the rules. The guard now reads them as bash
+  does; everyday redirections (`>|log`, `2>&1 | tee`, `&>/dev/null`, `exec 3>&1`) and commit or PR heredocs still pass,
+  and long lines of many git commands are read in linear time.
 - **The guard splits a command where bash does (HARN-048).** A command after a lone background `&` (`true & …`,
   glued or after a group) was read by no rule that reads command by command, and a `;`, pipe or newline inside an
   unquoted `$(…)`, backquotes or arithmetic cut the outer command, so its later arguments (a deletion target, a force

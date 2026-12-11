@@ -1,0 +1,211 @@
+"""HARN-049: the guard's git rules read past every redirection bash accepts.
+Run: python3 -m unittest discover -s tests"""
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+import unittest.mock
+
+import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
+
+BASH = shutil.which("bash")
+
+# Where a command may stand: top level, inside a substitution, backquotes, after a lone `&` (HARN-048), after eval or a
+# runner, in a pipe, a subshell and a group.
+PLACES = ["{c}", "echo $({c})", "echo `{c}`", "x=$({c})", "true & {c}", "eval '{c}'", "eval {c}", "env {c}",
+          "nohup {c}", "true | {c}", "( {c} )", "{{ {c}; }}"]
+# A redirection bash takes out of a command's words wherever it stands, in each operator family.
+REDIRECTIONS = [">|f", ">| f", "2>|f", "1>|f", ">|'f'", '>|"f"', ">|\\f", ">|$x", "&>f", "&>>f", "&> f", ">>f",
+                "<>f", "3<>f", "<<<x", "<<< 'a b'", ">&2", "<&0", "2>&1", ">&-", "2>&-", ">f", "<f", "{v}>|f",
+                ">|f>|g", "2>/dev/null"]
+
+
+def oracle(cmd: str) -> list[list[str]]:
+    """bash runs the command in a throwaway directory with git as a logging function (exported, so the shells and
+    runners it starts call it too): each git call's arguments."""
+    with tempfile.TemporaryDirectory() as d:
+        stub = f"() {{ printf '%s\\037' \"$@\" >> {d}/log; printf '\\n' >> {d}/log; }}"
+        subprocess.run([BASH, "-c", cmd], cwd=d, capture_output=True, stdin=subprocess.DEVNULL, timeout=10,
+                       env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "BASH_FUNC_git%%": stub, "x": ""},
+                       start_new_session=True)
+        try:
+            with open(f"{d}/log") as f:
+                return [line.split("\037")[:-1] for line in f.read().splitlines()]
+        except FileNotFoundError:
+            return []
+
+
+def forced(args: list[str]) -> bool:
+    """git push with a force flag or a `+ref`, or git commit skipping its hooks, as git reads its arguments."""
+    if args[:1] == ["push"]:
+        return any(re.fullmatch(r"-[46dnquv]*f[46dfnquv]*(o.*)?|--force(?!-w).*|--mirror|\+.+", a) for a in args[1:])
+    if args[:1] == ["commit"]:
+        return any(re.fullmatch(r"--no-verify|-[aeiopqsvz]*n[aeinopqsvz]*([FmcCtSuU].*)?", a) for a in args[1:])
+    return False
+
+
+class RedirectionsTest(unittest.TestCase):
+    """HARN-049: a redirection anywhere in a git command, in any spelling bash accepts, hides nothing from a rule."""
+    setUp = guard_tests.GuardTest.setUp
+    tearDown = guard_tests.GuardTest.tearDown
+    module = guard_tests.GuardTest.module
+    env = guard_tests.GuardRegistryTest.env
+    run_claude = guard_tests.GuardRegistryTest.run_claude
+    claude = guard_tests.GuardRegistryTest.claude
+    bash = guard_tests.GuardRegistryTest.bash
+
+    def refused(self, cmd: str) -> bool:
+        return self.module().bash_problem(cmd, []) is not None
+
+    def all_refused(self, templates: list[str], redirections: list[str] = REDIRECTIONS, places: list[str] = PLACES):
+        for t in templates:
+            for r in redirections:
+                if re.search(r"\w\{r\}", t) and r[:1] in "0123456789{":
+                    continue  # `git2>&1` is a command named git2: an fd number or `{name}` is a word of its own only
+                for p in places:
+                    if p == "eval '{c}'" and "'" in r:
+                        continue  # the quotes would nest: eval would run another command
+                    cmd = p.format(c=t.format(r=r))
+                    with self.subTest(cmd=cmd):
+                        self.assertTrue(self.refused(cmd))
+
+    def test_HARN_049_S1_a_clobber_or_amp_redirection_hides_no_force_flag(self):
+        # GIT_ARGS read `>` as a token but stopped at the `|` of a clobber `>|` and at the `&` of `&>`: a force flag
+        # or a `+ref` after it fell outside the git command for the force-push rules.
+        for cmd in ("git push >|f origin main --force", "git push >|f origin +main",
+                    "git push $(echo >|f) origin main --force", "git push `:>|f` origin main --force",
+                    "git push ${x#>|} origin main --force", "git push &>f origin main --force",
+                    "git push &>>f origin main -f", "git push>|f --mirror", "git push origin >|f -uf main"):
+            for p in PLACES:
+                with self.subTest(cmd=p.format(c=cmd)):
+                    self.assertTrue(self.refused(p.format(c=cmd)))
+        self.all_refused(["git push {r} origin main --force", "git push origin {r} +main", "git push{r} -f origin",
+                          "git push {r} --force-if-includes origin main"])
+
+    def test_HARN_049_S1_a_redirection_between_git_and_push_hides_no_force(self):
+        # GIT, git's own options before the subcommand, took no redirection: `git 2>&1 push --force` named no push.
+        self.all_refused(["git {r} push origin main --force", "git{r} push -f origin main", "git {r} push origin +main",
+                          "git -C . {r} push --force", "git {r} -C . push --mirror", "git --no-pager {r} push -f"])
+
+    def test_HARN_049_S1_a_closed_descriptor_word_hides_no_force(self):
+        # `>&-word`: bash closes the descriptor and reads the rest of the word, after the `-`, as a word of its own.
+        self.all_refused(["git push origin main >&---force", "git push origin main 2>&--f", "git push origin >&-+main",
+                          "git push origin main >& --f", "git push origin main <&---force", "git >&-push -f"],
+                         redirections=[""])
+
+    def test_HARN_049_S1_bash_runs_the_force_push(self):
+        # The oracle: bash 5 runs git with the force flag, and the guard refuses the command.
+        for cmd in ("git push >|f origin main --force", "git push >|f origin +main",
+                    "git push $(echo >|f) origin main --force", "git push `:>|f` origin main --force",
+                    "git push ${x#>|} origin main --force", "git push &>f origin main --force",
+                    "git 2>&1 push origin main --force", "git>|f push -f", "git push origin main >&---force",
+                    "git push origin main >& --f", "true & git push <>f origin main --force",
+                    "eval 'git push >|f origin main --force'", "echo $(git 2>/dev/null push -f)"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(any(forced(args) for args in oracle(cmd)), oracle(cmd))
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_049_S2_a_redirection_hides_no_hooks_bypass(self):
+        # The `-n` bundle rule reads through GIT_ARGS and GIT; core.hooksPath set by config or -c too.
+        self.all_refused(["git commit {r} -nm x", "git commit -m x {r} -n", "git {r} commit -n -m x",
+                          "git{r} commit -anm x", "git {r} config core.hooksPath /tmp/h",
+                          "git config {r} core.hooksPath /tmp/h", "git {r} -c core.hooksPath=/tmp/h commit -m x"])
+        self.all_refused(["git commit -m x >&--n", "git commit -m x >& --n", "git commit -m x 2>&--anm"],
+                         redirections=[""])
+        for cmd in ("git commit >|f -nm x", "git 2>&1 commit -n -m x", "git commit -m x >&--n"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(any(forced(args) for args in oracle(cmd)), oracle(cmd))
+
+    def test_HARN_049_S2_a_glued_redirection_hides_no_harness_deletion(self):
+        # The word readers (shlex) kept a redirection glued to the word before it: `rm>f` named no rm, `git>f` no git.
+        self.all_refused(["rm{r} -rf .keelokit", "mv{r} .keelokit k", "git{r} rm -r .keelokit", "git rm{r} -r .keelokit",
+                          "git{r} mv .keelokit k"], redirections=[">f", ">|f", ">>f", "&>f", "<f", "2>&1"])
+        self.all_refused(["{r} git rm -r .keelokit", "{r} rm -rf .keelokit"], redirections=[">|'a b'", '>"a b"'])
+
+    def test_HARN_049_S2_a_redirection_hides_no_env_setting_or_settings_write(self):
+        self.all_refused(["GIT_CONFIG_GLOBAL=/tmp/c git{r} commit -m x", "PATH=/tmp/x git{r} commit -m x"],
+                         redirections=[">|'a b'", ">'a b'"], places=["{c}", "true & {c}", "( {c} )"])
+        self.all_refused(["git {r} checkout HEAD -- .claude/settings.json", "git{r} checkout HEAD -- .claude/settings.json",
+                          "git checkout{r} HEAD -- .claude/settings.json"], redirections=["<f", "<&0", "<<<x", "< f"])
+
+    def test_HARN_049_S2_a_redirection_hides_no_alias_that_skips_hooks(self):
+        self.all_refused(['git config {r} alias.ci "commit -n"', 'git config alias.ci {r} "commit -n"'],
+                         redirections=[">|f", "{v}>f", "{v}>|f", ">f"],
+                         places=["{c}", "true & {c}", "eval '{c}'", "env {c}", "true | {c}", "( {c} )", "{{ {c}; }}"])
+
+    def test_HARN_049_S3_everyday_commands_still_pass(self):
+        for cmd in ("git push origin main >|log", "git push 2>&1 >|log", "git log >| out.txt",
+                    "git status 2>&1 | tee s.log", 'git commit -m "x" >/dev/null 2>&1', "git fetch --all &>/dev/null",
+                    "git diff > p.diff", "git show HEAD:a.txt >| a.txt", "exec 3>&1; git push origin main 2>&3",
+                    "git push origin main>log 2>&1", "git 2>/dev/null status", "git >/dev/null 2>&1 fetch origin",
+                    "git push --force-with-lease origin feat >|log", "git rev-parse HEAD 2>/dev/null >| sha.txt",
+                    'git log --format=%H -1 >"$TMPDIR/sha"', "git -C sub status >|s.txt", "git push origin main >& push.log",
+                    "git log >&- 2>&-", "echo '--force' >| flags.txt", "git worktree list 2>&1>wt.txt",
+                    "git diff --stat <<<'' >|stat.txt", "git apply < p.diff", 'echo "$(git rev-parse HEAD)">head.txt',
+                    "exec {fd}>log; echo x >&$fd; exec {fd}>&-", "diff <(git show HEAD:a) <(cat a) >d.txt",
+                    "make 2>&1 >build.log | grep error", "git commit -am wip 2>&1|tee c.log",
+                    'python3 -c "print(1)" >"out file.txt"', "[[ $a > $b ]] && echo y", "echo $(( 1 << 3 ))>n.txt",
+                    "git commit -F - <<'EOF'\nFix: read >| and --force and +main as prose\nEOF",
+                    "git commit -m \"$(cat <<'EOF'\nguard: git push >|f origin main --force, +main, >&--n\nEOF\n)\"",
+                    "gh api repos/o/r/pulls -f title=x -f body=\"$(cat <<'EOF'\nA `>|` then `--force` or `+main`.\nEOF\n)\""):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+        for cmd in ("git push origin main >|log", "git push 2>&1 >|log", "exec 3>&1; git push origin main 2>&3"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+
+    def test_HARN_049_S1_S2_INV_002_the_hook_refuses_it(self):
+        # The guard only blocks or lets a call through (INV-002): exit 2 from the Claude hook.
+        for cmd in ("git push >|f origin main --force", "git 2>&1 push -f", "rm>f -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_049_S3_redirections_read_as_bash_reads_them(self):
+        read = self.module().redirections_read
+        for text, want in (("rm>f -rf .keelokit", "rm >_ -rf .keelokit"), ("git push >&---force", "git push >&- --force"),
+                           ("git>|'a b' commit", "git >|_ commit"), ("cmd 2>&1 | tee x", "cmd 2>&_ | tee x"),
+                           ("a{v}>f {v}>f 12>f a2>f", "a{v} >_ {v}>_ 12>_ a2 >_"), ("diff <(a) >(b)", "diff <(a) >(b)"),
+                           ('echo "$(git>f push)" >"$o"', 'echo "$(git >_ push)" >_'), ("cat <<E\nx\nE", "cat <<E\nx\nE"),
+                           ("echo 'a>b' \"c>d\"", "echo 'a>b' \"c>d\""), ("`git>f a`", "`git >_ a`")):
+            with self.subTest(text=text):
+                self.assertEqual(read(text), want)
+
+    def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
+        # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
+        guard = self.module()
+        for cmd in ("git push origin main 2>&1 | tee log", "git log >| out.txt", "npm test > out.log 2>&1",
+                    "git status", "exec 3>&1; git push origin main 2>&3"):
+            with self.subTest(cmd=cmd), unittest.mock.patch.object(guard, "redirections_read",
+                                                                   side_effect=AssertionError(cmd)):
+                self.assertIsNone(guard.bash_problem(cmd, []))
+
+    def test_HARN_049_S4_git_rule_search_finds_what_re_search_finds(self):
+        # The linear search of the GIT_NO_HOOKS patterns: the same answer as re.search, on a grid of their tokens.
+        guard = self.module()
+        toks = ["git", "push", "commit", "config", " ", "  ", "-f", "-n", "--force", "+m", "--", "-C", "x", ">|", ">",
+                "&>", "2>&1", "|", ";", "&", "\n", "-c", "core.hooksPath", "--get", "-nm", "<", "''", ">&-", "gitx"]
+        import random
+        rng = random.Random(49)
+        for _ in range(4000):
+            text = "".join(rng.choice(toks) for _ in range(rng.randint(1, 20)))
+            for pattern, _why in guard.GIT_NO_HOOKS:
+                self.assertEqual(re.search(pattern, text) is not None, guard.git_rule_search(pattern, text), text)
+
+    def test_HARN_049_S4_a_long_line_is_decided_in_time(self):
+        # As ESC-279's: the whole guard on an 80 KB line of each form, in a subprocess bounded within the hook budget
+        # (main took 47 s on 80 KB of `git push >&-x` and longer on `git push x`, quadratic in its git commands).
+        code = ("import sys; sys.argv = ['g']\n"
+                f"sys.path.insert(0, {str(self.repo / '.keelokit/bin')!r}); import guard\n"
+                "size, piece = sys.stdin.read().split('\\0')\n"
+                "guard.bash_problem(piece * (int(size) // len(piece)), [])\n")
+        for piece in ("git push >&-x ", "git push x ", "git push >|x ", "echo a>b; ", "git>a", "git >a", "cmd >'a b' ",
+                      'echo "$(git>f a)" ', "git commit >|a -m ", "git &>a 2>&1 >|b ", "x>\"$a b\" y<'c' "):
+            with self.subTest(piece=piece):
+                r = subprocess.run([guard_tests.sys_python(), "-I", "-c", code], input=f"80000\0{piece}", text=True,
+                                   capture_output=True, timeout=45, env=self.env())
+                self.assertEqual(r.returncode, 0, r.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
