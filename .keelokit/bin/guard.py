@@ -2019,7 +2019,9 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
                 ctx[-1][2] = True
             elif w == "]]":
                 ctx[-1][2] = False
-            ctx[-1][0] = ctx[-1][0] and (w in ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time")
+            name = ctx[-1][3] and re.fullmatch(r"[A-Za-z_]\w*", w) is not None  # (round 8) `coproc`'s NAME word
+            ctx[-1][3] = (w == "coproc")  # (round 8) the next word may be `coproc NAME`, still a command's position
+            ctx[-1][0] = ctx[-1][0] and (name or w in ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time", "coproc")
                                          or re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S) is not None)
     i, n = 0, len(text)
 
@@ -2079,7 +2081,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
         if exact:
             del ctx[len(stack):]
             while len(ctx) < len(stack):
-                ctx.append([True, False, False])
+                ctx.append([True, False, False, False])
         if mode == '"':
             if c == "\\":
                 out.append(text[i:i + 2])
@@ -2309,6 +2311,7 @@ def redirections_read(text: str, exact: bool = False, parts: list[str] | None = 
                 word_end(word[-1])
                 if c not in " \t":
                     ctx[-1][0] = True
+                    ctx[-1][3] = False  # (round 8) a new command begins: no `coproc` NAME pending
                 if c == ")" and ctx[-1][1]:
                     ctx[-1][1] = False
         if c in " \t\n;&|()" and not (exact and c == "|" and rx[0] == 2 and mode in ("cmd", "`")):

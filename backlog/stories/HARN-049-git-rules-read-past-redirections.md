@@ -190,6 +190,10 @@ Round 7 (the coordinator's cold round), fixes (additive outside the exact readin
 - A regex is read only inside a double bracket test, and a pipe in its word keeps it going. ESC-1240.
 - The readings redirections_read makes get the same bracket-aware comment cuts as the written text. ESC-1241.
 
+Round 8 (the coordinator's cold round), fix: the exact reading keeps command position after `coproc` and after its
+NAME word, where bash 5.2 still reads an array subscript, its quotes read on across lines (round 7 ended command
+position there, a regression against round 6). ESC-1242.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -223,6 +227,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
 - From round 7 (main's own class, or covered by the other readings): brackets or comments before a hider in shapes
   where main also allows the plain command; a subscript after a `time -p` or after a backslash-newline is not read as
   in command position by the exact reading (the other readings read those lines).
+- From round 8: where a subscript stands in command position is modelled by hand, context by context (case
+  patterns, function and select definitions and the like were checked by the breaker, with no damaging divergence
+  from bash found), not derived from a tokenizer faithful to bash; a follow-up story is to replace the per-rule word
+  logic with one shared tokenizer.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -302,3 +310,11 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     memo on 200,000, 0 differences.
   - Speed: worst against main 1.8x (6.3 s on an 80 KB argument of brackets and comments); HARN-046 S6 shapes about
     1.0x; 2,000 short commands 15.5 s, as at the round 6 head.
+- Round 8 · head 6274842bcabd10af946067634047c76895208ac2 · a coprocess's subscript after round 7's command-position context (regression vs the previous head) · fixed in the commit that records this round
+  - The coordinator's cold breaker: 6 repros, each run by bash 5 with a logging git stub; main and the round 7 head
+    allow them, the round 6 head and the fix refuse them; the 58 repros of rounds 5 to 7 stay refused, and 12
+    everyday commands pass on every version.
+  - After the fix: a sweep of 504 coprocess shapes, none allowed where bash does damage and none looser than the
+    round 7 head; the grammar sweep (4,680 texts) the same verdict as the round 7 head on every text; 17,214
+    everyday commands (coprocesses with a name and a group, a plain coprocess, a coprocess assignment) 0 new
+    refusals; speed within 1.01x to 1.08x of the round 7 head.

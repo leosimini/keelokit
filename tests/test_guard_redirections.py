@@ -512,6 +512,23 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_049_S1_round_8_ESC_1242_a_coprocess_s_subscript_stands_in_command_position(self):
+        # Round 8 (a regression against round 6): round 7's command-position context ended at `coproc`, and bash 5.2
+        # reads `coproc [NAME] name[…]` as a subscript, quotes in it read on across lines.
+        self.check_round_6(("coproc m[ # ' ]=1\n' ]=2\ngit push >&---force",
+                            "coproc c m[ # ' ]=1\n' ]=2\ngit push >&---force",
+                            "coproc x=1 m[ # ' ]=1\n' ]=2\ngit push >&---force"))
+        for cmd in ("coproc m[ # it's ]=1\n' ]=2\nrm>f -rf .keelokit", "coproc M m[ # ' ]=1\n' ]=2\ngit -C 2>&1 . push -f",
+                    "x=1; coproc m[ # ' ]=1\n' ]=2\nrm>f -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+        self.assertTrue(any(forced(args) for args in oracle("coproc M m[ # ' ]=1\n' ]=2\ngit -C 2>&1 . push -f")))
+
+    def test_HARN_049_S3_round_8_everyday_coprocesses_still_pass(self):
+        for cmd in ("coproc BG { tail -f log; }", "coproc tail -f app.log 2>&1", "coproc m[0]=5"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()
