@@ -82,7 +82,7 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-049` on the completing commit, its breaker rounds recorded below.
 
-## Result (2026-12-10)
+## Result (2026-12-11)
 - GIT_ARGS reads `&>`, `&>>` and the clobber as one token (`&?+[<>]++[&|]?+`). ESC-1203.
 - GIT reads a redirection, its target with it, among git's own options (GIT_REDIRECT, possessive, each piece
   starting unlike the others: a line of them naming no subcommand still fails in linear time, ESC-279), and an
@@ -251,6 +251,12 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   refused); a for loop with a brace and no list, and an arithmetic spelled as an argument, open a subscript in the
   bash reading where bash reports a syntax error.
 
+Tokenizer follow-up: where bash reads an array subscript, a comment or a reserved word is modelled here by hand, per
+reading and per rule. The classes carried over: case arms inside a command substitution with a subscript hider; a for
+loop with a brace and no list, and an arithmetic spelled as an argument, opening a subscript in the bash reading; a
+case word followed by a newline before its `in`; a backslash-newline or `time -p` before a subscript. A follow-up
+story is to replace the per-rule word logic with one shared tokenizer faithful to bash.
+
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
   - A cold breaker: about 25,500 fuzzed attacks in 22 contexts, about 300 by hand, an option-value grid of 1,008 and
@@ -357,3 +363,15 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     grammar sweeps' damaging cases refused at both; the regression corpora (about 108,000) 0; git_rule_search
     against re.search on 1.46 million texts and the inline-config memo, 0 differences.
   - Speed: no cost; HARN-046 S6 16.06 s against main's 15.95 s.
+- Round 11 · head 0559ebcc918f821608afd02a7b326f40dc2a3d04 · clean
+  - The coordinator's cold breaker on the round 10 fix: no regression against main or the round 9 head, no plain
+    fail-open of this story's scope, no everyday over-block, speed within budget; the 95 earlier repros refused.
+  - A grid of 167,164 prefixes decided by bash's syntax check: of 15,789 subscripts bash reads and 2,677 the guard
+    reads where bash reads a comment, 0 allowed; a grammar sweep of 5,520 texts through the bash oracle, all 4,170
+    damaging ones refused; 56 marker and closer probes, 0 open.
+  - Everyday (15,101 commands): no refusal beyond main apart from the known prose class (42, refused by the round 9
+    head too), none beyond the round 9 head; the regression corpora (108,729) 0; git_rule_search against re.search
+    on 3.40 million texts and the inline-config memo, 0 differences; round 4's 300 attack probes, 0 regressions.
+  - Unit tests: the guard modules' 685 pass, test_guard_redirections' 56 with the round 9 and 10 tests.
+  - Speed: HARN-046 S6 0.9x to 1.1x main; worst ratio 3.2x (3.95 s, as at the round 9 head); 2,000 short commands
+    20.0 s against the round 9 head's 19.9 s.
