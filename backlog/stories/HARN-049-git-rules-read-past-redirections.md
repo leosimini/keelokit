@@ -153,6 +153,24 @@ Round 4 (the coordinator's cold round), fixes (all additive or narrowing this st
 - A heredoc between a git option that takes a value and that value is read at its line's end, so the option takes
   the word bash gives it (open on main). ESC-1226.
 
+Round 5 (the coordinator's cold round), fixes (additive: the round 4 reading is kept, and an exact one is added
+where exact_differs says it can differ):
+- A substitution's unterminated heredoc takes its body from the lines after the substitution, as bash 5 does (round 4
+  dropped it when the substitution closed). ESC-1227.
+- In real `((…))` arithmetic and in old `$[…]` arithmetic a `#` is no comment, and quotes are matched as bash matches
+  them (real_arith, memoised paren matching). ESC-1228.
+- A heredoc delimiter is the word bash makes of it, quotes removed as bash removes them (heredoc_delimiter); a
+  delimiter ending in a backslash also reads the text as written. ESC-1229.
+- REDIRECT_GATE fires on a tab-stripping heredoc operator set apart from its word, and the exact reading writes the
+  operator glued to its word, so GIT and GIT_ARGS read it as one redirection. ESC-1230.
+- A substitution's heredoc body ends at a line that starts with its delimiter and holds a parenthesis, the rest of the
+  line read as commands (bash 5.2); this session added early_body_end to exact_differs, so the exact reading is also
+  made when the parenthesis is only on a later line. ESC-1231.
+- A heredoc word GIT_REDIRECT cannot read (a substitution, a backquoted word, a quoted word with a blank) is written as
+  a plain word, its delimiter line likewise. ESC-1232.
+- A backquoted command with escapes is blanked in place in the exact reading and its resolved commands are read
+  apart, so a quote in them pairs with none before. ESC-1233.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -175,6 +193,10 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   a coprocess whose argument holds a quoted pair of parentheses; case arms inside a command substitution; runner
   options; a closed descriptor followed by the force-with-lease flag's spelling, which bash runs as no force (no
   damage).
+- From round 5 (main's own classes, or contrived): a double parenthesis holding a heredoc that bash reads as a
+  subshell (open on main); an alias set inside a substitution, or after a quoted heredoc body in a group; the
+  arithmetic look-ahead is quadratic on a contrived repeat of unclosed arithmetic holding heredoc operators (bounded,
+  not realistic); a 20 KB shape of many substitution heredocs followed by a redirection is as slow on main.
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -212,3 +234,18 @@ Known limitations (fail-closed, out of scope, or no worse than main):
     re.search on 4.3 million texts and the inline-config memo against a fresh walk on 200,000, 0 differences.
   - Speed: HARN-046 S6 equal to main's (16.8 s); the worst ratio to main 2.6x, at 10 s; the fix costs nothing
     measurable. The only shape the fix allows and the round 3 head refused is one bash rejects as a syntax error.
+- Round 5 · head b2259bc82ce8a8ede3a3613ba79a3b19ab113ba0 · 8 fail-open of this story's scope (a substitution's unterminated heredoc losing its body, a regression against round 3; a hash in real double-parenthesis arithmetic read as a comment; a hash in old-style bracket arithmetic read as a comment; a heredoc delimiter made otherwise than bash's quote removal; a tab-stripping heredoc operator set apart from its word, read as two words by every git rule; a substitution's heredoc body that bash 5.2 ends early at a line starting with its delimiter and holding a parenthesis; a heredoc word the option reader cannot read written back as typed; an escaped backquote's resolved reading added in place, a regression against round 3), 0 everyday over-blocks, speed within budget: ESC-1227 to ESC-1233 · fixed in the commit that records this round
+  - The coordinator's cold breaker: 25 repros, each run by bash 5 with a logging git stub; the fix refuses all 25
+    and allows 12 everyday neighbours (heredocs with quotes and parentheses, tab-stripping heredocs, old arithmetic,
+    comparisons in arithmetic, escaped backquotes, clobbers) as main does.
+  - After the fix: the everyday corpora (17,187) 0 differences from the round 4 head either way, 53 refused beyond
+    main, the known prose class as at the round 4 head; a 40,000-command sample of the HARN-048 corpus 0 differences;
+    the 2,155 stored attack opens 0 allowed by the fix and refused by the round 4 head; the regression corpora 0
+    refused by main or by round 3 and allowed by the fix; a desync corpus 752 opens at the round 4 head and 8 at the
+    fix, each open on main too; git_rule_search against re.search on about 1.96 million texts and the inline-config
+    memo on 200,000, 0 differences.
+  - Speed (80 KB, worst against main): many substitution heredocs 17.7 s against 8.6 s; a hash in double
+    parentheses 8.1 s against 4.6 s; tab-stripping heredocs set apart 6.0 s against 2.5 s; HARN-046 S6 shapes
+    unchanged; 2,000 short everyday commands at most 0.20 s each.
+  - This session found the early heredoc end left open where the parenthesis is only on a later line (the exact
+    reading was not made); fixed in the same commit by early_body_end, no cost measurable at 80 KB.
