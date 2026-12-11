@@ -180,6 +180,16 @@ Round 6 (the coordinator's cold round), fixes (additive: more readings only, thr
 - In the exact reading an assignment's subscript is read to its `]`, a `#` in it no comment. ESC-1236.
 - In the exact reading a group in a `[[ … =~ … ]]` regex is read to its `)`, a `#` in it no comment. ESC-1237.
 
+Round 7 (the coordinator's cold round), fixes (additive outside the exact reading):
+- The exact reading keeps, per frame, whether the next word stands in command position, in a compound assignment or
+  in a double bracket test: a subscript is read only at a command's or an assignment's position, or at a word's start
+  in a compound assignment (round 6 read one wherever a word was an identifier, so an unclosed bracket in an
+  argument swallowed the rest of the reading, a regression against round 5). ESC-1238.
+- exact_differs fires on any identifier followed by a bracket, and on a compound assignment holding one, so nested
+  subscripts and subscripts holding a heredoc or an operator without a hash get the exact reading too. ESC-1239.
+- A regex is read only inside a double bracket test, and a pipe in its word keeps it going. ESC-1240.
+- The readings redirections_read makes get the same bracket-aware comment cuts as the written text. ESC-1241.
+
 Known limitations (fail-closed, out of scope, or no worse than main):
 - Words, names and programs the shell builds, and targets the shell builds, as in HARN-041 and HARN-048.
 - A redirection inside a double-quoted substitution inside a quoted eval script whose quotes nest wrongly: bash's
@@ -210,6 +220,9 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   fires on a line that starts with the delimiter and holds only an opening parenthesis, where bash needs a closing
   one (more is read, not less); a heredoc body left pending at frame -1 is read from a newline inside arithmetic,
   old bracket arithmetic, a parameter expansion or a double bracket test, where bash reads on to the line's end.
+- From round 7 (main's own class, or covered by the other readings): brackets or comments before a hider in shapes
+  where main also allows the plain command; a subscript after a `time -p` or after a backslash-newline is not read as
+  in command position by the exact reading (the other readings read those lines).
 
 ## Breaker rounds
 - Round 1 · head 31cc5b0109ab77480866ba21a9cc99b67abc1da7 · 1 everyday over-block (a commit or PR heredoc whose prose holds a code span ending in a redirection after a refused command's name), 2 fail-open of this story's scope, both open on main (a redirection between a git option that takes a value and its value; a glued target equal to the next word hiding a config key), 0 regressions, speed within budget: ESC-1209, ESC-1210, ESC-1211 · fixed in the commit that records this round
@@ -274,3 +287,18 @@ Known limitations (fail-closed, out of scope, or no worse than main):
   - Speed within noise of the round 5 head: HARN-046 S6 19.0 s against main's 17.9 s; worst ratios 2.6x (13.2 s)
     and 2.1x (18.3 s); 2,000 short commands 17.9 s against main's 15.1 s. early_body_end: no gaps found, worst
     built case 0.38 s a reading at 80 KB.
+  - CI: the unit shard holding this story's tests ran 371 s at the round 5 head, over the 360 s target (a slow runner
+    then ran it into the 10-minute job limit at the round 6 head, re-run green); test_guard_redirections is weighed in
+    scripts/unit_shard.py at what CI took, 170 s, and every shard now weighs at most 352 s. No test changed.
+- Round 7 · head 7d780c5f362f51f08a908fbed02d50e935167952 · 1 regression against round 5 (round 6's subscript frame opened wherever a word was an identifier, so an unclosed bracket in an ordinary argument swallowed the rest of the exact reading and let round 5's and round 6's shapes through behind it), 3 fail-open of this story's scope (a compound assignment's subscript, a nested subscript, or a subscript holding a heredoc or an operator but no hash, read as commands; a pipe in a double bracket regex word ending the regex; the bracket-aware comment cuts made only of the written text, not of the redirections readings, open since earlier rounds), 0 everyday over-blocks, speed within budget: ESC-1238 to ESC-1241 · fixed in the commit that records this round
+  - The coordinator's cold breaker: 16 repros, each run by bash 5 with a logging git stub; the round 6 head allows
+    them all and the fix refuses them all; round 6's 17 repros stay refused; everyday arrays, compound assignments,
+    double bracket regexes with alternation, jq and awk subscripts and a commit message holding a subscript and a
+    hash pass on main and on the fix. A grammar sweep of 4,680 texts: 1,070 open at the round 6 head, 24 at the
+    fix, each of main's own class (main allows the plain command too).
+  - After the fix: the gate corpus (131,095 candidate commands) 0 differences from the round 6 head; the everyday
+    corpora (4,495 and more, 49 new redirection-heavy commands) 0 refused beyond main apart from the known prose
+    class; the regression corpora 0; git_rule_search against re.search on 3.19 million texts and the inline-config
+    memo on 200,000, 0 differences.
+  - Speed: worst against main 1.8x (6.3 s on an 80 KB argument of brackets and comments); HARN-046 S6 shapes about
+    1.0x; 2,000 short commands 15.5 s, as at the round 6 head.

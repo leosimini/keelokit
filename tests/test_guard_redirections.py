@@ -473,6 +473,45 @@ class RedirectionsTest(unittest.TestCase):
             with self.subTest(cmd=cmd):
                 self.assertFalse(self.refused(cmd))
 
+    def test_HARN_049_S1_round_7_ESC_1238_an_unclosed_bracket_in_an_argument_opens_no_subscript(self):
+        # Round 7 (a regression against round 5): round 6's subscript was read wherever a word was an identifier, so an
+        # unclosed bracket in an ordinary argument swallowed the rest of the exact reading.
+        self.check_round_6(("echo a[; (( a # it's ))\n' ))\ngit push >&---force",
+                            "(( a # it's ))\n' ))\necho a[; git push >&---force",
+                            "echo a[; x=$(cat <<E; echo \"\n\")\nit's\nE\ngit push >&---force",
+                            "echo a[; echo $[ 1 # ' ]\n' ]\ngit push >&---force"))
+        self.assertTrue(self.refused("echo a[; echo $[ 1 # ' ]\n' ]\nrm>f -rf .keelokit"))
+
+    def test_HARN_049_S1_round_7_ESC_1239_a_compound_assignment_s_or_a_nested_subscript_is_read_to_its_close(self):
+        # Round 7: a `[` at a word's start in a compound assignment, a nested subscript, and a subscript holding a
+        # heredoc operator and no hash were read as commands.
+        self.check_round_6(("declare -A m=([ # ' ]=1\n' ]=2)\ngit push >&---force",
+                            "declare -A m; m+=([ # ' ]=1\n' ]=2)\ngit push >&---force",
+                            "declare -A m; m[[ # ' ]]=1\n' ]]=2\ngit push >&---force",
+                            "declare -A m; m[ <<E ]=1\ngit push >&---force\nE\n"))
+
+    def test_HARN_049_S1_round_7_ESC_1240_a_pipe_in_a_regex_word_keeps_its_group(self):
+        # Round 7: a `|` in a `[[ … =~ … ]]` regex word ended the regex, and its group's hash was read as a comment.
+        self.check_round_6(("[[ a =~ a|( #' ) ]]\n' ) ]] ; true\ngit push >&---force",))
+        self.assertTrue(self.refused("! [[ a =~ x|( #' ) ]]\n' ) ]]\nrm>f -rf .keelokit"))
+
+    def test_HARN_049_S1_round_7_ESC_1241_the_redirections_readings_get_the_bracket_comment_cuts(self):
+        # Round 7 (open since earlier rounds): the bracket-aware comment cuts were made of the written text only, not
+        # of the redirections readings, so a bracket before a comment hid a glued harness removal main refuses unglued.
+        for cmd in ("echo x[ # it's\nrm>f -rf .keelokit", "ls f[ # it's\nmv>f .keelokit x",
+                    "echo x[\n# it's\nrm>f -rf .keelokit"):
+            with self.subTest(cmd=cmd):
+                self.assertTrue(self.refused(cmd))
+
+    def test_HARN_049_S3_round_7_everyday_neighbours_still_pass(self):
+        for cmd in ("declare -A m=([a]=1 [b]=2); echo ${m[a]} 2>&1",
+                    "[[ $branch =~ ^(feat|fix)/ ]] && git push origin \"$branch\" 2>&1 | tee push.log",
+                    "jq '.items[0].name' data.json > name.txt # first item",
+                    "awk '{a[$1]++} END {for (k in a) print k, a[k]}' f.txt > counts.txt",
+                    "git commit -m \"fix(parser): handle a[i] # comment case\" 2>&1"):
+            with self.subTest(cmd=cmd):
+                self.assertFalse(self.refused(cmd))
+
     def test_HARN_049_S4_an_everyday_command_adds_no_reading(self):
         # No glued operator, quoted target or closed-descriptor word: the redirections reading isn't made.
         guard = self.module()
