@@ -139,6 +139,12 @@ The guard still only blocks or lets a call through (INV-002).
   X still matching no protected name.
 - The protected names also hold the settings, the registry, state.toml, the corrections file, `.claude` and git's
   internals (round 1).
+- Round 2 tightenings: a find's program words built from the match or handed to a shell or interpreter, a find whose
+  output something runs on, readers that run or write, a shell moved before the find, glibc's name dialect, operands
+  naming the harness or hooks, .env seeding onto a .env only, -c scripts handed target arguments, env's bundled
+  options and sudo, package-manager target directories, git's pathspec magic from the top, a target glued to another
+  redirection, and a reader's redirection into the guard, the hooks or a harness-named file are each left to the
+  rule as main read them.
 - plain_redirects_out in git_restores_settings: a redirection, its target and pieces are no pathspec, unless its words
   hold an expansion; the settings check on the raw words is unchanged. reader_targets: for a reader (SHELL_READERS)
   naming no writing program, only its redirections' targets are written (every word when a `>` is glued inside one).
@@ -161,5 +167,13 @@ that names git or is one expansion (`bash -c "$S"`), `git clean -X` with a dry r
 `install .` after a `cd` (CPY-1 keeps their names out of the guard), and reading a location variable on a line that
 runs a hook-running git (`echo "$GIT_DIR"; git commit`, test_guard_location's expectation kept).
 
+Accepted letter-matches (the coordinator's decision, round 2):
+- A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
+- `git checkout -f`, `git stash push -u` or a checkout with a location variable, followed by a redirection, is allowed,
+  as main allows the form without the redirection.
+- A find removing a harness file that main lets `rm` remove directly (critical.toml, harness/*.md, profile.toml) is
+  allowed.
+
 ## Breaker rounds
 - Round 1 · head 4840e53a269003944416fb5089ef8012f0b6e5ab · 8 findings (find cleanups by name reaching the settings, the registry/state/git config, -execdir relative operands, bracket-class name patterns, a start at or above the root named as the project, git rm with no pathspec after cd, find-family fail-opens main shares, one over-block of a negated -path) · fixed in the commit that records this round
+- Round 2 · head ae9400a02a09a9f2b1596a0ec7fa9a68ef73d258 · 15 findings (find program words built from the match or handed to a shell or interpreter, a reader-only find whose output is run on, reader options that run or write, a shell moved before the find, glibc equivalence classes and non-ASCII case folding, find operands naming the harness or hooks, .env seeding destinations, settings readers that write, -c scripts handed target arguments, env bundled options and sudo, package-manager target directories, git pathspec magic from the top, redirection targets glued to another redirection, reader redirections into the guard or hooks) · fixed in the commit that records this round
