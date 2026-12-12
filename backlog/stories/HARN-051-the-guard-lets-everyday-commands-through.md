@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard lets everyday commands through"
 wave = 55
 depends_on = ["HARN-049"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_everyday.py", "tests/data/guard_everyday.json", "tests/data/guard_dangerous.json", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-051-the-guard-lets-everyday-commands-through.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_everyday.py", "tests/test_guard_corpora.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-051-the-guard-lets-everyday-commands-through.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -100,9 +100,9 @@ Scenario: [S5] The rest of the everyday shapes pass
     env setting a name the shell builds stay refused
 
 Scenario: [S6] The everyday corpus passes and the dangerous corpus is refused
-  When the 3,753 everyday commands of tests/data/guard_everyday.json are judged
+  When the 3,753 everyday commands of tests/test_guard_corpora.py are judged
   Then every one passes but the residuals listed there with their reason
-  And every one of the 832 dangerous shapes of tests/data/guard_dangerous.json is refused
+  And every one of the 832 dangerous shapes of tests/test_guard_corpora.py is refused
 
 Scenario: [S7] No slowdown
   When the everyday corpus is judged
