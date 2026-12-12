@@ -553,5 +553,159 @@ class CIRangeTest(unittest.TestCase):
                 self.assertTrue(re.search(r"git-ci|can't be judged", run.stderr), run.stderr)
 
 
+    # --- breaker round 1 ----------------------------------------------------------------------------------------
+    def pre_commit(self) -> subprocess.CompletedProcess:
+        """The pre-commit judge on what is staged, from a copy under .git as the hook's oracle."""
+        judge = self.repo / ".git/keelokit-guard"
+        judge.mkdir(exist_ok=True)
+        shutil.copy(GUARD, judge / "guard.py")
+        return subprocess.run(["/usr/bin/python3", "-I", str(judge / "guard.py"), "git-pre-commit"], cwd=self.repo,
+                              capture_output=True, text=True, env={"HOME": "/nonexistent", "PATH": "/usr/bin:/bin"})
+
+    def test_HARN_050_S1_a_clean_merge_joining_a_link_and_its_targets_skip_fails_even_undone(self):
+        """Round 1: a side branch adds a test file that is a link to prose; the branch puts a skip in that prose (prose
+        has no QA-4). Their merge is clean, so no path is its own, and a later commit drops the link. The pre-commit
+        refuses the merge (the link's target, against HEAD): CI judges it as the hook did."""
+        self.branch()
+        self.write("docs/notes.md", "notes\n")
+        self.commit("prose")
+        self.git("checkout", "-q", "-b", "side")
+        (self.repo / "src").mkdir(exist_ok=True)
+        os.symlink("../docs/notes.md", self.repo / "src/n.test.ts")
+        self.commit("side: a test file that is a link to the notes")
+        self.git("checkout", "-q", "feature")
+        self.write("docs/notes.md", "notes\n" + SKIP)
+        self.commit("branch: the notes mention a skip")
+        self.git("merge", "-q", "--no-edit", "--no-ff", "side")
+        merge = self.git("rev-parse", "HEAD")
+        (self.repo / "src/n.test.ts").unlink()
+        self.commit("the link goes")
+        self.assertRefused(self.judge(), f"merge {merge[:12]}", "QA-4", "src/n.test.ts")
+
+    def test_HARN_050_S2_a_side_branch_merged_is_judged_with_the_merges_registry(self):
+        """Round 1: main once let infra/x.env through and the person took the entry out. A side branch built on that
+        old main adds the file; the branch merges it (clean) and deletes it after. Each side commit passes with its own
+        tree's registry; the pre-commit refuses the merge (the staged registry has no entry): so does CI."""
+        self.write(REGISTRY, "[[allow]]\nrule = \"SEC-2\"\npath = \"infra/x.env\"\nreason = \"placeholders\"\n"
+                             "approver = \"P\"\nexpires = \"permanent\"\n")
+        old = self.commit("the person's entry")
+        self.write(REGISTRY, "# no entries\n")
+        self.commit("the person takes it out")
+        self.git("checkout", "-q", "-b", "side", old)
+        self.write("infra/x.env", "PASSWORD=x\n")
+        self.commit("side: the file the old entry let through")
+        self.git("checkout", "-q", "-b", "feature", "main")
+        self.git("merge", "-q", "--no-edit", "--no-ff", "side")
+        merge = self.git("rev-parse", "HEAD")
+        (self.repo / "infra/x.env").unlink()
+        self.commit("gone")
+        self.assertRefused(self.judge(), f"merge {merge[:12]}", "SEC-2", "infra/x.env")
+
+    def test_HARN_050_S1_the_env_exemptions_stay_as_spelled(self):
+        """Round 1: folding the exemptions too let `.env.EXAMPLE` and `.env.CI` through, which the hook refused."""
+        for name, refused in ((".env.EXAMPLE", True), (".env.CI", True), (".ENV.example", False),
+                              (".env.ci", False), ("app/x.env.example", False)):
+            with self.subTest(name=name):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.write(name, "A=\n")
+                self.git("add", "-A")
+                run = self.pre_commit()
+                self.assertEqual(run.returncode, 1 if refused else 0, run.stderr)
+                self.commit(name)
+                (self.assertRefused if refused else self.assertPasses)(self.judge())
+
+    def test_HARN_050_S1_a_link_is_followed_as_the_system_follows_it(self):
+        """Round 1: through a directory link, a `..` after a link, and a link on the way retargeted and put back."""
+        prose = {"docs/notes.md": SKIP, "docs/deep/x.md": "x\n", "src/notes.md": "clean\n"}
+        cases = {
+            "through a directory link": [("src/d", "../docs"), ("src/a.test.ts", "d/notes.md")],
+            "a `..` after a link": [("src/s", "../docs/deep"), ("src/a.test.ts", "s/../notes.md")],
+        }
+        for label, links in cases.items():
+            with self.subTest(label):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                for path, text in prose.items():
+                    self.write(path, text)
+                for path, target in links:
+                    os.symlink(target, self.repo / path)
+                self.commit(label)
+                self.assertRefused(self.judge(), "QA-4", "src/a.test.ts")
+        with self.subTest("a link on the way retargeted, then put back"):
+            self.git("checkout", "-q", "-B", "feature", "main")
+            self.write("docs/clean.txt", "clean\n")
+            self.write("docs/notes.md", SKIP)
+            (self.repo / "src").mkdir(exist_ok=True)
+            os.symlink("../docs/clean.txt", self.repo / "src/x.md")
+            os.symlink("x.md", self.repo / "src/c.test.ts")
+            self.commit("a chain to clean text")
+            for target in ("../docs/notes.md", "../docs/clean.txt"):
+                (self.repo / "src/x.md").unlink()
+                os.symlink(target, self.repo / "src/x.md")
+                self.commit(f"retarget to {target}")
+            self.assertRefused(self.judge(), "QA-4", "src/c.test.ts")
+
+    def test_HARN_050_S1_a_pattern_an_added_line_completes_fails_even_undone(self):
+        """Round 1: a split pattern whose halves no single commit adds: over two commits then undone, and with its
+        first half already on main."""
+        self.branch()
+        self.write("src/a.test.ts", "it('a', () => {})\nit\n")
+        self.commit("one")
+        self.write("src/a.test.ts", "it('a', () => {})\nit\n  .only('x', () => {})\n")
+        two = self.commit("two")
+        self.write("src/a.test.ts", "it('a', () => {})\n")
+        self.commit("undo")
+        self.assertRefused(self.judge(), f"commit {two[:12]}", "QA-4", "src/a.test.ts")
+        self.git("checkout", "-q", "main")
+        self.write("src/b.test.ts", "const t = test\n")
+        self.commit("main: a line ending in test")
+        self.git("checkout", "-q", "-B", "feature", "main")
+        self.write("src/b.test.ts", "const t = test\n  .only('x', () => {})\n")
+        self.commit("the second half")
+        self.assertRefused(self.judge(), "QA-4", "src/b.test.ts")
+        self.git("checkout", "-q", "-B", "feature", "main")
+        self.write("src/b.test.ts", "const t = test\n\nexport const other = 1;\n")
+        self.commit("a line next to it")
+        self.assertPasses(self.judge())
+
+    def test_HARN_050_S5_githubs_merge_keeps_a_branchs_edit_of_an_escape_row(self):
+        """Round 1: the branch fixes an existing escapes row (a renumbering, a moved test's citation) while main
+        appends one: GitHub's clean merge holds main's new row and the branch's edit, and passes; dropping main's new
+        row still fails (S2)."""
+        rows = "| ESC-1 | a |\n| ESC-2 | b |\n| ESC-3 | c |\n"
+        self.write(ESCAPES, rows)
+        self.commit("three rows")
+        self.branch()
+        self.write(ESCAPES, rows.replace("| a |", "| a, fixed |"))
+        head = self.commit("an escape's citation")
+        self.git("checkout", "-q", "main")
+        self.write(ESCAPES, rows + "| ESC-4 | main |\n")
+        main = self.commit("main appends")
+        merge = self.github_merge(main, head)
+        self.assertEqual(self.git("show", f"{merge}:{ESCAPES}"),
+                         (rows.replace("| a |", "| a, fixed |") + "| ESC-4 | main |").strip())
+        self.assertPasses(self.judge(main, merge))
+        self.git("checkout", "-q", "feature")
+        dropped = self.merge_main_by_hand(lambda: self.write(ESCAPES, rows.replace("| a |", "| a, fixed |")))
+        self.assertRefused(self.judge(main, dropped), f"merge {dropped[:12]}", "append-only")
+
+    def test_HARN_050_S1_names_are_case_folded_as_a_file_system_folds_them(self):
+        """Round 1, optional: casefold, not lower: a long s (U+017F) folds to `s` on a case-insensitive file system, so
+        `.keelokit/\u017ftate.toml` is the state file; `.env` names fold too. Everyday names that merely hold such letters
+        still pass."""
+        refused = {".keelokit/\u017ftate.toml": "spelled like a protected file", "conf/x.ENV": "SEC-2"}
+        for path, needle in refused.items():
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.write(path, "x = 1\n")
+                self.commit(path)
+                self.assertRefused(self.judge(), needle)
+        for path in ("docs/stra\u00dfe.md", "src/\u017fome.ts", ".keelokit/notes.toml", "config/env.ts"):
+            with self.subTest(path=path):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.write(path, "export const x = 1;\n")
+                self.commit(path)
+                self.assertPasses(self.judge())
+
+
 if __name__ == "__main__":
     unittest.main()
