@@ -256,5 +256,88 @@ class EverydayTest(unittest.TestCase):
         ])
 
 
+    def test_HARN_051_R2_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 2: shapes the everyday fixes let through though they do the damage, each refused on
+        main b81bf0b and confirmed in bash 5 by the cold breaker, now refused again.
+        - a find's program words built from `{}` (`{}/../bin`) or a shell/interpreter handed `{}` reach past the match;
+        - a reader-only find whose output a pipe, xargs, `while read` or `$(…)` runs on removes what it printed;
+        - `rg --pre=`/`--hostname-bin=` runs a program on each file, and a reader name at another path is no reader;
+        - `cd`/`pushd`/`~-` before the find move where `.` and relative operands sit;
+        - glibc's `[[=b=]]`/`[[.b.]]` and non-ASCII case folding under -iname match names Python's fnmatch doesn't;
+        - an operand naming .keelokit, .githooks, .claude or .git is judged as the find's own target;
+        - `.env` seeding, readers (`yq -i`, `rg --pre`), -c scripts handed target arguments, env's bundled options and
+          a command that sets names in turn (`sudo`), pip with a target directory, `git rm :/` and a target glued to
+          another redirection (`> x</dev/null`) each skipped the check the redirect-free form gets;
+        - a reader's redirection target in .keelokit or .githooks (or named like a harness file after a `cd`) was
+          spared the every-word reading that refused the line on main."""
+        (self.repo / ".githooks").mkdir(exist_ok=True)
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        root, parent = self.repo.name, self.repo.parent.name
+        self.assert_refused([
+            # a program word built from {}, or a shell/interpreter handed {}
+            "find . -type d -name harness -exec rm -rf {}/../bin \\;", "find . -type d -name harness -execdir rm -rf ./{}/../bin \\;",
+            "find . -type d -name harness -exec rm -rf '{}/../bin' \\;", "find . -type d -name harness -exec rm -rf {}/../b{,}in \\;",
+            "find . -type d -name src -exec rm -rf {}/../.githooks \\;",
+            "find . -type d -name harness -exec sh -c 'rm -rf \"$1\"/../bin' _ {} \\;",
+            "find . -name critical.toml -exec sh -c 'rm -rf ${1%/*}/bin' _ {} \\;",
+            "find . -name profile.toml -exec python3 -c 'import shutil,sys,os; shutil.rmtree(os.path.dirname(sys.argv[1]))' {} \\;",
+            "find . -name a.ts -exec perl -e 'unlink q(.claude/settings.json)' \\;",
+            # a reader-only find whose output is run on
+            "find . -name profile.toml -exec dirname {} \\; | xargs rm -rf", "find . -exec grep -l hooks {} + | xargs rm -f",
+            "find . -type d -name harness -exec echo {}/../bin \\; | xargs rm -rf",
+            "find . -name '*.toml' -exec dirname {} + | while read d; do rm -rf \"$d\"; done",
+            "for d in $(find . -name profile.toml -exec dirname {} \\;); do rm -rf $d; done",
+            # a reader that runs a program, a reader name at another path
+            "find . -name settings.json -exec rg --pre=unlink x {} +", "find . -name guard.py -exec rg --pre=shred x {} +",
+            "find . -name bin -exec t/grep {} +",
+            # the shell moved before the find
+            f"cd .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"pushd .. >/dev/null && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"cd ../.. && cd - >/dev/null && find ~- -maxdepth 1 -name {parent} -exec rm -rf {{}} +",
+            "cd .keelokit && find . -name profile.toml -exec rm -rf bin \\;", "cd .keelokit && find .. -name a.ts -exec rm -rf bin \\;",
+            "find . -name a.ts -exec env --chdir=.keelokit rm -rf bin \\;",
+            # glibc's -name dialect
+            "find . -name '[[=b=]]in' -exec rm -rf {} +", "find . -name '[[.b.]]in' -exec rm -rf {} +",
+            "find . -name 'gu[[=a=]]rd.py' -delete", "find . -name 'settings.jso[[.n.]]' -delete",
+            "find . -iname 'bİn' -exec rm -rf {} +",
+            # an operand naming the guard or the hooks
+            "find . -name a.ts -exec truncate -s0 .keelokit/bin/guard.py \\;", "find . -name a.ts -exec rm -rf .githooks \\;",
+            "find . -name a.ts -exec chmod -x .githooks/pre-commit \\;",
+            # .env seeding, readers that write, -c scripts with target arguments
+            "cp .env.example .git/config 2>/dev/null", "cp .env.example .keelokit/guard-allow.toml 2>/dev/null",
+            "yq -i -y '.hooks = 1' .claude/settings.json 2>/dev/null", "yq -yi '.hooks=1' .claude/settings.json >/dev/null 2>&1",
+            "rg --pre=unlink x .claude/settings.json 2>/dev/null",
+            "sh -c 'rm -rf \"$1\"' _ .keelokit", "sh -c 'rm -rf \"$1$2\"' _ .keel okit", "bash -c 'rm -rf $0$1' .keel okit",
+            "sh -c 'cat > \"$1\"' _ .claude/settings.json < /dev/null",
+            # env's bundled options and sudo, pip with a target, git rm :/, a glued redirection target
+            "X=GIT_WORK_TRE; env -vC . \"${X}E=../fake\" git commit -qm x",
+            "X=GIT_WORK_TRE; env -vu FOO \"${X}E=../fake\" git commit -qm x",
+            "X=GIT_WORK_TRE; env A=1 sudo \"${X}E=../fake\" git commit -qm x",
+            "cd .claude && pip install --upgrade -t . ../x-1.0-py3-none-any.whl 2>/dev/null",
+            "cd .keelokit && pip install --upgrade --target . ../x-1.0-py3-none-any.whl",
+            "pip install --upgrade --target .claude x-1.0-py3-none-any.whl",
+            "git rm -rf :/ 2>/dev/null", "git rm -rf :/", "echo x > .claude/settings.json</dev/null",
+            "sh -c \"echo x > .claude/settings.json</dev/null\"", "jq . .env.example > .claude/settings.json</dev/null",
+            "cat > .claude/settings.json<.env.example",
+            # a reader's redirection into the guard or a hook, or after a cd into .keelokit
+            "cat .claude/settings.json > .keelokit/bin/guard.py", "cat .claude/settings.json > .githooks/pre-commit",
+            "jq . .claude/settings.json 2>.keelokit/bin/guard.py",
+            "cd .keelokit && grep -n x ../.claude/settings.json > bin/guard.py",
+        ])
+        # the everyday shapes next to them keep passing
+        self.assert_allowed([
+            "find . -name '*.pyc' -exec rm -f {} +", "find . -name '*.bak' -exec rm {}.bak \\;",
+            "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.sh' -exec chmod +x {} +",
+            "find . -name '*.log' -exec grep -l ERROR {} + | head -5", "find . -name '*.ts' | wc -l",
+            "find . -name '*.ts' -exec wc -l {} + | sort -n | tail -3", "cd src && find . -name '*.pyc' -delete",
+            "find . -name '[a-z]*.tmp' -delete", "find /tmp -name tmp -maxdepth 1 -print",
+            "find . -name '*.json' -exec rg -l hooks {} +", "yq '.services' docker-compose.yml 2>/dev/null",
+            "sh -c 'npm run build 2>&1 | tail -20'", "bash -c 'echo $1' _ hi", "env -C src ls >/dev/null",
+            "env FOO=1 bash -c 'echo $(date)'", "pip install -e . 2>/dev/null", "cd api && pip install -r requirements.txt",
+            "pip install --user black 2>/dev/null", "cp .env.example .env 2>/dev/null", "cp -n .env.example .env.local",
+            "git rm -r --cached dist 2>/dev/null", "git rm :/docs/old.md 2>/dev/null", "echo ok > out.txt</dev/null",
+            "cat .claude/settings.json > /tmp/settings.bak", "jq . .claude/settings.json > out.json 2>/dev/null",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
