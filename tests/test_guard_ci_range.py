@@ -870,7 +870,8 @@ class CIRangeTest(unittest.TestCase):
 
     def test_HARN_050_S6_only_a_before_absent_from_the_clone_skips_a_push(self):
         """Round 3 (N3): a push's BEFORE skips only when git says it is missing; one that names a blob or a tree, or
-        that git can't unpack (git answers "missing" with exit 0 and an error), fails the step."""
+        that git can't unpack (git answers "missing" with exit 0 and an error), fails the step. Round 4: so does a
+        BEFORE that is no object name (empty, uppercase, the wrong length); only all zeros skips as main created."""
         self.git("checkout", "-q", "main")
         before = self.put_guard(None, "the guard")
         self.write("src/a.ts", "export const a = 1;\n")
@@ -882,7 +883,9 @@ class CIRangeTest(unittest.TestCase):
         loose.chmod(0o644)
         loose.write_bytes(b"not zlib data\n")
         for label, name in {"a blob": blob, "a tree": self.git("rev-parse", f"{after}^{{tree}}"),
-                            "an object git can't unpack": broken}.items():
+                            "an object git can't unpack": broken, "empty (round 4)": "",
+                            "uppercase (round 4)": before.upper(), "too short (round 4)": before[:39],
+                            "too long (round 4)": before + "0"}.items():
             with self.subTest(label):
                 run = self.ci_step(EVENT="push", BEFORE=name, AFTER=after)
                 self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
@@ -892,6 +895,100 @@ class CIRangeTest(unittest.TestCase):
             run = self.ci_step(EVENT="push", BEFORE=before, AFTER=after)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             self.assertIn("Judged in", run.stdout)
+
+    # --- breaker round 4 ----------------------------------------------------------------------------------------
+    def test_HARN_050_S3_a_clean_merge_of_a_landed_commit_that_drops_a_landed_migration_fails_even_undone(self):
+        """Round 4: main's history holds a story that added a migration, dropped it and added it back before it
+        landed. A branch forked from the first of those commits merges the second with git's own merge, which drops
+        main's landed migration cleanly (the merge base has it, the branch kept it, the landed commit dropped it); a
+        later commit adds it back byte for byte. Or a story reworked a migration and set it back: git's clean merge
+        of the reworked commit sets main's landed migration to the superseded copy. Or a story's .env file, merged past
+        the red check and removed: git's clean merge of its commit brings it back. The pre-commit refuses each merge
+        (DB-1, SEC-2): so does CI. A clean merge of main's tip passes, before and after main moves on."""
+        fork = self.git("rev-parse", "main")
+        newer = MIGRATION.replace("0001_init", "0002_more")
+        self.git("checkout", "-q", "-b", "story")
+        self.write(newer, "select 2;\n")
+        s1 = self.commit("story: a migration")
+        (self.repo / newer).unlink()
+        s2 = self.commit("story: the migration out")
+        self.write(newer, "select 2;\n")
+        self.commit("story: the migration back")
+        self.git("checkout", "-q", "main")
+        self.git("merge", "-q", "--no-ff", "--no-edit", "story")
+        with self.subTest("git's clean merge of the landed commit drops it"):
+            self.git("checkout", "-q", "-b", "feature", s1)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-ff", "--no-edit", s2)
+            merge = self.git("rev-parse", "HEAD")
+            self.assertFalse((self.repo / newer).exists())
+            self.write(newer, "select 2;\n")
+            self.commit("the migration back")
+            self.assertRefused(self.judge(), f"merge {merge[:12]}", "DB-1", newer)
+        with self.subTest("git's clean merge of a landed commit sets it to a copy main superseded"):
+            self.git("checkout", "-q", "main")
+            self.git("checkout", "-q", "-b", "story2")
+            later = MIGRATION.replace("0001_init", "0003_last")
+            self.write(later, "select 3;\n")
+            t1 = self.commit("story2: a migration")
+            self.write(later, "select 33;\n")
+            t2 = self.commit("story2: reworked")
+            self.write(later, "select 3;\n")
+            self.commit("story2: back to the first version")
+            self.git("checkout", "-q", "main")
+            self.git("merge", "-q", "--no-ff", "--no-edit", "story2")
+            self.git("checkout", "-q", "-B", "feature", t1)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-ff", "--no-edit", t2)
+            merge = self.git("rev-parse", "HEAD")
+            self.assertEqual((self.repo / later).read_text(), "select 33;\n")
+            self.assertRefused(self.judge(), f"merge {merge[:12]}", "DB-1", later)
+        with self.subTest("git's clean merge of a landed commit brings an .env file main no longer holds"):
+            self.git("checkout", "-q", "main")
+            self.git("checkout", "-q", "-b", "story3")
+            self.write(".env", "X=1\n")
+            u1 = self.commit("story3: an .env file (merged past the red check)")
+            (self.repo / ".env").unlink()
+            self.commit("story3: the .env file out")
+            self.git("checkout", "-q", "main")
+            self.git("merge", "-q", "--no-ff", "--no-edit", "story3")
+            self.git("checkout", "-q", "-B", "feature", fork)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-ff", "--no-edit", u1)
+            merge = self.git("rev-parse", "HEAD")
+            (self.repo / ".env").unlink()
+            self.commit("the .env file out")
+            self.assertRefused(self.judge(), f"merge {merge[:12]}", "SEC-2", ".env")
+        with self.subTest("git's clean merge of a landed commit's migration_lock.toml is not held to main's copy"):
+            lock = MIGRATION.replace("0001_init/migration.sql", "migration_lock.toml")
+            self.git("checkout", "-q", "main")
+            self.git("checkout", "-q", "-b", "story4")
+            self.write(lock, 'provider = "postgresql"\n')
+            v1 = self.commit("story4: a lock file")
+            self.write(lock, 'provider = "postgresql"\n# reworked\n')
+            self.commit("story4: the lock file reworked")
+            self.git("checkout", "-q", "main")
+            self.git("merge", "-q", "--no-ff", "--no-edit", "story4")
+            self.git("checkout", "-q", "-B", "feature", fork)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-ff", "--no-edit", v1)
+            self.assertEqual((self.repo / lock).read_text(), 'provider = "postgresql"\n')
+            self.assertPasses(self.judge())
+        with self.subTest("a clean merge of main's tip passes, and after main moves on"):
+            self.git("checkout", "-q", "-B", "feature", fork)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-ff", "--no-edit", "main")
+            self.assertPasses(self.judge())
+            self.git("checkout", "-q", "main")
+            self.write("README.md", "hello again\n")
+            self.commit("main moves on")
+            self.git("checkout", "-q", "feature")
+            self.assertPasses(self.judge())
 
 if __name__ == "__main__":
     unittest.main()
