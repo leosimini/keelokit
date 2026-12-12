@@ -8656,6 +8656,14 @@ def ci_append_only(listing: Listing, merge_base: dict | None) -> list[str]:
     return problems
 
 
+def ci_strict(raw: bytes) -> bool:
+    """HARN-050 (breaker round 4): a path a merge of a landed commit is excused for only as the base holds it: a
+    migration (DB-1, in any case, as added_over_landed reads it; not migration_lock.toml) or an .env file (SEC-2)."""
+    path = raw.decode("utf-8", "surrogateescape")
+    return ("prisma/migrations/" in path.lower() and posixpath.basename(path).lower() != "migration_lock.toml"
+            or is_env_file(path))
+
+
 def ci_no_wider(raw: bytes, new: dict, tip: dict) -> bool:
     """HARN-050 (breaker round 2): whether the merge's copy of `raw` grants nothing the base's doesn't, when `raw` is
     the registry (its active entries, all the base's) or state.toml (no delegating approval table but the base's);
@@ -8755,11 +8763,16 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
         # merged can't bring back an entry the person revoked). A path the merge resolved itself (its own: no clean
         # 3-way result gives it) is excused only when the base holds it so too, as landed_same asks (breaker round 3:
         # a hand resolution, or a parent the branch already has, set a path back to an old landed copy, dropping a
-        # landed migration or the person's correction rows, and a later commit put it back).
+        # landed migration or the person's correction rows, and a later commit put it back). A migration or an .env
+        # file is excused only so, clean or not (breaker round 4: a branch forked from a landed story commit that still
+        # had a migration merged the next one, which had dropped it, and git's own clean merge dropped main's landed
+        # migration). Main never changes a landed migration nor holds an .env file its registry doesn't let through, so
+        # a merge of main's own changes loses nothing to this.
         tip = ci_tree(tip_tree())
         landed_now = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
                       and any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))
-                      and (raw not in own or tip.get(raw) == new.get(raw)) and ci_no_wider(raw, new, tip)}
+                      and (raw not in own and not ci_strict(raw) or tip.get(raw) == new.get(raw))
+                      and ci_no_wider(raw, new, tip)}
         for i, (parent, side) in enumerate(zip(parents, sides)):
             where = f"merge {short} against its parent {parent[:12]}"
             CI_LANDED.update(landed_now if i == 0 else ())

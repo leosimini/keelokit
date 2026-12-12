@@ -204,7 +204,9 @@ jobs:
               head=$($git rev-parse --verify 'HEAD^{commit}') ;;
             push)
               [ "${GITHUB_REF:-}" = refs/heads/main ] || fail "a push to '${GITHUB_REF:-}': only pushes to main are judged"
-              oid "${BEFORE:-}" || skip "a push that created main (no commit before it): nothing to judge against"
+              # Only all zeros (main created) skips here; any other BEFORE that is no object name fails (breaker round 4).
+              [[ ${BEFORE:-} =~ ^(0{40}|0{64})$ ]] && skip "a push that created main (no commit before it): nothing to judge against"
+              oid "${BEFORE:-}" || fail "main before the push '${BEFORE:-}' is not an object name"
               oid "${AFTER:-}" || fail "the push's new tip '${AFTER:-}' is not an object name"
               [ "$($git rev-parse --verify 'HEAD^{commit}')" = "$AFTER" ] || fail "the checkout is not the push's new tip $AFTER"
               # Whether the push rewrote main is read from the graph, never from the event's `forced` (breaker round 2:
