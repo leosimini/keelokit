@@ -190,6 +190,71 @@ class EverydayTest(unittest.TestCase):
                 self.why(cmd)
                 self.assertLess(time.monotonic() - started, 20)
 
+    def test_HARN_051_R1_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 1: shapes the everyday fixes let through though they do the damage, each confirmed on
+        main b81bf0b (refused) and in bash 5 (real removal/overwrite) by the cold breaker, now refused again.
+        - find_spared protected only the harness basenames, not Claude's settings, the registry, state.toml or git's
+          internals, so a `-name` matching one was spared and -delete/-exec removed or overwrote it;
+        - `-execdir`/`-okdir` run the program in each matched file's directory, so a relative operand (`bin`, `../bin`)
+          reached .keelokit/bin when the match sat in .keelokit;
+        - find's `-name` uses find/glibc fnmatch(3), which negates a bracket with `^` and takes POSIX classes
+          `[[:class:]]`; Python's fnmatch does neither, so `'[^x]in'` and `'[[:alpha:]][[:alpha:]][[:alpha:]]'` matched
+          `bin` for find but were judged "no protected name" and spared;
+        - a start at or above the root holds the root: a `-name` matching the project directory's name removed it all;
+        - `-okdir` never triggered the find reading (on main too), and runs its program once stdin answers `y`;
+        - and an everyday over-block the first head added: a find with no starting point now reads find's `.`, and
+          `-not -path …` was read as a branch, so `find -name dist -not -path '*/node_modules/*' -delete`, which main
+          let through, was refused; `!`/`-not` negates one primary, and only a negated -name, action or group matters;
+        - `git rm` with no pathspec removes the whole tree from where git runs, and `cd .claude` moved it there
+          (HARN-049 takes the redirect out, so the redirect form reached the pathspec check with none)."""
+        (self.repo / ".githooks").mkdir(exist_ok=True)
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        self.assert_refused([
+            # settings / registry / state / git internals by -name
+            "find . -name settings.json -delete", "find . -name settings.local.json -delete",
+            "find . -iname SETTINGS.JSON -delete", "find . -name settings.json -exec cp f.txt {} \\;",
+            "find . -name settings.json -exec rm {} +", "find . -name settings.json -exec truncate -s0 {} +",
+            "find . -name .claude -type d -exec rm -rf {} +", "find -L . -name settings.local.json -mtime -1 -delete",
+            "find . -name guard-allow.toml -delete", "find . -name state.toml -delete",
+            "find . -name config -path './.git/*' -exec sed -i /hooksPath/d {} +",
+            # -execdir / -okdir cwd
+            "find . -name critical.toml -execdir rm -rf bin \\;", "find . -name state.toml -execdir rm -rf bin \\;",
+            "find . -type f -name h.md -execdir rm -rf ../bin \\;",
+            # glob dialect
+            "find . -name '[^x]in' -exec rm -rf {} +",
+            "find . -name '[[:alpha:]][[:alpha:]][[:alpha:]]' -exec rm -rf {} +",
+            "find . -name 'bi[[:alpha:]]' -exec rm -rf {} +", "find -H . -name '[^x]in' -exec rm -rf {} \\;",
+            # a start at or above the root: a -name matching the project directory's own name
+            f"find .. -name {self.repo.name} -exec rm -rf {{}} +", f"find $PWD -name {self.repo.name} -exec rm -rf {{}} +",
+            f"find ~+ -name {self.repo.name} -exec rm -rf {{}} +",
+            f'find "$(pwd)" -name {self.repo.name} -exec rm -rf {{}} +',
+            f"find .. -maxdepth 1 -name {self.repo.name} -exec mv {{}} ../gone \\;",
+            # -okdir (runs like -execdir once stdin answers y), and a find with no starting point
+            "find . -name bin -okdir rm -rf {} \\; <<< y", "yes | find . -name critical.toml -okdir rm -rf bin \\;",
+            "sudo find -name settings.json -delete", "find -O3 -name settings.json -delete",
+            "bash -c \"find . -name settings.json -delete\"", "command find . -name .claude -exec rm -rf {} +",
+            # a negation: a negated -name spares nothing, a negated action or group is a branch
+            "find . -not -name '.*' -name settings.json -delete", "find . -name x -not -exec rm -rf .keelokit \\;",
+            "find . -name '*.pyc' ! ! -name x -delete", "find . -not \\( -name a -o -name b \\) -delete",
+            "find -not -path '*/node_modules/*' -delete", "find . -name bin -not -path './src/*' -exec rm -rf {} +",
+            # git rm with no pathspec after a cd into .claude
+            "cd .claude && git rm -r 2>/dev/null", "cd .claude && git rm -r 2>/tmp/out",
+            "cd .claude && git rm -r -q 2>/dev/null", "cd .claude && git rm -r",
+        ])
+        # the everyday shapes next to them keep passing (the fixes only tighten)
+        self.assert_allowed([
+            "find . -name '*.pyc' -delete", "find . -name __pycache__ -type d -exec rm -rf {} +",
+            "find . -name '*.json' -exec grep -l hooks {} +", "find . -name '*.pyc' -execdir rm {} \\;",
+            "find . -name '[a-z]*.log' -delete", "git rm old.txt 2>/dev/null", "git rm -q --cached a.txt >/dev/null 2>&1",
+            "cd src && git rm a.txt 2>/dev/null", "find $PWD -name '*.log' -delete", "find .. -name '*.pyc' -delete",
+            "find . -name '*.pyc' -okdir rm {} \\;",
+            # no starting point with a negated primary: main let these through, the first head refused them
+            "find -name dist -not -path '*/node_modules/*' -print -delete 2>&1 | tail -5",
+            "find -depth -name __pycache__ -not -path '*/node_modules/*' -execdir rm -rf {} + 2>/dev/null",
+            "find -type f -name build -not -path '*/node_modules/*' -execdir rm -f {} \\; >/dev/null 2>&1",
+            "find . -name '*.pyc' -not -name keep.pyc -delete", "find . -not -type d -name '*.log' -delete",
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
