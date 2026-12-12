@@ -92,3 +92,4 @@ The guard still only blocks or lets a commit through (INV-002).
 the CI time added measured, `Story: HARN-050` on the completing commit, its breaker rounds recorded below.
 
 ## Breaker rounds
+- Round 1 · head 2855e7c769c54dfba6f53235cb8d64388e64d8a3 · 4 findings (2 fail-opens in merges, 1 over-block on escapes.md, 1 pre-commit regression on .env exemptions) · fixed in the commit that records this round

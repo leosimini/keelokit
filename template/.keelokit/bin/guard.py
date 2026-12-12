@@ -314,10 +314,12 @@ def unquoted(cmd: str) -> str:
 
 
 def is_env_file(path: str) -> bool:
-    # HARN-050: case-folded, as a case-insensitive file system (macOS, Windows) reads `.ENV`
-    name = Path(path).name.lower()
+    # HARN-050: case-folded, as a case-insensitive file system (macOS, Windows) reads `.ENV`; the exemptions stay as
+    # spelled (breaker round 1: folding them too let `.env.EXAMPLE` and `.env.CI` through, which the hook refused)
+    name = Path(path).name
     if name in ENV_OK or name.endswith(".example"):
         return False
+    name = name.casefold()  # casefold, not lower: `ſ` is `s` to a case-insensitive file system
     return name.startswith(".env") or name.endswith(".env") or name == ".envrc"
 
 
@@ -8211,12 +8213,14 @@ DIFF_PINNED = tuple(a for kv in ("diff.noprefix=false", "diff.mnemonicPrefix=fal
                     for a in ("-c", kv))
 
 
-def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str] | None]:
+def committed_additions(listing: Listing, contents: dict[str, bytes],
+                        at: dict[str, set[int]] | None = None) -> dict[str, list[str] | None]:
     """Each changed file → its added lines: git's own diff of the two blobs by object id (no path, so no attribute,
     textconv or external diff; read as text, HARN-032), every line of a file that is new or changed kind. No rename
     detection: a file moved out of a QA-4 path adds its patterns where it lands (HARN-003). None for a file whose two
     blobs aren't both read and hashed, or whose diff fails (breaker round 1): it can't be judged.
-    `contents` holds HEAD's blobs of changed files too."""
+    `contents` holds HEAD's blobs of changed files too. `at`, when given, gets each diffed file's added line numbers.
+    """
     added: dict[str, list[str] | None] = {}
     for path in listing:
         raw = path.encode("utf-8", "surrogateescape")
@@ -8237,9 +8241,30 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
             out = run.stdout.decode("utf-8", "replace").split("\n")
             start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
             lines = [line[1:] for line in out[start:] if line.startswith("+")]
+            if at is not None:
+                at[path] = {n for hunk in out[start:] if (m := HUNK.match(hunk))
+                            for n in range(int(m[1]), int(m[1]) + (1 if m[2] is None else int(m[2])))}
         if any(lines):
             added[path] = lines
     return added
+
+
+HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def tamper_completed(path: str, text: str, lines: set[int]) -> str | None:
+    """HARN-050 (breaker round 1): a QA-4 pattern of the committed file that one of these added lines completes: a
+    non-blank character of the match stands on one (a pattern split over a landed line and an added one, or over two
+    commits' lines, that no commit's additions hold whole)."""
+    if not lines or path.startswith(".keelokit/") or "/.keelokit/" in path or path.endswith(".md"):  # as tamper_in
+        return None
+    starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
+    for pattern, label in TAMPER:
+        for m in re.finditer(pattern, text):
+            if any(not text[i].isspace() and bisect.bisect_right(starts, i) in lines
+                   for i in range(m.start(), m.end())):
+                return label
+    return None
 
 
 TIP_REF = ["refs/remotes/origin/main"]  # HARN-050: CI names the base commit GitHub merges into instead
@@ -8383,22 +8408,35 @@ def git_pre_commit() -> int:
 PROTECTED = (REGISTRY, CORRECTIONS, STATE)
 
 
-def symlink_target(listing: Listing, link: bytes) -> bytes | None:
-    """HARN-050: the file a committed symlink reaches inside the committed tree (links followed, at most 8), or None
+def symlink_target(listing: Listing, link: bytes) -> tuple[bytes | None, list[bytes]]:
+    """HARN-050: the regular file a committed symlink reaches inside the committed tree, resolved as the system does
+    (breaker round 1): component by component, a link met anywhere on the way (a directory's too) replaced by its
+    target, a `..` taken after it, at most 40 links; and every link met. None for the file when it reaches none
     (outside the tree, a directory, missing, unreadable)."""
-    seen = 0
-    while seen < 8:
-        entry = listing.new.get(link)
+    hops: list[bytes] = []
+    pending, done = link.split(b"/"), []
+    while pending:
+        part = pending.pop(0)
+        if part in (b"", b"."):
+            continue
+        if part == b"..":
+            if not done:
+                return None, hops
+            done.pop()
+            continue
+        here = b"/".join([*done, part])
+        entry = listing.new.get(here)
         if entry is None or entry[0] != "120000":
-            return link if entry is not None and entry[0] in ("100644", "100755") else None
+            done.append(part)
+            continue
         body = blobs({entry[1]}).get(entry[1])
-        if body is None or body.startswith(b"/") or b"\0" in body:
-            return None
-        target = posixpath.normpath(posixpath.join(posixpath.dirname(link), body))
-        if target == b".." or target.startswith(b"../") or target == b".":
-            return None
-        link, seen = target, seen + 1
-    return None
+        if len(hops) >= 40 or body is None or body.startswith(b"/") or b"\0" in body:
+            return None, hops
+        hops.append(here)
+        pending = body.split(b"/") + pending
+    final = b"/".join(done)
+    entry = listing.new.get(final)
+    return (final if entry is not None and entry[0] in ("100644", "100755") else None), hops
 
 
 def judged(listing: Listing) -> list[str]:
@@ -8409,8 +8447,8 @@ def judged(listing: Listing) -> list[str]:
     allow = active_allowed(staged_allow)
     allow_tamper = False if CI_RANGE else allow_tamper_set()  # CI sees no command line: never the person's yes
     for path, status in listing.items():
-        if path not in PROTECTED and path.lower() in {p.lower() for p in PROTECTED} and status != "D":
-            problems.append(f"QA-4: {shown(path)} is spelled like a protected file ({path.lower()}): a case-insensitive "
+        if path not in PROTECTED and path.casefold() in {p.casefold() for p in PROTECTED} and status != "D":
+            problems.append(f"QA-4: {shown(path)} is spelled like a protected file ({path.casefold()}): a case-insensitive "
                             "file system reads it as that file")
         found = len(problems)
         # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
@@ -8453,24 +8491,28 @@ def judged(listing: Listing) -> list[str]:
         elif (label := secret_in(contents[oid].decode("utf-8", "replace"))) and not landed_same(path, status):
             problems.append(f"SEC-1: {shown(path)} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
-    additions = committed_additions(listing, contents)
+    added_at: dict[str, set[int]] = {}
+    additions = committed_additions(listing, contents, added_at)
     problems += [f"QA-4: {shown(f)} can't be compared with HEAD's copy (an object is missing or doesn't hash to its "
                  "name, or git can't diff them)" for f, lines in additions.items() if lines is None]
     tampered = [(f, lbl) for f, lines in additions.items()
-                if lines is not None and (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
+                if lines is not None and (lbl := tamper_in("\n".join(lines), f) or tamper_completed(
+                    f, contents[listing.new[f.encode("utf-8", "surrogateescape")][1]].decode("utf-8", "replace"),
+                    added_at.get(f, set()))) and not allowed(allow, "QA-4", f)
                 and not landed_same(f, listing.get(f, ""))]
     # HARN-050: a symlink makes its target's text run under the link's name (a test file linked to prose, which QA-4
-    # doesn't read): a link added or changed brings its whole target, a changed target its additions, judged as the
-    # link's path.
+    # doesn't read): a link added or changed (or one on its way) brings its whole target, a changed target its
+    # additions, judged as the link's path.
     for raw, entry in listing.new.items():
         if entry[0] != "120000":
             continue
         link = raw.decode("utf-8", "surrogateescape")
-        target = symlink_target(listing, raw)
+        target, hops = symlink_target(listing, raw)
         if target is None or allowed(allow, "QA-4", link):
             continue
         name = target.decode("utf-8", "surrogateescape")
-        if listing.get(link) in ("A", "M", "T"):
+        # the link, or a link on its way (a directory's), added or changed (breaker round 1: a chain retargeted)
+        if any(listing.get(h.decode("utf-8", "surrogateescape")) in ("A", "M", "T") for h in hops):
             body = blobs({listing.new[target][1]}).get(listing.new[target][1])
             text = None if body is None else body.decode("utf-8", "replace")
         elif name in additions:
@@ -8586,22 +8628,27 @@ def ci_own_paths(tree: dict, parents: list[dict], base: dict | None) -> set[byte
     return own
 
 
-def ci_append_only(listing: Listing) -> list[str]:
-    """CI_APPEND_ONLY: each line the parent's file holds is still in the merge's."""
+def ci_append_only(listing: Listing, merge_base: dict | None) -> list[str]:
+    """CI_APPEND_ONLY: each line the parent's file holds that the merge base's doesn't (main's new lines) is still in
+    the merge's; with no single merge base, each line it holds. A line both sides had may be edited by the other side
+    (breaker round 1: an escape's citation or number fixed on the branch while main appended a row made GitHub's own
+    merge fail)."""
     problems = []
     for path in CI_APPEND_ONLY:
         if path not in listing:
             continue
         raw = path.encode()
         old, new = listing.head.get(raw), listing.new.get(raw)
-        bodies = blobs({e[1] for e in (old, new) if e})
+        common = merge_base.get(raw) if merge_base is not None else None
+        bodies = blobs({e[1] for e in (old, new, common) if e})
         before = bodies.get(old[1]) if old else b""
         after = bodies.get(new[1]) if new else b""
-        if before is None or after is None:
-            problems.append(f"QA-4: {path} can't be read as the merge and its parent hold it")
+        known = bodies.get(common[1]) if common else b""
+        if before is None or after is None or known is None:
+            problems.append(f"QA-4: {path} can't be read as the merge, its parent and their merge base hold it")
             continue
-        kept = set(after.split(b"\n"))
-        if any(line not in kept for line in before.split(b"\n") if line.strip()):
+        kept, known = set(after.split(b"\n")), set(known.split(b"\n")) if merge_base is not None else set()
+        if any(line not in kept for line in before.split(b"\n") if line.strip() and line not in known):
             problems.append(f"QA-4: the merge's own resolution of {path} drops lines main holds (it is append-only)")
     return problems
 
@@ -8647,10 +8694,10 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
         raise CIUnjudgeable(f"{len(commits)} commits, over the {CI_MAX_COMMITS} the judge reads")
     failures: list[tuple[str, str]] = []
 
-    def judge(where: str, listing: Listing, landed: bool = False) -> None:
+    def judge(where: str, listing: Listing) -> None:
         JUDGED[:] = [listing]
         try:
-            found = judged(listing) + (ci_append_only(listing) if landed else [])
+            found = judged(listing)
         finally:
             JUDGED.clear()
         failures.extend((where, p) for p in found)
@@ -8670,12 +8717,25 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
             failures.append((f"merge {short}", f"HARN-050: an octopus merge ({len(parents)} parents): CI judges "
                                                "merges of two parents only; make it a chain of two-parent merges"))
         mb = ci_merge_base(*parents) if len(parents) == 2 else None
-        own = ci_own_paths(new, sides, ci_tree(ci_commit(mb)[0]) if mb else None)
-        for parent, side in zip(parents, sides):
+        common = ci_tree(ci_commit(mb)[0]) if mb else None
+        own = ci_own_paths(new, sides, common)
+        landed = []
+        for parent in parents:
             on_base = plain_git("merge-base", "--is-ancestor", parent, base).returncode
             if on_base not in (0, 1):
                 raise CIUnjudgeable(f"git can't say whether {parent} is on the base")
-            judge(f"merge {short} against its parent {parent[:12]}", ci_listing(side, new, own), landed=on_base == 0)
+            landed.append(on_base == 0)
+        # The pre-commit's own view of the merge (breaker round 1): against the first parent, every path the merge
+        # changes but one exactly as a parent on the base holds it (main's, landed). A path a side branch brings is
+        # judged again in the merge's context (its registry, the links and targets beside it), as the hook judged the
+        # merge: a clean merge can join a link and its target's text, or meet a registry the side never had.
+        hooked = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
+                  and not any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))}
+        for i, (parent, side) in enumerate(zip(parents, sides)):
+            where = f"merge {short} against its parent {parent[:12]}"
+            judge(where, ci_listing(side, new, own | hooked if i == 0 else own))
+            if landed[i]:
+                failures.extend((where, p) for p in ci_append_only(ci_listing(side, new, own), common))
     # The whole change as it lands: what no single commit shows (a pattern split over two commits' lines).
     mb = ci_merge_base(base, head)
     if mb is None:
