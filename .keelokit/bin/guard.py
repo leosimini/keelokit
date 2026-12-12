@@ -1347,7 +1347,10 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
         args = mv_sources(words[1:])
     elif name == "find" and any(w in ("-delete", "-exec", "-execdir", "-ok") or glued and
                                 GLUED_END.split(w, 1)[0] in ("-delete", "-exec", "-execdir", "-ok") for w in words):
-        args = words[1:]
+        # HARN-051: a find that can't take .keelokit or its bin in (find_spared) judges only its programs' words
+        # (and with no starting point, find's own `.`: `find -delete` removed the harness unseen on main)
+        spared = find_spared(words)
+        args = words[1:] + ["."] * (not find_starts(words)) if spared is None else spared
     else:
         return False
     tree = protected_tree if memo is None else (lambda x: memo[x] if x in memo else memo.setdefault(x, protected_tree(x)))
@@ -1359,6 +1362,107 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
         if glued and (m := GLUED_END.search(w)) and m.start() and tree(w[:m.start()]):
             return True
     return False
+
+
+# HARN-051: what find reads after its starting points, for find_spared. A primary of this table and its value, an
+# action, `-a` and `-and`: anything else (an operator that can join another branch, `-o`, `!`, `(`, `,`; a primary that
+# writes, `-fprint`; a word glued to a separator) leaves the command to the rule as main read it.
+FIND_TAKES = {"-name", "-iname", "-type", "-xtype", "-maxdepth", "-mindepth", "-mtime", "-mmin", "-atime", "-amin",
+              "-ctime", "-cmin", "-size", "-newer", "-path", "-ipath", "-wholename", "-iwholename", "-regex", "-iregex",
+              "-regextype", "-user", "-group", "-uid", "-gid", "-perm", "-links", "-inum", "-samefile", "-used",
+              "-newermt", "-newerct", "-newerat", "-fstype", "-lname", "-ilname"}
+FIND_FLAGS = {"-a", "-and", "-prune", "-depth", "-d", "-empty", "-xdev", "-mount", "-print", "-print0", "-ls",
+              "-nouser", "-nogroup", "-readable", "-writable", "-executable", "-follow", "-noleaf", "-daystart",
+              "-true", "-ignore_readdir_race", "-noignore_readdir_race", "-quit"}
+FIND_RUNS = {"-exec", "-execdir", "-ok", "-okdir"}
+# Programs that read the files find hands them and remove nothing: a find that runs only these removes nothing.
+FIND_READERS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls", "file", "stat", "du", "md5sum",
+                "sha1sum", "sha256sum", "sha512sum", "shasum", "basename", "dirname", "realpath", "readlink", "echo",
+                "printf", "diff", "cmp"}
+
+
+def find_protected_names() -> set[str]:
+    """The names a find's `-name` may not match for find_spared: .keelokit, bin, .githooks, and what .keelokit/bin and
+    .githooks hold (a removal of the guard or a hook file by name; caches aside)."""
+    names = {".keelokit", "bin", ".githooks", "guard.py", "ledger.py", "doctor.py", "audit.py", "pre-commit",
+             "pre-push", "commit-msg", "prepare-commit-msg", "pre-merge-commit", "pre-rebase", "post-checkout",
+             "post-merge", "pre-applypatch", "applypatch-msg", "pre-auto-gc", "post-rewrite", "reference-transaction"}
+    for d in (ROOT / ".keelokit" / "bin", ROOT / ".githooks"):
+        try:
+            names.update(n for n in os.listdir(d) if not n.startswith("__"))
+        except OSError:
+            pass
+    return names
+
+
+def find_starts(words: list[str], end: bool = False):
+    """A find's starting points (past -H, -L, -P, -D and -O), or with `end` the index of its expression's first word."""
+    i, n = 1, len(words)
+    while i < n and (words[i] in ("-H", "-L", "-P") or re.fullmatch(r"-O\d*", words[i]) or words[i] == "-D"):
+        i += 2 if words[i] == "-D" else 1
+    starts: list[str] = []
+    while i < n and not words[i].startswith("-") and words[i] not in ("(", "!", ","):
+        starts.append(words[i])
+        i += 1
+    return i if end else starts
+
+
+def find_spared(words: list[str]) -> list[str] | None:
+    """HARN-051: the words of a find's programs (what -exec and the like run, still judged), when the find can't remove
+    .keelokit, its bin or a file of either or of .githooks: every starting point is plainly spelled, neither the harness
+    nor inside it nor the guard's marker or the plugin, and either the find runs only readers (FIND_READERS, no
+    -delete) or a `-name`/`-iname` before its first action matches none of find_protected_names (an AND chain only:
+    each later primary narrows). None: anything else, the find left to the rule as main read it (its starting point `.`
+    holds .keelokit)."""
+    starts, i, n = find_starts(words), find_starts(words, True), len(words)
+    keelokit = os.path.realpath(ROOT / ".keelokit")
+    for w in starts or ["."]:
+        spelled = expand_word(w)
+        if re.search(r"[$`*?\[\\{]", spelled) or harness_hit(w) or any(covers(w, d) for d in marker_dirs()) or \
+                in_plugin(w) or holds_plugin(w):
+            return None
+        real = os.path.realpath(spelled if posixpath.isabs(spelled) else str(ROOT / spelled))
+        if real == keelokit or real.startswith(keelokit + "/"):
+            return None
+    protected = None
+    named = branched = removal = unsafe = False  # a -name that spares the harness seen; an operator; an action that
+    ran: list[str] = []                          # may remove; one before any such -name
+    while i < n:
+        w = words[i]
+        if w in ("-name", "-iname") and i + 1 < n:
+            pattern = words[i + 1]
+            if protected is None:
+                protected = find_protected_names()
+            fold = (lambda s: s.lower()) if w == "-iname" else (lambda s: s)
+            if not re.search(r"[$`\\{]", pattern) and \
+                    not any(fnmatch.fnmatchcase(fold(x), fold(pattern)) for x in protected):
+                named = True
+            i += 2
+        elif w in FIND_TAKES and i + 1 < n:
+            i += 2
+        elif w in FIND_FLAGS:
+            i += 1
+        elif w in ("-o", "-or", "!", "-not", "(", ")", ","):
+            branched, i = True, i + 1  # (a find that runs only readers may branch: nothing it runs removes)
+        elif w == "-delete":
+            removal, unsafe, i = True, unsafe or not named, i + 1
+        elif w in FIND_RUNS and i + 1 < n:
+            # its command runs to `;` or `{} +` (a reading that cut the segment's last `;` off: to the end)
+            end = next((k for k in range(i + 1, n) if words[k] == ";" or (words[k] == "+" and words[k - 1] == "{}")),
+                       n)
+            if end == i + 1:
+                return None
+            program = words[i + 1]
+            if re.search(r"[$`]", program) or Path(program).name not in FIND_READERS:
+                removal, unsafe = True, unsafe or not named
+            ran += words[i + 1:end]
+            i = end + 1
+        elif (j := past_redirect(words, i, braces=True, pieces=True)) and not w.startswith("-"):
+            ran += words[i:j]  # a redirection of find's own output, judged as before
+            i = j
+        else:
+            return None
+    return None if unsafe or (removal and branched) else ran
 
 
 def dequoted(cmd: str) -> str:
@@ -1419,6 +1523,27 @@ SHELL_KEY_WHY = ("QA-4: a git config key spelled through the shell ($…, `…`)
                  "key out")
 
 
+# HARN-051: programs whose `-c` takes a script or a query, never git's config (config_problem, script_c)
+SCRIPT_C = SHELLS | {"script", "su", "runuser", "sg", "psql", "mysql", "sqlite3"}
+
+
+def script_c(words: list[str], i: int) -> bool:
+    """HARN-051: the `-c` at words[i] hands a script to a shell or an interpreter (SCRIPT_C, INTERPRETERS) named
+    before it with no git after that program, and the script names no git: config_problem reads no git config key in
+    it (a shell's script is judged as a command of its own, ESC-287). Anything else, a `-c` read as git's, as before:
+    a program further back than three words, too."""
+    if re.search(r"(?i)git", words[i + 1]) or \
+            re.fullmatch(r"\$\w+|\$\{[^}]*\}|\$\(.*\)|`.*`", words[i + 1].strip(), re.S):
+        return False  # (and a script that is one expansion, `bash -c "$S"`, the whole script built: read as before)
+    for w in reversed(words[max(0, i - 4):i]):  # (the program right before, past up to three of its options: linear)
+        name = Path(w).name
+        if "git" in name.lower() or re.search(r"[$`]", w):
+            return False
+        if name in SCRIPT_C or INTERPRETERS.fullmatch(name):
+            return True
+    return False
+
+
 def config_problem(cmd: str) -> str | None:
     """ESC-287: what a git config change says, wherever it is made (`-c k=v`, `git config k v`, GIT_CONFIG_* in the
     environment): the hooks path, an include (a file that can set it), an alias that skips the hooks, a `+` push
@@ -1428,7 +1553,7 @@ def config_problem(cmd: str) -> str | None:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        pairs = []
+        pairs, heads = [], None
         for i, w in enumerate(words):
             if CONFIG_ENV.match(w) or (w.lower().startswith("git_config_") and "hookspath" in w.lower()):
                 return "QA-2: don't override the hooks path (through git's config environment either)"
@@ -1438,6 +1563,11 @@ def config_problem(cmd: str) -> str | None:
                     re.search(r"(?i)keelokit\.allowtamper", re.sub(r"[\\'\"\s]", "", w)):
                 return "QA-4: only a human may allow a skipped test or silenced check (through git's config environment either)"
             if w in ("-c", "--config-env") and i + 1 < len(words):
+                if heads is None:  # (the shells and interpreters of the segment, found once: linear)
+                    heads = {k for k, x in enumerate(words)
+                             if (n := x.rsplit("/", 1)[-1]) in SCRIPT_C or INTERPRETERS.fullmatch(n)}
+                if w == "-c" and any(k in heads for k in range(i - 4, i)) and script_c(words, i):
+                    continue  # HARN-051: a shell's or an interpreter's script (`sh -c 'echo $A'`), no git config
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
                 pairs.append(w[len("--config-env="):].partition("=")[::2])
@@ -1818,6 +1948,57 @@ def without_redirects(words: list[str]) -> list[str]:
     out, i = [], 0
     while i < len(words):
         if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True)):
+            i = j
+            continue
+        out.append(words[i])
+        i += 1
+    return out
+
+
+# WRITE_CMD without the redirection operator: a program that writes the files it names
+WRITE_NAMED = re.compile(r"\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\btruncate\b|\brm\b|\btouch\b|"
+                         r"\bln\b|\bdd\b")
+
+
+def redirect_targets(words: list[str]) -> list[str]:
+    """HARN-051: the words of each redirection that may write (an operator holding `>`, `<>` included, or words holding
+    an expansion or a backquote), its target and pieces with it; every word when another word holds a `>` (an operator
+    glued to the word before it, `a>f`, which no reader here takes apart)."""
+    out, i = [], 0
+    while i < len(words):
+        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True, pieces=True)):
+            if ">" in (REDIRECT_OP.match(words[i]) or [""])[0] or any(re.search(r"[$`]", x) for x in words[i:j]):
+                out += words[i:j]
+            i = j
+            continue
+        if ">" in words[i]:
+            return words
+        i += 1
+    return out
+
+
+# Programs that read the files they name and write none (their output goes where a redirection sends it).
+SHELL_READERS = FIND_READERS | {"jq", "yq", "less", "more", "test", "[", "bat", "od", "xxd", "hexdump", "nl", "tac"}
+
+
+def reader_targets(words: list[str], segment: str) -> list[str] | None:
+    """HARN-051: for a segment whose command is a reader (SHELL_READERS, spelled out) and that names no program that
+    writes (WRITE_NAMED), the words its redirections may write (redirect_targets); None for any other segment, whose
+    every word a rule reads as a write target as before."""
+    head = harness_command_words(words)[:1]
+    if not head or re.search(r"[$`]", head[0]) or Path(head[0]).name not in SHELL_READERS or \
+            WRITE_NAMED.search(unquoted(segment)):
+        return None
+    return redirect_targets(words)
+
+
+def plain_redirects_out(words: list[str]) -> list[str]:
+    """HARN-051: words with each redirection taken out, its target and the pieces with_pieces added after it too
+    (past_redirect), unless a word of it holds an expansion or a backquote (a target the shell builds stays a word)."""
+    out, i = [], 0
+    while i < len(words):
+        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True, pieces=True)) and \
+                not any(re.search(r"[$`]", x) for x in words[i:j]):
             i = j
             continue
         out.append(words[i])
@@ -2733,7 +2914,8 @@ def setter_names(words: list[str]) -> list[str]:
     setter's words run to the next setter."""
     names: list[str] = []
     mode, skip, operands, nameref, after_v, target = "", False, 0, False, False, False
-    for x in words:
+    for k, x in enumerate(words):
+        prev = words[k - 1] if k else ""  # (HARN-051: the word before, for env's -u)
         if target:
             target = False
             continue
@@ -2764,7 +2946,16 @@ def setter_names(words: list[str]) -> list[str]:
         elif mode == "eval":
             if not re.fullmatch(r"\$\(.*\)", x, re.S):
                 names.append(x)
+        elif mode == "env" and not after_v and not skip and not x.startswith("-") and not re.search(r"[=$`]", x):
+            mode = ""  # HARN-051: the command env runs (`env FOO=1 bash -c '…'`): its words are no names env sets
+        elif mode == "env" and (skip or x in ENV_TAKES):
+            if skip and prev in ("-u", "--unset"):
+                names.append(x)  # -u's name, read as a name as before
+            skip = not skip  # another option's value: nothing env sets
+        elif mode == "env" and x in ("-S", "--split-string"):
+            after_v = True  # its string read as before, every name part in it (shell_scripts judges it as a script)
         else:
+            after_v = False if mode == "env" else after_v
             if re.fullmatch(r"-[a-zA-Z]*n[a-zA-Z]*", x):
                 nameref = True
             if not x.startswith("-"):
@@ -2812,7 +3003,7 @@ def sets_location(text: str) -> bool:
         words = [OPENERS.sub("", w) for w in segment.split()]
         if not any(w in LOCATION_SETTERS for w in words):
             continue
-        if LOCATION_NAME.search(segment):
+        if LOCATION_NAME.search(location_refs_out(segment)):  # (HARN-051: a reference sets nothing; a built name below)
             return True
         if any(re.search(r"[$`]", w) for w in setter_names(words)):
             return True  # a name the shell builds, set or exported (round 1: every setter, a nameref's value)
@@ -2946,6 +3137,16 @@ def built_setter_problem(cmd: str) -> str | None:
     return LOCATION_BUILT_WHY if found and hooked_somewhere(scan_text(cmd), 0) else None
 
 
+# HARN-051: a plain reference to a location variable, `$GIT_DIR` or `${GIT_DIR}` (no operator: `${GIT_DIR:=x}` sets it)
+LOCATION_REF = re.compile(rf"(?i)\$(?:\{{(?:{_NAMES})\}}|(?:{_NAMES})(?!\w))")
+
+
+def location_refs_out(flat: str) -> str:
+    """HARN-051: the text with each plain reference to a location variable taken out: reading one (`echo "$GIT_DIR"`)
+    names no other location and points no git anywhere; an assignment, a setter, an option or a name as text stay."""
+    return LOCATION_REF.sub("", flat) if "$" in flat else flat
+
+
 def location_problem(cmd: str) -> str | None:
     """HARN-041: a git command that runs the project's hooks or writes history (any subcommand off LOCATION_SAFE, an
     alias, one the shell builds), pointed at another git directory, work tree or index by its own options; or such a
@@ -2960,13 +3161,16 @@ def location_problem(cmd: str) -> str | None:
     if re.search(r"(?i)\b(?:init|clone)\b", re.sub(r"['\"\\]", "", cmd)) and (why := init_scan(scan_text(cmd))):
         return why
     flat = re.sub(r"['\"\\]", "", cmd)
-    if not LOCATION_TEXT.search(flat) and not ("{" in flat and BRACE_BUILDS.search(flat)) and \
+    # (HARN-051: a reference to a location variable names nothing on a line that runs no git that runs hooks)
+    refs = location_refs_out if "$" in flat and LOCATION_REF.search(flat) and not hooked_somewhere(scan_text(cmd), 0) \
+        else (lambda t: t)
+    if not LOCATION_TEXT.search(refs(flat)) and not ("{" in flat and BRACE_BUILDS.search(flat)) and \
             not setter_builds(cmd) and not (("$(" in cmd or "`" in cmd) and re.search(r"\bgit\b", flat)) and \
             not re.search(r"\b(?:init|clone)\b", flat):
         return None
     text = scan_text(cmd)
     flat = braced(re.sub(r"['\"\\]", "", text))
-    named, env = flat is None or bool(LOCATION_TEXT.search(flat)), sets_location(text)
+    named, env = flat is None or bool(LOCATION_TEXT.search(refs(flat))), sets_location(text)
     if named or env:
         # Round 2, the coordinator's simpler rule: on a line that names or sets another location, any expansion
         # outside single quotes, or xargs or parallel, may build a git the guard can't name: refused. The command is
@@ -4018,6 +4222,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
         return w if posixpath.isabs(word) or w.startswith(("~", "$", ":")) else posixpath.join(base, w)
     if any(claude_dir(at(w), moved) or claude_settings(at(w)) for w in tail if not w.startswith("-")):
         return True
+    # HARN-051: a redirection and its target are no pathspec (bash takes them out of git's words: `git rm x
+    # 2>/dev/null` named /dev/null, outside the root, as one); a target naming the settings was refused just above
+    tail = plain_redirects_out(tail)
     from_file = any(w.startswith("--pathspec-from-file") for w in tail)
     if sub in ("clean", "rm", "stash"):  # what they remove or put back, by pathspec (rounds 2 and 3); with none, or
         specs = []                     # the whole tree, a residual
@@ -4263,6 +4470,12 @@ VARIABLE_KEYS = {"user.name", "user.email"}
 VARIABLE = r'"\$[A-Za-z_][A-Za-z0-9_]*"'
 
 
+def subcommand_c(words: list[str], k: int) -> bool:
+    """HARN-051: the `-c` at words[k] is `git switch -c` or `git branch -c` (create, copy), spelled plainly right after
+    a plain git and its subcommand: that subcommand's flag, no inline config."""
+    return words[k] == "-c" and k >= 2 and words[k - 1] in ("switch", "branch") and words[k - 2] == "git"
+
+
 def inline_config_unplain(segment: str, words: list[str]) -> bool:
     """A segment setting git config inline (`-c`, `--config-env`, git's config environment) that isn't plain: a
     redirection, an expansion, an escape other than an escaped blank, a glob, a brace or a comment anywhere in it, or a
@@ -4272,8 +4485,10 @@ def inline_config_unplain(segment: str, words: list[str]) -> bool:
     alias. Plain inline config, as HARN-001's tests set it (`alias.c='commit'` included), passes, and so does a
     variable that is the whole value of a key in VARIABLE_KEYS, as HARN-032's do."""
     raw = raw_tokens(segment)
-    config = any(w.startswith(("-c", "--config-env")) or re.match(r"(?i)GIT_CONFIG_\w*=", w)
-                 for w in words + (raw or [])) or bool(re.search(r"(?i)GIT_CONFIG_\w*=", segment))
+    config = any((w.startswith(("-c", "--config-env")) and not subcommand_c(ws, k)) or
+                 re.match(r"(?i)GIT_CONFIG_\w*=", w)
+                 for ws in (words, raw or []) for k, w in enumerate(ws)) or \
+        bool(re.search(r"(?i)GIT_CONFIG_\w*=", segment))
     if not config:
         return False
     if raw is None or re.search(r"[^\S \t\n]|[\x00-\x08\x0b-\x1f\x7f]", segment):
@@ -4720,6 +4935,13 @@ def without_substitutions(cmd: str) -> str:
     return "".join(out)
 
 
+# HARN-051: programs whose `install` subcommand installs packages (settings_replaced_as_written): named right before
+# the word, by their basename, it is theirs, not coreutils' install(1). (The JavaScript ones aren't named: this file
+# names no package manager a block reason could send someone to, CPY-1; `cd x && … install .` stays refused there.)
+PACKAGE_MANAGERS = {"pip", "pip3", "uv", "poetry", "pipx", "gem", "cargo", "go", "brew", "apt", "apt-get", "composer",
+                    "conda", "mamba", "dnf", "yum", "apk", "bundle", "helm", "dotnet", "pdm", "hatch", "rustup"}
+
+
 def settings_replaced(cmd: str) -> bool:
     """settings_replaced_as_written, and the same with substitutions removed (round 11)."""
     if settings_replaced_as_written(cmd):
@@ -4765,12 +4987,19 @@ def settings_replaced_as_written(cmd: str) -> bool:
                  for w in words]  # GNU's multi-call binary names its program in an option
         elsewhere = "env" in names and any(env_chdir(w) for w in words)
         away = moved or elsewhere
-        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in words):
+        # HARN-051: a reader's segment writes only what its redirections write (reader_targets: `cat
+        # .claude/settings.json >/dev/null` wrote nothing there); any other, every word as before
+        written = reader_targets(words, segment)
+        written = words if written is None else written
+        if WRITE_CMD.search(unquoted(segment)) and any(claude_settings(w) for w in written):
             return True  # a path holding a blank, which the other write checks skip (the managed file on macOS)
-        if away and WRITE_CMD.search(unquoted(segment)) and any(bare_settings_name(w) for w in words[1:]):
+        if away and WRITE_CMD.search(unquoted(segment)) and \
+                any(bare_settings_name(w) for w in (words[1:] if written is words else written)):
             return True
         positions = []
         for k, name in enumerate(names):
+            if name == "install" and k and names[k - 1] in PACKAGE_MANAGERS:
+                continue  # HARN-051: `pip install`, `uv pip install`: the package manager's subcommand, no install(1)
             if name in SETTINGS_HEADS:
                 positions.append((k, name))
             elif name == "gio" and k + 1 < len(words) and words[k + 1] in GIO_VERBS:
@@ -4903,7 +5132,9 @@ def git_internal(target: str) -> bool:
 def seeds_env(segment: str) -> bool:
     """`cp <repo>/.env….example <dest>`: setting up a local .env from the repo's own example (ESC-288: only a
     repo-relative `.env*.example`, never an example from elsewhere)."""
-    m = re.match(r"\s*cp\s+(?:-\w+\s+)*(\S+\.example)\s+\S+\s*$", segment)
+    # (HARN-051: and a redirection of its messages to /dev/null or another descriptor after it, which writes no file)
+    m = re.match(r"\s*cp\s+(?:-\w+\s+)*(\S+\.example)\s+\S+(?:\s+(?:[0-9]?>>?|&>>?)\s*/dev/null|\s+[0-9]?>&[0-9])*\s*$",
+                 segment)
     if not m:
         return False
     src = m.group(1)
@@ -7433,6 +7664,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
                 targets = shlex.split(segment, posix=True)
             except ValueError:
                 targets = words
+            targets = read_only if (read_only := reader_targets(targets, segment)) is not None else targets  # HARN-051
             if why := next((w for t in targets if (w := protected_why(t.lstrip(">")))), None):
                 return why
             if any(is_env_file(t.lstrip(">")) and not allowed(allow, "SEC-2", t.lstrip(">")) for t in targets):
@@ -7446,6 +7678,12 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         if not WRITE_CMD.search(unquoted(segment)) or seeds_env(segment):
             continue
         targets = write_targets(segment)
+        try:  # HARN-051: a reader's segment, only what its redirections write
+            read_only = reader_targets(shlex.split(segment, posix=True), unquoted(segment))
+        except ValueError:
+            read_only = None
+        if read_only is not None:
+            targets = [t for w in read_only for x in w.split(">") if (t := x.strip("(){}"))]
         if why := next((w for t in targets if (w := protected_why(t))), None):
             return why
         if any(is_env_file(t) and not allowed(allow, "SEC-2", t) for t in targets):

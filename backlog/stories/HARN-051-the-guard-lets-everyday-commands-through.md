@@ -15,26 +15,32 @@ The Claude PreToolUse guard refuses commands an agent runs every day, confirmed 
 everyday agent commands (git workflows, package managers, test runners, find and xargs cleanups, redirections to
 /dev/null, shell `-c` wrappers, environment variable echoes) had 617 refused on main, in six families, each with one
 cause:
-- **find cleanups (QA-2, removing .keelokit; 326 in the corpus).** harness_words read every word of a find with an
+- **find cleanups (QA-2, removing .keelokit; 293 in the corpus).** harness_words read every word of a find with an
   action as a removal target, so its starting point `.`, which holds .keelokit, removed the harness whatever the
   `-name` filter or the program -exec runs (`find . -name __pycache__ -type d -exec rm -rf {} +`, `find . -name
   '*.py' -exec grep -l x {} +`).
-- **git work-tree commands with a redirection (QA-2, Claude Code's settings; 112).** git_restores_settings read a
+- **git work-tree commands with a redirection (QA-2, Claude Code's settings; 103).** git_restores_settings read a
   redirection and its target as pathspecs of `git rm`, `checkout`, `restore`, `stash` and `clean`: `/dev/null`, outside
   the root, covered the settings (`git rm old.txt 2>/dev/null`). HARN-034 round 8 kept this as an intended over-block
   until the redirections could be read as bash reads them, which HARN-049's past_redirect now does.
-- **reads of the settings with a redirection (QA-2; 12).** A segment holding `>` anywhere was a write, and every word
+- **reads of the settings with a redirection (QA-2; 9).** A segment holding `>` anywhere was a write, and every word
   of it a write target, so `cat .claude/settings.json 2>/dev/null` wrote the settings.
-- **a shell's or an interpreter's `-c` (QA-4, a git config key spelled through the shell; 134).** config_problem read
+- **a shell's or an interpreter's `-c` (QA-4, a git config key spelled through the shell; 132).** config_problem read
   the word after any `-c` as git's `-c key=value`, so `sh -c 'echo $A'`, `python3 -c "print('$HOME')"` and
   `psql -c "…$ID"` set a config key the shell builds.
 - **a reference to a location variable (QA-2, names another git directory; 53).** `echo "$GIT_DIR"`, `test -n
   "$GIT_WORK_TREE"`: the variable's name as text named another location, and any expansion on such a line was refused;
   `printf '%s' "${GIT_DIR}"` was read as printf setting it.
-- **the rest (QA-2 and SEC-2; 26).** `cd apps/web && pip install -e .` (pip's `install` read as install(1) copying the
+- **the rest (QA-2 and SEC-2; 27).** `cd apps/web && pip install -e .` (pip's `install` read as install(1) copying the
   directory's contents), `git switch -c main >/dev/null` (switch's `-c` read as inline config, and a redirection on
   an inline-config line is refused whole), `cp .env.example .env 2>/dev/null` (the example seed with a redirection
   after it was a write of .env), `env FOO=1 bash -c 'echo $(date)'` (the command env runs read as names env sets).
+
+A test of another story changed its expectation, approved by the coordinator, whose round-8 call it pinned:
+tests/test_guard_settings.py's test_HARN_034_S1_git_work_tree_commands_with_a_redirect_are_refused held the git
+work-tree commands with a redirection refused until redirections could be read as bash reads them; HARN-049's
+past_redirect reads them, so its six shapes now pass, and the test adds the redirect-target and built-target shapes
+that stay refused.
 
 Hunting the same families also found one hole open on main: a find with no starting point (`find -delete`, find's own
 `.`) removed the harness unseen.
@@ -96,7 +102,7 @@ Scenario: [S5] The rest of the everyday shapes pass
 Scenario: [S6] The everyday corpus passes and the dangerous corpus is refused
   When the 3,753 everyday commands of tests/data/guard_everyday.json are judged
   Then every one passes but the residuals listed there with their reason
-  And every one of the 833 dangerous shapes of tests/data/guard_dangerous.json is refused
+  And every one of the 832 dangerous shapes of tests/data/guard_dangerous.json is refused
 
 Scenario: [S7] No slowdown
   When the everyday corpus is judged
@@ -118,3 +124,33 @@ The guard still only blocks or lets a call through (INV-002).
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-051` on the completing commit, its breaker rounds recorded below.
+
+## Result (2026-12-12)
+- Everyday corpus (3,753 commands): main refused 617, now 7, each listed with its reason in the data. Dangerous corpus
+  (832 shapes: this story's probes and the test literals of tests/test_guard*.py in these families that main refuses):
+  all refused, as on main. The guard test modules pass unchanged but HARN-034 S1's, whose expectation changed (above).
+- find_spared: a find's starting points, plainly spelled and holding .keelokit only as an ancestor; its expression, an
+  AND chain of known primaries, with a `-name`/`-iname` before its first removing action that matches no protected
+  name (.keelokit, bin, .githooks, the guard's and the hooks' file names, and what .keelokit/bin and .githooks hold);
+  or only readers run, whatever the operators. Its programs' words are still judged as targets. A find with no
+  starting point reads its own `.` (ESC-1249). ESC-1245.
+- plain_redirects_out in git_restores_settings: a redirection, its target and pieces are no pathspec, unless its words
+  hold an expansion; the settings check on the raw words is unchanged. reader_targets: for a reader (SHELL_READERS)
+  naming no writing program, only its redirections' targets are written (every word when a `>` is glued inside one).
+  ESC-1246.
+- script_c: a `-c` right after a shell or an interpreter (up to three of its options before), whose script names no
+  git and is not one expansion, sets no git config. ESC-1247.
+- location_refs_out: on a line with no hook-running or built git, a plain `$NAME` or `${NAME}` of a location
+  variable names nothing; sets_location reads a reference as no name given to a setter (a built name still is);
+  setter_names ends env's names at the command env runs (`-u`'s value and `-S`'s string still read). ESC-1248.
+- PACKAGE_MANAGERS (`pip install` is no install(1)), subcommand_c (`git switch -c`, `git branch -c` right after git),
+  seeds_env (a redirection to /dev/null or a descriptor after the example seed).
+- Speed: the corpus in about 6 s (main 5.4 s); the pathological `-c` lines of ESC-279 as main (a bounded look-back).
+
+## Known limitations
+Still refused, as on main: a find joined with `-o`, `!` or parentheses that removes, a removing find with no `-name`
+filter (`-empty -delete`), a non-reader program on a filter matching a guard file (`-name '*.py' -exec python3 …`),
+an expansion with an operator of a location variable (`${GIT_DIR:-x}`), `$(git rev-parse --git-dir)`, a `-c` script
+that names git or is one expansion (`bash -c "$S"`), `git clean -X` with a dry run, a JavaScript package manager's
+`install .` after a `cd` (CPY-1 keeps their names out of the guard), and reading a location variable on a line that
+runs a hook-running git (`echo "$GIT_DIR"; git commit`, test_guard_location's expectation kept).
