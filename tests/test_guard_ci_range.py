@@ -494,7 +494,6 @@ class CIRangeTest(unittest.TestCase):
         self.assertIn("SEC-1", run.stderr)
         skips = {
             "main created": dict(BEFORE="0" * 40, AFTER=after, FORCED="false"),
-            "forced": dict(BEFORE=before, AFTER=after, FORCED="true"),
             "before not in after's history": dict(BEFORE=self.git("rev-parse", f"{before}~1"), AFTER=after,
                                                   FORCED="false"),
             "before unknown": dict(BEFORE="1" * 40, AFTER=after, FORCED="false"),
@@ -510,6 +509,10 @@ class CIRangeTest(unittest.TestCase):
                 self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
                 self.assertIn("::notice title=Commit judge::", run.stdout)
                 self.assertNotIn("Judged in", run.stdout)
+        with self.subTest("a fast-forward is judged whatever the event says of force (breaker round 2)"):
+            run = self.ci_step(EVENT="push", BEFORE=before, AFTER=after, FORCED="true")
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn("SEC-1", run.stderr)
         with self.subTest("an ordinary push passes"):
             self.git("reset", "-q", "--hard", before)
             self.write("src/a.ts", "export const a = 1;\n")
@@ -706,6 +709,101 @@ class CIRangeTest(unittest.TestCase):
                 self.commit(path)
                 self.assertPasses(self.judge())
 
+
+    # --- breaker round 2 ----------------------------------------------------------------------------------------
+    def test_HARN_050_S2_a_merged_old_main_commit_is_judged_with_the_registry_main_has_now(self):
+        """Round 2: main once let infra/x.env through and the person took the entry out. A branch forked before the
+        entry merges the OLD main commit that held it (a landed parent), adds the file under that entry, deletes it
+        and merges main's tip. The pre-commit refuses the first merge (the registry it brings is not origin/main's
+        now, so landed_same does not excuse it): so does CI. Merging main's tip with the person's new entry passes."""
+        fork = self.git("rev-parse", "main")
+        entry = ("[[allow]]\nrule = \"SEC-2\"\npath = \"infra/x.env\"\nreason = \"placeholders\"\n"
+                 "approver = \"P\"\nexpires = \"permanent\"\n")
+        self.write(REGISTRY, entry)
+        old = self.commit("the person's entry")
+        self.write(REGISTRY, "# no entries\n")
+        tip = self.commit("the person takes it out")
+        self.git("checkout", "-q", "-b", "feature", fork)
+        self.write("src/a.ts", "export const a = 1;\n")
+        self.commit("work")
+        self.git("merge", "-q", "--no-edit", "--no-ff", old)
+        merge = self.git("rev-parse", "HEAD")
+        self.write("infra/x.env", "PASSWORD=x\n")
+        self.commit("the file the revoked entry let through")
+        (self.repo / "infra/x.env").unlink()
+        self.commit("gone")
+        self.git("merge", "-q", "--no-edit", "--no-ff", tip)
+        self.assertRefused(self.judge(), f"merge {merge[:12]}", "QA-4", REGISTRY)
+        with self.subTest("a merge of main's tip that brings the person's entry passes"):
+            self.git("checkout", "-q", "-B", "feature2", fork)
+            self.write("src/b.ts", "export const b = 1;\n")
+            self.commit("work")
+            self.git("checkout", "-q", "main")
+            self.write(REGISTRY, entry)
+            tip = self.commit("the person's entry again")
+            self.git("checkout", "-q", "feature2")
+            self.git("merge", "-q", "--no-edit", "--no-ff", tip)
+            self.assertPasses(self.judge())
+        with self.subTest("...and still passes once main adds another entry and changes the merged file again"):
+            self.git("checkout", "-q", "main")
+            self.write(REGISTRY, entry + entry.replace("infra/x.env", "infra/y.env"))
+            self.write("src/a.ts", "export const a = 2;\n")
+            self.commit("the person's second entry; main edits src/a.ts")
+            self.assertPasses(self.judge(head=self.git("rev-parse", "feature2")))
+        with self.subTest("an old main commit's delegating approval table, revoked since, is judged"):
+            self.git("checkout", "-q", "main")
+            state = ".keelokit/state.toml"
+            self.write(state, "[ledger.approval]\nmode = \"delegated\"\n")
+            old_state = self.commit("the person delegates")
+            self.write(state, "[ledger.approval]\nmode = \"human\"\n")
+            self.commit("the person takes it back")
+            self.git("checkout", "-q", "-B", "feature3", fork)
+            self.write("src/c.ts", "export const c = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-edit", "--no-ff", old_state)
+            merge = self.git("rev-parse", "HEAD")
+            self.git("merge", "-q", "--no-edit", "--no-ff", "main")
+            self.assertRefused(self.judge(), f"merge {merge[:12]}", "[ledger.approval]")
+
+    def test_HARN_050_S1_a_merge_of_main_joining_a_link_and_mains_prose_fails_even_undone(self):
+        """Round 2: the branch adds a test file that is a link to prose; main puts a skip in that prose (prose has no
+        QA-4). The branch's merge of main is clean and a later commit drops the link. The pre-commit refuses the merge
+        (main's lines of the target are the link's additions; landed_same excuses only the prose's own problems): so
+        does CI. The same merge with clean prose passes."""
+        self.write("docs/notes.md", "notes\n")
+        self.commit("main: notes")
+        self.branch()
+        (self.repo / "src").mkdir(exist_ok=True)
+        os.symlink("../docs/notes.md", self.repo / "src/n.test.ts")
+        self.commit("a test file that is a link to the notes")
+        self.git("checkout", "-q", "main")
+        self.write("docs/notes.md", "notes\nmore notes\n")
+        clean = self.commit("main: more notes")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-edit", "--no-ff", clean)
+        self.assertPasses(self.judge())
+        self.git("checkout", "-q", "main")
+        self.write("docs/notes.md", "notes\nmore notes\n" + SKIP)
+        self.commit("main: the notes mention a skip")
+        self.git("checkout", "-q", "feature")
+        self.git("merge", "-q", "--no-edit", "--no-ff", "main")
+        merge = self.git("rev-parse", "HEAD")
+        (self.repo / "src/n.test.ts").unlink()
+        self.commit("the link goes")
+        self.assertRefused(self.judge(), f"merge {merge[:12]}", "QA-4", "src/n.test.ts")
+
+    def test_HARN_050_S6_push_runs_never_wait_in_one_concurrency_group(self):
+        """Round 2: GitHub keeps one pending run per concurrency group and cancels it when another is queued; a push
+        run cancelled so judges nothing, and the next push's run judges only its own before..after. Push runs get a
+        group of their own commit; a pull request's newer run still replaces its older one."""
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        head = text.split("\njobs:\n", 1)[0]
+        group = re.search(r"(?m)^concurrency:\n  group: (.+)\n  cancel-in-progress: (.+)$", head)
+        self.assertIsNotNone(group, head)
+        self.assertIn("github.sha", group[1])
+        self.assertIn("github.event_name == 'push'", group[1])
+        self.assertEqual(group[2], "${{ github.event_name == 'pull_request' }}")
+        self.assertNotIn("FORCED", self.ci_job())  # rewrites are read from the graph, never from the event
 
 if __name__ == "__main__":
     unittest.main()
