@@ -7,8 +7,12 @@ on:
   push:
     branches: [main]
 
+# A pull request's newer run replaces its older one (it judges the whole range again). A push to main never waits in
+# the group: GitHub keeps one pending run per group and cancels it when another is queued, and the commit judge of a
+# cancelled push run judges nothing, while the next push's run judges only its own before..after (HARN-050, breaker
+# round 2).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -151,6 +155,106 @@ jobs:
           done
           if [ -n "$made" ] && [ -d .keelokit/bin ]; then rmdir .keelokit/bin; fi
           exit $failed
+
+  # HARN-050: every commit a pull request brings is judged with the pre-commit's own rules (SEC-1, SEC-2, QA-4, DB-1),
+  # so one made where no hook ran (no core.hooksPath, GitHub's web editor, a conflict resolved on GitHub) lands nothing
+  # the hook would refuse. The judge is the base's guard.py, never the pull request's, read from the base commit's
+  # object (not the work tree) into .git/keelokit-guard, two levels under the root as .keelokit/bin is. It runs with no
+  # environment (env -i: no PATH, PYTHON* or GIT_* of the job's), from /usr/bin/python3 -I, and sets its own git
+  # environment (/usr/bin git, no system or global config). The base is main freshly fetched from GitHub; the head is
+  # GitHub's merge of the pull request, so its own commits, its merges and the whole change as it lands are judged.
+  commits:
+    name: Commit judge
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every commit the pull request or the push brings, and main's history
+      # A pull request: every commit it brings over main, as GitHub has main now. A push to main: every commit it
+      # brought over the main it replaced; that run can't block the push, but a failed run on main makes it visible.
+      - name: The base's guard judges the commits a pull request or a push to main brings
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          EVENT_BASE: ${{ github.event.pull_request.base.sha }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+        run: |
+          fail() { echo "::error title=Commit judge::$*"; exit 1; }
+          skip() { echo "::notice title=Commit judge::$*"; exit 0; }
+          oid() { [[ $1 =~ ^[0-9a-f]{40}([0-9a-f]{24})?$ ]] && ! [[ $1 =~ ^0+$ ]]; }
+          git=/usr/bin/git
+          # GitHub's main, fetched now: no ref the checkout or the pull request left decides what has landed.
+          $git fetch --no-tags --no-recurse-submodules --quiet origin +refs/heads/main:refs/keelokit/ci-base ||
+            fail "main could not be fetched from GitHub"
+          tip=$($git rev-parse --verify 'refs/keelokit/ci-base^{commit}') || fail "main's tip can't be read"
+          case ${EVENT:-} in
+            pull_request)
+              [ "${BASE_REF:-}" = main ] ||
+                fail "this run targets '${BASE_REF:-}', not main: nothing judges it (a pull request into another branch is judged once it targets main)"
+              oid "${EVENT_BASE:-}" || fail "the event's base '${EVENT_BASE:-}' is not an object name"
+              $git merge-base --is-ancestor "$EVENT_BASE" "$tip" ||
+                fail "the event's base $EVENT_BASE is neither main's tip $tip nor on its history"
+              $git rev-parse -q --verify 'HEAD^2' >/dev/null ||
+                fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge)"
+              $git merge-base --is-ancestor "$($git rev-parse --verify 'HEAD^1^{commit}')" "$tip" ||
+                fail "the merge's first parent is not on main as GitHub has it now: no base to judge against"
+              base=$tip
+              head=$($git rev-parse --verify 'HEAD^{commit}') ;;
+            push)
+              [ "${GITHUB_REF:-}" = refs/heads/main ] || fail "a push to '${GITHUB_REF:-}': only pushes to main are judged"
+              # Only all zeros (main created) skips here; any other BEFORE that is no object name fails (breaker round 4).
+              [[ ${BEFORE:-} =~ ^(0{40}|0{64})$ ]] && skip "a push that created main (no commit before it): nothing to judge against"
+              oid "${BEFORE:-}" || fail "main before the push '${BEFORE:-}' is not an object name"
+              oid "${AFTER:-}" || fail "the push's new tip '${AFTER:-}' is not an object name"
+              [ "$($git rev-parse --verify 'HEAD^{commit}')" = "$AFTER" ] || fail "the checkout is not the push's new tip $AFTER"
+              # Whether the push rewrote main is read from the graph, never from the event's `forced` (breaker round 2:
+              # a fast-forward reported forced would skip a range git can judge). Only "not an ancestor" skips; a git
+              # error fails, and so does a BEFORE git can read but that names no commit (breaker round 3).
+              # Git's errors are read with its answer: an object it can't unpack is answered "missing" with exit 0.
+              seen=$(printf '%s\n' "$BEFORE" | $git cat-file --batch-check 2>&1) || fail "git can't read $BEFORE (exit $?): $seen"
+              [ "$seen" != "$BEFORE missing" ] ||
+                skip "main before the push ($BEFORE) is not in this clone, so not in the new tip's history (a force push): nothing judged"
+              [[ $seen =~ ^$BEFORE\ commit\ [0-9]+$ ]] || fail "main before the push ($BEFORE) is not a commit git can read: git says '$seen'"
+              $git merge-base --is-ancestor "$BEFORE" "$AFTER" && ancestor=0 || ancestor=$?
+              [ "$ancestor" != 1 ] ||
+                skip "main before the push ($BEFORE) is not in the new tip's history (a force push): nothing judged"
+              [ "$ancestor" = 0 ] || fail "git can't say whether $BEFORE is in $AFTER's history (exit $ancestor)"
+              base=$BEFORE
+              head=$AFTER ;;
+            *) fail "a '${EVENT:-}' run: only pull requests and pushes to main are judged" ;;
+          esac
+          judge=.git/keelokit-guard
+          rm -rf "$judge"
+          mkdir "$judge"
+          # Whether a guard has git-ci is asked of the guard itself: run with no arguments, it says exactly one of
+          # two lines. Anything else, or a missing guard, fails the job: no guess picks the judge.
+          has='Keelokit guard: git-ci <base> <head> (full object names)'
+          lacks='Keelokit guard: unknown mode git-ci (use --claude or git-pre-commit; git-pre-merge-commit in that hook)'
+          probe() { said=$(env -i HOME=/nonexistent /usr/bin/python3 -I "$judge/guard.py" git-ci 2>&1) && rc=0 || rc=$?; }
+          $git cat-file blob "$base:.keelokit/bin/guard.py" >"$judge/guard.py" 2>/dev/null ||
+            fail "the base's guard.py ($base:.keelokit/bin/guard.py) could not be read"
+          probe
+          if [ "$rc" = 2 ] && [ "$said" = "$lacks" ]; then
+            # Only the change that brings the judge meets a base without one: its own copy, from its committed
+            # tree, judges it, and says so loudly. From then on the base always has it.
+            echo "::warning title=Commit judge: NOT the base's guard::the base's guard.py has no git-ci (before HARN-050): the commits are judged by the guard.py they bring, read from $head's committed tree"
+            echo "!!! The base's guard has no git-ci: this run is judged by the change's own guard.py !!!"
+            $git cat-file blob "$head:.keelokit/bin/guard.py" >"$judge/guard.py" 2>/dev/null ||
+              fail "the base has no git-ci and $head has no guard.py to judge with"
+            probe
+          fi
+          [ "$rc" = 2 ] && [ "$said" = "$has" ] ||
+            fail "the guard's answer to the git-ci probe is not one this job knows (exit $rc): $said"
+          start=$(date +%s)
+          env -i HOME=/nonexistent /usr/bin/python3 -I "$judge/guard.py" git-ci "$base" "$head" || code=$?
+          echo "Judged in $(( $(date +%s) - start ))s"
+          case ${code:-0} in
+            0) ;;
+            1) fail "a commit breaks a rule the pre-commit hook enforces (above); only the person can merge past it" ;;
+            *) fail "the guard could not judge the commits (exit ${code})" ;;
+          esac
 
   # SAST-1: static analysis of the Python the plugin runs on people's machines, and of secrets.
   sast:

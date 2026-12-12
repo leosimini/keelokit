@@ -288,7 +288,17 @@ state (its config, replace refs, `info/*`, its environment) can still differ. Th
 from a local run what the CI still reports; a committed-content path to a wrong CI verdict, or a false error on a
 correct committed flow, is never accepted. In a pull request the trunk's code judges too, not only its rules: CI runs
 the base's `.keelokit/bin` (the first parent of GitHub's merge, on main), never the pull request's own `ledger.py` and
-`doctor.py`, and fails closed when the base's copy cannot run (HARN-026; docs/ledger.md, "The base's judge"). The one
+`doctor.py`, and fails closed when the base's copy cannot run (HARN-026; docs/ledger.md, "The base's judge"). The
+same base's `guard.py` judges every commit the pull request brings with the pre-commit's rules (HARN-050, the `Commit
+judge` job: `guard.py git-ci <main as fetched> <GitHub's merge>`): each commit against its parent, a merge's own
+paths (those no parent's clean per-path 3-way result explains) against every parent, a merge's own resolution of
+`docs/escapes.md` keeping every line its landed parent holds, and the whole change as it lands; DB-1 reads the
+fetched main. It reads stored objects only, under `env -i` with git from `/usr/bin`, and cannot see the person's
+`keelokit.allowTamper` yes: a commit that needed it fails the job and only the person can merge past it. Whether the
+base's guard has `git-ci` is asked of it (its exact answer with no arguments); only a base that answers it has no such
+mode is judged by the change's own committed guard, with a loud warning, and any other answer fails the job. A push to
+main is judged too (`before..after`), after the fact: a red run on main, skipped with a notice when the push created
+or rewrote main. The one
 committed path CI cannot close is the workflow file a `pull_request` run takes from the pull request itself: that is
 branch protection's and a person's review (CODEOWNERS on `.github/workflows/` and `.keelokit/`).
 

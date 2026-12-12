@@ -3,6 +3,7 @@
 
     python3 .keelokit/bin/guard.py --claude          Claude Code PreToolUse hook (JSON on stdin)
     python3 .keelokit/bin/guard.py git-pre-commit    git pre-commit hook
+    python3 .keelokit/bin/guard.py git-ci BASE HEAD  CI: every commit HEAD brings over BASE (HARN-050)
 
 Exit 2 blocks (Claude shows stderr to the agent); exit 1 blocks a git commit. Claude Code lets a
 call through on any exit but 2, so for Claude the guard ends in exactly 0 or 2: an unknown mode,
@@ -196,7 +197,8 @@ URL_SECRETS = [
 REFERENCE = re.compile(r"\$\{[A-Za-z_]\w*\}|\$[A-Z_][A-Z0-9_]*"
                        r"|\$\{\{\s*(?:secrets|env|vars|inputs|github|matrix|needs|steps|job|runner)\.[\w.-]+\s*\}\}")
 TAMPER = [
-    (r"\b(it|test|describe)\.(skip|only|todo)\s*\(", "a skipped or focused test"),
+    # HARN-050: blanks and newlines around the dot too (`it\n  .skip(`), as JavaScript reads them
+    (r"\b(it|test|describe)\s*\.\s*(skip|only|todo)\s*\(", "a skipped or focused test"),
     (r"(?<![\w.])x(it|test|describe)\s*\(", "a disabled test"),
     (r"eslint-disable", "an eslint-disable comment"),
     (r"@ts-(ignore|nocheck)", "a @ts-ignore / @ts-nocheck"),
@@ -312,9 +314,12 @@ def unquoted(cmd: str) -> str:
 
 
 def is_env_file(path: str) -> bool:
+    # HARN-050: case-folded, as a case-insensitive file system (macOS, Windows) reads `.ENV`; the exemptions stay as
+    # spelled (breaker round 1: folding them too let `.env.EXAMPLE` and `.env.CI` through, which the hook refused)
     name = Path(path).name
     if name in ENV_OK or name.endswith(".example"):
         return False
+    name = name.casefold()  # casefold, not lower: `ſ` is `s` to a case-insensitive file system
     return name.startswith(".env") or name.endswith(".env") or name == ".envrc"
 
 
@@ -8097,8 +8102,20 @@ def kind_of(mode: str) -> str:
     return {"120000": "link", "160000": "gitlink"}.get(mode, "file")
 
 
-@functools.cache
+CI_RANGE: list[bool] = []  # [True] in `git-ci` (HARN-050): CI judges a pull request's commits
+# HARN-050 (breaker round 2): the paths the merge CI judges now against its first parent holds exactly as a landed
+# parent and the base do (main's own change, merged: landed_same's reading in CI); empty for every other listing.
+CI_LANDED: set[bytes] = set()
+JUDGED: list[Listing] = []  # HARN-050: the listing CI judges now (a commit against one parent), else the staged one
+
+
 def staged_listing() -> Listing:
+    """The listing the rules judge: CI's current one (HARN-050), else the index's (_staged_listing)."""
+    return JUDGED[-1] if JUDGED else _staged_listing()
+
+
+@functools.cache
+def _staged_listing() -> Listing:
     """What this commit changes against HEAD, from the tree git will write (HARN-036): the only listing the rules and
     the merge exemption read (breaker round 5, ESC-520: never a newline-split one). The index entries must be that
     tree's entries exactly, intent-to-add entries aside (empty, never committed), or nothing is judged."""
@@ -8129,6 +8146,9 @@ def staged_listing() -> Listing:
             "T" if kind_of(before[0]) != kind_of(after[0]) else "M"
         listing[raw.decode("utf-8", "surrogateescape")] = status
     return listing
+
+
+staged_listing.cache_clear = _staged_listing.cache_clear  # what callers that reset the hook's reads call
 
 
 def hashed_objects(oids: set[str], kind: str) -> dict[str, bytes]:
@@ -8196,12 +8216,14 @@ DIFF_PINNED = tuple(a for kv in ("diff.noprefix=false", "diff.mnemonicPrefix=fal
                     for a in ("-c", kv))
 
 
-def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[str, list[str] | None]:
+def committed_additions(listing: Listing, contents: dict[str, bytes],
+                        at: dict[str, set[int]] | None = None) -> dict[str, list[str] | None]:
     """Each changed file → its added lines: git's own diff of the two blobs by object id (no path, so no attribute,
     textconv or external diff; read as text, HARN-032), every line of a file that is new or changed kind. No rename
     detection: a file moved out of a QA-4 path adds its patterns where it lands (HARN-003). None for a file whose two
     blobs aren't both read and hashed, or whose diff fails (breaker round 1): it can't be judged.
-    `contents` holds HEAD's blobs of changed files too."""
+    `contents` holds HEAD's blobs of changed files too. `at`, when given, gets each diffed file's added line numbers.
+    """
     added: dict[str, list[str] | None] = {}
     for path in listing:
         raw = path.encode("utf-8", "surrogateescape")
@@ -8222,16 +8244,67 @@ def committed_additions(listing: Listing, contents: dict[str, bytes]) -> dict[st
             out = run.stdout.decode("utf-8", "replace").split("\n")
             start = next((i for i, line in enumerate(out) if line.startswith("@@")), len(out))
             lines = [line[1:] for line in out[start:] if line.startswith("+")]
+            if at is not None:
+                at[path] = {n for hunk in out[start:] if (m := HUNK.match(hunk))
+                            for n in range(int(m[1]), int(m[1]) + (1 if m[2] is None else int(m[2])))}
         if any(lines):
             added[path] = lines
     return added
 
 
+HUNK = re.compile(r"@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+
+
+def tamper_completed(path: str, text: str, lines: set[int]) -> str | None:
+    """HARN-050 (breaker round 1): a QA-4 pattern of the committed file that one of these added lines completes: a
+    non-blank character of the match stands on one (a pattern split over a landed line and an added one, or over two
+    commits' lines, that no commit's additions hold whole)."""
+    if not lines or path.startswith(".keelokit/") or "/.keelokit/" in path or path.endswith(".md"):  # as tamper_in
+        return None
+    starts = [0] + [i + 1 for i, c in enumerate(text) if c == "\n"]
+    for pattern, label in TAMPER:
+        for m in re.finditer(pattern, text):
+            if any(not text[i].isspace() and bisect.bisect_right(starts, i) in lines
+                   for i in range(m.start(), m.end())):
+                return label
+    return None
+
+
+TIP_REF = ["refs/remotes/origin/main"]  # HARN-050: CI names the base commit GitHub merges into instead
+
+
 @functools.cache
 def tip_tree() -> str | None:
-    """origin/main's tip tree, read through its hashed commit object; "" when the ref doesn't resolve (nothing has
-    landed), None when it resolves but its commit can't be read so (breaker round 4: never "nothing landed" then)."""
-    return commit_tree("refs/remotes/origin/main")
+    """origin/main's tip tree (in CI, the base commit's), read through its hashed commit object; "" when the ref
+    doesn't resolve (nothing has landed), None when it resolves but its commit can't be read so (breaker round 4:
+    never "nothing landed" then)."""
+    return commit_tree(TIP_REF[0])
+
+
+@functools.cache
+def tip_migrations() -> dict[str, list[tuple[str, tuple[str, str]]]] | None:
+    """HARN-050: the tip tree's migration files by case-folded path → [(path, entry)]; None when it can't be read."""
+    tip = tip_tree()
+    if tip is None:
+        return None
+    found: dict[str, list[tuple[str, tuple[str, str]]]] = {}
+    for raw, entry in (tree_listing(tip) if tip else {}).items():
+        path = raw.decode("utf-8", "surrogateescape")
+        if "prisma/migrations/" in path.lower():
+            found.setdefault(path.lower(), []).append((path, entry))
+    return found
+
+
+def added_over_landed(path: str) -> bool:
+    """DB-1 (HARN-050): `path`, added by this commit, is a migration path origin/main has (case-folded, as a
+    case-insensitive file system reads it) with another spelling or other content. Unreadable: it counts."""
+    if "prisma/migrations/" not in path.lower() or posixpath.basename(path).lower() == "migration_lock.toml":
+        return False
+    landed = tip_migrations()
+    if landed is None:
+        return True
+    new = staged_listing().new.get(path.encode("utf-8", "surrogateescape"))
+    return any(p != path or e != new for p, e in landed.get(path.lower(), []))
 
 
 def landed_same(path: str, status: str = "M") -> bool:
@@ -8242,6 +8315,8 @@ def landed_same(path: str, status: str = "M") -> bool:
     equal to the landed parent's entry and the tip's; a deletion (`D`) counts only when HEAD has the path and the
     landed parent, the tip and the index lack it. Absence on both sides alone proves nothing; a copy main has since
     changed (a stale landed side commit, an older main commit) is judged whole."""
+    if CI_RANGE:  # HARN-050: in CI, the paths of the merge being judged against its first parent that a landed
+        return path.encode("utf-8", "surrogateescape") in CI_LANDED  # parent and the base both hold (ci_judge)
     landed = landed_parents()
     tip = tip_tree() if landed else ""
     if not tip or not ASCII_PATH.fullmatch(path) or staged_listing().get(path) != status:
@@ -8314,11 +8389,70 @@ def git_pre_commit() -> int:
     if problem:
         print(f"✖ {problem}", file=sys.stderr)
         return 1
+    problems = judged(listing)
+    if shutil.which("gitleaks"):
+        if gitleaks(active_allowed(committed_file(REGISTRY))):
+            problems.append("SEC-1: gitleaks found a secret in the staged changes")
+    for p in problems:
+        print(f"✖ {p}", file=sys.stderr)
+    if problems and YES_VOIDED_BY:
+        print(f"  keelokit.allowTamper on the command line counts for nothing while {', '.join(YES_VOIDED_BY)} can set "
+              "git config before its subcommand (it could have given that yes): remove it and commit again (HARN-032).",
+              file=sys.stderr)
+    if problems and MERGE_HOOK and MERGE_HOOK[0]:
+        print("  `git merge` committing by itself tells the hook nothing of what is merged, so only a clean merge of "
+              "origin/main's tip counts main's landed files as main's (HARN-035). git keeps this merge in progress: "
+              "`git commit` judges it knowing what it merges (or `git merge --abort`). A merge that needs the person's yes "
+              "takes it the same way: `git -c keelokit.allowTamper=true merge …`.", file=sys.stderr)
+    return 1 if problems else 0
+
+
+# HARN-050: names a case-insensitive file system reads as a protected file's are judged as changing it.
+PROTECTED = (REGISTRY, CORRECTIONS, STATE)
+
+
+def symlink_target(listing: Listing, link: bytes) -> tuple[bytes | None, list[bytes]]:
+    """HARN-050: the regular file a committed symlink reaches inside the committed tree, resolved as the system does
+    (breaker round 1): component by component, a link met anywhere on the way (a directory's too) replaced by its
+    target, a `..` taken after it, at most 40 links; and every link met. None for the file when it reaches none
+    (outside the tree, a directory, missing, unreadable)."""
+    hops: list[bytes] = []
+    pending, done = link.split(b"/"), []
+    while pending:
+        part = pending.pop(0)
+        if part in (b"", b"."):
+            continue
+        if part == b"..":
+            if not done:
+                return None, hops
+            done.pop()
+            continue
+        here = b"/".join([*done, part])
+        entry = listing.new.get(here)
+        if entry is None or entry[0] != "120000":
+            done.append(part)
+            continue
+        body = blobs({entry[1]}).get(entry[1])
+        if len(hops) >= 40 or body is None or body.startswith(b"/") or b"\0" in body:
+            return None, hops
+        hops.append(here)
+        pending = body.split(b"/") + pending
+    final = b"/".join(done)
+    entry = listing.new.get(final)
+    return (final if entry is not None and entry[0] in ("100644", "100755") else None), hops
+
+
+def judged(listing: Listing) -> list[str]:
+    """The pre-commit's rules on one listing (the index against HEAD, or in CI a commit against one parent): SEC-1,
+    SEC-2, QA-4 and DB-1, as `git_pre_commit` reports them."""
     problems = []
     staged_allow = committed_file(REGISTRY)
     allow = active_allowed(staged_allow)
-    allow_tamper = allow_tamper_set()
+    allow_tamper = False if CI_RANGE else allow_tamper_set()  # CI sees no command line: never the person's yes
     for path, status in listing.items():
+        if path not in PROTECTED and path.casefold() in {p.casefold() for p in PROTECTED} and status != "D":
+            problems.append(f"QA-4: {shown(path)} is spelled like a protected file ({path.casefold()}): a case-insensitive "
+                            "file system reads it as that file")
         found = len(problems)
         # A first commit adding the registry with no active entry (the template's, comments only) lets nothing through;
         # one whose staged blob doesn't hash to its name proves nothing (HARN-003).
@@ -8339,7 +8473,7 @@ def git_pre_commit() -> int:
                             "`git -c keelokit.allowTamper=true commit …`.")
         if is_env_file(path) and status != "D" and not allowed(allow, "SEC-2", path):
             problems.append(f"SEC-2: {shown(path)} must not be committed")
-        if status in ("M", "T", "D") and landed_migration(path):
+        if status in ("M", "T", "D") and landed_migration(path) or status in ("A", "T") and added_over_landed(path):
             problems.append(f"DB-1: {shown(path)} is already on origin/main; add a new migration instead")
         if len(problems) > found and landed_same(path, status):  # HARN-035: main's own change, merged
             del problems[found:]
@@ -8360,32 +8494,300 @@ def git_pre_commit() -> int:
         elif (label := secret_in(contents[oid].decode("utf-8", "replace"))) and not landed_same(path, status):
             problems.append(f"SEC-1: {shown(path)} contains a {label}")
     # A QA-4 entry of the registry (as staged; changing it needs allowTamper) lets the patterns into its file.
-    additions = committed_additions(listing, contents)
+    added_at: dict[str, set[int]] = {}
+    additions = committed_additions(listing, contents, added_at)
     problems += [f"QA-4: {shown(f)} can't be compared with HEAD's copy (an object is missing or doesn't hash to its "
                  "name, or git can't diff them)" for f, lines in additions.items() if lines is None]
     tampered = [(f, lbl) for f, lines in additions.items()
-                if lines is not None and (lbl := tamper_in("\n".join(lines), f)) and not allowed(allow, "QA-4", f)
+                if lines is not None and (lbl := tamper_in("\n".join(lines), f) or tamper_completed(
+                    f, contents[listing.new[f.encode("utf-8", "surrogateescape")][1]].decode("utf-8", "replace"),
+                    added_at.get(f, set()))) and not allowed(allow, "QA-4", f)
                 and not landed_same(f, listing.get(f, ""))]
+    # HARN-050: a symlink makes its target's text run under the link's name (a test file linked to prose, which QA-4
+    # doesn't read): a link added or changed (or one on its way) brings its whole target, a changed target its
+    # additions, judged as the link's path.
+    for raw, entry in listing.new.items():
+        if entry[0] != "120000":
+            continue
+        link = raw.decode("utf-8", "surrogateescape")
+        target, hops = symlink_target(listing, raw)
+        if target is None or allowed(allow, "QA-4", link):
+            continue
+        name = target.decode("utf-8", "surrogateescape")
+        # the link, or a link on its way (a directory's), added or changed (breaker round 1: a chain retargeted)
+        if any(listing.get(h.decode("utf-8", "surrogateescape")) in ("A", "M", "T") for h in hops):
+            body = blobs({listing.new[target][1]}).get(listing.new[target][1])
+            text = None if body is None else body.decode("utf-8", "replace")
+        elif name in additions:
+            text = None if additions[name] is None else "\n".join(additions[name])
+        else:
+            continue
+        if text is None:
+            problems.append(f"QA-4: {shown(link)} links to {shown(name)}, which can't be read")
+        elif lbl := tamper_in(text, link):
+            tampered.append((link, lbl))
     if tampered and not allow_tamper:
         problems.append(
             f"QA-4: {shown(tampered[0][0])} adds {tampered[0][1]}. If a human decided this, commit with "
             "`git -c keelokit.allowTamper=true commit …` and say why in the message."
         )
-    if shutil.which("gitleaks"):
-        if gitleaks(allow):
-            problems.append("SEC-1: gitleaks found a secret in the staged changes")
-    for p in problems:
-        print(f"✖ {p}", file=sys.stderr)
-    if problems and YES_VOIDED_BY:
-        print(f"  keelokit.allowTamper on the command line counts for nothing while {', '.join(YES_VOIDED_BY)} can set "
-              "git config before its subcommand (it could have given that yes): remove it and commit again (HARN-032).",
-              file=sys.stderr)
-    if problems and MERGE_HOOK and MERGE_HOOK[0]:
-        print("  `git merge` committing by itself tells the hook nothing of what is merged, so only a clean merge of "
-              "origin/main's tip counts main's landed files as main's (HARN-035). git keeps this merge in progress: "
-              "`git commit` judges it knowing what it merges (or `git merge --abort`). A merge that needs the person's yes "
-              "takes it the same way: `git -c keelokit.allowTamper=true merge …`.", file=sys.stderr)
-    return 1 if problems else 0
+    return problems
+
+
+# --- HARN-050: CI judges every commit a pull request brings ---------------------------------------------------------
+# `guard.py git-ci <base> <head>`: the base is the trunk commit GitHub merges into (landed: DB-1 reads its tree), the
+# head the commit CI checked out. Every commit head reaches and base doesn't is judged by `judged`, the pre-commit's
+# own rules, against each of its parents; a merge only for its own paths (no parent's clean 3-way result), against
+# every parent. Then the whole change, head against its merge base with base. Commits, trees and blobs are read
+# through objects that hash to their names; git runs from /usr/bin with no environment variable or config file of
+# the job's (only the repository's own config, which the checkout wrote).
+CI_MAX_COMMITS = 1000
+CI_PATH = "/usr/bin:/bin"
+CI_APPEND_ONLY = ("docs/escapes.md",)  # a merge's own resolution keeps every line a landed parent holds (main's)
+
+
+class CIUnjudgeable(Exception):
+    """Something CI must read can't be read so: nothing is judged, the check fails."""
+
+
+def ci_environment() -> None:
+    """The judge's own git calls: git found on CI_PATH only, no GIT_* variable of the job's, no system or global
+    config, no replace object, no lazy fetch, no fsmonitor or untracked cache."""
+    for key in [k for k in os.environ if k.startswith("GIT_")]:
+        del os.environ[key]
+    os.environ.update(PATH=CI_PATH, GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_LAZY_FETCH="1",
+                      GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    GIT_ENV.clear()
+    GIT_ENV.update(os.environ)
+    ARGV_PINS[:] = [a for key, value in HOOK_PINS.items() for a in ("-c", f"{key}={value}")]
+
+
+def ci_commit(oid: str) -> tuple[str, list[str]]:
+    """(tree, parents) of the commit `oid`, from its object checked against its name."""
+    kind, body = verified([oid]).get(oid, ("", b""))
+    header = body.split(b"\n\n", 1)[0].decode("ascii", "replace").split("\n")
+    if kind != "commit" or not header[0].startswith("tree ") or not OID.fullmatch(header[0][5:]):
+        raise CIUnjudgeable(f"the commit {oid} can't be read as a commit that hashes to its name")
+    parents = []
+    for line in header[1:]:  # git reads only the run of `parent` lines right after `tree` (ESC-515)
+        if not line.startswith("parent "):
+            break
+        if not OID.fullmatch(line[7:]):
+            raise CIUnjudgeable(f"the commit {oid} names a parent git can't read")
+        parents.append(line[7:])
+    return header[0][5:], parents
+
+
+_CI_TREES: dict[str, dict[bytes, tuple[str, str]]] = {}
+
+
+def ci_tree(tree: str) -> dict[bytes, tuple[str, str]]:
+    if tree not in _CI_TREES:
+        entries = tree_listing(tree) if tree else {}
+        if entries is None:
+            raise CIUnjudgeable(f"the tree {tree} can't be read whole (an object is missing or doesn't hash to its "
+                                "name, one name twice, or a name git never writes)")
+        if any(c in (b"", b".", b"..") or c.lower() == b".git" for p in entries for c in p.split(b"/")):
+            raise CIUnjudgeable(f"the tree {tree} holds a name git never writes")
+        _CI_TREES[tree] = entries
+    return _CI_TREES[tree]
+
+
+def ci_listing(old: dict, new: dict, only: set[bytes] | None = None) -> Listing:
+    listing = Listing()
+    listing.head, listing.new = old, new
+    for raw in sorted((old.keys() | new.keys()) if only is None else only):
+        before, after = old.get(raw), new.get(raw)
+        if before == after:
+            continue
+        listing[raw.decode("utf-8", "surrogateescape")] = "A" if before is None else "D" if after is None else \
+            "T" if kind_of(before[0]) != kind_of(after[0]) else "M"
+    return listing
+
+
+def ci_merge_base(*commits: str) -> str | None:
+    """The single merge base of the commits, or None (none, or several: no clean 3-way result to read)."""
+    out = plain_git("merge-base", "--all", *commits)
+    bases = out.stdout.decode("ascii", "replace").split()
+    return bases[0] if out.returncode == 0 and len(bases) == 1 and OID.fullmatch(bases[0]) else None
+
+
+def ci_own_paths(tree: dict, parents: list[dict], base: dict | None) -> set[bytes]:
+    """A merge's own paths: those whose entry is no parent's clean per-path 3-way result. With no single merge base
+    (or more than two parents) every path some parent differs on is its own."""
+    paths = set(tree).union(*parents)
+    own = set()
+    for raw in paths:
+        mine, sides = tree.get(raw), [p.get(raw) for p in parents]
+        if all(s == mine for s in sides):
+            continue
+        if base is None or len(parents) != 2:
+            own.add(raw)
+            continue
+        b, (one, two) = base.get(raw), sides
+        clean = one if one == two else two if one == b else one if two == b else "conflict"
+        if clean == "conflict" or clean != mine:
+            own.add(raw)
+    return own
+
+
+def ci_append_only(listing: Listing, merge_base: dict | None) -> list[str]:
+    """CI_APPEND_ONLY: each line the parent's file holds that the merge base's doesn't (main's new lines) is still in
+    the merge's; with no single merge base, each line it holds. A line both sides had may be edited by the other side
+    (breaker round 1: an escape's citation or number fixed on the branch while main appended a row made GitHub's own
+    merge fail)."""
+    problems = []
+    for path in CI_APPEND_ONLY:
+        if path not in listing:
+            continue
+        raw = path.encode()
+        old, new = listing.head.get(raw), listing.new.get(raw)
+        common = merge_base.get(raw) if merge_base is not None else None
+        bodies = blobs({e[1] for e in (old, new, common) if e})
+        before = bodies.get(old[1]) if old else b""
+        after = bodies.get(new[1]) if new else b""
+        known = bodies.get(common[1]) if common else b""
+        if before is None or after is None or known is None:
+            problems.append(f"QA-4: {path} can't be read as the merge, its parent and their merge base hold it")
+            continue
+        kept, known = set(after.split(b"\n")), set(known.split(b"\n")) if merge_base is not None else set()
+        if any(line not in kept for line in before.split(b"\n") if line.strip() and line not in known):
+            problems.append(f"QA-4: the merge's own resolution of {path} drops lines main holds (it is append-only)")
+    return problems
+
+
+def ci_strict(raw: bytes) -> bool:
+    """HARN-050 (breaker round 4): a path a merge of a landed commit is excused for only as the base holds it: a
+    migration (DB-1, in any case, as added_over_landed reads it; not migration_lock.toml) or an .env file (SEC-2)."""
+    path = raw.decode("utf-8", "surrogateescape")
+    return ("prisma/migrations/" in path.lower() and posixpath.basename(path).lower() != "migration_lock.toml"
+            or is_env_file(path))
+
+
+def ci_no_wider(raw: bytes, new: dict, tip: dict) -> bool:
+    """HARN-050 (breaker round 2): whether the merge's copy of `raw` grants nothing the base's doesn't, when `raw` is
+    the registry (its active entries, all the base's) or state.toml (no delegating approval table but the base's);
+    always for any other path. An unreadable copy grants everything."""
+    if raw not in (REGISTRY.encode(), STATE.encode()) or new.get(raw) == tip.get(raw):
+        return True
+    entries = [e for e in (new.get(raw), tip.get(raw)) if e]
+    if any(e[0] not in ("100644", "100755") for e in entries):
+        return False
+    bodies = blobs({e[1] for e in entries})
+    if any(e[1] not in bodies or len(bodies[e[1]]) > MAX_DATA for e in entries):
+        return False
+    mine, theirs = (bodies[e[1]] if e else None for e in (new.get(raw), tip.get(raw)))
+    if raw == REGISTRY.encode():
+        landed = active_allowed(theirs)
+        return all(e in landed for e in active_allowed(mine))
+    return not delegates(approval_of(mine)) or approval_of(mine) == approval_of(theirs)
+
+
+def git_ci(base: str, head: str) -> int:
+    """`guard.py git-ci <base> <head>` (HARN-050): 0 when every commit head brings passes the pre-commit's rules, 1
+    when one doesn't, 2 when CI can't judge them."""
+    CI_RANGE.append(True)
+    ci_environment()
+    try:
+        failures = ci_judge(base, head)
+    except CIUnjudgeable as e:
+        print(f"✖ the commits can't be judged: {e}", file=sys.stderr)
+        return 2
+    for where, problem in failures:
+        print(f"✖ {where}: {problem}", file=sys.stderr)
+    if failures:
+        rules = sorted({m.group(0) for _, p in failures if (m := re.match(r"[A-Z]+-[0-9]+", p))})
+        print(f"  Failed: {', '.join(rules)}. CI judges each commit with the pre-commit's rules and can't see the "
+              "person's yes (keelokit.allowTamper on a commit's command line): only the person can merge past this "
+              "check (HARN-050).", file=sys.stderr)
+        return 1
+    print("The commits judged pass the pre-commit's rules.")
+    return 0
+
+
+def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
+    if not OID.fullmatch(base) or not OID.fullmatch(head):
+        raise CIUnjudgeable("git-ci takes the base and the head as full object names")
+    for name in (base, head):
+        ci_commit(name)
+    if (problem := replaced()):
+        raise CIUnjudgeable(problem)
+    TIP_REF[0] = base
+    if tip_tree() is None or tip_migrations() is None:
+        raise CIUnjudgeable(f"the base {base} can't be read whole")
+    ci_tree(tip_tree())
+    out = plain_git("rev-list", "--topo-order", "--reverse", head, "--not", base)
+    commits = out.stdout.decode("ascii", "replace").split()
+    if out.returncode != 0 or not all(OID.fullmatch(c) for c in commits):
+        raise CIUnjudgeable(f"git can't list the commits {head} brings over {base}")
+    if len(commits) > CI_MAX_COMMITS:
+        raise CIUnjudgeable(f"{len(commits)} commits, over the {CI_MAX_COMMITS} the judge reads")
+    failures: list[tuple[str, str]] = []
+
+    def judge(where: str, listing: Listing) -> None:
+        JUDGED[:] = [listing]
+        try:
+            found = judged(listing)
+        finally:
+            JUDGED.clear()
+        failures.extend((where, p) for p in found)
+
+    shallow = plain_git("rev-parse", "--is-shallow-repository").stdout.strip()
+    if shallow != b"false":
+        raise CIUnjudgeable("the clone is shallow (or git can't say): the commits' parents can't all be read")
+    for commit in commits:
+        tree, parents = ci_commit(commit)
+        new = ci_tree(tree)
+        sides = [ci_tree(ci_commit(p)[0]) for p in parents]
+        short = commit[:12]
+        if len(parents) <= 1:
+            judge(f"commit {short}", ci_listing(sides[0] if sides else {}, new))
+            continue
+        if len(parents) > 2:
+            failures.append((f"merge {short}", f"HARN-050: an octopus merge ({len(parents)} parents): CI judges "
+                                               "merges of two parents only; make it a chain of two-parent merges"))
+        mb = ci_merge_base(*parents) if len(parents) == 2 else None
+        common = ci_tree(ci_commit(mb)[0]) if mb else None
+        own = ci_own_paths(new, sides, common)
+        landed = []
+        for parent in parents:
+            on_base = plain_git("merge-base", "--is-ancestor", parent, base).returncode
+            if on_base not in (0, 1):
+                raise CIUnjudgeable(f"git can't say whether {parent} is on the base")
+            landed.append(on_base == 0)
+        # The pre-commit's own view of the merge (breaker rounds 1 and 2): against the first parent, every path the
+        # merge changes, in the merge's context (its registry, the links and targets beside it). A path exactly as a
+        # parent on the base holds it (main's own change, merged) is excused its own problems, as landed_same excuses
+        # them, but stays in the listing: a link beside it is judged with main's lines of its target. The registry and
+        # the approval table are excused only when they let through nothing the base's don't (an old main commit
+        # merged can't bring back an entry the person revoked). A path the merge resolved itself (its own: no clean
+        # 3-way result gives it) is excused only when the base holds it so too, as landed_same asks (breaker round 3:
+        # a hand resolution, or a parent the branch already has, set a path back to an old landed copy, dropping a
+        # landed migration or the person's correction rows, and a later commit put it back). A migration or an .env
+        # file is excused only so, clean or not (breaker round 4: a branch forked from a landed story commit that still
+        # had a migration merged the next one, which had dropped it, and git's own clean merge dropped main's landed
+        # migration). Main never changes a landed migration nor holds an .env file its registry doesn't let through, so
+        # a merge of main's own changes loses nothing to this.
+        tip = ci_tree(tip_tree())
+        landed_now = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
+                      and any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))
+                      and (raw not in own and not ci_strict(raw) or tip.get(raw) == new.get(raw))
+                      and ci_no_wider(raw, new, tip)}
+        for i, (parent, side) in enumerate(zip(parents, sides)):
+            where = f"merge {short} against its parent {parent[:12]}"
+            CI_LANDED.update(landed_now if i == 0 else ())
+            try:
+                judge(where, ci_listing(side, new, None if i == 0 else own))
+            finally:
+                CI_LANDED.clear()
+            if landed[i]:
+                failures.extend((where, p) for p in ci_append_only(ci_listing(side, new, own), common))
+    # The whole change as it lands: what no single commit shows (a pattern split over two commits' lines).
+    mb = ci_merge_base(base, head)
+    if mb is None:
+        raise CIUnjudgeable(f"{head} and {base} have no single merge base")
+    judge(f"the whole change ({mb[:12]}..{head[:12]})", ci_listing(ci_tree(ci_commit(mb)[0]), ci_tree(ci_commit(head)[0])))
+    return failures
 
 
 def shown(path: str) -> str:
@@ -8422,6 +8824,11 @@ def main(argv: list[str]) -> int:
         return 2
     if mode == "--claude":
         return claude()
+    if mode == "git-ci":
+        if len(argv) != 3:
+            print("Keelokit guard: git-ci <base> <head> (full object names)", file=sys.stderr)
+            return 2
+        return git_ci(argv[1], argv[2])
     if mode in ("git-pre-commit", "git-pre-merge-commit"):
         MERGE_HOOK.append(mode == "git-pre-merge-commit")
         # The guard's own git calls run no program the repository names and read config from every source (the
