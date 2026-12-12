@@ -173,7 +173,12 @@ Accepted letter-matches (the coordinator's decision, round 2):
   as main allows the form without the redirection.
 - A find removing a harness file that main lets `rm` remove directly (critical.toml, harness/*.md, profile.toml) is
   allowed.
+- `-c` scripts that build a harness name themselves (a loop, `set --`, `read`, or a substitution inside the script) are
+  allowed, as main allows the same shapes at top level.
+- find removing git internals (`HEAD`, `objects`, `refs`) is refused, while main allows the plain rm of them.
+- Whole-tree exclusion pathspecs (`git rm --cached ':!x'`, `':/'`) stay refused, consistent with `git rm -r --cached .`.
 
 ## Breaker rounds
 - Round 1 · head 4840e53a269003944416fb5089ef8012f0b6e5ab · 8 findings (find cleanups by name reaching the settings, the registry/state/git config, -execdir relative operands, bracket-class name patterns, a start at or above the root named as the project, git rm with no pathspec after cd, find-family fail-opens main shares, one over-block of a negated -path) · fixed in the commit that records this round
 - Round 2 · head ae9400a02a09a9f2b1596a0ec7fa9a68ef73d258 · 15 findings (find program words built from the match or handed to a shell or interpreter, a reader-only find whose output is run on, reader options that run or write, a shell moved before the find, glibc equivalence classes and non-ASCII case folding, find operands naming the harness or hooks, .env seeding destinations, settings readers that write, -c scripts handed target arguments, env bundled options and sudo, package-manager target directories, git pathspec magic from the top, redirection targets glued to another redirection, reader redirections into the guard or hooks) · fixed in the commit that records this round
+- Round 3 · head c151e679569799edd83646c1bffda0eb4bb164ff · 10 findings (find output consumed later on the line, moved shell through other cd spellings, program options naming the harness or reading a file list, sed script taken from the match, PATH override, pip target abbreviations, pathspec magic parsing, reader redirection targets built by substitution or glued, rg config file, everyday pathspec-magic and .env seeding over-blocks) · fixed in the commit that records this round
