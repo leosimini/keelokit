@@ -109,8 +109,23 @@ the CI time added measured, `Story: HARN-050` on the completing commit, its brea
   feat commit instead of a `test(HARN-050)` commit; `doctor.py --scope HARN-050` flags it. Those tests are new cases,
   and no existing case's expectation was weakened.
 
+## Addendum — 2026-12-12
+What was built differs from the story as first written, each change made in the sections above during the build:
+- Pushes to main are judged too (S6), after the fact: the story first left them out. A push that created or rewrote
+  main skips with a notice; a base that is no object name or no commit fails.
+- No bootstrap: the base's guard is probed with no arguments, and only the exact answer of a guard without `git-ci`
+  lets the change's own committed guard judge, with a loud warning.
+- An octopus merge fails; a path a merge resolved by hand is judged against every parent.
+- The five breaker rounds added the known limitations under Does NOT do, all fail-closed or with nothing new
+  reaching main's tree.
+
+CI time added, measured: the `Commit judge` job took 8–10 s on this pull request's runs, and the judge itself
+0.3–6 s on real pull requests replayed from this repository's history. It runs beside the unit shards (about 7
+min), so a pull request's CI takes no longer (S5).
+
 ## Breaker rounds
 - Round 1 · head 2855e7c769c54dfba6f53235cb8d64388e64d8a3 · 4 findings (2 fail-opens in merges, 1 over-block on escapes.md, 1 pre-commit regression on .env exemptions) · fixed in the commit that records this round
 - Round 2 · head f7d838d52bd4e73c0cd347632e3136a3f414714f · 3 findings (2 fail-opens in merges of landed commits, 1 fail-open in push-run concurrency) · fixed in the commit that records this round
 - Round 3 · head 25e22c9981e2c65e4799405e79163aec11aee430 · 1 finding (a fail-open in a merge's excused paths) · fixed in the commit that records this round
 - Round 4 · head 08297ff2e11e96fe4ae3e09fee537a48ee2f9a37 · 1 finding (a fail-open in a clean merge of a landed commit) · fixed in the commit that records this round
+- Round 5 · head d476aba63b3a8828167dfb8c57a023670f62dea8 · clean
