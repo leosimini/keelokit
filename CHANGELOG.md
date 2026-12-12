@@ -7,6 +7,7 @@
   whole change as it lands, with the pre-commit's rules (SEC-1, SEC-2, QA-4, DB-1), so a commit made where no hook ran
   (a clone without `core.hooksPath`, GitHub's web editor, a conflict resolved on GitHub) can't land what the hook
   refuses. The judge reads stored objects only and runs with git from `/usr/bin` and none of the job's environment.
+  A push to main is judged after the fact (a red run on main), and an octopus merge in a pull request fails.
   The shared rules got stricter: `.env` files and protected files in any case, a test-skip call with blanks around
   its dot, a test file that is a symlink to prose, and a migration added where main already has another. CI can't see
   the person's `keelokit.allowTamper` yes: a commit that needed it fails the job, and the person merges past it.

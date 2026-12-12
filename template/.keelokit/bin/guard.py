@@ -8619,9 +8619,10 @@ def git_ci(base: str, head: str) -> int:
     for where, problem in failures:
         print(f"✖ {where}: {problem}", file=sys.stderr)
     if failures:
-        print("  CI judges each commit with the pre-commit's rules and can't see the person's yes (keelokit.allowTamper "
-              "on a commit's command line): a change that needs it is the person's to merge (HARN-050).",
-              file=sys.stderr)
+        rules = sorted({m.group(0) for _, p in failures if (m := re.match(r"[A-Z]+-[0-9]+", p))})
+        print(f"  Failed: {', '.join(rules)}. CI judges each commit with the pre-commit's rules and can't see the "
+              "person's yes (keelokit.allowTamper on a commit's command line): only the person can merge past this "
+              "check (HARN-050).", file=sys.stderr)
         return 1
     print("The commits judged pass the pre-commit's rules.")
     return 0
@@ -8665,6 +8666,9 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
         if len(parents) <= 1:
             judge(f"commit {short}", ci_listing(sides[0] if sides else {}, new))
             continue
+        if len(parents) > 2:
+            failures.append((f"merge {short}", f"HARN-050: an octopus merge ({len(parents)} parents): CI judges "
+                                               "merges of two parents only; make it a chain of two-parent merges"))
         mb = ci_merge_base(*parents) if len(parents) == 2 else None
         own = ci_own_paths(new, sides, ci_tree(ci_commit(mb)[0]) if mb else None)
         for parent, side in zip(parents, sides):

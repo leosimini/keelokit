@@ -294,7 +294,11 @@ judge` job: `guard.py git-ci <main as fetched> <GitHub's merge>`): each commit a
 paths (those no parent's clean per-path 3-way result explains) against every parent, a merge's own resolution of
 `docs/escapes.md` keeping every line its landed parent holds, and the whole change as it lands; DB-1 reads the
 fetched main. It reads stored objects only, under `env -i` with git from `/usr/bin`, and cannot see the person's
-`keelokit.allowTamper` yes: a commit that needed it fails the job and is the person's to merge. The one
+`keelokit.allowTamper` yes: a commit that needed it fails the job and only the person can merge past it. Whether the
+base's guard has `git-ci` is asked of it (its exact answer with no arguments); only a base that answers it has no such
+mode is judged by the change's own committed guard, with a loud warning, and any other answer fails the job. A push to
+main is judged too (`before..after`), after the fact: a red run on main, skipped with a notice when the push created
+or rewrote main. The one
 committed path CI cannot close is the workflow file a `pull_request` run takes from the pull request itself: that is
 branch protection's and a person's review (CODEOWNERS on `.github/workflows/` and `.keelokit/`).
 

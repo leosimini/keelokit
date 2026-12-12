@@ -196,6 +196,68 @@ class CIRangeTest(unittest.TestCase):
                 self.assertRefused(self.judge(main, merge), f"merge {merge[:12]}")
                 self.assertNotEqual(base, main)
 
+    def test_HARN_050_S2_a_conflicted_path_is_judged_against_every_parent(self):
+        self.write("src/a.test.ts", "it('a', () => {})\n")
+        self.commit("a test")
+        self.branch()
+        self.write("src/a.test.ts", "it('c', () => {})\n")
+        self.commit("branch")
+        self.git("checkout", "-q", "main")
+        self.write("src/a.test.ts", "it('b', () => {})\n")
+        main = self.commit("main")
+        self.git("checkout", "-q", "feature")
+        branch = self.git("rev-parse", "HEAD")
+        merge = self.merge_main_by_hand(lambda: self.write("src/a.test.ts", "it('c', () => {})\n" + SKIP))
+        run = self.judge(main, merge)
+        self.assertRefused(run, f"merge {merge[:12]} against its parent {branch[:12]}",
+                           f"merge {merge[:12]} against its parent {main[:12]}", "QA-4")
+
+    def test_HARN_050_S2_an_octopus_merge_is_refused(self):
+        for name in ("one", "two"):
+            self.git("checkout", "-q", "-B", name, "main")
+            self.write(f"src/{name}.ts", "export const x = 1;\n")
+            self.commit(name)
+        main = self.git("rev-parse", "main")
+        self.git("checkout", "-q", "-B", "feature", "main")
+        self.write("src/f.ts", "export const f = 1;\n")
+        self.commit("feature")
+        self.git("merge", "-q", "--no-edit", "one", "two")
+        merge = self.git("rev-parse", "HEAD")
+        self.assertRefused(self.judge(main, merge), f"merge {merge[:12]}", "octopus", "Failed: HARN-050")
+
+    def test_HARN_050_S1_the_failure_names_the_rule_and_who_can_merge_past_it(self):
+        self.branch()
+        self.write("src/config.ts", f"const key = '{AWS_KEY}';\n")
+        self.commit("oops")
+        run = self.judge()
+        self.assertRefused(run, "Failed: SEC-1.", "only the person can merge past this check")
+        self.assertNotIn("guard-allow", run.stderr.split("Failed:")[1])  # no in-repo approval channel offered
+
+    def test_HARN_050_S1_everyday_changes_next_to_each_tightened_rule_pass(self):
+        os.symlink("README.md", self.repo / "README-link.md")
+        self.commit("a landed link")
+        changes = {
+            "an example env file": {".env.example": "A=\n", "app/.env.ci": "A=\n", "config/Env.md": "prose\n"},
+            "prose about hooks": {"docs/setup.md": "Run `git config core.hooksPath .githooks` once per clone.\n"},
+            "ordinary tests": {"src/a.test.ts": "describe('a', () => {\n  it('works', () => {})\n  "
+                                                "it.each([1])('each %s', () => {})\n})\n",
+                               "src/iter.ts": "const it = list.values();\nit.skipWhile(x => x);\n"
+                                              "const latest = {}; latest.only = 1;\n"},
+            "a symlink to a normal file": {"docs/guide.md": "a guide\n"},
+            "a normal file under a landed link": {"README.md": "hello again\n"},
+            "a new migration": {"apps/api/prisma/migrations/0002_more/migration.sql": "select 2;\n"},
+        }
+        for label, files in changes.items():
+            with self.subTest(label):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                for path, text in files.items():
+                    self.write(path, text)
+                if label == "a symlink to a normal file":
+                    (self.repo / "src").mkdir(exist_ok=True)
+                    os.symlink("../docs/guide.md", self.repo / "src/guide.test.ts")
+                self.commit(label)
+                self.assertPasses(self.judge())
+
     def test_HARN_050_S2_a_merges_own_resolution_adding_a_secret_fails_a_clean_one_passes(self):
         self.branch()
         self.write("src/a.ts", "export const a = 1;\n")
@@ -280,18 +342,181 @@ class CIRangeTest(unittest.TestCase):
         self.assertTrue(head)
 
     def test_HARN_050_S4_the_ci_job_runs_the_bases_guard_with_no_environment(self):
-        text = (REPO / ".github/workflows/ci.yml").read_text()
-        job = text.split("\n  commits:\n", 1)[1].split("\n\n  # ", 1)[0]
-        self.assertIn("if: github.event_name == 'pull_request'", job)
+        job = self.ci_job()
+        self.assertNotIn("\n    if:", job)  # pull requests and pushes to main alike
         self.assertIn("fetch-depth: 0", job)
         self.assertIn("+refs/heads/main:refs/keelokit/ci-base", job)  # GitHub's base ref, fetched now
         self.assertIn('cat-file blob "$base:.keelokit/bin/guard.py"', job)  # the base's copy, by object
         self.assertIn('env -i HOME=/nonexistent /usr/bin/python3 -I "$judge/guard.py" git-ci "$base" "$head"', job)
         self.assertNotRegex(job, r"python3?\s+\.keelokit/bin/guard\.py")  # never the work tree's copy
         self.assertNotIn("continue-on-error", job)
-        # The pull request's own copy only when the base has no git-ci, read from its committed tree.
-        self.assertIn('grep -q \'^def git_ci(\' "$judge/guard.py"', job)
-        self.assertIn('cat-file blob "HEAD:.keelokit/bin/guard.py"', job)
+        self.assertNotIn("${{", self.ci_script())  # the event's values reach the script as variables only
+        # The change's own copy only when the base's guard says it has no git-ci, read from its committed tree.
+        self.assertIn('cat-file blob "$head:.keelokit/bin/guard.py"', job)
+        self.assertNotIn("grep", job)
+
+    # --- S4: the CI step itself, run as GitHub runs it ----------------------------------------------------------
+    @staticmethod
+    def ci_job() -> str:
+        text = (REPO / ".github/workflows/ci.yml").read_text()
+        return text.split("\n  commits:\n", 1)[1].split("\n\n  # ", 1)[0]
+
+    def ci_script(self) -> str:
+        block = self.ci_job().split("        run: |\n", 1)[1]
+        return "".join(line[10:] if line.strip() else "\n" for line in block.splitlines(keepends=True))
+
+    def ci_step(self, **env: str) -> subprocess.CompletedProcess:
+        """The job's step, run by bash as GitHub runs it (`bash --noprofile --norc -eo pipefail`) in this
+        repository, with origin a bare copy of main as it is now."""
+        origin = self.repo / ".git/origin.git"
+        if not origin.exists():
+            subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+            self.git("remote", "add", "origin", str(origin))
+        self.git("push", "-q", "-f", "origin", "main:refs/heads/main")
+        script = self.repo / ".git/ci-step.sh"
+        script.write_text(self.ci_script())
+        base_env = {"PATH": "/usr/bin:/bin", "HOME": os.environ.get("HOME", "/nonexistent"),
+                    "GIT_CONFIG_NOSYSTEM": "1", "GITHUB_REF": "refs/heads/main"}
+        return subprocess.run(["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)], cwd=self.repo,
+                              capture_output=True, text=True, env={**base_env, **env})
+
+    def put_guard(self, text: str | None, message: str) -> str:
+        """Commits `text` as .keelokit/bin/guard.py (None: the real guard) on the branch checked out."""
+        f = self.repo / ".keelokit/bin/guard.py"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(GUARD.read_bytes() if text is None else text.encode())
+        return self.commit(message)
+
+    def pull_request(self, files: dict[str, str]) -> tuple[str, str]:
+        """A branch with `files` off main, checked out as GitHub's merge of it; returns (main, the merge)."""
+        main = self.git("rev-parse", "main")
+        self.git("checkout", "-q", "-B", "feature", "main")
+        for path, text in files.items():
+            self.write(path, text)
+        head = self.commit("change")
+        return main, self.github_merge(main, head)
+
+    def pr_step(self, main: str, **env: str) -> subprocess.CompletedProcess:
+        return self.ci_step(EVENT="pull_request", BASE_REF="main", EVENT_BASE=main, **env)
+
+    def test_HARN_050_S4_the_step_judges_a_pull_request_with_the_bases_guard(self):
+        self.git("checkout", "-q", "main")
+        self.put_guard(None, "the guard")
+        main, _ = self.pull_request({"src/a.ts": "export const a = 1;\n"})
+        run = self.pr_step(main)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.assertIn("Judged in", run.stdout)
+        self.assertNotIn("NOT the base's guard", run.stdout)
+        main, _ = self.pull_request({"src/config.ts": f"const key = '{AWS_KEY}';\n"})
+        run = self.pr_step(main)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("SEC-1", run.stderr)
+        self.assertIn("only the person can merge past", run.stdout)
+
+    def test_HARN_050_S4_a_base_with_no_git_ci_is_judged_by_the_changes_guard_loudly(self):
+        self.git("checkout", "-q", "main")
+        self.put_guard("import sys\nprint('Keelokit guard: unknown mode git-ci (use --claude or git-pre-commit; "
+                       "git-pre-merge-commit in that hook)', file=sys.stderr)\nsys.exit(2)\n", "an old guard")
+        main = self.git("rev-parse", "main")
+        self.git("checkout", "-q", "-B", "feature", "main")
+        self.put_guard(None, "the new guard")
+        self.github_merge(main, self.git("rev-parse", "feature"))
+        run = self.pr_step(main)
+        self.assertIn("::warning title=Commit judge: NOT the base's guard::", run.stdout)
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        self.git("checkout", "-q", "feature")
+        self.write("src/config.ts", f"const key = '{AWS_KEY}';\n")
+        head = self.commit("a secret")
+        self.github_merge(main, head)
+        run = self.pr_step(main)
+        self.assertIn("::warning title=Commit judge: NOT the base's guard::", run.stdout)
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)  # the change's guard still judges it
+        self.assertIn("SEC-1", run.stderr)
+
+    def test_HARN_050_S4_a_probe_answer_the_job_does_not_know_fails_it(self):
+        stubs = {
+            "another line": "import sys\nprint('Keelokit guard: something else', file=sys.stderr)\nsys.exit(2)\n",
+            "exit 0": "print('Keelokit guard: git-ci <base> <head> (full object names)')\n",
+            "a traceback": "raise SystemError('broken')\n",
+            "not python": "this is not python (\n",
+        }
+        for label, stub in stubs.items():
+            with self.subTest(label):
+                self.git("checkout", "-q", "main")
+                self.put_guard(stub, label)
+                main, _ = self.pull_request({"src/a.ts": "export const a = 1;\n"})
+                run = self.pr_step(main)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("is not one this job knows", run.stdout)
+                self.assertNotIn("Judged in", run.stdout)
+        with self.subTest("an old base whose change brings no guard that knows git-ci"):
+            self.git("checkout", "-q", "main")
+            old = ("import sys\nprint('Keelokit guard: unknown mode git-ci (use --claude or git-pre-commit; "
+                   "git-pre-merge-commit in that hook)', file=sys.stderr)\nsys.exit(2)\n")
+            self.put_guard(old, "an old guard")
+            main, _ = self.pull_request({"src/a.ts": "export const b = 1;\n"})
+            run = self.pr_step(main)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn("is not one this job knows", run.stdout)
+        with self.subTest("no guard at the base"):
+            self.git("checkout", "-q", "main")
+            self.git("rm", "-q", ".keelokit/bin/guard.py")
+            self.commit("no guard")
+            main, _ = self.pull_request({"src/a.ts": "export const c = 1;\n"})
+            run = self.pr_step(main)
+            self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+            self.assertIn("could not be read", run.stdout)
+
+    def test_HARN_050_S4_an_event_base_off_mains_history_fails(self):
+        self.git("checkout", "-q", "main")
+        self.put_guard(None, "the guard")
+        main, _ = self.pull_request({"src/a.ts": "export const a = 1;\n"})
+        stray = self.git("rev-parse", "feature")
+        for label, event_base in {"not on main": stray, "not a name": "main", "empty": ""}.items():
+            with self.subTest(label):
+                run = self.pr_step(event_base)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertNotIn("Judged in", run.stdout)
+        self.git("checkout", "-q", "main")
+        self.write("README.md", "main moved after the event\n")
+        self.commit("main moves")
+        self.pull_request({"src/a.ts": "export const a = 2;\n"})
+        run = self.pr_step(main)  # the event's base is behind main's tip: an ancestor is fine
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+
+    def test_HARN_050_S6_a_push_to_main_is_judged_unless_it_created_or_rewrote_main(self):
+        self.git("checkout", "-q", "main")
+        before = self.put_guard(None, "the guard")
+        self.write("src/config.ts", f"const key = '{AWS_KEY}';\n")
+        after = self.commit("a direct push")
+        run = self.ci_step(EVENT="push", BEFORE=before, AFTER=after, FORCED="false")
+        self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+        self.assertIn("SEC-1", run.stderr)
+        skips = {
+            "main created": dict(BEFORE="0" * 40, AFTER=after, FORCED="false"),
+            "forced": dict(BEFORE=before, AFTER=after, FORCED="true"),
+            "before not in after's history": dict(BEFORE=self.git("rev-parse", f"{before}~1"), AFTER=after,
+                                                  FORCED="false"),
+            "before unknown": dict(BEFORE="1" * 40, AFTER=after, FORCED="false"),
+        }
+        self.git("checkout", "-q", "-B", "side", f"{before}~1")
+        self.write("README.md", "side\n")
+        side = self.commit("side")
+        skips["before not in after's history"]["BEFORE"] = side
+        self.git("checkout", "-q", "main")
+        for label, env in skips.items():
+            with self.subTest(label):
+                run = self.ci_step(EVENT="push", **env)
+                self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+                self.assertIn("::notice title=Commit judge::", run.stdout)
+                self.assertNotIn("Judged in", run.stdout)
+        with self.subTest("an ordinary push passes"):
+            self.git("reset", "-q", "--hard", before)
+            self.write("src/a.ts", "export const a = 1;\n")
+            after = self.commit("ordinary")
+            run = self.ci_step(EVENT="push", BEFORE=before, AFTER=after, FORCED="false")
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("Judged in", run.stdout)
 
     def test_HARN_050_S4_the_two_guard_copies_are_identical(self):
         self.assertEqual((REPO / ".keelokit/bin/guard.py").read_bytes(), GUARD.read_bytes())

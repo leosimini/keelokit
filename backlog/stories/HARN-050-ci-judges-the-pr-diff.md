@@ -21,8 +21,12 @@ programs.
 Does NOT do:
 - Change the Claude hook's command reading (`bash_problem` and the text readers): out of scope.
 - See the person's yes (`git -c keelokit.allowTamper=true commit`): CI cannot see a commit's command line, so a commit
-  that needed it fails the check, and the person merges past it (their call, as with any red check).
-- Judge a push to main: a person's direct push is theirs (and the doctor and ledger already run on main).
+  that needed it fails the check, and the person merges past it (their call, as with any red check). The failure
+  says which rule failed and that only the person can merge past it; no approval channel in the repository opens it.
+- Block a push to main: the job judges `before..after` of a push to main too, but the push has landed; a failed run
+  on main only makes it visible. A push that created main (before all zeros) or rewrote it (forced, or before not in
+  after's history) is not judged, and the run says so in a notice.
+- Judge an octopus merge (more than two parents): it fails, asking for a chain of two-parent merges.
 - Change the template's CI (a follow-up story ships the job to generated projects).
 
 ## User story
@@ -45,6 +49,8 @@ Scenario: [S2] A merge commit is judged against every parent
     changes main's newly landed migration, drops main's corrections rows or a line of docs/escapes.md, or adds a
     secret, an .env file or a QA-4 pattern
   Then the CI judge fails, naming the merge
+  And a path the merge had to resolve by hand (no clean 3-way result) is judged against every parent
+  And an octopus merge fails
   And a clean merge of main into the branch, or of two branch commits, is not judged for what its parents bring
 
 Scenario: [S3] DB-1 holds against the trunk GitHub merges into
@@ -58,6 +64,15 @@ Scenario: [S4] The judge is the trunk's and reads stored objects only
   Then the judge that runs is the base's guard.py, with git at /usr/bin/git, no environment git variable, no system or
     global config, and it reads commits, trees and blobs through objects that hash to their names
   And the base it judges against is the commit GitHub merged into, on the freshly fetched main
+  And the event's base commit is main's freshly fetched tip or on its history, or the job fails
+  And whether the base's guard has `git-ci` is asked of that guard (its exact answer with no arguments); only the
+    exact answer of a guard without the mode lets the change's own committed guard judge, with a loud warning, and
+    any other answer fails the job
+
+Scenario: [S6] A push to main is judged after the fact
+  Given a push to main whose new commits break a pre-commit rule
+  Then the job fails on main (it can't undo the push)
+  And a push that created or rewrote main is skipped with a notice, never a crash
 
 Scenario: [S5] Ordinary pull requests pass
   Given a pull request that only adds a story's files, tests, code and docs, with merges of main
@@ -70,7 +85,7 @@ The guard still only blocks or lets a commit through (INV-002).
 | Unit | Test type | File |
 |---|---|---|
 | `guard.py git-ci <base> <head>`: the range, per-commit listings, merges against every parent, DB-1 against the base | real git | tests/test_guard_ci_range.py |
-| the CI job: base's guard, pinned programs and environment, a bootstrap when the base has no `git-ci` | unit (workflow text) and real git | tests/test_guard_ci_range.py |
+| the CI job: base's guard, the probe, the event's base, pushes to main, pinned programs and environment | unit (workflow text) and the step run by bash in real git | tests/test_guard_ci_range.py |
 
 ## Definition of done
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
