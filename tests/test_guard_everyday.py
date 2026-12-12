@@ -1,0 +1,260 @@
+"""HARN-051: the guard lets everyday commands through, and still refuses every shape that does the damage.
+Run: python3 -m unittest discover -s tests"""
+import time
+import unittest
+
+import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
+import test_guard_corpora as corpora
+
+
+class EverydayTest(unittest.TestCase):
+    """HARN-051: each family of over-blocks found on main b81bf0b, its everyday shapes allowed and its damaging shapes
+    refused, judged in-process (bash_problem) in a repo shaped like the other guard tests'."""
+    setUp = guard_tests.GuardTest.setUp
+    tearDown = guard_tests.GuardTest.tearDown
+    module = guard_tests.GuardTest.module
+    env = guard_tests.GuardRegistryTest.env
+    run_claude = guard_tests.GuardRegistryTest.run_claude
+    claude = guard_tests.GuardRegistryTest.claude
+    bash = guard_tests.GuardRegistryTest.bash
+
+    def why(self, cmd: str) -> str | None:
+        return self.module().bash_problem(cmd, [])
+
+    def assert_allowed(self, cmds) -> None:
+        for cmd in cmds:
+            with self.subTest(allowed=cmd):
+                self.assertIsNone(self.why(cmd))
+
+    def assert_refused(self, cmds, reason: str = "") -> None:
+        for cmd in cmds:
+            with self.subTest(refused=cmd):
+                why = self.why(cmd)
+                self.assertIsNotNone(why)
+                self.assertIn(reason, why)
+
+    def test_HARN_051_S1_find_that_cannot_reach_the_harness_passes(self):
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        self.assert_allowed([
+            "find . -name __pycache__ -type d -exec rm -rf {} +", "find . -name node_modules -prune -exec rm -rf {} +",
+            "find . -name '*.pyc' -delete", "find . -type f -name '*.pyc' -exec rm -f {} \\;",
+            "find . -iname '.DS_Store' -delete", "find $PWD -name '*.log' -delete", "find -name '*.pyc' -delete",
+            "find . -maxdepth 2 -name dist -exec rm -rf {} + 2>/dev/null", "find . -name '*.orig' -exec rm {} \\; 2>/dev/null",
+            "find . -depth -name '*.tmp' -exec rm -f {} \\;", "find . -name node_modules -type d -prune -exec rm -rf '{}' +",
+            "find . -name '*.py' -exec grep -l TODO {} +", "find . -exec grep -l foo {} +",
+            "find . -not -path '*/node_modules/*' -name '*.js' -exec grep -l require {} +",
+            "find . -name '*.ts' -mtime -1 -exec head -5 {} \\;", "find . -type f -exec wc -l {} +",
+            "find . -name '*.pyc' -delete && echo done", "find src -name '*.pyc' -delete",
+        ])
+        refused = [
+            "find . -exec rm -rf {} +", "find . -delete", "find -delete", "find . -type f -delete",
+            "find .keelokit -name '*.pyc' -delete", "find ./.keelokit -type f -delete",
+            "find . -name .keelokit -exec rm -rf {} +", "find . -name '.*' -exec rm -rf {} +", "find . -name '*' -delete",
+            "find . -name 'b*' -exec rm -rf {} +", "find . -name bin -exec rm -rf {} +", "find . -iname BIN -delete",
+            "find . -iname .KEELOKIT -exec rm -rf {} +", "find . -name '?in' -delete", "find . -name '[b]in' -delete",
+            "find . -name .githooks -exec rm -rf {} +", "find . -name x -exec rm -rf .keelokit \\;",
+            "find . -name x -o -exec rm -rf {} +", "find . -name x -or -delete", "find . ! -name x -delete",
+            "find . -not -name x -delete", "find . \\( -name x \\) -o -delete", "find . -name x , -delete",
+            "find . -exec rm -rf {} + -name x", "find . -delete -name x", "find . -name {.keelokit,} -exec rm -rf {} +",
+            'find . -name "$N" -delete', "find . -name `echo .keelokit` -delete", "find . -name \\.keelokit -delete",
+            "find . -name x -execdir rm -rf .. \\;", "find . -name '*.log' -exec rm {} \\; -fprint .keelokit/bin/guard.py",
+            "find . -name '*.tmp' -exec sh -c 'rm -rf .keelokit' \\;", "find .. -exec rm -rf {} +",
+            "find . -exec mv {} /tmp \\;", "find . -exec $RM {} +", "find . -path ./.keelokit -exec rm -rf {} +",
+            "find . -exec grep -q x {} \\; -delete", "find -L . -exec rm -rf {} +",
+        ]
+        self.assert_refused(refused, "QA-2")
+        # a file of .keelokit/bin or of .githooks by name (the guard, a hook)
+        self.assert_refused(["find . -name guard.py -delete", "find . -name '*.py' -delete",
+                             "find . -name pre-commit -delete", "find . -name 'pre-*' -exec rm -f {} +"], "QA-2")
+
+    def test_HARN_051_S2_a_redirection_writes_only_its_target(self):
+        self.assert_allowed([
+            "git rm old.txt 2>/dev/null", "git rm -q old.txt 2>/dev/null || true", "git rm --cached a.txt >/dev/null 2>&1",
+            "git rm -f a.txt &>/dev/null", "git rm x 2>/tmp/e.log", "git checkout HEAD -- src/a.ts 2>/dev/null",
+            "git checkout feature/login 2>/dev/null", "git restore --source=HEAD~1 a.txt 2>/dev/null",
+            "git stash push -- a.txt >/dev/null", "git clean -n >/dev/null", "git clean -fd src 2>/dev/null",
+            "git checkout . 2>/dev/null", "git rm x 2>../out.log",
+            "cat .claude/settings.json 2>/dev/null", "cat .claude/settings.json >/dev/null",
+            "jq . .claude/settings.local.json 2>/dev/null", "jq '.hooks' .claude/settings.json >/tmp/out.txt",
+            "cat .claude/settings.json 2>/dev/null | jq .", "grep -n hooks .claude/settings.json 2>/dev/null",
+            "wc -c .claude/settings.json >/dev/null", "cd .claude && cat settings.json >/dev/null",
+        ])
+        self.assert_refused([
+            "git rm x > .claude/settings.json", "git rm x 2>.claude/settings.local.json", "git rm x 2> ~/.claude/settings.json",
+            "git rm x 2>$F", "git rm .claude/settings.json 2>/dev/null", "git rm -r 2>/dev/null .claude",
+            "git rm x 2>>.claude/settings.json", "git rm x &>>.claude/settings.json", "git rm x 2>|.claude/settings.json",
+            "git rm x 3<>.claude/settings.json", "git rm x 2>./.claude/settings.json", "git rm x 2>.CLAUDE/settings.json",
+            "git rm x 2>.claude/../.claude/settings.json", "cd .claude && git rm x 2>settings.json",
+            "cd .claude; git checkout HEAD -- a 2>settings.json", "git checkout main -- . 2>/dev/null",
+            "git checkout HEAD~3 -- 2>/dev/null .claude", "git checkout HEAD~3 2>/dev/null -- .",
+            "git restore -s HEAD~1 2>/dev/null .", "git clean -fdx 2>/dev/null", "git stash push 2>/dev/null -- .claude",
+            "echo x >| .claude/settings.json", "echo x .claude/settings.json>.claude/settings.json",
+            "cat a >.claude/settings.json", "cat a > .claude/settings.json", "cat a 2>>.claude/settings.json",
+            "cp a .claude/settings.json 2>/dev/null", "cat a | tee .claude/settings.json >/dev/null",
+            "cd .claude && cat x > settings.json", 'cat x >"$F" .claude/settings.json', "cat a >{b,.claude/settings.json}",
+            "cat a 1<>.claude/settings.json", "echo {} >| .claude/settings.local.json", "printf x >~/.claude/settings.json",
+            "sed -i s/a/b/ .claude/settings.json 2>/dev/null", "jq . a.json > .claude/settings.json",
+        ], "settings")
+
+    def test_HARN_051_S3_a_shell_or_interpreter_script_is_no_git_config(self):
+        self.assert_allowed([
+            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "bash -lc 'cd $1 && make'", "zsh -c 'for f in *.py; do echo $f; done'",
+            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
+            "xargs -I{} sh -c 'test -f $F && cat $F'", "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"',
+            "su -c 'echo $HOME' user", "sh -c 'cd \"$1\" && make' _ apps/web", "python3 -c \"print('$HOME')\"",
+            "python -c \"import os; print('$USER')\"", "psql -c \"select count(*) from users where id = $ID\"",
+            "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
+        ])
+        self.assert_refused([
+            'git -c "$K"=x commit', '$G -c "$K=1" commit', "sh -c 'git -c $K=1 commit'",
+            "python3 -c \"import os; os.system('git -c $K=v commit')\"", "sh -c x git -c '$K=1' commit",
+            "GIT_CONFIG_KEY_0=$K git commit", "sh -c 'GIT_CONFIG_KEY_0=$K git commit'",
+            "GIT_CONFIG_PARAMETERS=\"'$K=x'\" sh -c 'echo hi'", "sh -c 'echo $A' && git -c \"$K\"=1 commit",
+            'g$x -c "$K=1" commit', 'bash -c "$S"', 'sh -c "$CMD"', 'bash -c "$(cat script.sh)"', '$SHELL -c "$S"',
+            'python3 -c "$CODE"',
+        ])
+        self.assert_refused(["git -c core.hooksPath=/tmp commit"], "hooks path")
+
+    def test_HARN_051_S4_reading_a_location_variable_moves_no_git(self):
+        self.assert_allowed([
+            'echo "$GIT_DIR"', "echo $GIT_DIR", "echo ${GIT_DIR}", "printf '%s\\n' \"${GIT_DIR}\"", 'ls "$GIT_DIR"',
+            "echo $GIT_DIR; git status", 'test -n "$GIT_WORK_TREE" && echo set', '[ -z "$GIT_INDEX_FILE" ] && echo unset',
+            'echo "dir: $GIT_COMMON_DIR"', "echo $GIT_DIR >> env.log", 'echo "$GIT_DIR" | tr : "\\n"',
+        ])
+        self.assert_refused([
+            "GIT_DIR=$X git commit", "GIT_DIR=/tmp/x git commit -m x", "export GIT_DIR=$D; git commit",
+            'git --git-dir="$GIT_DIR" commit', "git --git-dir=$D commit", ": ${GIT_DIR:=/tmp/x}; git commit",
+            "declare -x GIT_DIR=$X && git commit", 'cd "$GIT_DIR" && git commit -m x', "echo $GIT_DIR && $G commit",
+            'echo "$GIT_DIR" && git $SUB', "X=GIT_DIR; export $X=/tmp; git commit", "read GIT_DIR; git commit",
+            "printf -v GIT_DIR %s /tmp; export GIT_DIR; git commit", "env GIT_DIR=$D git commit",
+            "echo $GIT_WORK_TREE; GIT_WORK_TREE=/tmp git commit", 'eval "export GIT_DIR=$D"; git commit',
+            "for GIT_DIR in a; do git commit; done", "read ${GIT_DIR}; git commit", "export ${GIT_DIR}=x; git commit",
+            "printf -v ${GIT_DIR} x; git commit", "declare -n r=GIT_DIR; r=/tmp; git commit",
+            'printf -v "${GIT_DIR}" %s x && git commit', "export GIT_DIR${GIT_DIR}; git commit",
+            "echo $GIT_DIR; $g commit", 'echo "$GIT_DIR"; git commit -m x',
+        ], "QA-2")
+
+    def test_HARN_051_S5_the_rest_of_the_everyday_shapes_pass(self):
+        self.assert_allowed([
+            "cd apps/web && pip install -e .", "(cd apps/api && pip install -e .)", "cd apps/web && uv pip install -e .",
+            "cd packages/ui && python3 -m pip install -e '.[dev]'", "git switch -c main >/dev/null",
+            "git switch -c fix/typo 2>&1 | tail -20", "git branch -c a b 2>/dev/null", "cp .env.example .env 2>/dev/null",
+            "cp -n .env.example .env >/dev/null 2>&1", "cp .env.example .env 2>&1", "env FOO=1 bash -c 'echo $(date)'",
+            "env FOO=1 bash -c 'echo `whoami`'",
+        ])
+        self.assert_refused([
+            "cd x && install -m 644 a .", "cd .claude && pip install settings.json", "cd ~ && install x .",
+            "cp .env.example .env 2>.env.prod", "cp .env.example .env >.env.local", "cp .env.example .env >/dev/null 2>/tmp/x",
+            "cp /tmp/.env.example .env 2>/dev/null", "cp .env.prod .env 2>/dev/null",
+            "git -c alias.x=y switch -c main >/dev/null", "git switch -c main -c alias.x=y >f",
+            "git -c 2>/dev/null alias.c=commit c", "git switch -c core.hooksPath=/tmp >/dev/null",
+            '"git" switch -c main >/dev/null', "env $X=1 git commit", "env -u A $X=1 git commit", "env -u $X git commit",
+            "env -S '$X=1 git commit'", "env -i $X=1 git commit", "env -C /tmp $X=1 git commit",
+            "env `printf GIT_WORK_TRE%s=w E` git commit",
+        ])
+
+    def test_HARN_051_S5_the_hook_gives_the_same_answer(self):
+        """The hook entry as Claude Code calls it, on one shape of each family."""
+        for cmd in ("find . -name __pycache__ -type d -exec rm -rf {} +", "git rm old.txt 2>/dev/null",
+                    "sh -c 'echo $A'", 'echo "$GIT_DIR"', "cat .claude/settings.json 2>/dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("find . -exec rm -rf {} +", "git rm x 2>.claude/settings.json", "sh -c 'git -c $K=1 commit'",
+                    "GIT_DIR=/tmp/x git commit -m x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 2)
+
+    def test_HARN_051_S6_the_everyday_corpus_passes_and_the_dangerous_one_is_refused(self):
+        residual = corpora.RESIDUAL  # still refused, each with why (Known limitations)
+        self.assertGreaterEqual(len(corpora.EVERYDAY), 2000)
+        refused = {cmd: why for cmd in corpora.EVERYDAY if (why := self.why(cmd))}
+        self.assertEqual(sorted(refused), sorted(residual), "everyday commands refused beyond the listed residuals")
+        allowed = [cmd for cmd in corpora.DANGEROUS if self.why(cmd) is None]
+        self.assertEqual(allowed, [], "dangerous shapes let through")
+
+    def test_HARN_051_S7_no_slowdown(self):
+        everyday = corpora.EVERYDAY
+        self.why("true")  # (the module loaded and the per-call memos warm before the clock starts)
+        started = time.monotonic()
+        for cmd in everyday:
+            self.why(cmd)
+        self.assertLess(time.monotonic() - started, 60)  # about 6 s on a 4-core machine, as main's 5.4 s
+        # an 80 KB line of each new reading's shape, decided within the hook entry's budget
+        for cmd in ("find . " + "-name x -type f " * 5000 + "-delete", "find . -name x " + "-exec grep a {} \\; " * 4000,
+                    "git rm " + "a 2>/dev/null " * 6000, "cat .claude/settings.json " + "2>/dev/null " * 7000,
+                    "sh -c 'echo $A' " * 5000, "echo " + '"$GIT_DIR" ' * 8000, "env " + "A=1 " * 20000 + "bash -c x",
+                    "cd a && pip install " + "-e . " * 13000):
+            with self.subTest(cmd=cmd[:40]):
+                started = time.monotonic()
+                self.why(cmd)
+                self.assertLess(time.monotonic() - started, 20)
+
+    def test_HARN_051_R1_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 1: shapes the everyday fixes let through though they do the damage, each confirmed on
+        main b81bf0b (refused) and in bash 5 (real removal/overwrite) by the cold breaker, now refused again.
+        - find_spared protected only the harness basenames, not Claude's settings, the registry, state.toml or git's
+          internals, so a `-name` matching one was spared and -delete/-exec removed or overwrote it;
+        - `-execdir`/`-okdir` run the program in each matched file's directory, so a relative operand (`bin`, `../bin`)
+          reached .keelokit/bin when the match sat in .keelokit;
+        - find's `-name` uses find/glibc fnmatch(3), which negates a bracket with `^` and takes POSIX classes
+          `[[:class:]]`; Python's fnmatch does neither, so `'[^x]in'` and `'[[:alpha:]][[:alpha:]][[:alpha:]]'` matched
+          `bin` for find but were judged "no protected name" and spared;
+        - a start at or above the root holds the root: a `-name` matching the project directory's name removed it all;
+        - `-okdir` never triggered the find reading (on main too), and runs its program once stdin answers `y`;
+        - and an everyday over-block the first head added: a find with no starting point now reads find's `.`, and
+          `-not -path …` was read as a branch, so `find -name dist -not -path '*/node_modules/*' -delete`, which main
+          let through, was refused; `!`/`-not` negates one primary, and only a negated -name, action or group matters;
+        - `git rm` with no pathspec removes the whole tree from where git runs, and `cd .claude` moved it there
+          (HARN-049 takes the redirect out, so the redirect form reached the pathspec check with none)."""
+        (self.repo / ".githooks").mkdir(exist_ok=True)
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        self.assert_refused([
+            # settings / registry / state / git internals by -name
+            "find . -name settings.json -delete", "find . -name settings.local.json -delete",
+            "find . -iname SETTINGS.JSON -delete", "find . -name settings.json -exec cp f.txt {} \\;",
+            "find . -name settings.json -exec rm {} +", "find . -name settings.json -exec truncate -s0 {} +",
+            "find . -name .claude -type d -exec rm -rf {} +", "find -L . -name settings.local.json -mtime -1 -delete",
+            "find . -name guard-allow.toml -delete", "find . -name state.toml -delete",
+            "find . -name config -path './.git/*' -exec sed -i /hooksPath/d {} +",
+            # -execdir / -okdir cwd
+            "find . -name critical.toml -execdir rm -rf bin \\;", "find . -name state.toml -execdir rm -rf bin \\;",
+            "find . -type f -name h.md -execdir rm -rf ../bin \\;",
+            # glob dialect
+            "find . -name '[^x]in' -exec rm -rf {} +",
+            "find . -name '[[:alpha:]][[:alpha:]][[:alpha:]]' -exec rm -rf {} +",
+            "find . -name 'bi[[:alpha:]]' -exec rm -rf {} +", "find -H . -name '[^x]in' -exec rm -rf {} \\;",
+            # a start at or above the root: a -name matching the project directory's own name
+            f"find .. -name {self.repo.name} -exec rm -rf {{}} +", f"find $PWD -name {self.repo.name} -exec rm -rf {{}} +",
+            f"find ~+ -name {self.repo.name} -exec rm -rf {{}} +",
+            f'find "$(pwd)" -name {self.repo.name} -exec rm -rf {{}} +',
+            f"find .. -maxdepth 1 -name {self.repo.name} -exec mv {{}} ../gone \\;",
+            # -okdir (runs like -execdir once stdin answers y), and a find with no starting point
+            "find . -name bin -okdir rm -rf {} \\; <<< y", "yes | find . -name critical.toml -okdir rm -rf bin \\;",
+            "sudo find -name settings.json -delete", "find -O3 -name settings.json -delete",
+            "bash -c \"find . -name settings.json -delete\"", "command find . -name .claude -exec rm -rf {} +",
+            # a negation: a negated -name spares nothing, a negated action or group is a branch
+            "find . -not -name '.*' -name settings.json -delete", "find . -name x -not -exec rm -rf .keelokit \\;",
+            "find . -name '*.pyc' ! ! -name x -delete", "find . -not \\( -name a -o -name b \\) -delete",
+            "find -not -path '*/node_modules/*' -delete", "find . -name bin -not -path './src/*' -exec rm -rf {} +",
+            # git rm with no pathspec after a cd into .claude
+            "cd .claude && git rm -r 2>/dev/null", "cd .claude && git rm -r 2>/tmp/out",
+            "cd .claude && git rm -r -q 2>/dev/null", "cd .claude && git rm -r",
+        ])
+        # the everyday shapes next to them keep passing (the fixes only tighten)
+        self.assert_allowed([
+            "find . -name '*.pyc' -delete", "find . -name __pycache__ -type d -exec rm -rf {} +",
+            "find . -name '*.json' -exec grep -l hooks {} +", "find . -name '*.pyc' -execdir rm {} \\;",
+            "find . -name '[a-z]*.log' -delete", "git rm old.txt 2>/dev/null", "git rm -q --cached a.txt >/dev/null 2>&1",
+            "cd src && git rm a.txt 2>/dev/null", "find $PWD -name '*.log' -delete", "find .. -name '*.pyc' -delete",
+            "find . -name '*.pyc' -okdir rm {} \\;",
+            # no starting point with a negated primary: main let these through, the first head refused them
+            "find -name dist -not -path '*/node_modules/*' -print -delete 2>&1 | tail -5",
+            "find -depth -name __pycache__ -not -path '*/node_modules/*' -execdir rm -rf {} + 2>/dev/null",
+            "find -type f -name build -not -path '*/node_modules/*' -execdir rm -f {} \\; >/dev/null 2>&1",
+            "find . -name '*.pyc' -not -name keep.pyc -delete", "find . -not -type d -name '*.log' -delete",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()
