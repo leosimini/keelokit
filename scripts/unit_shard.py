@@ -44,7 +44,9 @@ PATTERN = "test_*.py"
 # HARN-040, 30 s alone after its round 4; test_guard_location 2026-12-06 for HARN-041, 83 s alone after its round 9;
 # test_guard_comments 2026-12-08 for HARN-046, 98 s alone after its round 4; test_guard_hidden_lines 2026-12-08 for
 # HARN-047, 53 s alone after its round 5; test_guard_split 2026-12-10 for HARN-048, 76 s alone after its round 6;
-# rounded up for CI).
+# test_guard_redirections 2026-12-11 for HARN-049, 105 s alone after its round 3; rounded up for CI; then after its
+# round 6 at what CI took, 167 s, where alone two at a time it scaled to 100 s: its bash oracle runs slower on CI's
+# runner, and at 110 its shard's tests took 371 s in CI).
 SECONDS = {
     "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 97, "test_breaker": 88, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 233, "test_run_local": 105, "test_guard": 259, "test_guard_settings": 124,
     "test_verify": 80, "test_dashboard": 106, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
@@ -57,6 +59,7 @@ SECONDS = {
     "test_planning_audits": 0.5, "test_guard_trusted": 92,
     "test_guard_continuations": 25, "test_guard_expansions": 35, "test_guard_location": 85,
     "test_guard_comments": 100, "test_guard_hidden_lines": 55, "test_guard_split": 80,
+    "test_guard_redirections": 170,
 }
 
 

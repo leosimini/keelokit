@@ -204,16 +204,22 @@ TAMPER = [
     (r"continue-on-error:\s*(?i:['\"]?(?:true\b|\$\{\{\s*true\s*\}\}))", "continue-on-error in CI"),
 ]
 # git's own options come before the subcommand, and -C, -c and these long ones take the next word
-# as their value (`git -C dir commit -n`). A value may be quoted ('' by now) or hold `\ `.
-GIT_VALUE = r"(?:\\.|[^\s\\])+"
+# as their value (`git -C dir commit -n`). A value may be quoted ('' by now) or hold `\ `; it runs to the next blank
+# (possessive, HARN-049: only a blank ever followed it, and now a redirection may follow it glued).
+GIT_VALUE = r"(?:\\.|[^\s\\])++"
 # ESC-279: an option that takes the next word is never also read as a bare `-word` (the look-ahead), so each option
 # has one reading and a command that doesn't match fails in linear time (`git -C -C -C …` took minutes).
 GIT_TAKES = r"(?:[Cc]|-(?:git-dir|work-tree|namespace|config-env|attr-source))"  # after the option's first dash
-GIT = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE})*?\s+"
+# HARN-049: a redirection there is read through too, with its target (`git 2>&1 push`, `git>|f -C d push`): bash
+# takes it out of git's words wherever it stands. Each piece is possessive and starts unlike the others, so a line of
+# them that names no subcommand still fails in linear time (ESC-279).
+GIT_REDIRECT = r"(?:\s++(?:[0-9]++|\{\w+\}|&)?+|&?+)[<>]++[&|]?+\s*+(?:\\.|[^\s\\<>;&|()])*+"
+GIT = rf"\bgit(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT_REDIRECT})*?\s+"
 # The rest of that git command: up to a shell separator, or `--`, after which come paths.
 # A redirection (`2>&1`, `>>`) is read through, as one token (possessive: one reading), so a flag after it is still
-# this command's (ESC-300).
-GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:[<>]++&?+|[^|;&\n<>]))*"
+# this command's (ESC-300); HARN-049: the clobber `>|`, `&>` and `&>>` too, whose `|` or `&` is no separator.
+# HARN-049 round 4: and a target `--` with it (`git push > -- --force`: the `--` is the file, no end of options)
+GIT_ARGS = r"(?:(?!\s--(?![^\s;&|]))(?:&?+[<>]++[&|]?+(?:[ \t]*+--(?![^\s;&|]))?+|[^|;&\n<>]))*"
 # A short-option bundle ends at the token's end (-nm"msg" is emptied to -nm'').
 BUNDLE_END = r"(?![^\s;&|<>()])"
 GIT_NO_HOOKS = [
@@ -241,6 +247,59 @@ GIT_NO_HOOKS = [
 # What a pattern above can't match without: a text that lacks it is not searched, so a line of many `commit` words
 # and no `-…n` flag costs no scan per word (HARN-039 round 1; the scan is the same where the flag is there).
 GIT_NO_HOOKS_NEEDS = {"QA-2: `commit -n` skips the git hooks": re.compile(r"\s-[aeiopqsvz]*n")}
+_GIT_ARGS = re.compile(GIT_ARGS)
+# One piece of the run of git's own options and redirections after a `git` (GIT's loop: each piece has one reading).
+GIT_PIECE = rf"(?:\s+(?:-{GIT_TAKES}\s+|-(?!{GIT_TAKES}(?:\s|$))){GIT_VALUE}|{GIT_REDIRECT})"
+
+
+@functools.lru_cache(maxsize=64)
+def _git_rule_parts(pattern: str) -> tuple | None:
+    """A pattern that starts with GIT: its flags' `git` and option run, the pattern itself, and, where it reads
+    GIT_ARGS, the pattern cut there (the git command it names, and the rest)."""
+    flags = "(?i)" if pattern.startswith("(?i)") else ""
+    if not pattern[len(flags):].startswith(GIT):
+        return None
+    cut = None
+    if GIT_ARGS in pattern:
+        head, body = pattern.split(GIT_ARGS, 1)
+        cut = (re.compile(head), re.compile(flags + GIT_ARGS + body))
+    return re.compile(flags + r"\bgit"), re.compile(flags + GIT_PIECE), re.compile(pattern), cut
+
+
+def git_rule_search(pattern: str, text: str) -> bool:
+    """Whether re.search(pattern, text) finds a match, for a pattern that starts with GIT, in linear time on a long
+    segment of many git commands (HARN-049: `git push x git push x …` was quadratic, each git's arguments scanned to
+    the segment's end, and widening GIT_ARGS over `>|` made more lines so; round 2: and `git>git>…`, each git's
+    options and redirections scanned to the run's end). A `git` whose name ends where a piece of an earlier one's run
+    ended, that earlier one having matched nothing, is skipped, and so is one whose name ends inside the arguments of
+    such an earlier one: both read the same pieces from there on (each piece has one reading), so every place the rest
+    of the pattern could start from it is one it could start from the earlier one. (Round 3: only at a piece's end; a
+    `git` glued inside an option's value, `-C dir-git>`, reads pieces of its own from there and is judged.)"""
+    parts = _git_rule_parts(pattern)
+    if parts is None:
+        return re.search(pattern, text) is not None
+    gits, piece, whole, cut = parts
+    bounds: set[int] = set()  # where a piece of a run that matched nothing ended
+    args_end = -1
+    for g in gits.finditer(text):
+        s = g.start()
+        if g.end() in bounds:
+            continue
+        if cut is None:
+            if whole.match(text, s):
+                return True
+        elif (m := cut[0].match(text, s)) and m.end() > args_end:
+            if cut[1].match(text, m.end()):
+                return True
+            args_end = max(args_end, _GIT_ARGS.match(text, m.end()).end())
+        pos = g.end()
+        while (p := piece.match(text, pos)) and pos not in bounds:
+            bounds.add(pos)
+            pos = p.end()
+        bounds.add(pos)
+    return False
+
+
 WRITE_CMD = re.compile(r"(>>?|\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\btruncate\b|\brm\b|\btouch\b|\bln\b|\bdd\b)")
 
 
@@ -1379,9 +1438,12 @@ def config_problem(cmd: str) -> str | None:
                 pairs.append(w[len("--config-env="):].partition("=")[::2])
         if "config" in words and any(Path(w).name == "git" for w in words[:words.index("config")]) and \
                 not any(w in ("--get", "--get-all", "--get-regexp", "--list", "-l") for w in words):
-            rest = [w for w in words[words.index("config") + 1:] if not w.startswith("-")]
-            if rest:
-                pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
+            after = words[words.index("config") + 1:]
+            # (HARN-049: and with the redirections bash takes out of git's words skipped, `git config >|f alias.x …`)
+            for kept in dict.fromkeys((tuple(after), tuple(without_redirects(after)))):
+                rest = [w for w in kept if not w.startswith("-")]
+                if rest:
+                    pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
         if "config" in words and any(w in ("--remove-section", "--rename-section") for w in words):
             section = next((w for w in words[words.index("config") + 1:] if not w.startswith("-")), "")
             if section.lower() == "core":
@@ -1445,7 +1507,10 @@ def runs_hooked_git(segment: str, depth: int = 0) -> bool:
             return True
         i += 1
         if "git" in names:
-            while i < len(words) and words[i].startswith("-"):
+            while i < len(words) and (words[i].startswith("-") or REDIRECT_OP.match(words[i])):
+                if m := REDIRECT_OP.match(words[i]):  # HARN-049: a redirection, and its target when apart
+                    i += 2 if m.end() == len(words[i]) else 1
+                    continue
                 i += 2 if words[i] in GIT_OPTION_TAKES else 1
             if i < len(words) and any(n in HOOKED_GIT for n in parts(words[i])):
                 return True
@@ -1738,6 +1803,615 @@ def line_heredoc_join(cmd: str) -> str:
 
 
 REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
+# A redirection word (`2>&1`, `>|f`, `&>>f`, `{fd}>f`), its target glued or not, for the word-based git readers.
+REDIRECT_OP = re.compile(r"(?:[0-9]*|\{\w+\}|&)[<>]+[&|]?")
+PLAIN_REDIRECT_OP = re.compile(r"(?:[0-9]*|&)[<>]+[&|]?")  # (no `{name}`: a brace keeps each reader's own rule)
+
+
+def without_redirects(words: list[str]) -> list[str]:
+    """HARN-049: git's words with each redirection (past_redirect, `{name}>` too) taken out, as bash takes them out."""
+    out, i = [], 0
+    while i < len(words):
+        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True)):
+            i = j
+            continue
+        out.append(words[i])
+        i += 1
+    return out
+
+
+def past_redirect(words: list[str], i: int, braces: bool = False, pieces: bool = False) -> int | None:
+    """HARN-049: where git's words go on past the redirection at words[i] (its target too, when apart, and with
+    `pieces` the pieces with_pieces added after it), or None when words[i] is none: bash takes it out of git's words,
+    so a reader of git's options and subcommand skips it. (Each reader stopped there before, at a word no subcommand:
+    never looser.) A `{name}>` one only with `braces`, for a reader that adds this reading to its own. (Round 1: the
+    pieces only where with_pieces made them: a plain next word equal to a glued target is a word of its own.)"""
+    w = words[i]
+    m = (REDIRECT_OP if braces else PLAIN_REDIRECT_OP).match(w)
+    if not m or ("{" in w and not braces):
+        return None
+    j = i + 1
+    for piece in (p for p in re.split(r"[()<>;&|`{}]", w) if p and pieces):
+        if j < len(words) and words[j] == piece:
+            j += 1
+        else:
+            break
+    # (round 4: an operator whose target stands apart past its own pieces, `2>` then `2` then the target)
+    return j + 1 if m.end() == len(w) else j
+
+# HARN-049: what makes the word readers (shlex) read a redirection otherwise than bash: an operator glued to the word
+# before it (`rm>f`, `git>|f`; bash ends the word there unless it is all digits, an fd), a target holding a quote, an
+# escape or an expansion anywhere (`>|'a b'` is one word to shlex, and a word holding a blank is dropped; round 3:
+# `>o$(true)`), a duplication whose word starts with `-`, a redirection right after a git option that takes a value
+# (round 1: `git -C 2>&1 . push`).
+REDIRECT_GATE = re.compile(r"<<-[ \t]|[^\s0-9<>&|;(){}][<>]|[^\s<>&|;(){}]&>|[<>][&|]?[ \t]*[^\s;&|()<>'\"\\$`]*+['\"\\$`]"
+                           r"|(?<![&\\])[<>]&[ \t]*-"
+                           rf"|\s-{GIT_TAKES}[ \t]*(?:[0-9]+|\{{\w+\}}|&)?[<>]")
+REDIRECT_OPS = ("&>>", "&>", "<<<", "<<-", "<<", "<>", ">>", ">|", ">&", "<&", ">", "<")
+
+
+def quoted_end(text: str, i: int) -> int:
+    """Where the quote, escape or expansion that starts at text[i] ends (one past it), roughly as bash ends it: an
+    escape, '…', $'…', "…" (escapes skipped), `…`, ${…} and $(…) (nesting counted, quotes skipped); else i + 1."""
+    n = len(text)
+    if text[i] == "\\":
+        return min(i + 2, n)
+    if text[i] == "'":
+        j = text.find("'", i + 1)
+        return n if j < 0 else j + 1
+    if text.startswith("$'", i):
+        j = i + 2
+        while j < n and text[j] != "'":
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text[i] == "`":
+        j = i + 1
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text[i] == '"':  # (round 4: its substitutions nest, `"$(echo ")")"`, as bash reads them)
+        j = i + 1
+        while j < n and text[j] != '"':
+            if text[j] == "`" or text.startswith(("$(", "${"), j):
+                j = quoted_end(text, j)
+            else:
+                j += 2 if text[j] == "\\" else 1
+        return min(j + 1, n)
+    if text.startswith(("$(", "${"), i):
+        opener, closer = text[i + 1], ")" if text[i + 1] == "(" else "}"
+        depth, j = 1, i + 2
+        while j < n and depth:
+            c = text[j]
+            if c in "\\'\"`" or text.startswith("$'", j):
+                j = quoted_end(text, j)
+                continue
+            depth += (c == opener) - (c == closer)
+            j += 1
+        return j
+    return i + 1
+
+
+# HARN-049 round 4: a git option that takes the next word as its value, at the end of the text read so far (with the fd
+# number or `{name}` of a redirection glued to what follows)
+GIT_TAKES_END = re.compile(rf"(?:^|\s)-{GIT_TAKES}[ \t]*(?:[0-9]+|\{{\w+\}})?$")
+
+
+def arith_closed(text: str, k: int, d: int) -> bool:
+    """HARN-049 round 4: whether the arithmetic frame read at text[k], `d` plain parentheses open in it, ends with
+    `))` (real arithmetic, as bash tries it first) rather than a lone `)` (a subshell); an unclosed one counts as
+    arithmetic (bash runs none of it)."""
+    n = len(text)
+    while k < n:
+        c = text[k]
+        if c in "\\'\"`" or text.startswith(("$'", "$(", "${"), k):
+            k = quoted_end(text, k)
+            continue
+        if c == "(":
+            d += 1
+        elif c == ")":
+            if not d:
+                return text.startswith("))", k)
+            d -= 1
+        k += 1
+    return True
+
+
+def heredoc_delimiter(word: str) -> str:
+    """HARN-049 round 5: a heredoc's delimiter as bash takes it from its word, quotes removed and what they hold kept:
+    `'E'"'"` is E', `"E\\\\"` is E\\, `"\\E"` is \\E, `$'\\x45'` is E (round 4 dropped every quote and backslash)."""
+    out, i, n = [], 0, len(word)
+    while i < n:
+        c = word[i]
+        if c == "\\":
+            out.append("" if word[i + 1:i + 2] == "\n" else word[i + 1:i + 2])
+            i += 2
+        elif c == "'":
+            j = word.find("'", i + 1)
+            j = n if j < 0 else j
+            out.append(word[i + 1:j])
+            i = j + 1
+        elif word.startswith("$'", i):
+            j = quoted_end(word, i)
+            out.append(ansi_c(word[i + 2:j - 1 if j > i + 2 and word[j - 1] == "'" else j]))
+            i = j
+        elif c == '"' or word.startswith('$"', i):
+            i += 2 if c == "$" else 1
+            while i < n and word[i] != '"':
+                if word[i] == "\\" and word[i + 1:i + 2] in ('"', "\\", "$", "`", "\n"):
+                    out.append("" if word[i + 1] == "\n" else word[i + 1])
+                    i += 2
+                else:
+                    out.append(word[i])
+                    i += 1
+            i += 1
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+# HARN-049 round 9: the words bash reads as reserved where a command begins (`case` apart)
+BASH_RESERVED = ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time", "coproc", "function")
+# HARN-049 round 5: a heredoc's delimiter word, quotes and all (no here-string's)
+HEREDOC_OP = re.compile(r"(?<!<)<<(?!<)")
+HEREDOC_WORD = re.compile(r"""(?<!<)<<(?!<)-?[ \t]*((?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|[^\s;&|()<>'"\\])+)""")
+
+
+def exact_differs(text: str) -> bool:
+    """HARN-049 round 5: whether redirections_read's exact reading can differ from its other one: `$[`, a `((` and a `#`,
+    a `)` after a `<<` on its line (a substitution's unterminated heredoc), or a delimiter whose quotes the other
+    reading removes otherwise than bash or that holds what GIT_REDIRECT stops at (`$(…)`, a quoted blank), or a
+    `<<-` apart from its word (GIT_REDIRECT reads `<<` and `-`), or an escaped backquote. (Linear: a line is searched once for its first heredoc.)"""
+    return "$[" in text or ("((" in text and "#" in text) or "=~" in text or re.search(r"\w\[", text) is not None or ("=(" in text and "[" in text) or \
+        re.search(r"<<-[ \t]", text) is not None or "\\`" in text or \
+        any((m := HEREDOC_OP.search(line)) and ")" in line[m.end():] for line in text.split("\n") if "<<" in line) or \
+        any(heredoc_delimiter(w) != re.sub(r"['\"\\]", "", w) or re.search(r"[^\w.\-'\"\\]", w)
+            for w in HEREDOC_WORD.findall(text)) or \
+        early_body_end(text)
+
+
+def early_body_end(text: str) -> bool:
+    """HARN-049 round 5: whether a line starts with a heredoc's delimiter and holds a parenthesis, where bash 5.2 ends a
+    substitution's heredoc body early and runs the rest of the line (`x=$(cat <<E` … `E); …`). Linear in the lines: each
+    is looked up once per delimiter length."""
+    delims = {heredoc_delimiter(w) for w in HEREDOC_WORD.findall(text)} - {""}
+    sizes = {len(d) for d in delims}
+    return any(any(line.lstrip("\t")[:k] in delims for k in sizes)
+               for line in text.split("\n") if "(" in line or ")" in line) if delims else False
+
+
+def redirections_read(text: str, exact: bool | str = False, parts: list[str] | None = None,
+                      dropped: list[bool] | None = None) -> str:
+    """HARN-049: the text with each redirection taken out of the words as bash takes it out, for the readers that
+    split words without knowing redirections: the operator, its fd number or `{name}`, and its target read as one
+    shell word (quotes, escapes and expansions in it) are a blank (`rm>f -rf x` → `rm  -rf x`, `git -C 2>&1 . push`
+    → `git -C  . push`), and a duplication's word that starts with `-` is the close, taken out, and the word after it
+    (`>&---force` → ` --force`). A heredoc's operator and delimiter, a process substitution and
+    the text inside quotes are kept, and the commands inside a substitution are read the same way. (Round 1: taken
+    out, not written `_`, so a redirection between an option and its value hides neither.) Round 2: a heredoc's body
+    and a comment are copied as written (a quote in them opened nothing for bash, but did here, and hid every later
+    redirection), so are the operators inside `${…}`, and a target holding a substitution is also read on a line of
+    its own at the end (`: <target>`), its commands judged. Round 3: a target across lines is taken out too, a
+    heredoc's body starts at a newline of the frame it was opened in and only where its delimiter line comes, and
+    arithmetic is read as commands (a `$((` bash reads as subshells is one). Round 5, `exact` (a reading of its own,
+    added to the other): a substitution's unterminated heredoc takes its body from the lines after it (`x=$(cat <<E)`),
+    a delimiter is the word bash makes of it (`<<'E'"'"` is E'), a `#` in real arithmetic is no comment (`(( a # it's
+    ))` quotes on, as bash's matching does), and `$[…]` is read like `${…}`."""
+    out: list[str] = []
+    # "cmd" (commands: the top, `$(…)`, `<(…)`), "`" (backquoted commands), '"' (double quotes), "{" (a `${…}`),
+    # "a" (arithmetic, `$((…))` and `((…))`)
+    stack = ["cmd"]
+    depth = [0]  # the plain `(` (or `{` in a "{" frame) open in each frame that a close closes first
+    word = [""]  # the current word's text so far, per frame
+    pending: list[tuple[str, bool, int]] = []  # heredocs whose bodies start at the next line: delimiter, tabs, frame
+    targets: list[str] = []  # targets holding a substitution
+    moved: list[str] = []  # (round 4) heredocs between a git option and its value, written at their line's end
+    resolved: list[str] = []  # (round 4) backquoted commands with their escapes resolved, read at the end
+    renamed: dict[str, str] = {}  # (round 5, exact) heredoc delimiters written as a plain word
+    aopen: dict[int, int] = {}  # (round 5, exact) per arithmetic frame's level, where its inner `(` stands
+    closes: list[dict[int, int]] = []  # (round 5, exact) each `(`'s matching `)`, quotes skipped, no comment read
+    rx = [0]  # (round 6, exact) 1 after a `=~` word, 2 in the word after it (a `[[` regex)
+    ctx: list[list[bool]] = []  # (round 7, exact) per frame: the next word in command position, in a compound
+    # assignment `m=( … )`, in a `[[ … ]]`: bash reads `ident[…]` as a subscript only at a command's (or an
+    # assignment's) position and a `[` at a word's start only in a compound assignment, a `=~` regex only in `[[`
+
+    def word_end(w: str) -> None:  # (round 7, exact) what the word that ends leaves for the next one
+        if w and exact == "bash":
+            bash_word_end(w)
+        elif w:
+            if w == "[[" and ctx[-1][0]:
+                ctx[-1][2] = True
+            elif w == "]]":
+                ctx[-1][2] = False
+            name = ctx[-1][3] and re.fullmatch(r"[A-Za-z_]\w*", w) is not None  # (round 8) `coproc`'s NAME word
+            ctx[-1][3] = (w == "coproc")  # (round 8) the next word may be `coproc NAME`, still a command's position
+            ctx[-1][0] = ctx[-1][0] and (name or w in ("!", "{", "do", "then", "else", "elif", "if", "while", "until", "time", "coproc")
+                                         or re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S) is not None)
+    i, n = 0, len(text)
+
+    def bash_word_end(w: str) -> None:
+        """Round 9, the `bash` reading: where bash 5.2's lexer reads `name[` as a subscript (after a word at a command's
+        position, an assignment, a redirection there, `coproc`'s NAME whatever word it is, `time -p`/`--`, `function`'s
+        NAME), its states: "R" reserved words read, "N" after `coproc NAME` or `function NAME` (reserved words but
+        `time` read, no redirection list), "A" after an assignment (an assignment or a subscript only), "L" a
+        redirection list begun at "R" (likewise), False none; pending: "coproc", "time", "-p", "function", "case",
+        "case2" (its word), "pat" (a case pattern: no command until its `)`)."""
+        st, pend = ctx[-1][0], ctx[-1][3]
+        # (round 10: after `]]`, `((…))`, `}`, `fi`, `done`, `esac` bash reads reserved words: `if [[ 1 ]] then m[`)
+        closer = (w == "]]" and ctx[-1][2]) or w == "((x))" or (st in ("R", "N") and w in ("}", "fi", "done", "esac")) or \
+            (pend == "pat" and w == "esac")
+        if w == "[[" and st in ("R", "N"):
+            ctx[-1][2] = True
+        elif w == "]]":
+            ctx[-1][2] = False
+        new = False
+        if pend == "pat":
+            st, new = False, (False if w == "esac" else "pat")
+        elif pend == "function":
+            st = "N"
+        elif pend == "case":
+            st, new = False, "case2"
+        elif pend == "case2":
+            st, new = False, ("pat" if w == "in" else False)
+        elif pend == "for":  # (round 10: `for NAME`, `select NAME`, `for ((…))`: a `do` or `{` right after is reserved)
+            st, new = False, "for2"
+        elif pend == "for2" and w in ("do", "{"):
+            st = "R"
+        elif st in ("R", "N") and w in ("for", "select"):
+            st, new = False, "for"
+        elif st and re.match(r"[A-Za-z_]\w*(?:\[.*)?\+?=", w, re.S):
+            st = "A"
+        elif st == "R" and pend == "coproc" and (w not in BASH_RESERVED or w == "time"):
+            st = "N"  # (`coproc time …`: `time` is its NAME)
+        elif st == "R" and ((pend == "time" and w in ("-p", "--")) or (pend == "-p" and w == "--")):
+            new = "-p" if w == "-p" else False
+        elif st in ("R", "N") and w in BASH_RESERVED + ("case",) and not (st == "N" and w == "time"):
+            st = False if w in ("function", "case") else "R"
+            new = w if w in ("coproc", "time", "function", "case") else False
+        else:
+            st = False
+        if closer and not new:
+            st = "R"
+        ctx[-1][0], ctx[-1][3] = st, new
+
+    def pop() -> None:  # (round 4: and the heredocs opened in the frame closed: no later line is their body)
+        aopen.pop(len(stack), None)
+        closed = stack.pop()
+        depth.pop(), word.pop()
+        # (round 5, exact: but a substitution's unterminated heredoc takes its body from the next line read, in any
+        # frame, as bash 5 reads `x=$(cat <<E)` then the body: frame -1; arithmetic's own shift opens none)
+        keep = exact and closed not in ("a", "[")
+        if dropped is not None and closed not in ("a", "[") and any(p[2] > len(stack) for p in pending):
+            dropped.append(True)  # (round 6: a heredoc left pending by its substitution's close, whose `)` may stand on a
+            # later line than its `<<`, past a newline in quotes, backquotes, arithmetic or an inner substitution: the
+            # exact reading is made for it, as exact_differs's own `)`-on-its-line test misses it)
+        pending[:] = [p if p[2] <= len(stack) else (p[0], p[1], -1) for p in pending if keep or p[2] <= len(stack)]
+
+    def real_arith() -> bool:
+        """Round 5, exact: whether the arithmetic frame on top is real arithmetic: its inner `(` closes right before a
+        `)`, as bash tries it first (no comment in it, quotes skipped); an unclosed one counts (bash runs none of it).
+        In real arithmetic a `#` is no comment (`(( a # it's ))` quotes on to the next `'`); in a subshell it is."""
+        if not closes:
+            found, opened, k = {}, [], 0
+            while k < n:
+                ch = text[k]
+                if ch in "\\'\"`" or text.startswith(("$'", "${"), k):
+                    k = quoted_end(text, k)
+                    continue
+                if ch == "(":
+                    opened.append(k)
+                elif ch == ")" and opened:
+                    found[opened.pop()] = k
+                k += 1
+            closes.append(found)
+        end = closes[0].get(aopen.get(len(stack), -1))
+        return end is None or text.startswith("))", end)
+
+    def backquoted(i: int, dq: bool = False) -> tuple[str, int]:
+        """Round 4: a backquoted command ends at the next unescaped backquote, whatever quote or comment comes
+        before it (bash finds its end first, then reads it): its text read on its own, and where it ends. With its
+        escapes resolved as bash resolves them first (a backslash before a backslash, a backquote or a `$`, and before
+        `"` in double quotes), it is also read on a line of its own at the end, as the commands bash runs."""
+        j = i + 1
+        while j < n and text[j] != "`":
+            j += 2 if text[j] == "\\" else 1
+        j = min(j, n)
+        raw = text[i + 1:j]
+        if (inner := re.sub(r'\\([\\`$"])' if dq else r"\\([\\`$])", r"\1", raw)) != raw:
+            resolved.append(redirections_read(inner, exact, None, dropped))
+            if dropped is not None:  # (round 6: and for any escape bash resolves in backquotes, `\\` and `\$` (and
+                dropped.append(True)  # `\"` in double quotes) as well as exact_differs's escaped backquote)
+            if exact:  # (round 5: in place, the escapes kept would make the readers' quotes lose their place: its
+                raw = ""  # commands are read at the end, resolved, and in place in the other reading)
+        return "`" + redirections_read(raw, exact, None, dropped) + ("`" if j < n else ""), min(j + 1, n)
+
+    while i < n:
+        c, mode = text[i], stack[-1]
+        if exact:
+            del ctx[len(stack):]
+            while len(ctx) < len(stack):
+                ctx.append(["R" if exact == "bash" else True, False, False, False, False])
+        if mode == '"':
+            if c == "\\":
+                out.append(text[i:i + 2])
+                i += 2
+            elif c == '"':
+                pop()
+                out.append(c)
+                i += 1
+            elif c == "`":
+                read, i = backquoted(i, True)
+                out.append(read)
+            elif text.startswith(("$(", "${"), i):  # (round 4: a `${…}` too, its quotes nesting as bash reads them)
+                stack.append("cmd" if text[i + 1] == "(" else "{"), depth.append(0), word.append("")
+                out.append(text[i:i + 2])
+                i += 2
+            else:
+                out.append(c)
+                i += 1
+            continue
+        if c == "\\" or c == "'" or text.startswith("$'", i):
+            j = quoted_end(text, i)
+            out.append(text[i:j])
+            word[-1] += text[i:j]
+            i = j
+            continue
+        if c == '"':
+            word[-1] += c
+            stack.append('"'), depth.append(0), word.append("")
+            out.append(c)
+            i += 1
+            continue
+        if text.startswith("$((", i) or (text.startswith("((", i) and not word[-1] and mode in ("cmd", "`")):
+            k = 3 if c == "$" else 2
+            word[-1] += "((x))" if exact == "bash" and k == 2 else "x"  # (round 10: an arithmetic command, for the bash reading)
+            stack.append("a"), depth.append(0), word.append("")
+            aopen[len(stack)] = i + k - 1
+            out.append(text[i:i + k])
+            i += k
+            continue
+        if c == "`" and mode != "`":
+            word[-1] += "x"
+            read, i = backquoted(i)
+            out.append(read)
+            continue
+        if exact and exact != "flat" and c == "[" and mode in ("cmd", "`") and not ctx[-1][2] and \
+                ((ctx[-1][0] and re.fullmatch(r"[A-Za-z_]\w*", word[-1])) or (ctx[-1][1] and not word[-1])):
+            word[-1] += c  # (round 6, exact: an assignment's subscript, `m[ # ' ]=1`: no comment or operator in it, as
+            stack.append("["), depth.append(0), word.append("")  # bash reads it to its `]`)
+            out.append(c)
+            i += 1
+            continue
+        if text.startswith(("$(", "<(", ">(", "${"), i) or (exact and text.startswith("$[", i)) or \
+                (c == "`" and mode != "`"):
+            word[-1] += "x"  # (round 5, exact: and `$[…]`, old arithmetic: no comment, operator or heredoc in it either)
+            k = 1 if c == "`" else 2
+            stack.append({"`": "`", "$": {"{": "{", "[": "["}.get(text[i + 1], "cmd")}.get(c, "cmd"))
+            depth.append(0), word.append("")
+            out.append(text[i:i + k])
+            i += k
+            continue
+        if exact and rx[0] and ctx[-1][2] and c == "(" and mode in ("cmd", "`"):
+            rx[0] = 2  # (round 6, exact: a `[[ … =~ … ]]` regex's group, `( #' )`: no comment or operator in it, as
+            word[-1] += c  # bash reads it to its `)`)
+            stack.append("r"), depth.append(0), word.append("")
+            out.append(c)
+            i += 1
+            continue
+        if mode == "a" and c in "()":
+            if c == "(":
+                depth[-1] += 1
+            elif depth[-1]:
+                depth[-1] -= 1
+            elif text.startswith("))", i):
+                pop()
+                out.append("))")
+                i += 2
+                continue
+            else:  # (round 3: `$((cd .) && …)`: no arithmetic, a subshell in a substitution, as bash reads it)
+                stack[-1] = "cmd"
+                if exact:
+                    ctx[-1][0] = "R" if exact == "bash" else True
+            word[-1] = ""
+            out.append(c)
+            i += 1
+            continue
+        if (mode == "{" and c in "{}") or (mode == "[" and c in "[]") or (mode == "r" and c in "()"):
+            if c in "{[(":
+                depth[-1] += 1
+            elif depth[-1]:
+                depth[-1] -= 1
+            else:
+                pop()
+            out.append(c)
+            i += 1
+            continue
+        if (c == "`" and mode == "`") or (c == ")" and len(stack) > 1 and mode == "cmd" and not depth[-1]):
+            pop()
+            out.append(c)
+            i += 1
+            continue
+        if mode in ("{", "[", "r"):  # inside `${…}`, `<` and `>` and a `#` are no operators (round 3: arithmetic is read as
+            # commands, as a `$((` bash reads as subshells would be; an operator taken out of real arithmetic is harmless)
+            word[-1] += c
+            out.append(c)
+            i += 1
+            continue
+        if c == "#" and not word[-1] and not (exact and mode == "a" and real_arith()):  # a comment, to its line's end
+            j = text.find("\n", i)  # (round 2; round 5, exact: in real arithmetic none, and in a subshell to the end)
+            j = n if j < 0 else j
+            if mode == "a" and not exact and (k := text.find("))", i, j)) >= 0:
+                j = k  # (round 4: in arithmetic, no further than a `))` on its line: `(( 1 #)); rm>f …`)
+            out.append(text[i:j])
+            i = j
+            continue
+        if c in "<>" or text.startswith("&>", i):
+            op = next(o for o in REDIRECT_OPS if text.startswith(o, i))
+            w, start = word[-1], i
+            fd = bool(w) and re.fullmatch(r"[0-9]+|\{\w+\}", w) is not None
+            if exact and not fd:
+                word_end(w)
+            if exact == "bash":  # (round 9: a redirection list only where reserved words are read: `x=1 >f m[` is none)
+                ctx[-1][0] = "L" if ctx[-1][0] in ("R", "L") else False
+                ctx[-1][3] = False
+            i += len(op)
+            word[-1] = ""
+            if op in ("<<", "<<-"):  # a heredoc: its operator and delimiter kept, its body copied as written
+                j = i
+                while j < n and text[j] in " \t":
+                    j += 1
+                k = j
+                while k < n and text[k] not in " \t\n;&|()<>":
+                    k = quoted_end(text, k)
+                if k > j:  # (round 4: no delimiter, no heredoc: `(( x <<` then a newline is arithmetic)
+                    pending.append((heredoc_delimiter(text[j:k]) if exact else re.sub(r"['\"\\]", "", text[j:k]),
+                                    op == "<<-", len(stack)))
+                before, b = "", len(out)
+                while b and len(before) < 40:
+                    b -= 1
+                    before = out[b][-40:] + before
+                written = text[start:k]
+                if exact and k > j:  # (round 5: the operator glued to its word, a word GIT_REDIRECT reads: `git <<- E
+                    d = text[j:k]  # push`, `git <<$(x) push`, `<<'a b'`, as `<<-E`, `<<__x_`, `<<'a_b'`, and its
+                    if re.search(r"[^\w.\-'\"\\]", d):  # delimiter line so)
+                        renamed[heredoc_delimiter(d)] = d = re.sub(r"[^\w.-]", "_", heredoc_delimiter(d)) or "_"
+                        d = f"'{d}'" if re.search(r"['\"\\]", text[j:k]) else d
+                    written = text[start:start + len(op)] + d
+                if GIT_TAKES_END.search(before):  # (round 4: `git -C <<E . push -f`: the value is the word after it)
+                    if fd:
+                        del out[len(out) - len(w):]
+                    out.append(" ")
+                    moved.append(written)
+                    i = k
+                    continue
+                out.append(("" if fd or not w else " ") + written)
+                i = k
+                continue
+            j = i
+            while j < n and text[j] in " \t":
+                j += 1
+            if op.endswith("&") and j < n and text[j] == "-":
+                j += 1  # a close: the rest of its word is a word of its own
+            else:
+                k = j
+                # (round 1: a backquoted command's closing backquote ends the target, as bash ends it there)
+                while k < n and text[k] not in " \t\n;&|()<>" and not (text[k] == "`" and mode == "`"):
+                    k = quoted_end(text, k)
+                if any(x in text[j:k] for x in ("$(", "`", "<(", ">(")):
+                    targets.append(text[j:k])  # (round 2: its commands run as bash expands the name)
+                j = k
+            if fd:  # the fd number or `{name}` is the redirection's: taken out of the words with it
+                del out[len(out) - len(w):]
+            out.append(" ")  # (round 3: a target across lines too: one word to bash, whatever it holds)
+            i = j
+            continue
+        if c == "\n" and pending and pending[0][2] == len(stack) and mode == "a" and \
+                (real_arith() if exact else arith_closed(text, i, depth[-1])):  # (round 5, exact: once per frame)
+            pending[:] = [p for p in pending if p[2] < len(stack)]  # (round 4: a shift in real arithmetic, no heredoc)
+        if c == "\n" and pending and pending[0][2] in (len(stack), -1):
+            # the heredocs' bodies, each to its delimiter line, copied as written (round 2); round 3: only at a newline
+            # of the frame the heredoc was opened in (bash reads a substitution's lines first), and only where its
+            # delimiter line comes: otherwise the rest is read on as commands (`$[1<<2]`, a body ended by `E)`)
+            if moved:
+                out.append(" " + " ".join(moved))
+                moved.clear()
+            out.append(c)
+            i += 1
+            for delim, tabs, frame in pending:
+                end, j, cut = None, i, None
+                while j < n:
+                    k = text.find("\n", j)
+                    k = n if k < 0 else k + 1
+                    line = text[j:k].rstrip("\n")
+                    if (line.lstrip("\t") if tabs else line) == delim:
+                        end = k
+                        break
+                    if exact and frame != 1 and delim and \
+                            (line.lstrip("\t") if tabs else line).startswith(delim) and ("(" in line or ")" in line):
+                        cut = j + len(line) - len(line.lstrip("\t") if tabs else line) + len(delim)
+                        break
+                    j = k
+                if cut is not None:
+                    # (round 5, exact: bash 5.2 ends a substitution's heredoc at a line that starts with its delimiter
+                    # and holds a parenthesis, before any delimiter line, and runs the rest of that line)
+                    out.append(text[i:cut] + "\n")
+                    i = cut
+                    break
+                if end is None:
+                    break
+                if delim in renamed:  # (round 5, exact: as its operator's word is written)
+                    t = len(line) - len(line.lstrip("\t")) if tabs else 0
+                    out.append(text[i:j + t] + renamed[delim] + text[j + len(line):end])
+                else:
+                    out.append(text[i:end])
+                i = end
+            pending.clear()
+            if exact and mode in ("cmd", "`"):
+                word_end(word[-1])
+                ctx[-1][0] = "R" if exact == "bash" else True
+                if exact == "bash" and ctx[-1][3] != "pat":
+                    ctx[-1][3] = False
+            word[-1] = ""
+            continue
+        if exact and mode in ("cmd", "`"):
+            rx[0] = 1 if c in " \t" and (word[-1] == "=~" or rx[0] == 1) else 2 if rx[0] and c not in " \t\n;&()" else 0
+            if not ctx[-1][2]:
+                rx[0] = 0  # (round 7: a regex only in `[[ … ]]`, where a `|` is in its word: `=~ a|( #' )`)
+        if exact == "bash" and mode in ("cmd", "`") and c in " \t\n;&|()" and not (c == "|" and rx[0] == 2):
+            if c == "(" and re.fullmatch(r"[A-Za-z_]\w*(?:\[.*\])?\+?=", word[-1], re.S):
+                ctx[-1][1], ctx[-1][4] = True, ("A" if ctx[-1][0] else False)  # (round 9: what it leaves after it)
+                ctx[-1][0], word[-1] = False, ""  # (no `name[` subscript inside it, a `[` at a word's start only)
+            elif c == ")" and ctx[-1][1]:
+                word_end(word[-1])
+                ctx[-1][0], ctx[-1][1] = ctx[-1][4], False
+            else:
+                word_end(word[-1])
+                if ctx[-1][3] == "pat":  # a case pattern: its `)` begins the arm's commands
+                    if c == ")":
+                        ctx[-1][0], ctx[-1][3] = "R", False
+                elif c == ";" and text.startswith((";;", ";&"), i):
+                    ctx[-1][0], ctx[-1][3] = False, "pat"  # (`;;`, `;&`, `;;&`: a pattern comes next)
+                elif c not in " \t":
+                    ctx[-1][0], ctx[-1][3] = "R", False
+        elif exact and mode in ("cmd", "`") and c in " \t\n;&|()" and not (c == "|" and rx[0] == 2):
+            if c == "(" and re.fullmatch(r"[A-Za-z_]\w*(?:\[.*\])?\+?=", word[-1], re.S):
+                ctx[-1][1] = True  # (round 7: a compound assignment, `declare -A m=([ # ' ]=1 …)`)
+                word[-1] = ""
+            else:
+                word_end(word[-1])
+                if c not in " \t":
+                    ctx[-1][0] = True
+                    ctx[-1][3] = False  # (round 8) a new command begins: no `coproc` NAME pending
+                if c == ")" and ctx[-1][1]:
+                    ctx[-1][1] = False
+        if c in " \t\n;&|()" and not (exact and c == "|" and rx[0] == 2 and mode in ("cmd", "`")):
+            if mode == "cmd" and len(stack) > 1:
+                depth[-1] += (c == "(") - (c == ")" and depth[-1] > 0)
+            word[-1] = ""
+        else:
+            word[-1] += c
+        out.append(c)
+        i += 1
+    if parts is not None:  # (round 5, exact: the backquoted commands' resolved readings apart, so that a quote in
+        parts += resolved  # one pairs with none before it: `echo `echo \\\`'`; echo $'\''` then a line)
+        resolved.clear()
+    return "".join(out) + "".join(" " + m for m in moved) + "".join("\n: " + redirections_read(t, exact, None, dropped) for t in targets) + \
+        "".join("\n" + r for r in resolved)
+
+
+def redirection_readings(text: str, parts: list[str]) -> list[str]:
+    """HARN-049 round 6: redirections_read's readings of a text: the other one, and the exact one where exact_differs
+    says it can differ, or the other one dropped a heredoc its substitution's close left pending (`x=$(cat <<E; echo "`
+    then `")` and the body: bash reads the body from the next line) or resolved a backslash in backquotes."""
+    dropped: list[bool] = []
+    out = [redirections_read(text, False, None, dropped)]
+    if dropped or exact_differs(text):
+        out.append(redirections_read(text, True, parts))
+        if "[" in text:  # (round 9: and with bash's own command positions, and with no subscript read)
+            out += [redirections_read(text, "bash", parts), redirections_read(text, "flat", parts)]
+    return out
+
+
 BUILT_WHY = ("QA-2: a setting whose name the shell builds ($…, `…`) can't be checked on a line that runs git's hooks "
              "(HARN-032); spell it out")
 
@@ -3307,7 +3981,10 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
     if any("{" in w for w in rest[:1]):
         return True  # a brace where git names its subcommand (round 11)
     i, n = 0, len(rest)  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < n and rest[i].startswith("-"):
+    while i < n and (rest[i].startswith("-") or past_redirect(rest, i, braces=True, pieces=True)):
+        if not rest[i].startswith("-"):  # (round 4: a `{name}` one too, `git --no-pager {v}>f clean -fdx`)
+            i = past_redirect(rest, i, braces=True, pieces=True)  # HARN-049: `git <f checkout …`
+            continue
         w = rest[i]
         if "{" in w or (w in GIT_OPTION_TAKES and n - i > 1 and "{" in rest[i + 1]) or \
                 (n - i > 1 and w in GIT_OPTION_TAKES and n - i > 2 and "{" in rest[i + 2]):
@@ -3520,7 +4197,11 @@ def ansi_c_command(segment: str) -> bool:
 
     def git_slot(rest: list[str]) -> bool:
         i = 0
-        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i]):
+        while i < len(rest) and (rest[i].startswith("-") or has_ansi(rest[i]) or "{" in rest[i] or
+                                 past_redirect(rest, i)):
+            if (j := past_redirect(rest, i)) and not rest[i].startswith("-") and not has_ansi(rest[i]):
+                i = j  # HARN-049
+                continue
             if has_ansi(rest[i]) or (rest[i] in GIT_OPTION_TAKES and i + 1 < len(rest) and has_ansi(rest[i + 1])):
                 return True
             i += 2 if rest[i] in GIT_OPTION_TAKES else 1
@@ -3917,11 +4598,18 @@ def inline_config_key_refused(segment: str) -> bool:
                     (config_key(key) or "").startswith("alias.") and value is not None and value not in ALIAS_SAFE)
                     for key, value in pairs):
                 return True  # read as git reads it, by the same list (the coordinator's call)
+    clean: set[int] = set()  # (HARN-049 round 3: where a scan that found nothing went: the rest from there is clean)
     for k, w in enumerate(raw):
         if not is_git_word(w):
             continue
-        j = k + 1
-        while j < len(raw) and raw[j].startswith("-"):
+        j, visited = k + 1, []
+        while j < len(raw) and (raw[j].startswith("-") or past_redirect(raw, j)):
+            if j in clean:  # a scan from j depends only on the words from j on: `git -C git -C …` stays linear
+                break
+            visited.append(j)
+            if not raw[j].startswith("-"):
+                j = past_redirect(raw, j)  # HARN-049
+                continue
             opt = raw[j]
             if opt in ("-c", "--config-env"):
                 setting = raw[j + 1] if j + 1 < len(raw) else ""
@@ -3937,6 +4625,7 @@ def inline_config_key_refused(segment: str) -> bool:
             key, eq, value = setting.partition("=")
             if not config_key_allowed(key, value if eq else None, env) or (env and not eq):
                 return True
+        clean.update(visited)
     return False
 
 
@@ -3960,7 +4649,10 @@ def guarded_git(args: list[str]) -> bool:
     """A git command whose subcommand writes the work tree (the ones git_restores_settings judges), or one whose
     subcommand a brace hides (round 11)."""
     i = 0  # an index, not a shrinking copy: a line of many options stays linear (ESC-279)
-    while i < len(args) and args[i].startswith("-"):
+    while i < len(args) and (args[i].startswith("-") or past_redirect(args, i, pieces=True)):
+        if not args[i].startswith("-"):
+            i = past_redirect(args, i, pieces=True)  # HARN-049
+            continue
         if "{" in args[i]:
             return True
         i += 2 if args[i] in GIT_OPTION_TAKES else 1
@@ -5285,7 +5977,7 @@ def hooks_bypassed(cmd: str) -> str | None:
     for pattern, why in GIT_NO_HOOKS:
         if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
             continue
-        if re.search(pattern, bare) or re.search(pattern, words_read):
+        if git_rule_search(pattern, bare) or git_rule_search(pattern, words_read):
             return why
     return None
 
@@ -6522,6 +7214,23 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
                         readings.append(text)
                         if reading in blanks:
                             blanks.add(text)
+    redirected: set[str] = set()  # (HARN-049 round 7) the readings redirections_read made
+    if REDIRECT_GATE.search(cmd):
+        before = len(readings)
+        # HARN-049: and with each redirection read as bash reads it (redirections_read): an operator glued to a word
+        # ends it, a target with quotes or a blank is one word, and a duplication's `-word` closes and leaves the word
+        # apart (bash runs `git push >&---force` as `git push --force`, and `rm>f -rf …` as rm); any refusal counts
+        try:
+            # (round 5: and the text as written, whose heredoc delimiter line may end in a backslash, `<<"E\\"`, that the
+            # joined readings join on into the next line, as bash never does; and each also read exactly, `exact`)
+            written = [cmd][:any(heredoc_delimiter(w).endswith("\\") for w in HEREDOC_WORD.findall(cmd))]
+            parts: list[str] = []
+            readings += [t for t in dict.fromkeys(t for r in dict.fromkeys((*readings, *written))
+                                                  for t in redirection_readings(r, parts)) if t not in readings]
+            readings += [t for t in dict.fromkeys(parts) if t not in readings]
+            redirected.update(readings[before:])
+        except RecursionError:
+            return SPLIT_WHY  # (round 2: targets nested past Python's depth, fail-closed)
     bares: set[str] = set()  # (R4: the bare readings and their cuts, for the array readings' long-line refusal)
     if "\\\n" in cmd:
         for text in (cmd, *([stateless(cmd, d) for d in (None, "word", "empty")] if EXPANDS.search(cmd) else [])):
@@ -6542,6 +7251,8 @@ def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
                                                   if "[" in reading or "((" in reading else [])
                 if EXTGLOB.search(reading):  # round 1: and with extended glob patterns read as bash reads them
                     modes += [("smart", True, False), (True, True, False)]
+            elif reading in redirected and ("[" in reading or "((" in reading):
+                modes += [(False, False, False), ("smart", False, False)]  # (HARN-049 round 7: as the written text's)
             for cut in (comments_cut(reading, 0, *mode) for mode in modes):
                 if cut not in readings:
                     readings.append(cut)
@@ -6634,13 +7345,13 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         allow = []  # no registered path is let through once the shell may be elsewhere
     for pattern in (rf"(?i){GIT}(?:-c\s+|--config-env[=\s]\s*)['\"]?keelokit\.allowtamper",
                     rf"(?i){GIT}config\b{GIT_ARGS}['\"]?keelokit\.allowtamper"):
-        if re.search(pattern, cmd):  # quoted spellings, which `bare` has emptied
+        if git_rule_search(pattern, cmd):  # quoted spellings, which `bare` has emptied
             return "QA-4: only a human may allow a skipped test or silenced check"
     words_read = dequoted(cmd)
     for pattern, why in GIT_NO_HOOKS:
         if (need := GIT_NO_HOOKS_NEEDS.get(why)) and not (need.search(bare) or need.search(words_read)):
             continue
-        if re.search(pattern, bare) or re.search(pattern, words_read):
+        if git_rule_search(pattern, bare) or git_rule_search(pattern, words_read):
             return why
     if alias_bypass(cmd):
         return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"
