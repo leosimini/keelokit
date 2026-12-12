@@ -339,5 +339,73 @@ class EverydayTest(unittest.TestCase):
             "cat .claude/settings.json > /tmp/settings.bak", "jq . .claude/settings.json > out.json 2>/dev/null",
         ])
 
+    def test_HARN_051_R3_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 3: shapes the round-2 fixes let through though they do the damage, each refused on
+        main b81bf0b (but the two whole-tree restores of `.claude`, which main let through too) and confirmed in bash 5
+        by the cold breaker, now refused again.
+        - what a find prints, written to a file another command may run (`> f; rm -rf $(cat f)`, `> f.sh; sh f.sh`),
+          to a process substitution, or with a substitution that hid the find (`rm -rf $(: ")"; find …)`);
+        - the shell moved by a cd spelled with quotes or a backslash, by eval, or by a command word it builds;
+        - a program's option naming the harness (`chmod --reference=… .githooks`, `cp -t.keelokit/bin {}`), holding
+          the match or reading a list of files (`xz --files={}`), sed handed the match as its script (`sed -i {} {}`
+          runs an `s…e` command), or any bare program name once the line sets PATH;
+        - pip's abbreviated or bundled target option (`--targ .`, `-qUt .`), git's pathspec magic (`:/:.keelokit`,
+          `:/!src`), a `>` glued inside an input redirection's word, a reader's target built by a substitution and
+          rg reading a config file that adds `--pre`."""
+        (self.repo / ".githooks").mkdir(exist_ok=True)
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        root = self.repo.name
+        self.assert_refused([
+            # what the find prints, run by another command on the line
+            "find . -name profile.toml -exec dirname {} \\; > f; rm -rf $(cat f)",
+            "find . -name profile.toml -exec dirname {} + > f && rm -rf $(<f)",
+            "find . -name profile.toml -exec dirname {} \\; | sort > f; rm -rf `cat f`",
+            "find . -name profile.toml -exec echo 'rm -rf \"$(dirname' {} ')\"' \\; > >(sh)",
+            "find . -name profile.toml -exec echo 'rm -rf .keelokit' \\; > f.sh; sh f.sh",
+            "find . -name profile.toml -exec echo 'rm -rf .keelokit' \\; > f.sh && chmod +x f.sh && ./f.sh",
+            "find . -name profile.toml -exec echo 'rm -rf .keelokit' \\; > f.sh; . ./f.sh",
+            "rm -rf $(: \")\"; find . -name profile.toml -exec dirname {} \\;)",
+            # the shell moved, however the cd is spelled
+            f"'cd' .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"\\cd .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"c''d .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"eval 'cd ..'; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"C=cd; $C .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"\"${{X:-cd}}\" .. && find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            # a program's options
+            "find . -name a.ts -exec chmod --reference={} .githooks \\;",
+            "find . -name a.ts -exec chmod --reference=src/a.ts .githooks \\;",
+            "find . -name a.ts -exec cp {} --target-directory=.keelokit/bin \\;",
+            "find . -name a.ts -exec cp -t.keelokit/bin {} \\;",
+            "find . -name list -exec xz --files={} \\;", "find . -name list -exec xz -T1 --files={} \\;",
+            "find src/.. -maxdepth 1 -name 'arfind*' -exec sed -i {} {} \\;",
+            "find src/.. -maxdepth 1 -name 'arfind*' -exec sed -i -e {} {} \\;",
+            "find src/.. -maxdepth 1 -name 'arfind*' -exec sed -n {} {} \\;",
+            "PATH=$PWD/t:$PATH find . -name bin -exec grep {} +",
+            "export PATH=$PWD/t:$PATH; find . -name bin -exec wc -l {} +",
+            # pip's abbreviations, git's pathspec magic, readers' redirections and targets, rg's config
+            "cd .claude && pip install -q --no-deps --upgrade --targ . ../x-1.0-py3-none-any.whl 2>/dev/null",
+            "cd .claude && pip install --ta . ../x-1.0-py3-none-any.whl", "cd .keelokit && pip3 install -qUt . ../x.whl",
+            "git rm -rqf ':/:.keelokit' 2>/dev/null", "git rm -rqf '::.keelokit' 2>/dev/null",
+            "git rm -rqf ':/!src' 2>/dev/null", "git checkout -- ':/.claude' 2>/dev/null",
+            "git restore ':(top).claude' 2>/dev/null",
+            "cd .claude; cat ../src/a.ts </dev/null>settings.json", "cd .claude; cat ../src/a.ts > `echo settings.json`",
+            "echo x > `echo .claude/settings.json`",
+            "printf -- '--pre=rm\\n' > c; RIPGREP_CONFIG_PATH=c rg x .claude/settings.json 2>/dev/null",
+        ])
+        # the everyday shapes next to them keep passing
+        self.assert_allowed([
+            "git rm --cached ':(glob)**/*.pyc'", "git rm -r --cached ':(glob)dir/**' 2>/dev/null",
+            "git rm --cached ':(icase)readme.md'", "cp .env.example backend.env", "cp .env.example config/app.env 2>/dev/null",
+            "find . -name '*.py' -exec grep -l x {} + > out.txt", "find . -name '*.log' -exec grep -l x {} + > out.txt; wc -l out.txt",
+            "find . -name '*.ts' -exec wc -l {} + > sizes.txt && sort -n sizes.txt | tail",
+            "find . -maxdepth 3 -name 'test_*.py' -exec head -3 {} \\; >/tmp/out.txt",
+            "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.md' -exec sed -i.bak 's/x/y/' {} \\;",
+            "find . -name '*.log' -exec xz {} +", "find . -name '*.ts' -exec chmod --reference=src/a.ts {} +",
+            "cd src && find . -name '*.ts' -exec grep -l foo {} +", "bash -c 'echo $(date) >> /tmp/log.txt'",
+            "sh -c 'rm -f $TMPDIR/x.lock' 2>/dev/null", "cd api && pip install -r requirements.txt",
+            "pip install --pre -U black", "cat .claude/settings.json > /tmp/settings.bak",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
