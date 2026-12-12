@@ -805,5 +805,93 @@ class CIRangeTest(unittest.TestCase):
         self.assertEqual(group[2], "${{ github.event_name == 'pull_request' }}")
         self.assertNotIn("FORCED", self.ci_job())  # rewrites are read from the graph, never from the event
 
+    # --- breaker round 3 ----------------------------------------------------------------------------------------
+    def crafted_merge(self, first: str, second: str, changes: dict[str, str | None]) -> str:
+        """A merge commit of `first` and `second` whose tree is `first`'s with `changes` (path -> text, None: gone),
+        written with plumbing as any client can write it (git's own merge writes no merge of a parent it has)."""
+        env = {**os.environ, "GIT_INDEX_FILE": str(self.repo / ".git/crafted-index")}
+        run = lambda *a, **kw: subprocess.run(["git", *a], cwd=self.repo, capture_output=True, text=True, env=env,
+                                              check=True, **kw).stdout.strip()
+        run("read-tree", first)
+        for path, text in changes.items():
+            if text is None:
+                run("update-index", "--force-remove", "--", path)
+            else:
+                blob = run("hash-object", "-w", "--stdin", input=text)
+                run("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        tree = run("write-tree")
+        return self.git("commit-tree", tree, "-p", first, "-p", second, "-m", "crafted merge")
+
+    def test_HARN_050_S2_a_merges_own_resolution_back_to_an_old_landed_copy_fails_even_undone(self):
+        """Round 3: a path the merge resolved itself (no clean 3-way result gives it) that equals an old landed
+        commit's copy, not main's now: a landed migration dropped, the person's correction row rolled back, a skip
+        the person removed brought back, each put right by a later commit. The pre-commit refuses each merge
+        (landed_same needs origin/main's tip to hold the copy): so does CI. A clean merge of main passes."""
+        fork = self.git("rev-parse", "main")
+        old_corrections = (self.repo / CORRECTIONS).read_text()
+        self.write(CORRECTIONS, old_corrections + "[[row]]\nstory = \"A-2\"\n")
+        self.write("src/z.test.ts", "describe('z', () => {\n" + SKIP + "})\n")
+        newer = MIGRATION.replace("0001_init", "0002_more")
+        self.write(newer, "select 2;\n")
+        with_skip = self.commit("the person's row and skip; a second migration")
+        self.write("src/z.test.ts", "describe('z', () => {\n})\n")
+        self.commit("the person removes the skip")
+        cases = {
+            "a landed migration dropped": ({newer: None}, {newer: "select 2;\n"}, fork, "DB-1"),
+            "the person's row rolled back": ({CORRECTIONS: old_corrections}, None, fork, "QA-4"),
+            "a removed skip brought back": ({"src/z.test.ts": "describe('z', () => {\n" + SKIP + "})\n"},
+                                            {"src/z.test.ts": "describe('z', () => {\n})\n"}, with_skip, "QA-4"),
+        }
+        for label, (bad, undo, landed, rule) in cases.items():
+            with self.subTest(label):
+                self.git("checkout", "-q", "-B", "feature", "main")
+                self.write("src/a.ts", "export const a = 1;\n")
+                work = self.commit("work")
+                merge = self.crafted_merge(work, landed, bad)
+                self.git("reset", "-q", "--hard", merge)
+                if undo is None:  # put right by a second merge of a landed commit, resolved to main's copy
+                    main_copy = self.git("show", f"main:{CORRECTIONS}") + "\n"
+                    self.git("reset", "-q", "--hard", self.crafted_merge(merge, with_skip, {CORRECTIONS: main_copy}))
+                else:
+                    for path, text in undo.items():
+                        self.write(path, text)
+                    self.commit("put right")
+                self.assertRefused(self.judge(), f"merge {merge[:12]}", rule)
+        with self.subTest("a clean merge of main's tip, then main moves on, passes"):
+            self.git("checkout", "-q", "-B", "feature", fork)
+            self.write("src/a.ts", "export const a = 1;\n")
+            self.commit("work")
+            self.git("merge", "-q", "--no-edit", "--no-ff", "main")
+            self.git("checkout", "-q", "main")
+            self.write("README.md", "hello again\n")
+            self.commit("main moves on")
+            self.git("checkout", "-q", "feature")
+            self.assertPasses(self.judge())
+
+    def test_HARN_050_S6_only_a_before_absent_from_the_clone_skips_a_push(self):
+        """Round 3 (N3): a push's BEFORE skips only when git says it is missing; one that names a blob or a tree, or
+        that git can't unpack (git answers "missing" with exit 0 and an error), fails the step."""
+        self.git("checkout", "-q", "main")
+        before = self.put_guard(None, "the guard")
+        self.write("src/a.ts", "export const a = 1;\n")
+        after = self.commit("ordinary")
+        blob = self.git("rev-parse", f"{after}:src/a.ts")
+        broken = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.repo, capture_output=True, text=True,
+                                input="an object git will fail to unpack\n", check=True).stdout.strip()
+        loose = self.repo / ".git/objects" / broken[:2] / broken[2:]
+        loose.chmod(0o644)
+        loose.write_bytes(b"not zlib data\n")
+        for label, name in {"a blob": blob, "a tree": self.git("rev-parse", f"{after}^{{tree}}"),
+                            "an object git can't unpack": broken}.items():
+            with self.subTest(label):
+                run = self.ci_step(EVENT="push", BEFORE=name, AFTER=after)
+                self.assertEqual(run.returncode, 1, run.stdout + run.stderr)
+                self.assertIn("::error title=Commit judge::", run.stdout)
+                self.assertNotIn("::notice", run.stdout)
+        with self.subTest("a commit is judged"):
+            run = self.ci_step(EVENT="push", BEFORE=before, AFTER=after)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            self.assertIn("Judged in", run.stdout)
+
 if __name__ == "__main__":
     unittest.main()
