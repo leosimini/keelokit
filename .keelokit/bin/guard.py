@@ -1326,6 +1326,7 @@ def command_tail(words: list[str]) -> list[str]:
 
 
 GLUED_END = re.compile(r"[)}&|;<>]")
+FIND_ACTIONS = ("-delete", "-exec", "-execdir", "-ok", "-okdir")  # a find's actions that may remove
 
 
 def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | None] | None = None) -> bool:
@@ -1345,8 +1346,10 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
         args = words[1:]
     elif name == "mv":
         args = mv_sources(words[1:])
-    elif name == "find" and any(w in ("-delete", "-exec", "-execdir", "-ok") or glued and
-                                GLUED_END.split(w, 1)[0] in ("-delete", "-exec", "-execdir", "-ok") for w in words):
+    # (HARN-051 R1 fix: and `-okdir`, which runs its program like `-execdir` once stdin answers `y`: `find . -name
+    # bin -okdir rm -rf {} \; <<< y` removed .keelokit/bin unseen, on main too)
+    elif name == "find" and any(w in FIND_ACTIONS or glued and GLUED_END.split(w, 1)[0] in FIND_ACTIONS
+                                for w in words):
         # HARN-051: a find that can't take .keelokit or its bin in (find_spared) judges only its programs' words
         # (and with no starting point, find's own `.`: `find -delete` removed the harness unseen on main)
         spared = find_spared(words)
@@ -1382,17 +1385,37 @@ FIND_READERS = {"grep", "egrep", "fgrep", "rg", "cat", "head", "tail", "wc", "ls
 
 
 def find_protected_names() -> set[str]:
-    """The names a find's `-name` may not match for find_spared: .keelokit, bin, .githooks, and what .keelokit/bin and
-    .githooks hold (a removal of the guard or a hook file by name; caches aside)."""
+    """The names a find's `-name` may not match for find_spared: every basename the guard protects, so a find that
+    matches one and removes or writes it is left to the rule (HARN-051 R1 fix). .keelokit, bin, .githooks and what
+    .keelokit/bin and .githooks hold (the guard or a hook); the registry and state.toml (protected_why); the ledger's
+    corrections file; Claude's settings and `.claude` (claude_settings/claude_dir); and git's internals (git_internal:
+    `.git`, `config`, `config.worktree`, `hooks`). Caches aside."""
     names = {".keelokit", "bin", ".githooks", "guard.py", "ledger.py", "doctor.py", "audit.py", "pre-commit",
              "pre-push", "commit-msg", "prepare-commit-msg", "pre-merge-commit", "pre-rebase", "post-checkout",
-             "post-merge", "pre-applypatch", "applypatch-msg", "pre-auto-gc", "post-rewrite", "reference-transaction"}
+             "post-merge", "pre-applypatch", "applypatch-msg", "pre-auto-gc", "post-rewrite", "reference-transaction",
+             Path(REGISTRY).name, Path(STATE).name, CORRECTIONS_NAME, ".claude", ".git", "config", "config.worktree",
+             "hooks"} | SETTINGS_NAMES
     for d in (ROOT / ".keelokit" / "bin", ROOT / ".githooks"):
         try:
             names.update(n for n in os.listdir(d) if not n.startswith("__"))
         except OSError:
             pass
     return names
+
+
+def name_may_match(pattern: str, names: set[str], fold) -> bool:
+    """HARN-051 R1 fix: whether find's `-name`/`-iname` pattern may match a protected name, with find's fnmatch(3)
+    glob, not Python's: glibc negates a bracket with `^` as well as `!` (`[^x]in` matches `bin`), and supports POSIX
+    classes `[[:alpha:]]` that Python's fnmatch does not. A pattern holding a POSIX class the guard can't evaluate is
+    read as a possible match; a `[^…]` negation is rewritten to Python's `[!…]` before matching (only ever widening
+    the match, so the find is spared no more than find itself would spare it)."""
+    if "[[:" in pattern:
+        return True
+    pat = pattern.replace("[^", "[!")
+    try:
+        return any(fnmatch.fnmatchcase(fold(x), fold(pat)) for x in names)
+    except re.error:
+        return True
 
 
 def find_starts(words: list[str], end: bool = False):
@@ -1415,7 +1438,8 @@ def find_spared(words: list[str]) -> list[str] | None:
     each later primary narrows). None: anything else, the find left to the rule as main read it (its starting point `.`
     holds .keelokit)."""
     starts, i, n = find_starts(words), find_starts(words, True), len(words)
-    keelokit = os.path.realpath(ROOT / ".keelokit")
+    keelokit, root = os.path.realpath(ROOT / ".keelokit"), os.path.realpath(ROOT)
+    extra: set[str] = set()  # (R1 fix) the names find gives the directories from a start down to the root
     for w in starts or ["."]:
         spelled = expand_word(w)
         if re.search(r"[$`*?\[\\{]", spelled) or harness_hit(w) or any(covers(w, d) for d in marker_dirs()) or \
@@ -1424,6 +1448,14 @@ def find_spared(words: list[str]) -> list[str] | None:
         real = os.path.realpath(spelled if posixpath.isabs(spelled) else str(ROOT / spelled))
         if real == keelokit or real.startswith(keelokit + "/"):
             return None
+        if real == root or root.startswith(real.rstrip("/") + "/"):
+            # HARN-051 R1 fix: a start at or above the root holds the root itself and every directory between: a
+            # `-name` matching one of their names (`find $PWD -name <project> -exec rm -rf {} +`, `find .. -name
+            # <project> …`) removes the whole project, .keelokit with it. The start's own name as find gives it
+            # (`.`, `..`, the root's basename for `$PWD`) and each directory below it down to the root are protected.
+            extra.add(posixpath.basename(posixpath.normpath(spelled)) or spelled)
+            extra.update(p for p in posixpath.relpath(root, real).split("/") if p != ".")
+            extra.update({ROOT.name, Path(root).name} if real == root and spelled not in (".", "./") else set())
     protected = None
     named = branched = removal = unsafe = False  # a -name that spares the harness seen; an operator; an action that
     ran: list[str] = []                          # may remove; one before any such -name
@@ -1432,16 +1464,22 @@ def find_spared(words: list[str]) -> list[str] | None:
         if w in ("-name", "-iname") and i + 1 < n:
             pattern = words[i + 1]
             if protected is None:
-                protected = find_protected_names()
+                protected = find_protected_names() | extra
             fold = (lambda s: s.lower()) if w == "-iname" else (lambda s: s)
-            if not re.search(r"[$`\\{]", pattern) and \
-                    not any(fnmatch.fnmatchcase(fold(x), fold(pattern)) for x in protected):
+            if not re.search(r"[$`\\{]", pattern) and not name_may_match(pattern, protected, fold):
                 named = True
             i += 2
         elif w in FIND_TAKES and i + 1 < n:
             i += 2
         elif w in FIND_FLAGS:
             i += 1
+        elif w in ("!", "-not") and i + 1 < n and words[i + 1] in ("-name", "-iname") and i + 2 < n:
+            i += 3  # HARN-051 R1 fix: a negated -name narrows the AND chain but spares nothing (`! -name x` is all else)
+        elif w in ("!", "-not") and i + 1 < n and words[i + 1] in FIND_TAKES and i + 2 < n:
+            i += 3  # (R1 fix: `-not -path '*/node_modules/*'` negates that one primary: still an AND chain, no branch)
+        elif w in ("!", "-not") and i + 1 < n and words[i + 1] in FIND_FLAGS - {"-prune", "-quit", "-print", "-print0",
+                                                                               "-ls"}:
+            i += 2  # (R1 fix: a negated test, `-not -empty`; a negated action or operator is read as a branch below)
         elif w in ("-o", "-or", "!", "-not", "(", ")", ","):
             branched, i = True, i + 1  # (a find that runs only readers may branch: nothing it runs removes)
         elif w == "-delete":
@@ -1455,6 +1493,14 @@ def find_spared(words: list[str]) -> list[str] | None:
             program = words[i + 1]
             if re.search(r"[$`]", program) or Path(program).name not in FIND_READERS:
                 removal, unsafe = True, unsafe or not named
+                # HARN-051 R1 fix: -execdir/-okdir run the program in each matched file's own directory, so a
+                # relative operand (`-execdir rm -rf bin`, `rm -rf ../bin`) reaches whatever sits beside the match,
+                # the harness among it; its path can't be resolved here, so the find is left to the rule. `{}` (the
+                # match, judged by the -name filter) and absolute operands (judged below as words) are read as before.
+                if w in ("-execdir", "-okdir") and \
+                        any(not a.startswith("-") and "{}" not in a and not posixpath.isabs(expand_word(a))
+                            for a in words[i + 2:end]):
+                    unsafe = True
             ran += words[i + 1:end]
             i = end + 1
         elif (j := past_redirect(words, i, braces=True, pieces=True)) and not w.startswith("-"):
@@ -4234,6 +4280,12 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
                 specs.append(w)
         if sub == "stash" and "--" not in tail and tail[:1] != ["push"]:
             return False
+        # HARN-051 R1 fix: a `git rm` with no pathspec removes the whole tree from where git runs; once the shell
+        # moved (cd, pushd, env -C), that directory may be .claude (`cd .claude && git rm -r`: it removed
+        # settings.json and settings.local.json), and the guard can't tell it from any other, so it is refused. (A
+        # redirection HARN-049 takes out is no pathspec, so the redirect form reached here with no spec too.)
+        if sub == "rm" and moved and not specs:
+            return True
         return from_file or any(covers_settings(spec, base, moved, whole=False) for spec in specs if not excludes(spec))
     if sub == "checkout" and not any(w in ("-b", "-B", "--orphan") for w in tail):
         if "--" in tail:

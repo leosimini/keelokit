@@ -49,7 +49,8 @@ Does NOT do:
 - Loosen any refusal of a shape that does the damage: each fix reads a narrower set of words as the ones that can do
   it (a find's `-name` filter before its actions, a redirection's target as what a redirection writes, git's own `-c`
   as config), and anything it doesn't read plainly is left to the rule as main read it.
-- Read a find joined with `-o`, `!` or parentheses that removes, a `-c` script that names git or is one expansion
+- Read a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test primary, that
+  removes, a `-c` script that names git or is one expansion
   (`bash -c "$S"`), an expansion with an operator (`${GIT_DIR:-x}`), or `git rev-parse --git-dir` in a substitution
   (see Known limitations).
 
@@ -134,6 +135,10 @@ The guard still only blocks or lets a call through (INV-002).
   name (.keelokit, bin, .githooks, the guard's and the hooks' file names, and what .keelokit/bin and .githooks hold);
   or only readers run, whatever the operators. Its programs' words are still judged as targets. A find with no
   starting point reads its own `.` (ESC-1249). ESC-1245.
+- A negated single primary is read as narrowing (round 1): `find . -name X -not -path … -exec rm -rf {} +` is read,
+  X still matching no protected name.
+- The protected names also hold the settings, the registry, state.toml, the corrections file, `.claude` and git's
+  internals (round 1).
 - plain_redirects_out in git_restores_settings: a redirection, its target and pieces are no pathspec, unless its words
   hold an expansion; the settings check on the raw words is unchanged. reader_targets: for a reader (SHELL_READERS)
   naming no writing program, only its redirections' targets are written (every word when a `>` is glued inside one).
@@ -148,9 +153,13 @@ The guard still only blocks or lets a call through (INV-002).
 - Speed: the corpus in about 6 s (main 5.4 s); the pathological `-c` lines of ESC-279 as main (a bounded look-back).
 
 ## Known limitations
-Still refused, as on main: a find joined with `-o`, `!` or parentheses that removes, a removing find with no `-name`
+Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
+primary, that removes, a removing find with no `-name`
 filter (`-empty -delete`), a non-reader program on a filter matching a guard file (`-name '*.py' -exec python3 …`),
 an expansion with an operator of a location variable (`${GIT_DIR:-x}`), `$(git rev-parse --git-dir)`, a `-c` script
 that names git or is one expansion (`bash -c "$S"`), `git clean -X` with a dry run, a JavaScript package manager's
 `install .` after a `cd` (CPY-1 keeps their names out of the guard), and reading a location variable on a line that
 runs a hook-running git (`echo "$GIT_DIR"; git commit`, test_guard_location's expectation kept).
+
+## Breaker rounds
+- Round 1 · head 4840e53a269003944416fb5089ef8012f0b6e5ab · 8 findings (find cleanups by name reaching the settings, the registry/state/git config, -execdir relative operands, bracket-class name patterns, a start at or above the root named as the project, git rm with no pathspec after cd, find-family fail-opens main shares, one over-block of a negated -path) · fixed in the commit that records this round
