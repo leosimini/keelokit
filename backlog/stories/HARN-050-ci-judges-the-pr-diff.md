@@ -24,8 +24,12 @@ Does NOT do:
   that needed it fails the check, and the person merges past it (their call, as with any red check). The failure
   says which rule failed and that only the person can merge past it; no approval channel in the repository opens it.
 - Block a push to main: the job judges `before..after` of a push to main too, but the push has landed; a failed run
-  on main only makes it visible. A push that created main (before all zeros) or rewrote it (forced, or before not in
-  after's history) is not judged, and the run says so in a notice.
+  on main only makes it visible. A push that created main (before all zeros) or rewrote it (before not in after's
+  history, read from the graph, never from the event) is not judged, and the run says so in a notice. A push whose
+  run never starts (`[skip ci]` in its message) is not judged either.
+- Excuse a merge of an entry the person revoked since: if the person removes a registry entry (or a delegating
+  approval table) on main after a branch merged the main commit that held it, that pull request's next run fails on
+  the earlier merge. That is fail-closed, and both pre-commits refuse the same merge.
 - Judge an octopus merge (more than two parents): it fails, asking for a chain of two-parent merges.
 - Change the template's CI (a follow-up story ships the job to generated projects).
 
@@ -91,5 +95,11 @@ The guard still only blocks or lets a commit through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 the CI time added measured, `Story: HARN-050` on the completing commit, its breaker rounds recorded below.
 
+## Notes
+- 3e8fd43 added the tests for the coordinator's design changes (push mode, the probe, octopus merges, S4) in the
+  feat commit instead of a `test(HARN-050)` commit; `doctor.py --scope HARN-050` flags it. Those tests are new cases,
+  and no existing case's expectation was weakened.
+
 ## Breaker rounds
 - Round 1 · head 2855e7c769c54dfba6f53235cb8d64388e64d8a3 · 4 findings (2 fail-opens in merges, 1 over-block on escapes.md, 1 pre-commit regression on .env exemptions) · fixed in the commit that records this round
+- Round 2 · head f7d838d52bd4e73c0cd347632e3136a3f414714f · 3 findings (2 fail-opens in merges of landed commits, 1 fail-open in push-run concurrency) · fixed in the commit that records this round

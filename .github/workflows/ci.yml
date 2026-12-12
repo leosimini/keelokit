@@ -7,8 +7,12 @@ on:
   push:
     branches: [main]
 
+# A pull request's newer run replaces its older one (it judges the whole range again). A push to main never waits in
+# the group: GitHub keeps one pending run per group and cancels it when another is queued, and the commit judge of a
+# cancelled push run judges nothing, while the next push's run judges only its own before..after (HARN-050, breaker
+# round 2).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -176,7 +180,6 @@ jobs:
           EVENT_BASE: ${{ github.event.pull_request.base.sha }}
           BEFORE: ${{ github.event.before }}
           AFTER: ${{ github.event.after }}
-          FORCED: ${{ github.event.forced }}
         run: |
           fail() { echo "::error title=Commit judge::$*"; exit 1; }
           skip() { echo "::notice title=Commit judge::$*"; exit 0; }
@@ -203,10 +206,16 @@ jobs:
               [ "${GITHUB_REF:-}" = refs/heads/main ] || fail "a push to '${GITHUB_REF:-}': only pushes to main are judged"
               oid "${BEFORE:-}" || skip "a push that created main (no commit before it): nothing to judge against"
               oid "${AFTER:-}" || fail "the push's new tip '${AFTER:-}' is not an object name"
-              [ "${FORCED:-}" != true ] || skip "a force push on main: the commits it dropped aren't judged, nor the ones it brings"
-              $git cat-file -e "$BEFORE^{commit}" 2>/dev/null && $git merge-base --is-ancestor "$BEFORE" "$AFTER" ||
-                skip "main before the push ($BEFORE) is not in the new tip's history (a force push): nothing judged"
               [ "$($git rev-parse --verify 'HEAD^{commit}')" = "$AFTER" ] || fail "the checkout is not the push's new tip $AFTER"
+              # Whether the push rewrote main is read from the graph, never from the event's `forced` (breaker round 2:
+              # a fast-forward reported forced would skip a range git can judge). Only "not an ancestor" skips; a git
+              # error fails.
+              $git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
+                skip "main before the push ($BEFORE) is not in this clone, so not in the new tip's history (a force push): nothing judged"
+              $git merge-base --is-ancestor "$BEFORE" "$AFTER" && ancestor=0 || ancestor=$?
+              [ "$ancestor" != 1 ] ||
+                skip "main before the push ($BEFORE) is not in the new tip's history (a force push): nothing judged"
+              [ "$ancestor" = 0 ] || fail "git can't say whether $BEFORE is in $AFTER's history (exit $ancestor)"
               base=$BEFORE
               head=$AFTER ;;
             *) fail "a '${EVENT:-}' run: only pull requests and pushes to main are judged" ;;

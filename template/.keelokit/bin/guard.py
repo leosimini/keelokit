@@ -8103,6 +8103,9 @@ def kind_of(mode: str) -> str:
 
 
 CI_RANGE: list[bool] = []  # [True] in `git-ci` (HARN-050): CI judges a pull request's commits
+# HARN-050 (breaker round 2): the paths the merge CI judges now against its first parent holds exactly as a landed
+# parent and the base do (main's own change, merged: landed_same's reading in CI); empty for every other listing.
+CI_LANDED: set[bytes] = set()
 JUDGED: list[Listing] = []  # HARN-050: the listing CI judges now (a commit against one parent), else the staged one
 
 
@@ -8312,8 +8315,8 @@ def landed_same(path: str, status: str = "M") -> bool:
     equal to the landed parent's entry and the tip's; a deletion (`D`) counts only when HEAD has the path and the
     landed parent, the tip and the index lack it. Absence on both sides alone proves nothing; a copy main has since
     changed (a stale landed side commit, an older main commit) is judged whole."""
-    if CI_RANGE:
-        return False  # HARN-050: in CI a merge's parents decide (ci_own_paths), never a merge in progress
+    if CI_RANGE:  # HARN-050: in CI, the paths of the merge being judged against its first parent that a landed
+        return path.encode("utf-8", "surrogateescape") in CI_LANDED  # parent and the base both hold (ci_judge)
     landed = landed_parents()
     tip = tip_tree() if landed else ""
     if not tip or not ASCII_PATH.fullmatch(path) or staged_listing().get(path) != status:
@@ -8653,6 +8656,25 @@ def ci_append_only(listing: Listing, merge_base: dict | None) -> list[str]:
     return problems
 
 
+def ci_no_wider(raw: bytes, new: dict, tip: dict) -> bool:
+    """HARN-050 (breaker round 2): whether the merge's copy of `raw` grants nothing the base's doesn't, when `raw` is
+    the registry (its active entries, all the base's) or state.toml (no delegating approval table but the base's);
+    always for any other path. An unreadable copy grants everything."""
+    if raw not in (REGISTRY.encode(), STATE.encode()) or new.get(raw) == tip.get(raw):
+        return True
+    entries = [e for e in (new.get(raw), tip.get(raw)) if e]
+    if any(e[0] not in ("100644", "100755") for e in entries):
+        return False
+    bodies = blobs({e[1] for e in entries})
+    if any(e[1] not in bodies or len(bodies[e[1]]) > MAX_DATA for e in entries):
+        return False
+    mine, theirs = (bodies[e[1]] if e else None for e in (new.get(raw), tip.get(raw)))
+    if raw == REGISTRY.encode():
+        landed = active_allowed(theirs)
+        return all(e in landed for e in active_allowed(mine))
+    return not delegates(approval_of(mine)) or approval_of(mine) == approval_of(theirs)
+
+
 def git_ci(base: str, head: str) -> int:
     """`guard.py git-ci <base> <head>` (HARN-050): 0 when every commit head brings passes the pre-commit's rules, 1
     when one doesn't, 2 when CI can't judge them."""
@@ -8725,15 +8747,23 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
             if on_base not in (0, 1):
                 raise CIUnjudgeable(f"git can't say whether {parent} is on the base")
             landed.append(on_base == 0)
-        # The pre-commit's own view of the merge (breaker round 1): against the first parent, every path the merge
-        # changes but one exactly as a parent on the base holds it (main's, landed). A path a side branch brings is
-        # judged again in the merge's context (its registry, the links and targets beside it), as the hook judged the
-        # merge: a clean merge can join a link and its target's text, or meet a registry the side never had.
-        hooked = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
-                  and not any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))}
+        # The pre-commit's own view of the merge (breaker rounds 1 and 2): against the first parent, every path the
+        # merge changes, in the merge's context (its registry, the links and targets beside it). A path exactly as a
+        # parent on the base holds it (main's own change, merged) is excused its own problems, as landed_same excuses
+        # them, but stays in the listing: a link beside it is judged with main's lines of its target. The registry and
+        # the approval table are excused only when they let through nothing the base's don't (an old main commit
+        # merged can't bring back an entry the person revoked).
+        tip = ci_tree(tip_tree())
+        landed_now = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
+                      and any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))
+                      and ci_no_wider(raw, new, tip)}
         for i, (parent, side) in enumerate(zip(parents, sides)):
             where = f"merge {short} against its parent {parent[:12]}"
-            judge(where, ci_listing(side, new, own | hooked if i == 0 else own))
+            CI_LANDED.update(landed_now if i == 0 else ())
+            try:
+                judge(where, ci_listing(side, new, None if i == 0 else own))
+            finally:
+                CI_LANDED.clear()
             if landed[i]:
                 failures.extend((where, p) for p in ci_append_only(ci_listing(side, new, own), common))
     # The whole change as it lands: what no single commit shows (a pattern split over two commits' lines).
