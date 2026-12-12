@@ -152,6 +152,58 @@ jobs:
           if [ -n "$made" ] && [ -d .keelokit/bin ]; then rmdir .keelokit/bin; fi
           exit $failed
 
+  # HARN-050: every commit a pull request brings is judged with the pre-commit's own rules (SEC-1, SEC-2, QA-4, DB-1),
+  # so one made where no hook ran (no core.hooksPath, GitHub's web editor, a conflict resolved on GitHub) lands nothing
+  # the hook would refuse. The judge is the base's guard.py, never the pull request's, read from the base commit's
+  # object (not the work tree) into .git/keelokit-guard, two levels under the root as .keelokit/bin is. It runs with no
+  # environment (env -i: no PATH, PYTHON* or GIT_* of the job's), from /usr/bin/python3 -I, and sets its own git
+  # environment (/usr/bin git, no system or global config). The base is main freshly fetched from GitHub; the head is
+  # GitHub's merge of the pull request, so its own commits, its merges and the whole change as it lands are judged.
+  commits:
+    name: Commit judge
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every commit the pull request brings, and main's history
+      - name: The base's guard judges the pull request's commits
+        run: |
+          fail() { echo "::error title=Commit judge::$*"; exit 1; }
+          git=/usr/bin/git
+          [ "${GITHUB_BASE_REF:-}" = main ] ||
+            fail "this run targets '${GITHUB_BASE_REF:-}', not main: nothing judges it (a pull request into another branch is judged once it targets main)"
+          $git rev-parse -q --verify 'HEAD^2' >/dev/null ||
+            fail "the checked-out HEAD is not GitHub's merge of the pull request (refs/pull/N/merge)"
+          # GitHub's base ref, fetched now: no ref the checkout or the pull request left decides what has landed.
+          $git fetch --no-tags --no-recurse-submodules --quiet origin +refs/heads/main:refs/keelokit/ci-base ||
+            fail "main could not be fetched from GitHub"
+          base=$($git rev-parse --verify 'refs/keelokit/ci-base^{commit}')
+          head=$($git rev-parse --verify 'HEAD^{commit}')
+          $git merge-base --is-ancestor "$($git rev-parse --verify 'HEAD^1^{commit}')" "$base" ||
+            fail "the merge's first parent is not on main as GitHub has it now: no base to judge against"
+          judge=.git/keelokit-guard
+          rm -rf "$judge"
+          mkdir "$judge"
+          if [ "$($git cat-file -t "$base:.keelokit/bin/guard.py" 2>/dev/null)" = blob ]; then
+            $git cat-file blob "$base:.keelokit/bin/guard.py" >"$judge/guard.py" || fail "the base's guard.py could not be read"
+          fi
+          if ! grep -q '^def git_ci(' "$judge/guard.py" 2>/dev/null; then
+            # Only the pull request that brings the judge meets a base without one: its own copy, from its committed
+            # tree, judges it, and says so. From then on the base always has it.
+            echo "::warning title=Commit judge::the base's guard.py has no git-ci (before HARN-050): the pull request's own copy judges it"
+            $git cat-file blob "HEAD:.keelokit/bin/guard.py" >"$judge/guard.py" || fail "no guard.py to judge with"
+          fi
+          start=$(date +%s)
+          env -i HOME=/nonexistent /usr/bin/python3 -I "$judge/guard.py" git-ci "$base" "$head" || code=$?
+          echo "Judged in $(( $(date +%s) - start ))s"
+          case ${code:-0} in
+            0) ;;
+            1) fail "a commit the pull request brings breaks a rule the pre-commit hook enforces (above)" ;;
+            *) fail "the base's guard could not judge the pull request's commits (exit ${code})" ;;
+          esac
+
   # SAST-1: static analysis of the Python the plugin runs on people's machines, and of secrets.
   sast:
     name: Static analysis (Semgrep)

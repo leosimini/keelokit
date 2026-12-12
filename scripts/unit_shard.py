@@ -46,7 +46,8 @@ PATTERN = "test_*.py"
 # HARN-047, 53 s alone after its round 5; test_guard_split 2026-12-10 for HARN-048, 76 s alone after its round 6;
 # test_guard_redirections 2026-12-11 for HARN-049, 105 s alone after its round 3; rounded up for CI; then after its
 # round 6 at what CI took, 167 s, where alone two at a time it scaled to 100 s: its bash oracle runs slower on CI's
-# runner, and at 110 its shard's tests took 371 s in CI).
+# runner, and at 110 its shard's tests took 371 s in CI); test_guard_ci_range 2026-12-12 for HARN-050, 12 s alone,
+# rounded up for CI.
 SECONDS = {
     "test_verify_operativo": 254, "test_ledger": 245, "test_ledger_harbor": 40, "test_ledger_swarm": 97, "test_breaker": 88, "test_breaker_rounds": 180, "test_breaker_stories": 148, "test_doctor": 233, "test_run_local": 105, "test_guard": 259, "test_guard_settings": 124,
     "test_verify": 80, "test_dashboard": 106, "test_hooks": 48, "test_guard_corrections": 33, "test_guard_mutants": 2, "test_copier": 13,
@@ -60,6 +61,7 @@ SECONDS = {
     "test_guard_continuations": 25, "test_guard_expansions": 35, "test_guard_location": 85,
     "test_guard_comments": 100, "test_guard_hidden_lines": 55, "test_guard_split": 80,
     "test_guard_redirections": 170,
+    "test_guard_ci_range": 25,
 }
 
 

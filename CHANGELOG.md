@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **CI judges every commit a pull request brings (HARN-050).** A new `Commit judge` job runs the trunk's own guard
+  (`guard.py git-ci <base> <head>`) over each commit of the pull request, each merge against every parent and the
+  whole change as it lands, with the pre-commit's rules (SEC-1, SEC-2, QA-4, DB-1), so a commit made where no hook ran
+  (a clone without `core.hooksPath`, GitHub's web editor, a conflict resolved on GitHub) can't land what the hook
+  refuses. The judge reads stored objects only and runs with git from `/usr/bin` and none of the job's environment.
+  The shared rules got stricter: `.env` files and protected files in any case, a test-skip call with blanks around
+  its dot, a test file that is a symlink to prose, and a migration added where main already has another. CI can't see
+  the person's `keelokit.allowTamper` yes: a commit that needed it fails the job, and the person merges past it.
 - **The guard's git rules read past every redirection bash accepts (HARN-049).** A clobber `>|`, `&>` or `&>>` among a
   git command's arguments, any redirection between `git` and its subcommand (`2>&1` included), a closed descriptor's
   word (`>&-word`), a redirection glued to a word, a quoted target with a blank, a target `--`, a heredoc between a git
