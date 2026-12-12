@@ -1,13 +1,10 @@
 """HARN-051: the guard lets everyday commands through, and still refuses every shape that does the damage.
 Run: python3 -m unittest discover -s tests"""
-import json
 import time
 import unittest
-from pathlib import Path
 
 import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
-
-DATA = Path(__file__).resolve().parent / "data"
+import test_guard_corpora as corpora
 
 
 class EverydayTest(unittest.TestCase):
@@ -169,17 +166,15 @@ class EverydayTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 2)
 
     def test_HARN_051_S6_the_everyday_corpus_passes_and_the_dangerous_one_is_refused(self):
-        everyday = json.loads((DATA / "guard_everyday.json").read_text())
-        residual = everyday["residual"]  # still refused, each with why (Known limitations)
-        self.assertGreaterEqual(len(everyday["commands"]), 2000)
-        refused = {cmd: why for cmd in everyday["commands"] if (why := self.why(cmd))}
+        residual = corpora.RESIDUAL  # still refused, each with why (Known limitations)
+        self.assertGreaterEqual(len(corpora.EVERYDAY), 2000)
+        refused = {cmd: why for cmd in corpora.EVERYDAY if (why := self.why(cmd))}
         self.assertEqual(sorted(refused), sorted(residual), "everyday commands refused beyond the listed residuals")
-        dangerous = json.loads((DATA / "guard_dangerous.json").read_text())["commands"]
-        allowed = [cmd for cmd in dangerous if self.why(cmd) is None]
+        allowed = [cmd for cmd in corpora.DANGEROUS if self.why(cmd) is None]
         self.assertEqual(allowed, [], "dangerous shapes let through")
 
     def test_HARN_051_S7_no_slowdown(self):
-        everyday = json.loads((DATA / "guard_everyday.json").read_text())["commands"]
+        everyday = corpora.EVERYDAY
         self.why("true")  # (the module loaded and the per-call memos warm before the clock starts)
         started = time.monotonic()
         for cmd in everyday:
