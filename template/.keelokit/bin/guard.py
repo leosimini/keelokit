@@ -8752,11 +8752,14 @@ def ci_judge(base: str, head: str) -> list[tuple[str, str]]:
         # parent on the base holds it (main's own change, merged) is excused its own problems, as landed_same excuses
         # them, but stays in the listing: a link beside it is judged with main's lines of its target. The registry and
         # the approval table are excused only when they let through nothing the base's don't (an old main commit
-        # merged can't bring back an entry the person revoked).
+        # merged can't bring back an entry the person revoked). A path the merge resolved itself (its own: no clean
+        # 3-way result gives it) is excused only when the base holds it so too, as landed_same asks (breaker round 3:
+        # a hand resolution, or a parent the branch already has, set a path back to an old landed copy, dropping a
+        # landed migration or the person's correction rows, and a later commit put it back).
         tip = ci_tree(tip_tree())
         landed_now = {raw for raw in sides[0].keys() | new.keys() if sides[0].get(raw) != new.get(raw)
                       and any(on and side.get(raw) == new.get(raw) for on, side in zip(landed[1:], sides[1:]))
-                      and ci_no_wider(raw, new, tip)}
+                      and (raw not in own or tip.get(raw) == new.get(raw)) and ci_no_wider(raw, new, tip)}
         for i, (parent, side) in enumerate(zip(parents, sides)):
             where = f"merge {short} against its parent {parent[:12]}"
             CI_LANDED.update(landed_now if i == 0 else ())

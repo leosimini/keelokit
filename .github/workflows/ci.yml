@@ -209,9 +209,12 @@ jobs:
               [ "$($git rev-parse --verify 'HEAD^{commit}')" = "$AFTER" ] || fail "the checkout is not the push's new tip $AFTER"
               # Whether the push rewrote main is read from the graph, never from the event's `forced` (breaker round 2:
               # a fast-forward reported forced would skip a range git can judge). Only "not an ancestor" skips; a git
-              # error fails.
-              $git cat-file -e "$BEFORE^{commit}" 2>/dev/null ||
+              # error fails, and so does a BEFORE git can read but that names no commit (breaker round 3).
+              # Git's errors are read with its answer: an object it can't unpack is answered "missing" with exit 0.
+              seen=$(printf '%s\n' "$BEFORE" | $git cat-file --batch-check 2>&1) || fail "git can't read $BEFORE (exit $?): $seen"
+              [ "$seen" != "$BEFORE missing" ] ||
                 skip "main before the push ($BEFORE) is not in this clone, so not in the new tip's history (a force push): nothing judged"
+              [[ $seen =~ ^$BEFORE\ commit\ [0-9]+$ ]] || fail "main before the push ($BEFORE) is not a commit git can read: git says '$seen'"
               $git merge-base --is-ancestor "$BEFORE" "$AFTER" && ancestor=0 || ancestor=$?
               [ "$ancestor" != 1 ] ||
                 skip "main before the push ($BEFORE) is not in the new tip's history (a force push): nothing judged"

@@ -30,6 +30,9 @@ Does NOT do:
 - Excuse a merge of an entry the person revoked since: if the person removes a registry entry (or a delegating
   approval table) on main after a branch merged the main commit that held it, that pull request's next run fails on
   the earlier merge. That is fail-closed, and both pre-commits refuse the same merge.
+- Excuse a merge of a registry entry main rewrote since: a later main edit that grants nothing new but rewrites an
+  entry's reason, approver or expiry (or the approval table's sample or mode) makes a pull request's earlier merge
+  of main fail on its next run. That is fail-closed, and the four registry changes main has seen were all additions.
 - Judge an octopus merge (more than two parents): it fails, asking for a chain of two-parent merges.
 - Change the template's CI (a follow-up story ships the job to generated projects).
 
@@ -103,3 +106,4 @@ the CI time added measured, `Story: HARN-050` on the completing commit, its brea
 ## Breaker rounds
 - Round 1 · head 2855e7c769c54dfba6f53235cb8d64388e64d8a3 · 4 findings (2 fail-opens in merges, 1 over-block on escapes.md, 1 pre-commit regression on .env exemptions) · fixed in the commit that records this round
 - Round 2 · head f7d838d52bd4e73c0cd347632e3136a3f414714f · 3 findings (2 fail-opens in merges of landed commits, 1 fail-open in push-run concurrency) · fixed in the commit that records this round
+- Round 3 · head 25e22c9981e2c65e4799405e79163aec11aee430 · 1 finding (a fail-open in a merge's excused paths) · fixed in the commit that records this round
