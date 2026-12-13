@@ -191,6 +191,17 @@ The guard still only blocks or lets a call through (INV-002).
   since a list of the programs that write misses many (`sed -E -i`, `sort -o`, `gzip`); a shell's script handed words is
   also judged with them in place (`sh -c '"$@"' _ rm -rf .keelokit` is `rm -rf .keelokit`), and one whose
   positional parameters can't be read plainly (`${@:2}`, `shift`, `set --`, more than 32 words) is read as before.
+- Round 10: round 9's handed-word rewrite is gone (handed_script, handed_args, HANDED_PROTECTED and the script it
+  added to the inner reading): each new reading of bash's let something through (a bare `$@` splitting a handed word,
+  a `for x do`, a handed `.env_prod`, a word glued to `".claude/$1"`, su, a script built beside other text, words
+  xargs hands at run time). In its place, one rule in script_c: a `-c` script (a shell's, su's or runuser's, or an
+  interpreter's) is read as before, as main reads it, when words are handed to it on the line (handed_words), when it
+  reads its parameters, whoever hands them (SCRIPT_ARGS: a `$` before anything but a name, `$(` or `${name`, so `$1`,
+  `"$@"`, `$*`, `$#`, `${1}`, `${!i}`, an escaped `\$1`; BASH_ARGV, /proc/, getopts, a `for` or `select` with no
+  list, a `read`, `mapfile` or `readarray` run as a command, whose input is words handed at run time too), when the
+  line's shell builds any part of it (outer_built: a `$name`, `${`, `$(` or a backquote outside single quotes, `bash -c
+  "true; $S"`), or, an interpreter's, when it reads its argv or its input (INTERPRETER_ARGS). Any other script is
+  judged as a command of its own, as before (ESC-287), so what it runs is read as at the top level.
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -200,6 +211,11 @@ an expansion with an operator of a location variable (`${GIT_DIR:-x}`), `$(git r
 that names git or is one expansion (`bash -c "$S"`), `git clean -X` with a dry run, a JavaScript package manager's
 `install .` after a `cd` (CPY-1 keeps their names out of the guard), and reading a location variable on a line that
 runs a hook-running git (`echo "$GIT_DIR"; git commit`, test_guard_location's expectation kept).
+A `-c` script handed words, reading its positional parameters, or built by the line's shell is read as main reads it
+(round 10), so everyday ones are refused again, as on main: `sh -c 'cd "$1" && make' _ apps/web`, `bash -c 'echo
+"$1"' _ x`, `xargs -n1 sh -c 'echo "$0"'`, `bash -c "echo $HOME"` (write `bash -c 'echo $HOME'`). Scripts with none of
+these stay allowed: `bash -c 'cd apps/web && pnpm test'`, `bash -c 'echo $HOME > f'`, `sh -c 'for f in *.ts; do echo
+$f; done'`.
 
 Accepted letter-matches (the coordinator's decision, round 2):
 - A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
@@ -230,3 +246,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 7 · head c2099e8300a403601fb9c4302a36079195f78490 · 5 findings (an unquoted glob bash expands byte by byte in the C locale before a find alone runs; a `..` past the match under -exec and a relative -execdir word beside a start outside the root; a writing find started at Claude's settings, the live hooks or git's config; git run by find with pathspec magic, these three on main too; everyday -execdir climbs main allowed over-blocked by round 6's fix) · fixed in the commit that records this round
 - Round 8 · head 3a78943df221965bc973bfd5fe5145296837bc0d · 5 findings (a quoted or escaped redirection operator taking the next pathspec out of git rm/checkout/restore, also in a -c script or eval; the same operator dropping a find alone's program target or a -c script's handed target; an escaped operator hiding a settings reader's real redirection; xxd's outfile operand beside a redirection) · fixed in the commit that records this round
 - Round 9 · head f992063933323fcf64c578cdef53da59b00a43f9 · 3 findings (a reader beside a command or process substitution that writes, and xxd's process-substitution input; a -c script's handed word taken for a redirection's glued target; a shell's script that runs or writes the words handed to it) · fixed in the commit that records this round
+- Round 10 · head 22e1239c1b7b9fa669f035a7a95ac495ca0ccdaa · 6 findings (a bare positional that splits or globs a handed word; positional parameters read past the rewrite of a -c script; handed .env names; a handed word glued to the script's text, and su/runuser; a -c script the line's own shell builds; words a -c script gets at run time from xargs and the like, or reads from its input) · fixed in the commit that records this round

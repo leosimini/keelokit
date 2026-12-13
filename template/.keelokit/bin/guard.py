@@ -1940,84 +1940,77 @@ def handed_words(words: list[str], j: int, keep: frozenset[str] = frozenset()) -
     return True
 
 
-# HARN-051 R9 fix: a shell script's positional parameters: `"$@"`, `$*`, `${1}`, `"$1"`, `$1` ...
-POSITIONAL = re.compile(r'"\$(?:[@*]|\{[@*]\})"|\$(?:[@*]|\{[@*]\})|"\$(?:([0-9])|\{([0-9]+)\})"|\$(?:([0-9])|\{([0-9]+)\})')
+# HARN-051 R10: a script that reads the words handed to it, here or at run time (xargs, find -exec, parallel, env
+# -S): a special or positional parameter, `$` before anything but a name, `$(` or `${name` (`$1`, `"$@"`, `$*`, `$#`,
+# `${1}`, `${@:2}`, `${#}`, `${!i}`, an escaped `\$1` an eval or trap expands later), BASH_ARGV, /proc/ (its
+# cmdline), getopts, or a `for` or `select` with no list (`for x do`, `for x;`), which runs over "$@"
+SCRIPT_ARGS = re.compile(r"\$(?![A-Za-z(]|\{[A-Za-z])|BASH_ARGV|BASH_ARGC|/proc/|\bgetopts\b|"
+                         r"\b(?:for|select)\s+[A-Za-z_]\w*(?:\s*;|\s+do\b|\s*\Z)|"
+                         # (and its standard input read into a variable, as a command: `echo .keelokit | sh -c 'read d;
+                         # rm -rf "$d"'`, `mapfile -t a`, `while IFS= read -r l`)
+                         r"(?:\A|[;&|(){}\n]|\b(?:do|then|else|while|until|!))\s*(?:[A-Za-z_]\w*=\S*\s+)*"
+                         r"(?:builtin\s+|command\s+)?(?:read|mapfile|readarray)\b(?!-)")
+# HARN-051 R10: an interpreter's script that reads its argv or its standard input
+INTERPRETER_ARGS = re.compile(r"(?i:argv|argf|stdin)|\binput\s*\(|\bgets\b|readline|/dev/(?:fd|stdin)|"
+                              r"\b(?:open|read|readFileSync)\s*\(\s*0\b|\$<")
 
 
-def handed_args(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> list[str] | None:
-    """HARN-051 R9 fix: the words handed to the script of the `-c` at words[i] (`$0`, `$1` ...), past the
-    redirections bash takes out (no pieces); None for a process substitution or more than 32 words."""
-    args, j, steps = [], i + 2, 0
-    while j < len(words):
-        steps += 1
-        w = words[j]
-        if steps > 64 or len(args) >= 32 or w.startswith(("<(", ">(")):
-            return None
-        if w.startswith("-") or w in keep or not (k := past_redirect(words, j, braces=True)):
-            args.append(w)
-            j += 1
-        else:
-            j = k
-    return args
-
-
-# HARN-051 R9 fix: a handed word that may name what the guard protects: built by the shell, naming a hidden harness,
-# hooks, settings, git or .env path, or a glob over a hidden name
-HANDED_PROTECTED = re.compile(r"[$`]|(?:^|/)\.(?:keelokit|githooks|claude|git|env)(?:$|[/.])|(?:^|/)\.[^/]*[*?\[]")
-
-
-def handed_script(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> str | None:
-    """HARN-051 R9 fix: the script of the shell `-c` at words[i] as it runs with the words handed to it (`$0`, `$1`,
-    `"$@"` ..., past the redirections bash takes out) in place, each quoted as a word: `sh -c '"$@"' _ rm -rf .keelokit`
-    runs `rm -rf .keelokit`. None when that can't be read plainly: a process substitution or more than 32 words handed,
-    or a positional parameter left (`$#`, `${@:2}`, `${1:-x}`, an indirection) or reset (`shift`, `set --`)."""
-    if (args := handed_args(words, i, keep)) is None:
-        return None
-
-    def put(m: re.Match) -> str:
-        n = next((g for g in m.groups() if g is not None), None)
-        if n is None:
-            return " ".join(shlex.quote(a) for a in args[1:])
-        return shlex.quote(args[int(n)]) if int(n) < len(args) else "''"
-    out = POSITIONAL.sub(put, words[i + 1])
-    if re.search(r"\$\{?[0-9@*#!]|\bshift\b|\bset\s+(?:--|[^-\s])|\bgetopts\b", out):
-        return None
-    return out
+def outer_built(segment: str) -> frozenset[str]:
+    """HARN-051 R10: the words of the segment, as shlex hands them on, that hold a `$name`, `${`, `$(` or a backquote
+    outside single quotes and unescaped: a part the shell running the segment builds before any program gets the word.
+    A `-c` script so spelled is built by that shell, as `bash -c "$S"` is: `S='rm -rf .keelokit'; bash -c "$S;"`
+    removed the harness."""
+    out: set[str] = set()
+    for w in raw_words(segment) if "$" in segment or "`" in segment else ():
+        quote, i = "", 0
+        while i < len(w):
+            c = w[i]
+            if c == "\\" and quote != "'":
+                i += 2
+                continue
+            if quote == "'":
+                quote = "" if c == "'" else quote
+            elif c == "`" or c == "$" and re.match(r"[A-Za-z_{(]", w[i + 1:i + 2]):
+                out.update(shell_words(w))
+                break
+            elif c == '"':
+                quote = "" if quote else '"'
+            elif c == "'" and not quote:
+                quote = "'"
+            i += 1
+    return frozenset(out)
 
 
 # HARN-051: programs whose `-c` takes a script or a query, never git's config (config_problem, script_c)
 SCRIPT_C = SHELLS | {"script", "su", "runuser", "sg", "psql", "mysql", "sqlite3"}
 
 
-def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> bool:
+def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
+             built: frozenset[str] = frozenset()) -> bool:
     """HARN-051: the `-c` at words[i] hands a script to a shell or an interpreter (SCRIPT_C, INTERPRETERS) named
     before it with no git after that program, and the script names no git: config_problem reads no git config key in
     it (a shell's script is judged as a command of its own, ESC-287). Anything else, a `-c` read as git's, as before:
-    a program further back than three words, too."""
+    a program further back than three words, too.
+    (R10: and a script handed words, here or at run time, or built by the shell running the line, read as before)"""
     if re.search(r"(?i)git", words[i + 1]) or \
             re.fullmatch(r"\$\w+|\$\{[^}]*\}|\$\(.*\)|`.*`", words[i + 1].strip(), re.S):
         return False  # (and a script that is one expansion, `bash -c "$S"`, the whole script built: read as before)
-    # (R4 fix: read with its quotes and backslashes dropped, `sh -c 'r""m -rf "$1"' _ .keelokit`, as bash runs it)
-    script = re.sub(r"['\"\\]", "", words[i + 1])
-    if (WRITE_CMD.search(script) or INTERPRETER_REMOVAL.search(script) or
-            re.search(r"\b(?:rmdir|unlink|shred|find|chmod)\b", script)) and handed_words(words, i + 2, keep):
-        return False  # (R2 fix: a script that writes or removes, handed words: `sh -c 'rm -rf "$1"' _ .keelokit`)
+    # (R10: round 9 read a shell's script with its handed words in place, and each new reading of bash's let
+    # something through: a bare `$@` splits and globs them, `bash -c '$@' _ 'rm -rf .keelokit'`, a `for x do` or a
+    # function reads them past it, `.env_prod` or a word glued to the script's text named what it protects, su and
+    # xargs hand words too, `echo .keelokit | xargs sh -c 'rm -rf "$0"'`. So a script handed words on the line (R2:
+    # `sh -c 'rm -rf "$1"' _ .keelokit`), one that reads its parameters, SCRIPT_ARGS, whoever hands them, or one the
+    # line's shell builds, `bash -c "true; $S"`, is read as before, as main reads it)
+    if handed_words(words, i + 2, keep) or SCRIPT_ARGS.search(words[i + 1]) or words[i + 1] in built:
+        return False
     for w in reversed(words[max(0, i - 4):i]):  # (the program right before, past up to three of its options: linear)
         name = Path(w).name
         if "git" in name.lower() or re.search(r"[$`]", w):
             return False
         if name in SCRIPT_C or INTERPRETERS.fullmatch(name):
-            # (R9 fix: a script handed words that may name the harness, the hooks, the settings, git or a .env is read
-            # as before, whatever it runs: a list of the programs that write misses many, `sh -c 'sed -E -i "s/a/b/"
-            # "$1"' _ .claude/settings.json`, `sort -o`, `gzip`, `xz`, `tar -cf`; a shell's script handed words is also
-            # read with them in place, bash_problem, and one that can't be read so is read as before, `sh -c 'exec
-            # "${@:1}"' _ rm -rf .keelokit`)
-            if handed_words(words, i + 2, keep):
-                args = handed_args(words, i, keep)
-                if args is None or any(HANDED_PROTECTED.search(a) for a in args) or \
-                        name in SHELLS and handed_script(words, i, keep) is None:
-                    return False
-            return True
+            # (R10: and an interpreter's script that reads its argv or its input, `python3 -c 'import os,sys;
+            # os.system(sys.argv[1])'`, read as before)
+            return not (INTERPRETERS.fullmatch(name) and INTERPRETER_ARGS.search(words[i + 1]))
     return False
 
 
@@ -2030,7 +2023,7 @@ def config_problem(cmd: str) -> str | None:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        pairs, heads = [], None
+        pairs, heads, built = [], None, None
         for i, w in enumerate(words):
             if CONFIG_ENV.match(w) or (w.lower().startswith("git_config_") and "hookspath" in w.lower()):
                 return "QA-2: don't override the hooks path (through git's config environment either)"
@@ -2044,7 +2037,8 @@ def config_problem(cmd: str) -> str | None:
                     heads = {k for k, x in enumerate(words)
                              if (n := x.rsplit("/", 1)[-1]) in SCRIPT_C or INTERPRETERS.fullmatch(n)}
                 if w == "-c" and any(k in heads for k in range(i - 4, i)) and \
-                        script_c(words, i, quoted_ops(segment)):
+                        script_c(words, i, quoted_ops(segment),
+                                 built := outer_built(segment) if built is None else built):
                     continue  # HARN-051: a shell's or an interpreter's script (`sh -c 'echo $A'`), no git config
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
@@ -8179,15 +8173,6 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
                 inner = list(dict.fromkeys(shell_scripts(split) + shell_scripts(harness_command_words(split, True))))
             except ValueError:
                 inner = []
-            # (HARN-051 R9 fix: and a shell's script with the words handed to it in place, as it runs: `sh -c '"$@"' _
-            # rm -rf .keelokit` removed the harness, and `exec "$@"`, `nohup "$@"`, `true && "$@"` likewise)
-            keep = quoted_ops(segment) if inner else frozenset()
-            for k in range(len(split) - 1) if inner else ():
-                if re.fullmatch(r"-[a-z]*c[a-z]*", split[k]) and \
-                        any(Path(x).name in SHELLS for x in split[max(0, k - 4):k]) and \
-                        handed_words(split, k + 2, keep) and \
-                        (text := handed_script(split, k, keep)) is not None and text != split[k + 1]:
-                    inner.append(text)
             for script in inner:
                 if why := bash_problem(script, allow, depth + 1):
                     return why
