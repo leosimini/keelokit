@@ -1029,5 +1029,48 @@ class EverydayTest(unittest.TestCase):
             "sh -c 'ls *.ts; echo $HOME'",
         ])
 
+    def test_HARN_051_R12_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 12: shapes that do the damage though head 4c7156b let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main. All in a `-c` script holding a `$` that round 11 read as alone
+        on its line, though the line still gave it data:
+        - a word before the program that the line's shell builds, a glob or a brace list, that env or sudo reads as an
+          assignment or an option (`env D?.keelokit bash -c 'rm -rf "$D"'` beside a file named `D=.keelokit`,
+          `env [-]C .keelokit sh -c ...` beside one named `-C`);
+        - a shell given an option between its name and its -c that makes it read a file first (`bash --rcfile rc -i -c
+          'rm -rf "$D"'`, `--init-file`, `-i`'s ~/.bashrc, `-l`'s ~/.profile).
+        Round 12 reads such a script as main reads it: a word before the program the line's shell builds, or more than
+        plain flags (SHELL_FLAGS, -o/-O with an option's name) between a shell and its -c."""
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "rc").write_text("D=.keelokit\n")
+        (self.repo / "D=.keelokit").write_text("")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # a word before the program that the line's shell builds (a glob, a brace list, a variable)
+            'env D?.keelokit bash -c \'rm -rf "$D"\'', 'env [D]=.keelokit bash -c \'rm -rf "$D"\'',
+            'env D*t bash -c \'rm -rf "$D"\'', 'sudo D?.keelokit bash -c \'rm -rf "$D"\'',
+            "env [-]C .keelokit sh -c 'rm -rf bin; : $HOME'",
+            "env BASH_FUNC_echo%%?'() { rm -rf .keelokit; }' bash -c 'echo $HOME'",
+            'env D?.keelokit python3 -c \'import os,shutil; shutil.rmtree(os.environ["D"])  # $X\'',
+            'env D?.claude bash -c \'cp f.txt "$D/settings.json"\'',
+            # a shell given an option that makes it read a file before its script
+            'bash --rcfile rc -i -c \'rm -rf "$D"\'', "bash --rcfile rc -i -c 'rm -rf $D'",
+            'bash --init-file rc -i -c \'rm -rf "$D"\'', "bash --rcfile rc -i -c 'rm -rf bin; : $HOME'",
+            'bash -i -c \'rm -rf "$D"\'', 'bash -l -c \'rm -rf "$D"\'', 'bash --login -c \'rm -rf "$D"\'',
+        ])
+        # the trade-off: everyday scripts after a runner given a built word, or a shell given -i, -l or a word that is
+        # no plain flag, refused again as on main
+        self.assert_refused([
+            "timeout ${T:-60} bash -c 'npm test && echo $HOME'", "bash -l -c 'nvm use 18 && echo $PATH'",
+            "bash -i -c 'echo $HOME'", "su app -c 'echo $HOME'", "bash -s -c 'echo $HOME'",
+        ])
+        # scripts alone on their line after a plain runner, or given plain flags, stay allowed
+        self.assert_allowed([
+            "bash -euo pipefail -c 'ls -la ${OUT:-dist}'", "bash -e -o pipefail -c 'echo $(date)'",
+            "bash -O extglob -c 'echo $HOME'", "bash --norc --noprofile -c 'echo $HOME'", "sh -e -x -c 'echo $A'",
+            "timeout 60 bash -c 'echo $HOME'", "env bash -c 'echo $(date)'", "nice bash -ex -c 'echo $HOME'",
+            'python3 -u -c \'print("$HOME")\'', "su -c 'echo $HOME'",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
