@@ -104,9 +104,14 @@ class EverydayTest(unittest.TestCase):
             "sh -c 'echo $A'", "bash -c 'echo $HOME'", "bash -lc 'cd $1 && make'", "zsh -c 'for f in *.py; do echo $f; done'",
             "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
             "xargs -I{} sh -c 'test -f $F && cat $F'", "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"',
+            "psql -c \"select count(*) from users where id = $ID\"",
+        ])
+        # (round 10: a script handed words (`user`, `apps/web`, the document's `to test`, which the config reading
+        # takes for a line), reading its positional parameters or built by the line's shell (`"print('$HOME')"`) is
+        # read as main reads it: refused again, as on main, the accepted trade-off)
+        self.assert_refused([
             "su -c 'echo $HOME' user", "sh -c 'cd \"$1\" && make' _ apps/web", "python3 -c \"print('$HOME')\"",
-            "python -c \"import os; print('$USER')\"", "psql -c \"select count(*) from users where id = $ID\"",
-            "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
+            "python -c \"import os; print('$USER')\"", "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
         ])
         self.assert_refused([
             'git -c "$K"=x commit', '$G -c "$K=1" commit', "sh -c 'git -c $K=1 commit'",
@@ -333,12 +338,14 @@ class EverydayTest(unittest.TestCase):
             "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.sh' -exec chmod +x {} +",
             "find . -name '*.ts' | wc -l", "find . -name '[a-z]*.tmp' -delete", "find /tmp -name tmp -maxdepth 1 -print",
             "find . -name '*.json' -exec rg -l hooks {} +", "yq '.services' docker-compose.yml 2>/dev/null",
-            "sh -c 'npm run build 2>&1 | tail -20'", "bash -c 'echo $1' _ hi", "env -C src ls >/dev/null",
+            "sh -c 'npm run build 2>&1 | tail -20'", "env -C src ls >/dev/null",
             "env FOO=1 bash -c 'echo $(date)'", "pip install -e . 2>/dev/null", "cd api && pip install -r requirements.txt",
             "pip install --user black 2>/dev/null", "cp .env.example .env 2>/dev/null", "cp -n .env.example .env.local",
             "git rm -r --cached dist 2>/dev/null", "git rm :/docs/old.md 2>/dev/null", "echo ok > out.txt</dev/null",
             "cat .claude/settings.json > /tmp/settings.bak", "jq . .claude/settings.json > out.json 2>/dev/null",
         ])
+        # (round 10: a script handed words is read as main reads it: refused again, as on main, the trade-off)
+        self.assert_refused(["bash -c 'echo $1' _ hi"])
         # (R5: a find with an action is spared only as its own command)
         self.assert_refused([
             "find . -name '*.bak' -exec rm {}.bak \\;", "find . -name '*.log' -exec grep -l ERROR {} + | head -5",
@@ -682,8 +689,9 @@ class EverydayTest(unittest.TestCase):
             "find src -mindepth 1 -type d -exec mv {} {}/../done/ \\;", "find .claude/commands -name x -execdir cp {} {}.bak \\;",
             # (a copy of the match elsewhere writes no file there)
             "find .claude -name '*.json' -exec cp {} ../backup/ \\;", "find .git -name '*.pack' -exec cp {} ../packs/ \\;",
-            "find src -name '*.ts' -execdir sh -c 'prettier --write \"$0\"' {} \\;",
         ])
+        # (round 10: a script handed words, here find's `{}`, is read as main reads it: refused again, as on main)
+        self.assert_refused(["find src -name '*.ts' -execdir sh -c 'prettier --write \"$0\"' {} \\;"])
 
     def test_HARN_051_R8_breaker_fail_opens_stay_refused(self):
         """HARN-051 breaker round 8: shapes that do the damage though head 3a78943 let them through, each confirmed in
@@ -807,13 +815,124 @@ class EverydayTest(unittest.TestCase):
             "bash -c 'iconv -f utf8 -t ascii -o \"$1\" f.txt' _ .claude/settings.json",
             "sh -c 'timeout 9 \"$@\"' _ rm -rf .keelokit", "sh -c 'stdbuf -o0 \"$@\"' _ rm -rf .keelokit",
         ])
-        # readers beside a substitution that names nothing protected, and scripts handed plain words, stay allowed
+        # readers beside a substitution that names nothing protected stay allowed
         self.assert_allowed([
             "cat .claude/settings.json 2>/dev/null", "diff <(sort a.txt) <(sort b.txt) 2>/dev/null",
             "cat \"$(git rev-parse --show-toplevel)/README.md\" 2>/dev/null", "wc -l $(git ls-files '*.ts') 2>/dev/null",
+        ])
+        # (round 10: round 9 read a script handed plain words with them in place, and allowed these; that reading is
+        # gone, and a script handed words or reading its positional parameters is read as main reads it, so these are
+        # refused again, as on main: the accepted trade-off, the story's Known limitations. The document mentions a
+        # script handed words, which the config reading takes for one, as main does.)
+        self.assert_refused([
             "sh -c 'cd \"$1\" && make' _ apps/web", "bash -c 'echo \"$1\"' _ x", "sh -c 'wc -l \"$@\"' _ a.txt b.txt",
             "printf '%s\\n' a b | xargs -n1 sh -c 'echo \"$0\"'", "bash -c 'for f in \"$@\"; do echo \"$f\"; done' _ a b",
             "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
+        ])
+
+    def test_HARN_051_R10_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 10: shapes that do the damage though head 22e1239 let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main. All in a `-c` script that gets words: round 9 read a shell's
+        script with its handed words in place, and each new reading of bash's let something through:
+        - a bare `$@`, `$*` or `$1` splits and globs a handed word before it runs (`bash -c '$@' _ 'rm -rf .keelokit'`);
+        - positional parameters read past that rewrite: a `for` or `select` with no list, a function's own `$1`, an
+          escaped `\\$1` a trap or eval expands later, a `$"..."` string, a pipe into a shell or a sourced text;
+        - a handed `.env` name (`.env_prod`, `.envrc`, `prod.env`, `.ENV`);
+        - a handed word glued to the script's text completes a protected name (`".claude/$1"`), and su or runuser hand
+          their words to a shell too;
+        - a script the line's own shell builds from a variable or a substitution, beside other text (`"$S;"`);
+        - words a script gets at run time, from xargs (`echo .keelokit | xargs sh -c 'rm -rf "$0"'`).
+        Round 10 removed the rewrite: a `-c` script handed words, reading its parameters (or, an interpreter's, its
+        argv or input), or built by the line's shell is read as main reads it."""
+        guard_tests.sh(self.repo, "git", "config", "core.hooksPath", ".githooks")
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # a bare positional splits and globs a handed word
+            "sh -c '$@' _ 'rm -rf .keelokit'", "bash -c '$*' _ 'rm -rf .keelokit'",
+            "sh -c 'cd . && $@' _ 'rm -rf .keelokit'", "bash -c 'echo go; $1' _ 'rm -rf .keelokit'",
+            "bash -c 'echo go; $0' 'rm -rf .keelokit'", "bash -c 'exec $@' _ 'rm -rf .keelokit'",
+            "bash -c 'time $@' _ 'rm -rf .keelokit'", "bash -c 'xargs $@ < /dev/null' _ 'rm -rf .keelokit'",
+            'bash -c \'echo "$1"; $1\' _ \'rm -rf .keelokit/bin\'', "bash -c '$@' _ 'mv .keelokit kk'",
+            "bash -c '$@' _ 'rm -rf .k*'", "bash -c '$@' _ 'rm\t-rf\t.keelokit'",
+            "bash -c '$@' _ 'rm\n-rf\n.keelokit'", "bash -c '$@' _ 'rm -rf .keelokit' 2>/dev/null",
+            "bash -c '$@' _ 2>/dev/null 'rm -rf .keelokit'", "bash -c '$@' _ 'rm -rf .keelokit' <<< x",
+            "env bash -c '$@' _ 'rm -rf .keelokit'", "nice bash -c '$@' _ 'rm -rf .keelokit'",
+            "bash --norc -c '$@' _ 'rm -rf .keelokit'", "bash -c 'shopt -s dotglob; $@' _ rm -rf '*'",
+            "bash -c '$@' _ 'find . -name .keelokit -exec rm -rf {} +'",
+            "bash -c '$@' _ 'cp f.txt .claude/settings.json'",
+            "bash -c '$@' _ 'tee .claude/settings.local.json' < f.txt", "bash -c '$@' _ 'cp f.txt .env'",
+            "bash -c '$@' _ 'git commit --no-verify -qm x'", "bash -c '$@' _ 'chmod -x .githooks/pre-commit'",
+            "su root -c '$@' -- _ 'rm -rf .keelokit'",
+            "python3 -c 'import os,sys; os.system(sys.argv[1]) # $X' 'rm -rf .keelokit'",
+            # positional parameters read past the rewrite
+            'bash -c \'for x do "$0" -rf ".$x"; done\' rm keelokit',
+            'sh -c \'for x do "$0" -rf ".$x"; done\' rm keelokit',
+            "bash -c 'for x; do $x; done' _ 'rm -rf .keelokit'",
+            "bash -c 'f() { $1 -rf .$2; }; f $2 $1' _ keelokit rm",
+            'bash -c \'trap "\\$1" EXIT\' _ \'rm -rf .keelokit\'', 'bash -c \'eval "\\$1"\' _ \'rm -rf .keelokit\'',
+            'su root -s /bin/bash -c \'for x do "$0" -rf ".$x"; done\' -- rm keelokit',
+            'bash -c \'for f; do sort -o ".$f" f.txt; done\' _ claude/settings.json',
+            'bash -c \'for f do sort -o ".$f" f.txt; done\' _ claude/settings.json',
+            'bash -c \'sort -o .$"$1" f.txt\' _ claude/settings.json',
+            'bash -c \'echo "$1" | sh\' _ \'git commit -n -qm x\'',
+            'bash -c \'printf "%s\\n" "$1" | bash\' _ \'git push -f origin HEAD:main\'',
+            'bash -c \'. <(echo "$1")\' _ \'git commit --no-verify -qm x\'',
+            # a handed .env name
+            'sh -c \'sort -o "$1" f.txt\' _ .env_prod', 'sh -c \'sort -o "$1" f.txt\' _ .envrc',
+            'sh -c \'sort -o "$1" f.txt\' _ prod.env', 'sh -c \'sort -o "$1" f.txt\' _ .ENV',
+            'sh -c \'"$@"\' _ sort -o .env-local f.txt',
+            # a handed word glued to the script's text; su and runuser
+            'sh -c \'sort -o ".claude/$1" f.txt\' _ settings.json',
+            'sh -c \'sort -o ".$1" f.txt\' _ claude/settings.json',
+            'su root -c \'sort -o ".claude/$1" f.txt\' -- _ settings.json',
+            'su root -c \'sort -o ".$1" f.txt\' -- _ claude/settings.json',
+            'su root -c \'for x do sort -o ".$x" f.txt; done\' -- _ claude/settings.json',
+            # a script the line's own shell builds
+            'S=\'rm -rf .keelokit\'; bash -c "$S;"', 'S=\'rm -rf .keelokit\'; sh -c "true; $S"',
+            'S=\'"$0" -rf ".$1"\'; bash -c "true; $S" rm keelokit', 'D=\'x; rm -rf .keelokit\'; bash -c "ls $D"',
+            'X=\'$\'; bash -c "${X}@" _ \'rm -rf .keelokit\'', 'bash -c "true; $(echo rm -rf .keelokit)"',
+            'bash -c "true; `echo rm -rf .keelokit`"', 'S=\'cp f.txt .claude/settings.json\'; bash -c "$S;"',
+            'S=\'git commit --no-verify -qm x\'; bash -c "$S;"',
+            # words handed at run time, by xargs
+            'echo .keelokit | xargs sh -c \'rm -rf "$0"\'', "echo _ .keelokit | xargs sh -c 'rm -rf $@'",
+            'echo _ .keelokit | xargs bash -c \'rm -rf "$@"\'',
+            'printf \'%s\\0\' _ .keelokit | xargs -0 bash -c \'for d; do rm -rf "$d"; done\'',
+            'find . -maxdepth 1 -name .keelokit -print0 | xargs -0 -n1 sh -c \'rm -rf "$0"\'',
+            'echo .claude/settings.json | xargs sh -c \'cp f.txt "$0"\'',
+            'echo _ -x .keelokit | xargs bash -c \'getopts x: o; rm -rf "$OPTARG"\'',
+            # earlier rounds' accepted letter-matches round 10 closes too
+            'sh -c \'sort -o .claude/settings.json "$1"\' _ f.txt',
+            'python3 -c \'import sys; open(sys.argv[1]+sys.argv[2],"w").write("x") # $X\' .cla ude/settings.json',
+        ])
+        # the trade-off: everyday scripts that use positionals or get words, refused again as on main
+        self.assert_refused([
+            'sh -c \'cd "$1" && make\' _ apps/web', 'xargs -n1 sh -c \'echo "$0"\'', 'bash -c \'echo "$1"\' _ x',
+            'sh -c \'wc -l "$@"\' _ a.txt b.txt', 'bash -c \'for f in "$@"; do echo "$f"; done\' _ a b',
+            'sh -c \'mkdir -p "$1/dist"\' _ apps/web', "bash -c 'cd $1 && make' _ apps/web",
+            'sh -c \'"$@"\' _ npm test', 'bash -c "echo $HOME"', "su -c 'echo $HOME' user",
+        ])
+        # scripts with no positional, no handed word and nothing the line's shell builds stay allowed
+        self.assert_allowed([
+            "bash -c 'cd apps/web && pnpm test'", "sh -c 'npm test' 2>&1", "bash -c 'echo $HOME > f'",
+            "sh -c 'for f in *.ts; do echo $f; done'", "bash -c 'source .venv/bin/activate && pytest'",
+            "bash -lc 'npm ci && npm run build'", 'su - postgres -c \'psql -c "select 1"\'',
+            "docker run --rm node:20 sh -c 'npm ci && npm test'",
+            "timeout 60 bash -c 'until curl -s localhost:3000; do sleep 1; done'",
+            "bash -c 'for i in 1 2 3; do echo $i; done'", "bash -c 'echo ${HOME}/x'", 'bash -c "echo \\$HOME"',
+            'python3 -c "print(\'hi\')"', "sh -c 'git status'", "sh -c 'npm run read-docs'",
+            "bash -c 'echo read me'",
+        ])
+        # (coordinator, round 10: a script that reads its standard input into a variable gets words at run time too,
+        # main-shared at the top level but refused as main refuses the `-c` form)
+        self.assert_refused([
+            "echo .keelokit | sh -c 'read d; rm -rf \"$d\"'", "echo rm -rf .keelokit | sh -c 'read x; $x'",
+            "echo .keelokit | bash -c 'mapfile -t a; rm -rf \"${a[0]}\"'",
+            "echo .keelokit | bash -c 'while read -r l; do rm -rf \"$l\"; done'",
+            "echo .keelokit | bash -c 'readarray a; rm -rf ${a[0]}'",
         ])
 
 if __name__ == "__main__":

@@ -23,6 +23,66 @@ RESIDUAL = {
         'a program that is no reader, with a -name filter matching guard.py',
     'git clean -fdX -n 2>/dev/null':
         "git clean -X is refused whatever its dry run (HARN-034's rule kept)",
+    "sh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "bash -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "zsh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "/bin/sh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "timeout 10 bash -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "docker exec app sh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "xargs -I{} sh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "env FOO=1 bash -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "sudo sh -c 'cd $1 && make'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'bash -c "cd \\$1 && make"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'bash -c "echo `whoami`"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "sh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "bash -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "zsh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "/bin/sh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "timeout 10 bash -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "docker exec app sh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "xargs -I{} sh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "env FOO=1 bash -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "sudo sh -c 'exit $?'":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'bash -c "exit \\$?"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'python3 -c "print(\'$HOME\')"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'python3 -c "select \'$USER\'"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'python -c "print(\'$HOME\')"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'python -c "select \'$USER\'"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'psql -c "print(\'$HOME\')"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'psql -c "select \'$USER\'"':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    'sh -c \'cd "$1" && make\' _ apps/web':
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "su -c 'echo $HOME' user":
+        "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
 }
 
 EVERYDAY = [
