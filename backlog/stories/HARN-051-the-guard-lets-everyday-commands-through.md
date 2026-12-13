@@ -183,6 +183,14 @@ The guard still only blocks or lets a call through (INV-002).
   settings reader's real redirection after it is still seen, and a `-c` script's handed words keep it as a target;
   find_spared reads every program word (a quoted operator there is an argument too); xxd's second operand is its
   outfile, so xxd with two operands is no reader.
+- Round 9: a reader's segment that runs a command of its own (a command substitution, backquotes or a process
+  substitution) is read the way main reads it, every word a target: what that command writes is no redirection of
+  the reader's, and a `<(...)` is an operand (xxd's input); a `-c` script's handed words are read with no pieces, so a
+  word equal to a redirection's glued target (`<.keelokit .keelokit`) is handed; a script handed a word that may name
+  the harness, the hooks, the settings, git or a .env (or one the shell builds) is read as before, whatever it runs,
+  since a list of the programs that write misses many (`sed -E -i`, `sort -o`, `gzip`); a shell's script handed words is
+  also judged with them in place (`sh -c '"$@"' _ rm -rf .keelokit` is `rm -rf .keelokit`), and one whose
+  positional parameters can't be read plainly (`${@:2}`, `shift`, `set --`, more than 32 words) is read as before.
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -221,3 +229,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 6 · head e34dfcab32a50c5da32f0062ec7bdcc9c530fb02 · 3 findings (an unquoted glob bash expands in the root before a find alone runs; a quoted glued `{}` building a protected name from the match; program words that build a harness path from the match or climb out of -execdir's directory, on main too) · fixed in the commit that records this round
 - Round 7 · head c2099e8300a403601fb9c4302a36079195f78490 · 5 findings (an unquoted glob bash expands byte by byte in the C locale before a find alone runs; a `..` past the match under -exec and a relative -execdir word beside a start outside the root; a writing find started at Claude's settings, the live hooks or git's config; git run by find with pathspec magic, these three on main too; everyday -execdir climbs main allowed over-blocked by round 6's fix) · fixed in the commit that records this round
 - Round 8 · head 3a78943df221965bc973bfd5fe5145296837bc0d · 5 findings (a quoted or escaped redirection operator taking the next pathspec out of git rm/checkout/restore, also in a -c script or eval; the same operator dropping a find alone's program target or a -c script's handed target; an escaped operator hiding a settings reader's real redirection; xxd's outfile operand beside a redirection) · fixed in the commit that records this round
+- Round 9 · head f992063933323fcf64c578cdef53da59b00a43f9 · 3 findings (a reader beside a command or process substitution that writes, and xxd's process-substitution input; a -c script's handed word taken for a redirection's glued target; a shell's script that runs or writes the words handed to it) · fixed in the commit that records this round

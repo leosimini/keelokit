@@ -1927,15 +1927,62 @@ SHELL_KEY_WHY = ("QA-4: a git config key spelled through the shell ($…, `…`)
 
 def handed_words(words: list[str], j: int, keep: frozenset[str] = frozenset()) -> bool:
     """HARN-051 R2: a word at words[j], or past a few redirections after it, that the script gets as `$0`, `$1` …
-    (R8 fix: a word of `keep`, quoted_ops, is one: `sh -c 'rm -rf "$1"' '2>' .keelokit` removed the harness)"""
+    (R8 fix: a word of `keep`, quoted_ops, is one: `sh -c 'rm -rf "$1"' '2>' .keelokit` removed the harness)
+    (R9 fix: a redirection's target only, no pieces: config_problem's words have none, so a handed word equal to the
+    target glued to the operator was taken for one, `sh -c 'rm -rf "$0"' <.keelokit .keelokit` removed the harness)"""
     for _ in range(8):  # (bounded: the -c lines of ESC-279 stay linear)
         if j >= len(words):
             return False
         if words[j].startswith("-") or words[j] in keep or \
-                not (k := past_redirect(words, j, braces=True, pieces=True)):
+                not (k := past_redirect(words, j, braces=True)):
             return True
         j = k
     return True
+
+
+# HARN-051 R9 fix: a shell script's positional parameters: `"$@"`, `$*`, `${1}`, `"$1"`, `$1` ...
+POSITIONAL = re.compile(r'"\$(?:[@*]|\{[@*]\})"|\$(?:[@*]|\{[@*]\})|"\$(?:([0-9])|\{([0-9]+)\})"|\$(?:([0-9])|\{([0-9]+)\})')
+
+
+def handed_args(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> list[str] | None:
+    """HARN-051 R9 fix: the words handed to the script of the `-c` at words[i] (`$0`, `$1` ...), past the
+    redirections bash takes out (no pieces); None for a process substitution or more than 32 words."""
+    args, j, steps = [], i + 2, 0
+    while j < len(words):
+        steps += 1
+        w = words[j]
+        if steps > 64 or len(args) >= 32 or w.startswith(("<(", ">(")):
+            return None
+        if w.startswith("-") or w in keep or not (k := past_redirect(words, j, braces=True)):
+            args.append(w)
+            j += 1
+        else:
+            j = k
+    return args
+
+
+# HARN-051 R9 fix: a handed word that may name what the guard protects: built by the shell, naming a hidden harness,
+# hooks, settings, git or .env path, or a glob over a hidden name
+HANDED_PROTECTED = re.compile(r"[$`]|(?:^|/)\.(?:keelokit|githooks|claude|git|env)(?:$|[/.])|(?:^|/)\.[^/]*[*?\[]")
+
+
+def handed_script(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> str | None:
+    """HARN-051 R9 fix: the script of the shell `-c` at words[i] as it runs with the words handed to it (`$0`, `$1`,
+    `"$@"` ..., past the redirections bash takes out) in place, each quoted as a word: `sh -c '"$@"' _ rm -rf .keelokit`
+    runs `rm -rf .keelokit`. None when that can't be read plainly: a process substitution or more than 32 words handed,
+    or a positional parameter left (`$#`, `${@:2}`, `${1:-x}`, an indirection) or reset (`shift`, `set --`)."""
+    if (args := handed_args(words, i, keep)) is None:
+        return None
+
+    def put(m: re.Match) -> str:
+        n = next((g for g in m.groups() if g is not None), None)
+        if n is None:
+            return " ".join(shlex.quote(a) for a in args[1:])
+        return shlex.quote(args[int(n)]) if int(n) < len(args) else "''"
+    out = POSITIONAL.sub(put, words[i + 1])
+    if re.search(r"\$\{?[0-9@*#!]|\bshift\b|\bset\s+(?:--|[^-\s])|\bgetopts\b", out):
+        return None
+    return out
 
 
 # HARN-051: programs whose `-c` takes a script or a query, never git's config (config_problem, script_c)
@@ -1960,6 +2007,16 @@ def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> bo
         if "git" in name.lower() or re.search(r"[$`]", w):
             return False
         if name in SCRIPT_C or INTERPRETERS.fullmatch(name):
+            # (R9 fix: a script handed words that may name the harness, the hooks, the settings, git or a .env is read
+            # as before, whatever it runs: a list of the programs that write misses many, `sh -c 'sed -E -i "s/a/b/"
+            # "$1"' _ .claude/settings.json`, `sort -o`, `gzip`, `xz`, `tar -cf`; a shell's script handed words is also
+            # read with them in place, bash_problem, and one that can't be read so is read as before, `sh -c 'exec
+            # "${@:1}"' _ rm -rf .keelokit`)
+            if handed_words(words, i + 2, keep):
+                args = handed_args(words, i, keep)
+                if args is None or any(HANDED_PROTECTED.search(a) for a in args) or \
+                        name in SHELLS and handed_script(words, i, keep) is None:
+                    return False
             return True
     return False
 
@@ -2423,6 +2480,12 @@ def reader_targets(words: list[str], segment: str, line: str = "") -> list[str] 
             (pat := READER_WRITES.get(Path(head[0]).name)) and any(pat.fullmatch(w) for w in words[1:]) or \
             Path(head[0]).name == "rg" and "RIPGREP_CONFIG_PATH" in (line or segment):
         return None  # (R2 fix: READER_WRITES; R3 fix: rg reads `--pre` from the file RIPGREP_CONFIG_PATH names)
+    # (R9 fix: and a segment that runs a command of its own, a command substitution, backquotes or a process
+    # substitution, quoted or not: what that command writes is no redirection of the reader's, `cat <(sort -o
+    # .claude/settings.json f.txt) 2>/dev/null` and `cat f.txt > >(sort -o .claude/settings.json)` wrote the settings;
+    # and a `<(...)` is an operand, not a redirection, `xxd <(:) .claude/settings.json 2>/dev/null` wrote the dump there)
+    if re.search(r"\$\(|`|[<>]\(", segment):
+        return None
     # (R8 fix: and xxd handed a second operand, which it writes the dump to, `xxd [infile [outfile]]`: `xxd f.txt
     # .claude/settings.json 2>/dev/null` wrote the settings; an option's value counts as an operand, toward refusing)
     keep = quoted_ops(segment)
@@ -8116,6 +8179,15 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
                 inner = list(dict.fromkeys(shell_scripts(split) + shell_scripts(harness_command_words(split, True))))
             except ValueError:
                 inner = []
+            # (HARN-051 R9 fix: and a shell's script with the words handed to it in place, as it runs: `sh -c '"$@"' _
+            # rm -rf .keelokit` removed the harness, and `exec "$@"`, `nohup "$@"`, `true && "$@"` likewise)
+            keep = quoted_ops(segment) if inner else frozenset()
+            for k in range(len(split) - 1) if inner else ():
+                if re.fullmatch(r"-[a-z]*c[a-z]*", split[k]) and \
+                        any(Path(x).name in SHELLS for x in split[max(0, k - 4):k]) and \
+                        handed_words(split, k + 2, keep) and \
+                        (text := handed_script(split, k, keep)) is not None and text != split[k + 1]:
+                    inner.append(text)
             for script in inner:
                 if why := bash_problem(script, allow, depth + 1):
                     return why
