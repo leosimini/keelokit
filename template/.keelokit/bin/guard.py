@@ -1958,6 +1958,24 @@ INTERPRETER_ARGS = re.compile(r"(?i:argv|argf|stdin)|\binput\s*\(|\bgets\b|readl
 # after it (`D=.keelokit sh -c 'rm -rf "$D"'`, env's `NAME=value` or `-SNAME=value`, bash's imported `BASH_FUNC_f%%=`)
 RUNTIME_WORDS = {"xargs", "parallel", "fd", "fdfind"}
 SETS_ENV = re.compile(r"[A-Za-z_]\w*(?:%%)?\+?=")
+# HARN-051 R12: the flags a shell may be given between its name and its -c that make it read no file before the script
+# (not -i, -l, --login, --rcfile, --init-file: `bash --rcfile rc -i -c 'rm -rf "$D"'` read D from rc); -o and -O, alone
+# or ending a bundle (`-euo pipefail`), take an option's name
+SHELL_FLAGS = re.compile(r"[-+][aBCeEfhHkmnpPtTuvx]+|--(?:norc|noprofile|posix)")
+
+
+def shell_flags(words: list[str]) -> bool:
+    """HARN-051 R12: the words between a shell and its -c are only SHELL_FLAGS (and -o/-O with an option's name)."""
+    j = 0
+    while j < len(words):
+        if re.fullmatch(r"[-+][aBCeEfhHkmnpPtTuvx]*[oO]", words[j]) and j + 1 < len(words) and \
+                re.fullmatch(r"\w+", words[j + 1]):
+            j += 2
+        elif SHELL_FLAGS.fullmatch(words[j]):
+            j += 1
+        else:
+            return False
+    return True
 
 
 def outer_built(segment: str) -> frozenset[str]:
@@ -2026,8 +2044,12 @@ def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
             # before, as main reads it, unless it is `alone`: the line's first command, at the top (not a -c script's,
             # an eval string's or a substitution's), with no `;`, newline, function, `<` or `>(` on the line, and run by
             # a program given no option, assignment or runner before it)
-            if not alone or any(x.startswith("-") or SETS_ENV.search(x) or Path(x).name in RUNTIME_WORDS
-                                for x in words[:k]):
+            # (R12: and a word before the program that the line's shell builds, a glob or a brace list, `env D?.keelokit
+            # bash -c 'rm -rf "$D"'` beside a file named `D=.keelokit`; and a shell given more than SHELL_FLAGS between its
+            # name and its -c, which may read a file into its environment before the script runs)
+            if not alone or any(x.startswith("-") or SETS_ENV.search(x) or x in built or Path(x).name in RUNTIME_WORDS
+                                for x in words[:k]) or \
+                    (name in SCRIPT_C - {"psql", "mysql", "sqlite3"} and not shell_flags(words[k + 1:i])):
                 return False
             # (R10: and an interpreter's script that reads its argv or its input, `python3 -c 'import os,sys;
             # os.system(sys.argv[1])'`, read as before)
