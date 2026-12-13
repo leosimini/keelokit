@@ -685,5 +685,58 @@ class EverydayTest(unittest.TestCase):
             "find src -name '*.ts' -execdir sh -c 'prettier --write \"$0\"' {} \\;",
         ])
 
+    def test_HARN_051_R8_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 8: shapes that do the damage though head 3a78943 let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main.
+        - a `<` or `>` quoted or escaped (`'2>'`, `2\\>`), which shlex hands on as a bare word that reads like a
+          redirection while bash passes it to the program with the word after it (quoted_ops): git rm's pathspec,
+          a find alone's program word, the word a `-c` script gets as `$1`, and a reader's real redirection target
+          were each read as the redirection's target and taken out;
+        - xxd handed a second operand, which it writes the dump to (`xxd [infile [outfile]]`), read as a reader."""
+        guard_tests.sh(self.repo, "git", "config", "core.hooksPath", ".githooks")
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # git work-tree commands: the pathspec after a quoted operator
+            "git rm -r --ignore-unmatch '2>' '*.json'", "git rm -r --ignore-unmatch -- '>' '*.json'",
+            "git rm -q --ignore-unmatch '<' '*settings*'", 'git rm -r --ignore-unmatch "2>" "*.json"',
+            "git rm -r --ignore-unmatch 2\\> \\*.json", "git rm -rf --ignore-unmatch '>' '*'",
+            "git rm -rq --ignore-unmatch '2>' '*.json' | cat", "git rm -r --ignore-unmatch '2>' '*.json' 2>/dev/null",
+            "git rm -r --ignore-unmatch '>|' '*.json'", "git rm -r --ignore-unmatch '{fd}>' '*.json'",
+            "git checkout HEAD~1 -- '2>' .", "git restore -s HEAD~1 -- '>' '*.json'",
+            "bash -c \"git rm -r --ignore-unmatch '>' '*.json'\"", "eval \"git rm -r --ignore-unmatch '>' '*.json'\"",
+            # a find alone: the program's word after a quoted operator
+            "find . -name f.txt -exec chmod 000 {} '>' .claude/settings.json \\;",
+            "find . -name f.txt -exec chmod -x {} '2>' .githooks/pre-commit \\;",
+            "find . -name f.txt -exec gzip {} '>' .claude/settings.json \\;",
+            "find . -name f.txt -exec gzip {} '>' .keelokit/bin/guard.py \\;",
+            "find . -name f.txt -exec chmod 000 '>' .claude/settings.json {} \\;",
+            "find . -name f.txt -exec chmod 000 {} \">&\" .claude/settings.json \\;",
+            # a -c script handed the word after a quoted operator
+            "sh -c 'rm -rf \"$1\"' '2>' .keelokit", "bash -c 'rm -rf \"$1\"' 2\\> .keelokit",
+            "sh -c 'truncate -s0 \"$1\"' '>' .claude/settings.json",
+            "sh -c 'cp f.txt \"$1\"' '>' .claude/settings.json",
+            "sh -c 'chmod -x \"$1\"' '<' .githooks/pre-commit",
+            # a reader whose real redirection follows an escaped operator; xxd's output operand
+            "cat f.txt \\> > .claude/settings.json", "cat f.txt 2\\> > .claude/settings.json",
+            "printf x \\< > .claude/settings.json",
+            "xxd f.txt .claude/settings.json 2>/dev/null", "xxd -p f.txt .keelokit/bin/guard.py 2>/dev/null",
+            "xxd f.txt .githooks/pre-commit 2>&1", "xxd -c 4 f.txt .claude/settings.local.json >/dev/null",
+        ])
+        # a real redirection, a quoted `>` inside a script, a message or a pattern, and xxd reading stay allowed
+        self.assert_allowed([
+            "git rm old.txt 2>/dev/null", "git rm -r --cached build > /dev/null 2>&1",
+            "git stash push -m 'wip -> later' -- src 2>/dev/null",
+            "git commit -m 'a -> b' && git rm -q old.txt 2>/dev/null",
+            "bash -c 'echo $HOME > /tmp/home.txt' 2>/dev/null || true",
+            "bash -c 'echo $(date) >> /tmp/log.txt' 2>&1 | tail -5",
+            "cat .claude/settings.json 2>/dev/null", "xxd .claude/settings.json 2>/dev/null | head",
+            "find . -name '*.md' -exec sed -i 's/a->b/c/' {} +",
+            "find . -name '*.html' -exec sed -i 's/<br>/<hr>/g' {} +",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
