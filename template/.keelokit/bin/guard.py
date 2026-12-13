@@ -1422,27 +1422,103 @@ FIND_SED = re.compile(r"s([^\w\s\\])(?:(?!\1)[^\\\n]|\\.)*\1(?:(?!\1)[^\\\n]|\\.
 FIND_SED_OPTS = re.compile(r"-[Enrsuz]+|-i\S*|--in-place(?:=\S*)?|--regexp-extended|--quiet|--silent|-e")
 
 
-def find_line(line: str) -> tuple[bool, bool]:
-    """HARN-051 R2 fix: (moved, consumed) for find_spared. moved: the line changes the shell's directory (cd, pushd,
-    popd), so a find's `.` and its programs' relative words are no longer read from the root. consumed: something may
-    run on what the find prints (a pipe to anything but FIND_SINKS, xargs, parallel, read, mapfile, or the find inside
-    a substitution), so a program that only reads may still name what gets removed."""
+# HARN-051 R4 fix: the lines a find is judged inside, outermost first: a script a shell or eval runs (`cd .. && bash
+# -c 'find …'`, `bash -c 'find …' | xargs rm -rf`) is judged as a command of its own, and the line that runs it may
+# move the shell, consume what the find prints or set PATH for it (_bash_problem keeps them)
+_OUTER_LINES: list[str] = []
+BRACE_LIST = re.compile(r"\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}")  # `{cd,..}`, `{P,}ATH`, `{c..c}d`: words bash builds
+# (R4 fix: what sends the find's stdout to a file: `>`, `>>`, `>|`, `&>`, `1<>`, `01>`, and a dup of fd 1 to another
+# descriptor or a file, `>&3`, `>&f`, `2>f 1>&2`; /dev/null and a closed stdout, `>&-`, aside)
+STDOUT_TO_FILE = re.compile(r"(?<![0-9<>&])(?:(?:0*1)?(?:>>?\|?|>&)|0*1<>|&>>?)\s*(?!/dev/null(?![\w/.])|-(?![\w.]))"
+                            r"[^\s;&|]")
+
+
+def find_line(line: str) -> tuple[bool, bool, bool]:
+    """HARN-051 R2 fix: (moved, consumed, path_set) for find_spared, for the line and every line it is judged inside
+    (_OUTER_LINES). moved: the line may change the shell's directory, so a find's `.` and its programs' relative words
+    are no longer read from the root. consumed: something may run on what the find prints, so a program that only
+    reads may still name what gets removed. path_set: the line may change PATH, so a bare program name may be any
+    program."""
+    moved = consumed = path_set = False
+    for text in dict.fromkeys((*_OUTER_LINES, line)):
+        m, c, p = find_line_one(text)
+        moved, consumed, path_set = moved or m, consumed or c, path_set or p
+    return moved, consumed, path_set
+
+
+@per_call
+def find_line_one(line: str) -> tuple[bool, bool, bool]:
+    """find_line for one line."""
     # (R3 fix: and spelled with quotes or a backslash, `'cd' ..`, `c\\d ..`, or run by eval or by a command word the
     # shell builds, `C=cd; $C ..`, `"${X:-cd}" ..`: the line read with its quotes and backslashes dropped)
     flat = re.sub(r"['\"\\]", "", line)
-    moved = bool(re.search(r"(?:^|[\s;&|(${])(?:cd|pushd|popd)(?=[\s;&|)}]|$)", flat)) or \
+    # (R4 fix: and the word anywhere, bounded by no letter, digit, `-`, `.` or `/`: built by braces, `{cd,..}`, or glued
+    # to an expansion, `cd${IFS}..`; a script sourced in place, `source up.sh`, `. ./up.sh`, which may cd; a command
+    # word holding an expansion or a glob anywhere, `c${X}d ..`, or after command/builtin/exec, `command $C ..`, or
+    # after an assignment whose quoted value holds a blank, `X="a b" $C ..`; and a brace list anywhere)
+    tight = re.sub(r"['\"\\]", "", re.sub(r"'[^']*'|\"(?:\\.|[^\"\\])*\"",
+                                         lambda q: re.sub(r"\s", "_", q[0]), line, flags=re.S))
+    bare = unquoted(line)
+    braces = bool(BRACE_LIST.search(bare))
+    moved = braces or bool(re.search(r"(?<![\w./-])(?:cd|pushd|popd|source)(?![\w-])", flat)) or \
         bool(re.search(r"\beval\b", flat)) or \
-        bool(re.search(r"(?:^|[;&|({!]|\b(?:then|do|else|time)\s)\s*(?:\w+=\S*\s+)*[$`]", flat))
+        bool(re.search(r"(?:^|[;&|({!\n]|\b(?:then|do|else|elif|if|while|until|time)\s)\s*\.\s", flat)) or \
+        bool(re.search(r"(?:^|[;&|({!\n]|\b(?:then|do|else|elif|if|while|until|time)\s)\s*"
+                       r"(?:(?:command|builtin|exec)\s+(?:-\w+\s+)*)*(?:\w+=\S*\s+)*[^\s;&|()<>=]*[$`*?\[]", tight))
     # (R3 fix: and what the find prints sent to a file another command on the line may run, `> f.sh; sh f.sh`, or to a
-    # process substitution, `> >(sh)`; and any substitution on the line, `$(: ")"; find …)` hid the find from the one
-    # above, `> f; rm -rf $(cat f)`)
+    # process substitution, `> >(sh)`. R4 fix: and the find inside a substitution as the guard extracts them (quotes
+    # and escapes read: `$(: ")"; find …)`), not any substitution on the line, which refused `find … -exec rm {} +;
+    # echo "done in $(pwd)"`; and a sink in a pipe that writes a file or runs a program, `| sort -o f`, `| uniq - f`;
+    # a sink's name ends at a separator glued to it: `| sort; echo hi` pipes to sort, not to a program named `sort;`)
     consumed = bool(re.search(r"\b(?:xargs|parallel|read|mapfile|readarray)\b", line)) or \
-        bool(re.search(r"\$\(|`|[<>]\(", line)) or \
-        bool(re.search(r"(?:^|[^0-9<>&])(?:[1&]?>>?\|?)\s*(?!&|/dev/null(?![\w/.]))[^\s;&|]", line) and
-             find_runs_after(line)) or \
-        any(not (m := re.match(r"\s*&?\s*(\S+)", part)) or Path(m.group(1)).name not in FIND_SINKS
+        find_substituted(line) or \
+        bool(STDOUT_TO_FILE.search(line) and find_runs_after(line)) or \
+        any(not (m := re.match(r"\s*&?\s*([^\s;&|()]+)(.*)", part, re.S)) or Path(m.group(1)).name not in FIND_SINKS or
+            sink_writes(Path(m.group(1)).name, m.group(2))
             for part in re.split(r"(?<!\|)\|(?![|&])|\|&", line)[1:])
-    return moved, consumed
+    # (R3 fix: a bare program name may be any program once the line sets PATH. R4 fix: and set with its name quoted or
+    # escaped, `export PA''TH=…`, by a nameref or printf -v, `declare -n p=PATH`, `printf -v PATH …`, built by braces,
+    # `export {P,}ATH=…`, or by a setter given an expansion, `printf -v "${X}TH" …`)
+    path_set = braces or bool(re.search(r"(?<![\w${])PATH(?!\w)", flat)) or \
+        bool(re.search(r"\b(?:printf\s+-v|declare|typeset|local|export|readonly|eval)\b[^;&|\n]*[$`]", flat))
+    return moved, consumed, path_set
+
+
+def find_substituted(line: str) -> bool:
+    """HARN-051 R4 fix: a find may run inside one of the line's substitutions (substitution_commands, which reads
+    quotes and escapes as bash does), so what it prints is used: its text holds a find once quotes and backslashes
+    are dropped (`$(f''ind …)`) with an action, or the line holds more substitutions than are read, or an opener none
+    is read from."""
+    if not re.search(r"\$\(|`|[<>]\(", line):
+        return False
+    subs = substitution_commands(line)
+    if len(subs) >= MAX_SUBSTITUTIONS or not subs and re.search(r"\$\(|`|[<>]\(", unquoted(line)):
+        return True
+    # (a find there with no action runs nothing, `count=$(find . -name '*.log' | wc -l)`: harness_words reads none)
+    return any(re.search(r"\bfind\b", flat := re.sub(r"['\"\\]", "", s)) and
+               re.search(r"(?<!\S)-(?:delete|exec|execdir|ok|okdir)(?![\w-])", flat) for s in subs)
+
+
+def sink_writes(name: str, rest: str) -> bool:
+    """HARN-051 R4 fix: a FIND_SINKS command that writes a file or runs a program: sort's -o/--output and
+    --compress-program, uniq's output operand (`uniq - f`), less's log file (`-o log`)."""
+    words = re.split(r"\|\||&&|[;&\n()]", rest)[0].split()  # (its own words: `| uniq || true` hands uniq none)
+    if name == "sort":
+        return any(re.match(r"-[a-zA-Z]*o|--o|--co", w) for w in words)  # (--co: --compress-program, abbreviated)
+    if name == "uniq":
+        operands, skip = 0, False
+        for w in words:
+            if skip:
+                skip = False
+            elif w in ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars", "--group",
+                       "--all-repeated"):
+                skip = w in ("-f", "-s", "-w", "--skip-fields", "--skip-chars", "--check-chars")
+            elif w == "-" or not w.startswith("-"):
+                operands += 1
+        return operands > 1
+    if name == "less":
+        return any(READER_WRITES["less"].fullmatch(w) for w in words)
+    return False
 
 
 FIND_AFTER = FIND_SINKS - {"less", "more"} | {"echo", "printf", "ls", "diff", "cmp", "true"}
@@ -1537,10 +1613,13 @@ def find_spared(words: list[str], line: str = "") -> list[str] | None:
     -delete) or a `-name`/`-iname` before its first action matches none of find_protected_names (an AND chain only:
     each later primary narrows). None: anything else, the find left to the rule as main read it (its starting point `.`
     holds .keelokit)."""
+    # (HARN-051 R4 fix: a subshell's close glued to the find's last word, `(cd src && find -name dist -delete)`, is
+    # the shell's: read the find without it, as bash does, not as a word find doesn't know)
+    if words and (glued := re.fullmatch(r"(-[a-z0-9]+|\+|;)[)&|]+", words[-1])):
+        words = words[:-1] + [glued.group(1)]
     starts, i, n = find_starts(words), find_starts(words, True), len(words)
     keelokit, root = os.path.realpath(ROOT / ".keelokit"), os.path.realpath(ROOT)
-    moved, consumed = find_line(line)
-    path_set = bool(re.search(r"\bPATH\+?=", line))  # (R3 fix: a bare program name may be any program then)
+    moved, consumed, path_set = find_line(line)  # (R3 fix: path_set, a bare program name may be any program then)
     if consumed and any(w in FIND_RUNS for w in words[i:]):
         return None  # (R2 fix: what it prints may be run on, `-exec dirname {} \; | xargs rm -rf`)
     # (R2 fix: once the line moved the shell, a start the guard reads as the root may be above it, `cd .. && find .
@@ -1729,8 +1808,10 @@ def script_c(words: list[str], i: int) -> bool:
     if re.search(r"(?i)git", words[i + 1]) or \
             re.fullmatch(r"\$\w+|\$\{[^}]*\}|\$\(.*\)|`.*`", words[i + 1].strip(), re.S):
         return False  # (and a script that is one expansion, `bash -c "$S"`, the whole script built: read as before)
-    if (WRITE_CMD.search(words[i + 1]) or INTERPRETER_REMOVAL.search(words[i + 1]) or
-            re.search(r"\b(?:rmdir|unlink|shred|find|chmod)\b", words[i + 1])) and handed_words(words, i + 2):
+    # (R4 fix: read with its quotes and backslashes dropped, `sh -c 'r""m -rf "$1"' _ .keelokit`, as bash runs it)
+    script = re.sub(r"['\"\\]", "", words[i + 1])
+    if (WRITE_CMD.search(script) or INTERPRETER_REMOVAL.search(script) or
+            re.search(r"\b(?:rmdir|unlink|shred|find|chmod)\b", script)) and handed_words(words, i + 2):
         return False  # (R2 fix: a script that writes or removes, handed words: `sh -c 'rm -rf "$1"' _ .keelokit`)
     for w in reversed(words[max(0, i - 4):i]):  # (the program right before, past up to three of its options: linear)
         name = Path(w).name
@@ -5258,8 +5339,10 @@ def settings_replaced_as_written(cmd: str) -> bool:
             return True
         positions = []
         for k, name in enumerate(names):
-            if name == "install" and k and names[k - 1] in PACKAGE_MANAGERS and not PACKAGE_TARGET.search(segment) \
-                    and not (names[k - 1] == "gem" and re.search(r"\s-i", segment)):
+            # (R4 fix: the options read with their quotes and backslashes dropped, `'--target' .`, `-"t" .`)
+            if name == "install" and k and names[k - 1] in PACKAGE_MANAGERS and \
+                    not PACKAGE_TARGET.search(re.sub(r"['\"\\]", "", segment)) \
+                    and not (names[k - 1] == "gem" and re.search(r"\s-i", re.sub(r"['\"\\]", "", segment))):
                 continue  # HARN-051: `pip install`, `uv pip install`: the package manager's subcommand, no install(1)
             if name in SETTINGS_HEADS:
                 positions.append((k, name))
@@ -7678,7 +7761,7 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
         finally:
             _CALL_MEMO[0] = None
     if depth:  # (and a script judged once per call: `eval x & eval x & …` runs the same script thousands of times)
-        key = ("bash_problem", cmd, depth, json.dumps(allow, sort_keys=True, default=str))
+        key = ("bash_problem", cmd, depth, json.dumps(allow, sort_keys=True, default=str), tuple(_OUTER_LINES))
         memo = _CALL_MEMO[0]
         if key not in memo:
             memo[key] = _bash_problem(cmd, allow, depth)
@@ -7688,6 +7771,16 @@ def bash_problem(cmd: str, allow: list[dict] | None = None, depth: int = 0) -> s
 
 def _bash_problem(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
     """bash_problem's readings and rules, for one command at one depth."""
+    # (HARN-051 R4 fix: the line is one a script inside it is judged inside, for find_line)
+    _OUTER_LINES.append(cmd)
+    try:
+        return _bash_problem_one(cmd, allow, depth)
+    finally:
+        _OUTER_LINES.pop()
+
+
+def _bash_problem_one(cmd: str, allow: list[dict] | None, depth: int) -> str | None:
+    """_bash_problem for the line on top of _OUTER_LINES."""
     if cmd.count("\\\n") > MAX_CONTINUATIONS:  # every one, a heredoc's included: the lexer isn't trusted to count
         return CONTINUATIONS_WHY
     allow = committed_registry() if allow is None else allow
