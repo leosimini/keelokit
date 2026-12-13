@@ -169,6 +169,15 @@ The guard still only blocks or lets a call through (INV-002).
   it to find as written); find_spared refuses any glued `{}`, quoted or not, and protects a start's own name as find
   gives it (`..` for `src/..`); a find read as main reads it also judges the paths its programs build from the match
   (find_program_targets: `.keelokit{}` read with each start in place, -execdir's glued `{}` and `..` left to the rule).
+- Round 7: find_alone_literal also globs each word byte by byte, as bash does in the C/POSIX locale (`?` one byte);
+  find_program_targets reads a word that climbs from the match (`{}/../..`, or a relative -execdir word) at each depth
+  of the match below its start up to the climb (R6 refused any climb under -execdir), a relative -execdir word beside
+  each start too, and the pathspec magic of a git the find runs from the top, and judges what each reading names (the
+  harness, Claude's settings or directory, the live hooks, git's config or hooks), and a script's words under -execdir
+  as relative words; a climb in a script or an option is left to the rule. A find that may write started at Claude's
+  settings, the hooks while they are on, or git's config and hooks is left to the rule (`.claude` or `.git` whole only
+  with a `-name` clear of the settings, or of git's config and hooks); a reader, or a cp handed the match only as its
+  source, writes no match.
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -189,6 +198,11 @@ Accepted letter-matches (the coordinator's decision, round 2):
   allowed, as main allows the same shapes at top level.
 - find removing git internals (`HEAD`, `objects`, `refs`) is refused, while main allows the plain rm of them.
 - Whole-tree exclusion pathspecs (`git rm --cached ':!x'`, `':/'`) stay refused, consistent with `git rm -r --cached .`.
+- A find that may write started in `.claude` or `.git` with no `-name` clear of the settings, or of git's config and
+  hooks, or with an operator, is refused (round 7), while main let `rm` reach the other files there; so is one that
+  runs git there (`-name '*.json' -execdir git add {} \;`), which writes nothing.
+- A find whose programs read past 16 `..` in one word, or reach more than 1024 distinct paths across its starts and
+  depths, is refused fail-closed (round 7: keeps the reading linear on long lines).
 - A find with an action inside a compound line, a -c script, eval or a substitution is never spared, and with no
   starting point it is refused even where main allowed it (main's `find -delete` hole is closed there): run the find as
   its own command (round 5 narrowing).
@@ -200,3 +214,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 4 · head f7098721a85e8a0d4c00286e528ba051294dc3bc · 10 findings (moved shell through brace lists, glued expansions, built command words and sourced scripts; find output sent to a file through other redirection forms; sinks that write a file; PATH set without a literal assignment; a find inside a -c script or eval judged without its line; quoted remover in a -c script; quoted package target option; everyday finds beside a substitution and sinks glued to a separator over-blocked; quadratic time on long lines of finds) · fixed in the commit that records this round
 - Round 5 · head a3a28cf2707e48492d4d4b904de019347c3f78c5 · 6 findings (find judgments cached across the lines a script runs inside; moved shell through command words the line reading misses; PATH set by a sourced script, a trap or BASH_ENV; pipe sinks named by a path or running a preprocessor; everyday no-start finds beside a writing sink, PATH extension or brace list over-blocked) · fixed in the commit that records this round
 - Round 6 · head e34dfcab32a50c5da32f0062ec7bdcc9c530fb02 · 3 findings (an unquoted glob bash expands in the root before a find alone runs; a quoted glued `{}` building a protected name from the match; program words that build a harness path from the match or climb out of -execdir's directory, on main too) · fixed in the commit that records this round
+- Round 7 · head c2099e8300a403601fb9c4302a36079195f78490 · 5 findings (an unquoted glob bash expands byte by byte in the C locale before a find alone runs; a `..` past the match under -exec and a relative -execdir word beside a start outside the root; a writing find started at Claude's settings, the live hooks or git's config; git run by find with pathspec magic, these three on main too; everyday -execdir climbs main allowed over-blocked by round 6's fix) · fixed in the commit that records this round

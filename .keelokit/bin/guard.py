@@ -1378,6 +1378,11 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
     return False
 
 
+FIND_PLAIN_PATH = re.compile(r"[\w.,:@%+=/~{}-]+")  # (R7: a word read as one path, no script or option around it)
+FIND_CLIMB_MAX = 16  # (R7: the most `..` a word under -exec or -execdir is read at each depth for; past it, to the rule)
+FIND_READS_MAX = 1024  # (R7: the most distinct paths a find's programs are read to reach; past it, to the rule: junk)
+
+
 def find_program_targets(words: list[str]) -> list[str] | None:
     """HARN-051 R6 fix, for a find read as main reads it: the paths its programs reach past their words as written.
     -exec/-ok put the match where `{}` sits glued, a path that starts with a starting point: each word holding one is
@@ -1386,32 +1391,138 @@ def find_program_targets(words: list[str]) -> list[str] | None:
     None (left to the rule as a refusal) for a word there that holds the match glued, but a plain suffix (`{}.bak`, read
     with each start's name), or that climbs out with `..` (`-execdir rm -rf ../../<project> \\;` from a match in src); and
     for a built path naming Claude's directory, the hooks or git's."""
-    starts = [s for s in find_starts(words)] or ["."]
+    starts = list(dict.fromkeys(find_starts(words))) or ["."]
     out: list[str] = []
+    beside: list[str] = []  # (R7: what -execdir's words reach, judged by what they name, as main judges a word)
     i, n = find_starts(words, True), len(words)
+    writes = "-delete" in words
     while i < n:
         w = words[i]
         if w not in FIND_RUNS:
             i += 1
             continue
         end = next((k for k in range(i + 1, n) if words[k] == ";" or (words[k] == "+" and words[k - 1] == "{}")), n)
-        for a in words[i + 1:end]:
-            glued = "{}" in a and a != "{}"
+        group = words[i + 1:end]
+        writes = writes or find_writes_match(group)
+        # (R7 fix: git run by the find, its pathspec magic read from the top as harness_words reads `git rm`'s:
+        # `find src -maxdepth 0 -exec git rm -rq ':(top).keelokit' \;` removed the harness, on main too)
+        if any(Path(x).name == "git" for x in group):
+            out += [x for a in group if (x := pathspec_from_top(a)) is not None]
+        for k, a in enumerate(group):
+            if a == "{}" or (k == 0 and w in ("-execdir", "-okdir")):
+                continue  # (the match itself is judged as the start below; the program's own name writes nothing)
+            glued = "{}" in a
+            climb = len(re.findall(r"(?:^|[/=\s'\"])\.\.(?=$|[/\s'\";)])", a.split("{}", 1)[-1]))
+            if climb > FIND_CLIMB_MAX:
+                return None  # (a long climb is no everyday word: each depth read would cost the line's length again)
             if w in ("-execdir", "-okdir"):
-                if re.search(r"(?:^|[/=])\.\.(?:/|$)", a):
-                    return None
-                if glued and (not a.startswith("{}") or "/" in a or a.count("{}") > 1):
-                    return None
-                if glued:
-                    out += [posixpath.basename(posixpath.normpath(expand_word(s))) + a[2:] for s in starts]
-            elif glued:
+                # (R7 fix: the match's directory is its start's parent for the start itself and a directory at some
+                # depth below the start for the rest: each depth up to the word's climb is read, an unknown name
+                # standing for each directory between, `_`, instead of R6's refusal of any `..` or `{}/…`, which
+                # refused `-execdir mv {} ../archive/ \;` main allowed. A relative word ran beside the start too:
+                # `find /bin -maxdepth 0 -execdir rm -rf <the root without its leading /> \;` ran in `/` and removed
+                # the project, on main too)
+                if glued and (not a.startswith("{}") or a.count("{}") > 1) or climb and (a.startswith("-") or not
+                                                                                        FIND_PLAIN_PATH.fullmatch(a)):
+                    return None  # (a climb in an option or a script, `sh -c 'rm -rf ../../x'`: as R6, to the rule)
                 for s in starts:
-                    out += [a.replace("{}", s), a.split("{}", 1)[0] + s]
+                    e = posixpath.normpath(expand_word(s))
+                    if glued:  # (`{}` is `./<the match's name>`, in its directory: the start itself at depth 0)
+                        beside += [e + "/_" * d + a[2:] for d in range(climb + 2)]
+                    elif not a.startswith("-"):
+                        # (a script's words too: `-execdir sh -c 'truncate -s0 settings.json' \;` from .claude)
+                        parts = [a] if FIND_PLAIN_PATH.fullmatch(a) else re.split(r"[\s'\";|&()<>`$]+", a)
+                        for t in parts:
+                            if t and not t.startswith("-") and not posixpath.isabs(expand_word(t)):
+                                beside += [posixpath.join(posixpath.dirname(e), t)] + \
+                                    [posixpath.join(e + "/_" * d, t) for d in range(climb + 1)]
+            elif glued:
+                before, after = a.split("{}", 1)
+                # (R7 fix: the match sits at some depth below its start, so a `..` past the `{}` climbs from there:
+                # each depth up to the climb is read, `_` standing for each directory between: `find src -mindepth 1
+                # -type d -exec rm -rf {}/../../../<project> \;` removed the project and `{}/../../.claude` the
+                # settings, on main too. Two matches in one word with a climb: left to the rule. The text before the
+                # match alone with each start, R6's, when there is any: the start alone is judged as a start below)
+                if climb and ("{}" in after or not FIND_PLAIN_PATH.fullmatch(a)):
+                    return None
+                for s in starts:
+                    out += [before + s + "/_" * m + after for m in range(climb + 2)] + ([before + s] if before else [])
         i = end + 1
+    # (R7 fix: and a find that may write started at Claude's settings, the hooks while they are on, or git's own hooks
+    # or config: `find .claude -delete`, `find .githooks -type f -exec chmod -x {} +`, `find .git -name config -exec
+    # cp x {} \;`, on main too. Claude's directory or git's whole only with a -name that keeps clear of the settings,
+    # or of git's config and hooks, `find .git -name '*.lock' -delete`, and no operator that could join another branch)
+    for s in starts if writes else []:
+        rel = harness_rel(s).rstrip("/") or "/"
+        if claude_dir(rel):
+            if not find_named_clear(words, SETTINGS_NAMES):
+                return None
+        elif rel == ".git" or rel.startswith(".git/worktrees"):
+            if not find_named_clear(words, GIT_NAMES):
+                return None
+        elif find_reaches_protected(rel):
+            return None
+    reads = list(dict.fromkeys(out + beside))
+    if len(reads) > FIND_READS_MAX or any(find_reaches_protected(x) for x in reads):
+        return None
     # (and one that builds Claude's directory, the hooks or git's, `.claud{}` from a start `e`, as find_spared reads them)
     if any(harness_rel(x).split("/")[0] in (".githooks", ".claude", ".git") for x in out):
         return None
-    return out
+    return reads
+
+
+def find_writes_match(group: list[str]) -> bool:
+    """HARN-051 R7 fix: whether the program a find runs (its words to `;` or `+`) may write the match itself: anything
+    but a reader (FIND_READERS) handed `{}` whole, but cp handed it only as a source (`cp {} ../backup/`). A word with
+    `{}` glued is judged as the path it builds (find_program_targets); a program without `{}` may write where -execdir
+    runs it (`-execdir sh -c 'rm -f *' \\;`)."""
+    if not group:
+        return True
+    name = Path(group[0]).name
+    if name in FIND_READERS and "/" not in group[0]:
+        return False
+    if name == "cp" and "{}" in group and (group[0] == "cp" or group[0].startswith(STD_BINS)):
+        plain = [w for w in group[1:] if not w.startswith("-")]
+        target = any(w in ("-t", "--target-directory") or w.startswith("--target-directory=") or
+                     re.fullmatch(r"-[a-zA-Z]*t[a-zA-Z]*", w) for w in group[1:])
+        return not target and bool(plain) and plain[-1] == "{}"
+    return True
+
+
+def find_reaches_protected(word: str) -> bool:
+    """HARN-051 R7 fix: a path a find's program may write through, read from the root (`src/../../<project>/.claude` is
+    the root's own): Claude's settings or directory, the hooks while they are on, git's config or hooks."""
+    w = expand_word(word)
+    rel = harness_rel(w if posixpath.isabs(w) else posixpath.join(str(ROOT), w))
+    return claude_settings(rel) or claude_dir(rel) or hooked(rel) or git_internal(rel) or rel.startswith(".git/hooks/")
+
+
+# HARN-051 R7 fix: the names a find started in git's directory may not match to write there (find_named_clear)
+GIT_NAMES = {"config", "config.worktree", "hooks", "worktrees", "pre-commit", "pre-push", "commit-msg",
+             "prepare-commit-msg", "pre-merge-commit", "pre-rebase", "post-checkout", "post-merge", "pre-applypatch",
+             "applypatch-msg", "pre-auto-gc", "post-rewrite", "reference-transaction"}
+
+
+def find_named_clear(words: list[str], names: set[str]) -> bool:
+    """HARN-051 R7 fix: a find started in a directory that holds a protected file keeps clear of it: a `-name`/`-iname`
+    before its first action that matches none of names, in an AND chain (a negated primary narrows it, as find_spared
+    reads one; an operator that could join another branch leaves the find to the rule)."""
+    k, n = find_starts(words, True), len(words)
+    while k < n:
+        w = words[k]
+        if w in ("-o", "-or", ",", "(", ")") or w in FIND_ACTIONS:
+            return False
+        if w in ("!", "-not"):
+            k += 3 if k + 1 < n and (words[k + 1] in FIND_TAKES) else 2
+            continue
+        if w in ("-name", "-iname") and k + 1 < n:
+            fold = (lambda x: x.lower()) if w == "-iname" else (lambda x: x)
+            if not re.search(r"[$`\\{]", words[k + 1]) and not name_may_match(words[k + 1], names, fold):
+                return True
+            k += 2
+            continue
+        k += 2 if w in FIND_TAKES else 1
+    return False
 
 
 def pathspec_from_top(word: str) -> str | None:
@@ -1512,7 +1623,10 @@ def find_alone_literal(text: str) -> bool:
         if "/" in word:
             return False
         try:
-            if next(_glob.iglob(word, root_dir=ROOT), None) is not None:
+            # (R7 fix: and byte by byte, as bash globs in the C locale, where `?` is one byte: `b??????` matched a
+            # root file `b[iä]n`, seven bytes but six characters, and find's `-name 'b[iä]n'` matched bin)
+            if next(_glob.iglob(word, root_dir=ROOT), None) is not None or \
+                    next(_glob.iglob(os.fsencode(word), root_dir=os.fsencode(str(ROOT))), None) is not None:
                 return False
         except (OSError, ValueError):
             return False
