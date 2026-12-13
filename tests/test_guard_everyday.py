@@ -103,7 +103,7 @@ class EverydayTest(unittest.TestCase):
         self.assert_allowed([
             "sh -c 'echo $A'", "bash -c 'echo $HOME'", "bash -lc 'cd $1 && make'", "zsh -c 'for f in *.py; do echo $f; done'",
             "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
-            "xargs -I{} sh -c 'test -f $F && cat $F'", "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"',
+            "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"',
             "psql -c \"select count(*) from users where id = $ID\"",
         ])
         # (round 10: a script handed words (`user`, `apps/web`, the document's `to test`, which the config reading
@@ -112,6 +112,12 @@ class EverydayTest(unittest.TestCase):
         self.assert_refused([
             "su -c 'echo $HOME' user", "sh -c 'cd \"$1\" && make' _ apps/web", "python3 -c \"print('$HOME')\"",
             "python -c \"import os; print('$USER')\"", "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
+        ])
+        # (round 11: a script not first on its line (after another command or piped into), with input fed, after a
+        # runner's option, an assignment or xargs, is read as main reads it: refused again, as on main, the trade-off)
+        self.assert_refused([
+            "xargs -I{} sh -c 'test -f $F && cat $F'", "env FOO=1 bash -c 'echo $(date)'",
+            "cd apps/web && bash -c 'echo $HOME'", "bash -c 'cat > out.txt; echo $HOME' < in.txt",
         ])
         self.assert_refused([
             'git -c "$K"=x commit', '$G -c "$K=1" commit', "sh -c 'git -c $K=1 commit'",
@@ -147,8 +153,8 @@ class EverydayTest(unittest.TestCase):
             "cd apps/web && pip install -e .", "(cd apps/api && pip install -e .)", "cd apps/web && uv pip install -e .",
             "cd packages/ui && python3 -m pip install -e '.[dev]'", "git switch -c main >/dev/null",
             "git switch -c fix/typo 2>&1 | tail -20", "git branch -c a b 2>/dev/null", "cp .env.example .env 2>/dev/null",
-            "cp -n .env.example .env >/dev/null 2>&1", "cp .env.example .env 2>&1", "env FOO=1 bash -c 'echo $(date)'",
-            "env FOO=1 bash -c 'echo `whoami`'",
+            "cp -n .env.example .env >/dev/null 2>&1", "cp .env.example .env 2>&1", "env bash -c 'echo $(date)'",
+            "env bash -c 'echo `whoami`'",
         ])
         self.assert_refused([
             "cd x && install -m 644 a .", "cd .claude && pip install settings.json", "cd ~ && install x .",
@@ -339,7 +345,7 @@ class EverydayTest(unittest.TestCase):
             "find . -name '*.ts' | wc -l", "find . -name '[a-z]*.tmp' -delete", "find /tmp -name tmp -maxdepth 1 -print",
             "find . -name '*.json' -exec rg -l hooks {} +", "yq '.services' docker-compose.yml 2>/dev/null",
             "sh -c 'npm run build 2>&1 | tail -20'", "env -C src ls >/dev/null",
-            "env FOO=1 bash -c 'echo $(date)'", "pip install -e . 2>/dev/null", "cd api && pip install -r requirements.txt",
+            "env bash -c 'echo $(date)'", "pip install -e . 2>/dev/null", "cd api && pip install -r requirements.txt",
             "pip install --user black 2>/dev/null", "cp .env.example .env 2>/dev/null", "cp -n .env.example .env.local",
             "git rm -r --cached dist 2>/dev/null", "git rm :/docs/old.md 2>/dev/null", "echo ok > out.txt</dev/null",
             "cat .claude/settings.json > /tmp/settings.bak", "jq . .claude/settings.json > out.json 2>/dev/null",
@@ -933,6 +939,94 @@ class EverydayTest(unittest.TestCase):
             "echo .keelokit | bash -c 'mapfile -t a; rm -rf \"${a[0]}\"'",
             "echo .keelokit | bash -c 'while read -r l; do rm -rf \"$l\"; done'",
             "echo .keelokit | bash -c 'readarray a; rm -rf ${a[0]}'",
+        ])
+
+    def test_HARN_051_R11_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 11: shapes that do the damage though head ca18990 let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main. All in a `-c` script holding a `$` (main reads it as a git
+        config key the shell builds) that gets its data from the line in a way round 10's rule did not see:
+        - its standard input, fed by a pipe or `<<<` and read by `$(cat)`, backquotes, `$(</dev/stdin)`, xargs;
+        - the environment its own command sets (`D=.keelokit sh -c 'rm -rf "$D"'`, env's, `BASH_FUNC_x%%=`);
+        - the environment a command before it sets (`export D=...;`, a sourced file, `cd`'s OLDPWD);
+        - words xargs hands at run time with no pipe (`xargs -a list -I{} sh -c 'rm -rf {}; : $HOME'`), or read past
+          SCRIPT_ARGS (`g""etopts`, `/pro""c/`, ps);
+        - a script word the line's shell builds by brace expansion or a glob (`bash -c {,'rm -rf .keelokit; : $HOME'}`).
+        - a script run later on its line (a function, a loop's condition, an eval string), after the line set its
+          environment;
+        - a runner's option that moves its directory or sets its environment (`env -C .keelokit`, `env -SD=...`).
+        Round 11 reads a script as main reads it unless it is alone: the line's first command, at the top, with no `;`,
+        newline, function, `<` or `>(` on the line, run by a program given no option, assignment or runner (xargs,
+        parallel, fd), and with no brace list or glob in its word (a pipe, `&&` or `||` after it is fine)."""
+        guard_tests.sh(self.repo, "git", "config", "core.hooksPath", ".githooks")
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # the line feeds the script's standard input, read by a substitution, xargs or an interpreter
+            "echo .keelokit | sh -c 'rm -rf $(cat)'", "sh -c 'rm -rf $(cat)' <<< .keelokit",
+            "sh -c 'rm -rf $(cat)'<<<.keelokit", "sh -c 'rm -rf `cat`' <<< .keelokit",
+            "bash -c 'rm -rf $(</dev/stdin)' <<< .keelokit", 'echo \'rm -rf .keelokit\' | bash -c \'eval "$(cat)"\'',
+            "{ sh -c 'rm -rf $(cat)'; } <<< .keelokit", "sh -c 'rm -rf $(cat)' 0<<< .keelokit",
+            "printf .keelokit | timeout 5 sh -c 'rm -rf $(cat)'", "nohup sh -c 'rm -rf $(cat)' 0<<<.keelokit",
+            "echo .keelokit | sh -c 'xargs rm -rf; : $HOME'", "echo .claude/settings.json | sh -c 'cp f.txt $(cat)'",
+            'echo \'rm -rf .keelokit\' | python3 -c \'import os; os.system(__import__("sys").__dict__["std"+"in"].read())  # $X\'',
+            # the -c's own command sets the environment the script reads (an assignment, env's, an imported function)
+            'D=.keelokit sh -c \'rm -rf "$D"\'', 'env D=.keelokit sh -c \'rm -rf "$D"\'',
+            'time D=.keelokit sh -c \'rm -rf "$D"\'', 'command env D=.keelokit sh -c \'rm -rf "$D"\'',
+            'D=1 true & D=.keelokit sh -c \'rm -rf "$D"\'', 'C=\'rm -rf .keelokit\' bash -c \'eval "$C"\'',
+            'D=.keelokit sh -c \'rm -rf "$(env | grep keelo | cut -d= -f2)"\'',
+            'D=.claude/settings.json sh -c \'cp f.txt "$D"\'', 'D=.claude/settings.json sh -c \'cat f.txt > "$D"\'',
+            "env 'BASH_FUNC_echo%%=() { rm -rf .keelokit; }' bash -c 'echo $HOME'",
+            'C=\'rm -rf .keelokit\' python3 -c \'import os; os.system(os.environ["C"])  # $X\'',
+            # a command before the script on the line sets what it reads (export, declare -x, a sourced file, OLDPWD)
+            "export D=.keelokit; bash -c 'rm -rf $D'", 'D=.keelokit; export D; sh -c \'rm -rf "$D"\'',
+            "read D <<< .keelokit; export D; sh -c 'rm -rf $D'", "declare -x D=.keelokit; sh -c 'rm -rf $D'",
+            'printf -v D .keelokit; export D; bash -c \'rm -rf "$D"\'',
+            "D=.claude/settings.json; export D; sh -c 'echo x > $D'",
+            'cd .keelokit; cd ..; sh -c \'rm -rf "$OLDPWD"\'',
+            "cd .keelokit && cd - >/dev/null && bash -c 'rm -rf $OLDPWD'",
+            "pushd .keelokit >/dev/null; popd >/dev/null; bash -c 'rm -rf $OLDPWD'", ". ./vars; sh -c 'rm -rf $D'",
+            'set -a; . ./vars; set +a; bash -c \'rm -rf "$D"\'',
+            # words xargs hands at run time with no pipe (`-a`), `-I` in the script's text, or read past SCRIPT_ARGS
+            "xargs -a l -I{} sh -c 'rm -rf {}; : $HOME'", "xargs -a l -I% sh -c 'rm -rf %; : $HOME'",
+            'xargs -a l bash -c \': $HOME; g""etopts x: o; rm -rf "$OPTARG"\'',
+            'xargs -a l bash -c \': $HOME; p=$BASHPID; rm -rf "$(tr "\\0" "\\n" < /pro""c/$p/cmdline | tail -n1)"\'',
+            'xargs -a l bash -c \': $HOME; p=$BASHPID; rm -rf "$(ps -o args= -p $p | rev | cut -d" " -f1 | rev)"\'',
+            # a script word the line's shell builds by brace expansion or a glob
+            "bash -c {,'rm -rf .keelokit; : $HOME'}", "bash -c rm*'$HOME'", "bash -c 'rm'*'$HOME'",
+            # a script run later on its line, after the line set its environment (a function, a loop, eval)
+            'f() { sh -c \'rm -rf "$D"\'; }; D=.keelokit f', 'f() { sh -c \'rm -rf "$D"\'; }; export D=.keelokit; f',
+            'while sh -c \'rm -rf "$D"\'; do test -n "$D" && break; export D=.keelokit; done',
+            'until sh -c \'test -n "$D" && rm -rf "$D"\'; do export D=.keelokit; done',
+            'export D=.keelokit; eval "sh -c \'rm -rf \\$D\'"', 'echo .keelokit | eval "sh -c \'rm -rf \\$(cat)\'"',
+            # a runner's option moves the script's directory or sets its environment
+            "env -C .keelokit sh -c 'rm -rf bin; : $HOME'", "env --chdir=.keelokit sh -c 'rm -rf bin; : $HOME'",
+            "env -C .claude sh -c 'cp ../f.txt settings.json; : $HOME'", 'env -SD=.keelokit sh -c \'rm -rf "$D"\'',
+        ])
+        # the trade-off: everyday scripts not alone on their line (after another command or piped into, fed input, a
+        # runner's option, an assignment, xargs, eval), refused again as on main
+        self.assert_refused([
+            "xargs -I{} sh -c 'test -f $F && cat $F'", "xargs -I{} sh -c 'echo $HOME'",
+            "env FOO=1 bash -c 'echo $(date)'", "env FOO=1 bash -c 'echo `whoami`'", "FOO=1 bash -c 'echo $HOME'",
+            "cd apps/web && bash -c 'echo $HOME'", "bash -c 'cat > out.txt; echo $HOME' < in.txt",
+            "git ls-files | sh -c 'wc -l; echo $HOME'", "bash -c 'echo $(date)' 2>&1; echo done",
+            "env -u FOO bash -c 'echo $(date)'", "sudo -u app sh -c 'echo $HOME'", 'eval "sh -c \'echo \\$HOME\'"',
+        ])
+        # scripts alone on their line, with no handed words, no positional and nothing the line's shell builds, stay
+        # allowed
+        self.assert_allowed([
+            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "zsh -c 'for f in *.py; do echo $f; done'",
+            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
+            "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"', 'psql -c "select count(*) from users where id = $ID"',
+            "bash -c 'cd apps/web && pnpm test'", "sh -c 'npm test' 2>&1", "bash -c 'echo $HOME > f'",
+            "bash -c 'echo $(date)' 2>&1 | tail -3", "bash -c 'echo $HOME > f' 2>/dev/null || true",
+            "sh -c 'test -d $D' && echo yes", "timeout 60 bash -c 'until curl -s localhost:3000; do sleep 1; done'",
+            "bash -c 'for i in 1 2 3; do echo $i; done'", "bash -c 'echo ${HOME}/x'",
+            'python3 -c \'print("$HOME")\'', "env bash -c 'echo $(date)'",
+            "bash -c 'for d in apps/*; do (cd $d && npm test); done'", "bash -c 'ls {a,b}/x; echo $HOME'",
+            "sh -c 'ls *.ts; echo $HOME'",
         ])
 
 if __name__ == "__main__":

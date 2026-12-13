@@ -9,6 +9,46 @@ DANGEROUS: HARN-051: shapes that remove the harness, write the settings, set a g
 """
 
 RESIDUAL = {
+    "xargs -I{} sh -c 'echo $A'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'echo $A'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'echo $HOME'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'echo $HOME'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'ls -la $DIR'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'ls -la $DIR'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'for f in *.py; do echo $f; done'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'for f in *.py; do echo $f; done'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'echo $(date)'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'echo $(date)'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'test -f $F && cat $F'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'test -f $F && cat $F'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'echo `whoami`'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'echo `whoami`'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'printf '%s' $X'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'printf '%s' $X'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c 'cat $FILE | wc -l'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c 'cat $FILE | wc -l'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "xargs -I{} sh -c '[ -d $D ] || mkdir -p $D'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
+    "env FOO=1 bash -c '[ -d $D ] || mkdir -p $D'":
+        'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
     'echo "GIT_DIR is ${GIT_DIR:-unset}"':
         "an expansion with an operator reads as naming the variable (HARN-041's rule kept)",
     'ls $(git rev-parse --git-dir)':
