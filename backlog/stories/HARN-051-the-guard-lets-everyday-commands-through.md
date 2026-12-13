@@ -53,6 +53,10 @@ Does NOT do:
   removes, a `-c` script that names git or is one expansion
   (`bash -c "$S"`), an expansion with an operator (`${GIT_DIR:-x}`), or `git rev-parse --git-dir` in a substitution
   (see Known limitations).
+- Spare a find with an action anywhere but as the whole command (round 5 narrowing): a find with an action is spared
+  only when it is the whole command, one simple find, optionally ending in 2>/dev/null, >/dev/null or 2>&1 (up to two
+  of them), its first start maybe `$PWD`. On any other line it is read as main reads it, and a find with no starting
+  point is read with find's own `.`. Run the find as its own command.
 
 ## User story
 As the person who owns the project, I want the guard to let the cleanups, redirections, shell wrappers and variable
@@ -157,6 +161,10 @@ The guard still only blocks or lets a call through (INV-002).
 - PACKAGE_MANAGERS (`pip install` is no install(1)), subcommand_c (`git switch -c`, `git branch -c` right after git),
   seeds_env (a redirection to /dev/null or a descriptor after the example seed).
 - Speed: the corpus in about 6 s (main 5.4 s); the pathological `-c` lines of ESC-279 as main (a bounded look-back).
+- Round 5 narrowing: find_spared is consulted only when the hook's own command is one simple find (find_alone; its
+  first start maybe `$PWD`, up to two trailing redirections to /dev/null or a descriptor), never for a script, an eval
+  string or a substitution it runs (harness_removal's `top`, part of its cache key). The line readings rounds 2 to 4
+  added for finds on compound lines (a moved shell, output used, PATH set) are removed with it.
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -177,12 +185,13 @@ Accepted letter-matches (the coordinator's decision, round 2):
   allowed, as main allows the same shapes at top level.
 - find removing git internals (`HEAD`, `objects`, `refs`) is refused, while main allows the plain rm of them.
 - Whole-tree exclusion pathspecs (`git rm --cached ':!x'`, `':/'`) stay refused, consistent with `git rm -r --cached .`.
-- A find with an action inside a `-c` script that runs within a substitution is refused, as a find with an action
-  inside a substitution already is.
-- A line with more than 256 substitutions that also holds a find with an action is refused (fail-closed).
+- A find with an action inside a compound line, a -c script, eval or a substitution is never spared, and with no
+  starting point it is refused even where main allowed it (main's `find -delete` hole is closed there): run the find as
+  its own command (round 5 narrowing).
 
 ## Breaker rounds
 - Round 1 · head 4840e53a269003944416fb5089ef8012f0b6e5ab · 8 findings (find cleanups by name reaching the settings, the registry/state/git config, -execdir relative operands, bracket-class name patterns, a start at or above the root named as the project, git rm with no pathspec after cd, find-family fail-opens main shares, one over-block of a negated -path) · fixed in the commit that records this round
 - Round 2 · head ae9400a02a09a9f2b1596a0ec7fa9a68ef73d258 · 15 findings (find program words built from the match or handed to a shell or interpreter, a reader-only find whose output is run on, reader options that run or write, a shell moved before the find, glibc equivalence classes and non-ASCII case folding, find operands naming the harness or hooks, .env seeding destinations, settings readers that write, -c scripts handed target arguments, env bundled options and sudo, package-manager target directories, git pathspec magic from the top, redirection targets glued to another redirection, reader redirections into the guard or hooks) · fixed in the commit that records this round
 - Round 3 · head c151e679569799edd83646c1bffda0eb4bb164ff · 10 findings (find output consumed later on the line, moved shell through other cd spellings, program options naming the harness or reading a file list, sed script taken from the match, PATH override, pip target abbreviations, pathspec magic parsing, reader redirection targets built by substitution or glued, rg config file, everyday pathspec-magic and .env seeding over-blocks) · fixed in the commit that records this round
 - Round 4 · head f7098721a85e8a0d4c00286e528ba051294dc3bc · 10 findings (moved shell through brace lists, glued expansions, built command words and sourced scripts; find output sent to a file through other redirection forms; sinks that write a file; PATH set without a literal assignment; a find inside a -c script or eval judged without its line; quoted remover in a -c script; quoted package target option; everyday finds beside a substitution and sinks glued to a separator over-blocked; quadratic time on long lines of finds) · fixed in the commit that records this round
+- Round 5 · head a3a28cf2707e48492d4d4b904de019347c3f78c5 · 6 findings (find judgments cached across the lines a script runs inside; moved shell through command words the line reading misses; PATH set by a sourced script, a trap or BASH_ENV; pipe sinks named by a path or running a preprocessor; everyday no-start finds beside a writing sink, PATH extension or brace list over-blocked) · fixed in the commit that records this round
