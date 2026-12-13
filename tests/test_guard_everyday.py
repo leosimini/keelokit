@@ -407,5 +407,101 @@ class EverydayTest(unittest.TestCase):
             "pip install --pre -U black", "cat .claude/settings.json > /tmp/settings.bak",
         ])
 
+    def test_HARN_051_R4_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 4: shapes the round-3 fixes let through though they do the damage, each refused on
+        main b81bf0b and confirmed in bash 5 by the cold breaker, now refused again.
+        - the shell moved by a cd that find_line missed: built by braces (`{cd,..}`), glued to an expansion
+          (`cd${IFS}..`, `c${X}d`), run by command/builtin or after a quoted assignment, or in a sourced script;
+        - what a reader-only find prints, sent to a file by `1<>`, `01>`, `>&f`, `>&3` or `2>f 1>&2`, or written by a
+          pipe's sink (`| sort -o f`, `| uniq - f`), then removed by `tar --remove-files -T f`;
+        - PATH set without a literal `PATH=` (`printf -v PATH`, a nameref, a quoted or escaped name, eval);
+        - a find inside a `-c` script or an eval string, whose outer line moves the shell, uses what it prints or
+          sets PATH;
+        - a `-c` script handed the harness, its remover spelled with quotes (`r""m -rf "$1"`), and pip's target option
+          quoted (`'--target' .`)."""
+        root = self.repo.name
+        r = "find . -name profile.toml -exec dirname {} \\;"
+        t = "tar -cf /dev/null --remove-files -T f"
+        self.assert_refused([
+            # the shell moved, however the cd is reached
+            f"{{cd,..}}; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"{{cd,..}}\nfind . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"{{pushd,..}} >/dev/null; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"{{cd,..}}; find . -maxdepth 1 -name {root} -execdir rm -rf {{}} +",
+            f"cd${{IFS}}..; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"c${{X}}d ..; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"C=cd; command $C ..; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"C=cd; builtin $C ..; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"C=cd; X=\"a b\" $C ..; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"source up.sh; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f". ./up.sh; find . -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            f"{{cd,..}}; find -maxdepth 1 -name {root} -exec rm -rf {{}} +",
+            # what the find prints, to a file another command removes
+            r + " 1<>f; " + t, r + " 01>f; " + t, r + " >&f; " + t, r + " 2>f 1>&2; " + t,
+            "exec 3>f; " + r + " >&3; " + t, "{ " + r + " ; } 1<>f; " + t,
+            r + " | sort -o f; " + t, r + " | sort --output=f; " + t, r + " | sort -uof; " + t,
+            r + " | uniq - f; " + t, r + " | head -1 | sort -o f && " + t,
+            # PATH set however it is spelled
+            "printf -v PATH %s \"$PWD/t:$PATH\"; find . -name bin -exec grep {} +",
+            "declare -n p=PATH; p=$PWD/t:$PATH; find . -name bin -exec grep {} +",
+            "export PA''TH=$PWD/t:$PATH; find . -name bin -exec grep {} +",
+            "export PA\\TH=$PWD/t:$PATH; find . -name bin -exec grep {} +",
+            "export 'PATH'=$PWD/t:$PATH; find . -name bin -exec grep {} +",
+            "eval \"PA\"\"TH=$PWD/t:$PATH\"; find . -name bin -exec grep {} +",
+            "env PA''TH=$PWD/t:/usr/bin:/bin find . -name bin -exec grep {} +",
+            # a find in a script, judged with the line that runs it
+            f"cd .. && bash -c 'find . -maxdepth 1 -name {root} -exec rm -rf {{}} +'",
+            f"cd .. && eval 'find . -maxdepth 1 -name {root} -exec rm -rf {{}} +'",
+            "bash -c '" + r + "' | xargs rm -rf", "eval '" + r + "' | xargs rm -rf",
+            "x=$(sh -c '" + r + "'); rm -rf \"$x\"", "x=$(eval '" + r + "'); rm -rf $x",
+            "bash -c '" + r + "' > f; " + t,
+            "PATH=$PWD/t:$PATH bash -c 'find . -name bin -exec grep {} +'",
+            "export PATH=$PWD/t:$PATH; sh -c 'find . -name bin -exec grep {} +'",
+            # a -c script's quoted remover, pip's quoted target
+            "sh -c 'r\"\"m -rf \"$1\"' _ .keelokit", "bash -c 'r\\m -rf \"$0\"' .keelokit",
+            "bash -c 'm\"\"v \"$1\" /tmp/k$$' _ .keelokit", "dash -c 'r\"\"m -rf \"$1\"' _ .keelokit",
+            "cd .claude && pip install -q --no-deps '--target' . ../x-1.0-py3-none-any.whl",
+            "cd .claude && pip install -q --no-deps --\"target\" . ../x-1.0-py3-none-any.whl",
+            "cd .claude && pip install -q --no-deps -\"t\" . ../x-1.0-py3-none-any.whl",
+        ])
+
+    def test_HARN_051_R4_finds_beside_a_substitution_pass(self):
+        """HARN-051 breaker round 4: a find beside a substitution, a subshell's close or a sink is read on its own: round
+        3 read any `$(…)` or backquote on the line as using what every find prints, so a find with no starting point
+        (find's own `.`) was refused where main let it through, and a find with `.` on such a line was refused like
+        main; a subshell's close glued to the find's last word left it unread; a sink glued to a separator, `| sort;`, was
+        read as a program named `sort;` that runs on what the find prints."""
+        self.assert_allowed([
+            "find -name '*.pyc' -exec rm -rf {} +; echo \"done in $(pwd)\"", "x=$(date +%s); find -name dist -exec touch {} +",
+            "ls -la $(pwd)/src; find -type f -name '*.pyc' -exec grep -l TODO {} +",
+            "find -maxdepth 2 -name '*.log' -exec rm -rf {} + && echo \"ok in `pwd`\"",
+            "for d in $(ls -d */); do echo $d; done; find -name node_modules -exec rm {} \\;",
+            "START=$(date +%s); find -type f -name '*.swp' -exec rm -f {} +; echo $(( $(date +%s) - START ))s",
+            "echo \"Removing $(find . -name '*.pyc' | wc -l) files\"; find -name '*.log' -exec wc -l {} +",
+            "(cd src && find -name dist -type f -delete)", "(cd apps/web && find -name '*.map' -delete)",
+            "find . -name '*.pyc' -delete; echo \"done in $(pwd)\"", "x=$(date); find . -name '*.tmp' -exec rm -f {} +",
+            "find . -type d -name __pycache__ -exec rm -rf {} + && echo \"cleaned at $(date)\"",
+            "(cd src && find . -name '*.pyc' -delete)", "source .venv/bin/activate && find . -name '*.pyc' -delete",
+            "find . -name '*.bak' -exec grep -l TODO {} + | sort | uniq || true",
+            "find . -type f -name '*.ts' -exec md5sum {} + | sort | uniq -d -w32",
+            "find . -name '*.log' -exec grep -l x {} + 2>&1 | sort -u", "bash -c \"find . -name '*.pyc' -delete\"",
+            "find -name '*.py' -exec grep -l TODO {} + | uniq; echo done",
+            "find -name '*.py' -exec grep -l TODO {} + | sort; find -name '*.ts' -exec grep -l TODO {} + | sort",
+            "find -name '*.log' -exec grep -c ERROR {} + | sort -t: -k2 -n | uniq&& echo ok",
+            "find . -name '*.md' -exec grep -l TODO {} + | sort | uniq; ls",
+        ])
+
+    def test_HARN_051_R4_many_finds_on_a_long_line_are_read_once(self):
+        """HARN-051 breaker round 4: round 3 read the whole line once per find on it (find_line and find_runs_after),
+        so an 80 KB line of finds took 60 to 90 s; the line's reading is now kept for the call."""
+        self.why("true")
+        for piece in ("find -name x -exec grep a {} + > f; ", "find . -name x -exec grep a {} + 1<>f; ",
+                      "cd a && find -name x -exec grep a {} +; ", "find -name x -exec grep -l a {} + | sort; ",
+                      "find . -name x -delete 2>/dev/null; "):
+            with self.subTest(piece=piece):
+                started = time.monotonic()
+                self.why(piece * (80_000 // len(piece)))
+                self.assertLess(time.monotonic() - started, 20)
+
 if __name__ == "__main__":
     unittest.main()
