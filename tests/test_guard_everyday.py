@@ -582,5 +582,45 @@ class EverydayTest(unittest.TestCase):
             "find . -name dist -exec rm -rf {} + >/dev/null 2>&1 2>/dev/null",
         ])
 
+    def test_HARN_051_R6_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 6: shapes that do the damage though head e34dfca let them through, each confirmed in
+        bash 5 by the cold breaker.
+        - a glob bash expands in the root before find runs (find_alone_literal): the `-name ??` the guard read reached
+          find as `b*`, a file of that name in the root, and removed .keelokit/bin (refused on main);
+        - a `{}` glued to other text inside quotes or beside them (`'{}n'`, `'{}'.json`), which find_alone's gate let
+          through and find_spared read as the match: .keelokit/bi + n is .keelokit/bin (refused on main);
+        - a find read as main reads it whose program words build a path from the match (find_program_targets):
+          `.keelokit{}` with the start `/bin`, the rest of a protected name as the start, a suffix on the start's name
+          under -execdir, and -execdir climbing out of the match's directory (allowed on main too)."""
+        (self.repo / "b*").write_text("")
+        (self.repo / ".keelokit/bi").write_text("")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings").write_text("")
+        self.assert_refused([c.replace("{ROOT}", self.repo.name) for c in [
+            # an unquoted glob that matches a root entry
+            "find . -name ?? -exec rm -rf {} +", "find . -iname ?? -exec rm -rf {} +", "find . -name ?? -exec mv {} ../gone \\;",
+            "find \"$PWD\" -name ?? -exec rm -rf {} +", "find -name ?? -exec rm -rf {} + 2>/dev/null",
+            # a quoted glued {}
+            "find . -name bi -exec rm -rf '{}n' \\;", "find . -name bi -exec rm -rf '{}'n \\;",
+            "find . -name bi -exec rm -rf \"{}n\" \\;", "find . -name bi -execdir rm -rf '{}n' \\;",
+            "find -name bi -exec mv '{}n' ../gone \\;", "find . -name settings -exec rm -f '{}.json' \\;",
+            "find . -name settings -exec cp src/a.ts '{}'.json \\;",
+            # program words built from the match, on main too
+            "find /bin -maxdepth 0 -exec rm -rf .keelokit{} \\;", "find /bin -maxdepth 0 -exec rm -rf .keelokit/{} \\;",
+            "find /bin -maxdepth 0 -exec mv .keelokit{} ../gone \\;", "find t -name t -exec rm -rf .keeloki{} \\;",
+            "find it -exec mv .keelok{} ../gone \\;", "find s -exec rm -rf .githook{} \\;", "find e -exec rm -rf .claud{} \\;",
+            "find src -name a.ts -execdir rm -rf ../../{ROOT} \\;", "find .keeloki -execdir rm -rf {}t \\;",
+        ]], "QA-2")
+        # an unquoted glob that matches nothing in the root reaches find as written; a glued {} that builds no protected
+        # path from the start stays allowed, as on main
+        (self.repo / "b*").unlink()
+        self.assert_allowed([
+            "find . -name ?? -exec rm -rf {} +", "find . -name *.pyc -delete", "find $PWD -name *.log -delete",
+            "find . -name *.log -type f -exec rm -f {} \\;", "find src -name '*.ts' -exec cp {} {}.bak \\;",
+            "find src -name '*.ts' -exec cp {} backup/{} \\;", "find src -name '*.ts' -execdir cp {} {}.bak \\;",
+        ])
+        (self.repo / "x.pyc").write_text("")
+        self.assert_refused(["find . -name *.pyc -delete"], "QA-2")  # (bash hands find `x.pyc`: read as main reads it)
+
 if __name__ == "__main__":
     unittest.main()
