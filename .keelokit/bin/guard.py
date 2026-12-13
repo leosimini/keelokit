@@ -314,6 +314,47 @@ def unquoted(cmd: str) -> str:
                   flags=re.S)
 
 
+def quoted_ops(segment: str) -> frozenset[str]:
+    """HARN-051 R8 fix: the words of the segment that hold a `<` or `>` quoted or escaped, as shlex hands them on
+    (`'2>'` and `2\\>` are both `2>`): bash never reads such a word as a redirection, it passes it to the program, with
+    the word after it (`git rm -r --ignore-unmatch '2>' '*.json'` removed Claude's settings, its pathspec read as the
+    redirection's target). The segment's words as bash splits them at blanks outside quotes, each kept as written."""
+    if ("<" not in segment and ">" not in segment) or not any(c in segment for c in "'\"\\"):
+        return frozenset()
+    words, cur, quote, i, n = [], [], "", 0, len(segment)
+    while i < n:
+        c = segment[i]
+        if quote:
+            if c == "\\" and quote == '"' and i + 1 < n:
+                cur.append(segment[i:i + 2])
+                i += 2
+                continue
+            quote = "" if c == quote else quote
+        elif c in " \t\r\n":
+            if cur:
+                words.append("".join(cur))
+            cur, i = [], i + 1
+            continue
+        elif c == "\\" and i + 1 < n:
+            cur.append(segment[i:i + 2])
+            i += 2
+            continue
+        elif c in "'\"":
+            quote = c
+        cur.append(c)
+        i += 1
+    if cur:
+        words.append("".join(cur))
+    out: set[str] = set()
+    for w in words:
+        if ("<" in w or ">" in w) and any(c in w for c in "'\"\\"):
+            try:
+                out.update(shlex.split(w, posix=True))
+            except ValueError:
+                out.add(w)
+    return frozenset(out)
+
+
 def is_env_file(path: str) -> bool:
     # HARN-050: case-folded, as a case-insensitive file system (macOS, Windows) reads `.ENV`; the exemptions stay as
     # spelled (breaker round 1: folding them too let `.env.EXAMPLE` and `.env.CI` through, which the hook refused)
@@ -1785,7 +1826,10 @@ def find_spared(words: list[str]) -> list[str] | None:
                 # (their first word, a mode or an owner, but none with --reference: R3 fix, `chmod --reference=f
                 # .githooks` took the harness for the mode; and no word starting with `.` is a mode)
                 mode = name in ("chmod", "chown", "chgrp") and not any(a.startswith("--reference") for a in args)
-                for a in plain_redirects_out(args):  # (a redirection of the shell's: no word find hands on)
+                # (R8 fix: every word, none taken out as a redirection: in a find alone a `<` or `>` before the
+                # program's `;` or `+` is quoted, a word find hands on with the word after it, `-exec chmod 000 {} '>'
+                # .claude/settings.json ';'` took Claude's settings away unread)
+                for a in args:
                     if a == "{}" or name == "sed" and FIND_SED.fullmatch(a) or \
                             mode and re.fullmatch(r"[-+=ugoarwxXst0-7,]+|\w[\w.-]*(?::[\w.-]*)?", a):
                         mode = False
@@ -1881,12 +1925,14 @@ SHELL_KEY_WHY = ("QA-4: a git config key spelled through the shell ($…, `…`)
                  "key out")
 
 
-def handed_words(words: list[str], j: int) -> bool:
-    """HARN-051 R2: a word at words[j], or past a few redirections after it, that the script gets as `$0`, `$1` …"""
+def handed_words(words: list[str], j: int, keep: frozenset[str] = frozenset()) -> bool:
+    """HARN-051 R2: a word at words[j], or past a few redirections after it, that the script gets as `$0`, `$1` …
+    (R8 fix: a word of `keep`, quoted_ops, is one: `sh -c 'rm -rf "$1"' '2>' .keelokit` removed the harness)"""
     for _ in range(8):  # (bounded: the -c lines of ESC-279 stay linear)
         if j >= len(words):
             return False
-        if words[j].startswith("-") or not (k := past_redirect(words, j, braces=True, pieces=True)):
+        if words[j].startswith("-") or words[j] in keep or \
+                not (k := past_redirect(words, j, braces=True, pieces=True)):
             return True
         j = k
     return True
@@ -1896,7 +1942,7 @@ def handed_words(words: list[str], j: int) -> bool:
 SCRIPT_C = SHELLS | {"script", "su", "runuser", "sg", "psql", "mysql", "sqlite3"}
 
 
-def script_c(words: list[str], i: int) -> bool:
+def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset()) -> bool:
     """HARN-051: the `-c` at words[i] hands a script to a shell or an interpreter (SCRIPT_C, INTERPRETERS) named
     before it with no git after that program, and the script names no git: config_problem reads no git config key in
     it (a shell's script is judged as a command of its own, ESC-287). Anything else, a `-c` read as git's, as before:
@@ -1907,7 +1953,7 @@ def script_c(words: list[str], i: int) -> bool:
     # (R4 fix: read with its quotes and backslashes dropped, `sh -c 'r""m -rf "$1"' _ .keelokit`, as bash runs it)
     script = re.sub(r"['\"\\]", "", words[i + 1])
     if (WRITE_CMD.search(script) or INTERPRETER_REMOVAL.search(script) or
-            re.search(r"\b(?:rmdir|unlink|shred|find|chmod)\b", script)) and handed_words(words, i + 2):
+            re.search(r"\b(?:rmdir|unlink|shred|find|chmod)\b", script)) and handed_words(words, i + 2, keep):
         return False  # (R2 fix: a script that writes or removes, handed words: `sh -c 'rm -rf "$1"' _ .keelokit`)
     for w in reversed(words[max(0, i - 4):i]):  # (the program right before, past up to three of its options: linear)
         name = Path(w).name
@@ -1940,7 +1986,8 @@ def config_problem(cmd: str) -> str | None:
                 if heads is None:  # (the shells and interpreters of the segment, found once: linear)
                     heads = {k for k, x in enumerate(words)
                              if (n := x.rsplit("/", 1)[-1]) in SCRIPT_C or INTERPRETERS.fullmatch(n)}
-                if w == "-c" and any(k in heads for k in range(i - 4, i)) and script_c(words, i):
+                if w == "-c" and any(k in heads for k in range(i - 4, i)) and \
+                        script_c(words, i, quoted_ops(segment)):
                     continue  # HARN-051: a shell's or an interpreter's script (`sh -c 'echo $A'`), no git config
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
@@ -2334,13 +2381,15 @@ WRITE_NAMED = re.compile(r"\btee\b|\bcp\b|\binstall\b|\bmv\b|\bsed\s+-i|\bperl\s
                          r"\bln\b|\bdd\b")
 
 
-def redirect_targets(words: list[str]) -> list[str]:
+def redirect_targets(words: list[str], keep: frozenset[str] = frozenset()) -> list[str]:
     """HARN-051: the words of each redirection that may write (an operator holding `>`, `<>` included, or words holding
     an expansion or a backquote), its target and pieces with it; every word when another word holds a `>` (an operator
-    glued to the word before it, `a>f`, which no reader here takes apart)."""
+    glued to the word before it, `a>f`, which no reader here takes apart). (R8 fix: a word of `keep`, quoted_ops, is no
+    redirection: `cat f.txt \\> > .claude/settings.json` wrote the settings, its target read as the escaped `>`'s)"""
     out, i = [], 0
     while i < len(words):
-        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True, pieces=True)):
+        if not words[i].startswith("-") and words[i] not in keep and \
+                (j := past_redirect(words, i, braces=True, pieces=True)):
             # (R3 fix: and a `>` glued inside any word of it, `</dev/null>settings.json` after a cd)
             if ">" in (REDIRECT_OP.match(words[i]) or [""])[0] or any(re.search(r"[$`>]", x) for x in words[i:j]):
                 # (R2 fix: and each piece of a word cut at another redirection glued to it: `echo x >
@@ -2374,7 +2423,14 @@ def reader_targets(words: list[str], segment: str, line: str = "") -> list[str] 
             (pat := READER_WRITES.get(Path(head[0]).name)) and any(pat.fullmatch(w) for w in words[1:]) or \
             Path(head[0]).name == "rg" and "RIPGREP_CONFIG_PATH" in (line or segment):
         return None  # (R2 fix: READER_WRITES; R3 fix: rg reads `--pre` from the file RIPGREP_CONFIG_PATH names)
-    out = redirect_targets(words)
+    # (R8 fix: and xxd handed a second operand, which it writes the dump to, `xxd [infile [outfile]]`: `xxd f.txt
+    # .claude/settings.json 2>/dev/null` wrote the settings; an option's value counts as an operand, toward refusing)
+    keep = quoted_ops(segment)
+    if Path(head[0]).name == "xxd":
+        after = words[words.index(head[0]) + 1:] if head[0] in words else words
+        if len([w for w in plain_redirects_out(after, keep) if w == "-" or w[:1] != "-"]) > 1:
+            return None
+    out = redirect_targets(words, keep)
     if any("`" in w or "$(" in w for w in out):
         return None  # (R3 fix: a target a command substitution builds, `> `echo settings.json`` after a cd)
     # (R2 fix: a target in a hidden directory or named like a harness file is read the way main reads the segment, every
@@ -2395,12 +2451,14 @@ def harness_like_target(word: str) -> bool:
         bool(re.fullmatch(r"(?:pre|post)-[a-z-]+", parts[-1]))
 
 
-def plain_redirects_out(words: list[str]) -> list[str]:
+def plain_redirects_out(words: list[str], keep: frozenset[str] = frozenset()) -> list[str]:
     """HARN-051: words with each redirection taken out, its target and the pieces with_pieces added after it too
-    (past_redirect), unless a word of it holds an expansion or a backquote (a target the shell builds stays a word)."""
+    (past_redirect), unless a word of it holds an expansion or a backquote (a target the shell builds stays a word);
+    (R8 fix) a word of `keep`, quoted_ops, is no redirection."""
     out, i = [], 0
     while i < len(words):
-        if not words[i].startswith("-") and (j := past_redirect(words, i, braces=True, pieces=True)) and \
+        if not words[i].startswith("-") and words[i] not in keep and \
+                (j := past_redirect(words, i, braces=True, pieces=True)) and \
                 not any(re.search(r"[$`]", x) for x in words[i:j]):
             i = j
             continue
@@ -4597,7 +4655,8 @@ def covers_settings(spec: str, base: str, moved: bool, whole: bool = True) -> bo
         fnmatch.fnmatchcase(t, rel) for t in (".claude", ".claude/settings.json", ".claude/settings.local.json"))
 
 
-def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False) -> bool:
+def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False,
+                          keep: frozenset[str] = frozenset()) -> bool:
     """A git command that writes or removes `.claude` or its settings: a work-tree writer naming them, a checkout or
     restore from another commit whose pathspecs cover them (a list of exclusions alone is the whole tree; pathspecs
     read from a file can't be checked), rm or stash pathspecs that cover them, any `git clean` that can remove ignored
@@ -4646,7 +4705,9 @@ def git_restores_settings(args: list[str], moved: bool, elsewhere: bool = False)
         return True
     # HARN-051: a redirection and its target are no pathspec (bash takes them out of git's words: `git rm x
     # 2>/dev/null` named /dev/null, outside the root, as one); a target naming the settings was refused just above
-    tail = plain_redirects_out(tail)
+    # (R8 fix: but a quoted or escaped one, quoted_ops, is a pathspec with the word after it: `git rm -r
+    # --ignore-unmatch '2>' '*.json'` removed Claude's settings)
+    tail = plain_redirects_out(tail, keep)
     from_file = any(w.startswith("--pathspec-from-file") for w in tail)
     if sub in ("clean", "rm", "stash"):  # what they remove or put back, by pathspec (rounds 2 and 3); with none, or
         specs = []                     # the whole tree, a residual
@@ -5489,7 +5550,7 @@ def settings_replaced_as_written(cmd: str) -> bool:
         for k, head in positions:
             if head == "git":
                 gits += 1
-                if gits <= 8 and git_restores_settings(words[k + 1:], moved, elsewhere):
+                if gits <= 8 and git_restores_settings(words[k + 1:], moved, elsewhere, quoted_ops(segment)):
                     return True
                 continue
             if after_bare[k + 1]:
@@ -8128,7 +8189,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
             continue
         targets = write_targets(segment)
         try:  # HARN-051: a reader's segment, only what its redirections write
-            read_only = reader_targets(shlex.split(segment, posix=True), unquoted(segment), cmd)
+            read_only = reader_targets(shlex.split(segment, posix=True), segment, cmd)  # (R8: as written, quoted_ops)
         except ValueError:
             read_only = None
         if read_only is not None:
