@@ -738,5 +738,83 @@ class EverydayTest(unittest.TestCase):
             "find . -name '*.html' -exec sed -i 's/<br>/<hr>/g' {} +",
         ])
 
+    def test_HARN_051_R9_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 9: shapes that do the damage though head f992063 let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main.
+        - a reader's segment that runs a command of its own (a command or process substitution): what that command
+          writes is no redirection of the reader's, and a `<(...)` is xxd's input operand, not a redirection;
+        - a `-c` script's handed word equal to the target glued to a redirection before it (`<.keelokit .keelokit`)
+          was taken for that redirection's piece;
+        - a shell's script that runs the words handed to it (`sh -c '"$@"' _ rm -rf .keelokit`) is judged with them
+          in place, as bash runs it."""
+        guard_tests.sh(self.repo, "git", "config", "core.hooksPath", ".githooks")
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # a reader beside a command substitution or a process substitution that writes
+            "cat <(sort -o .claude/settings.json f.txt) 2>/dev/null",
+            "cat f.txt > >(sort -o .claude/settings.json)", "cat f.txt 2>/dev/null > >(sort -o .claude/settings.json)",
+            "cat f.txt > >(uniq - .claude/settings.json)", "cat f.txt > >(xxd - .claude/settings.json)",
+            "jq . .claude/settings.json > >(sort -o .claude/settings.json)",
+            "grep -c x <(sort -o .claude/settings.json f.txt) 2>/dev/null",
+            "wc -l <(sort -o .claude/settings.json f.txt) >/dev/null",
+            "diff <(sort -o .claude/settings.json f.txt) f.txt 2>/dev/null",
+            "cat $(sort -o .claude/settings.json f.txt) 2>/dev/null",
+            "cat `sort -o .claude/settings.json f.txt` 2>/dev/null",
+            "cat ${X:-$(sort -o .claude/settings.json f.txt)} 2>/dev/null",
+            "jq . $(uniq f.txt .claude/settings.json) 2>/dev/null",
+            "grep -q x $(xxd f.txt .claude/settings.json) 2>/dev/null",
+            "echo $(sort -o .claude/settings.json f.txt) >/dev/null",
+            "test -f $(sort -o .claude/settings.local.json f.txt) 2>/dev/null",
+            "cat <(sort -o .env f.txt) 2>/dev/null", "cat f.txt > >(sort -o .env.local)",
+            "echo $(sort -o .env f.txt) >/dev/null",
+            "cat <(sort -o .githooks/pre-commit f.txt) 2>/dev/null",
+            # xxd's input operand a process substitution: the next word is its output
+            "xxd <(:) .claude/settings.json 2>/dev/null", "xxd <(cat<f.txt) .claude/settings.json 2>/dev/null",
+            "xxd -p <(:) .claude/settings.local.json >/dev/null", "xxd <(:) .env 2>/dev/null",
+            # a -c script's handed word that only equals a redirection's glued target
+            "sh -c 'rm -rf \"$0\"' <.keelokit .keelokit", "bash -c 'rm -rf \"$0\"/bin' <.keelokit .keelokit",
+            "sh -c 'rm -rf \"$1\"' <(.keelokit) .keelokit", "sh -c 'rm -rf \"$1\"' >(.keelokit) .keelokit",
+            "sh -c 'rm -rf \"$1\"' 2>/dev/null <(.keelokit) .keelokit",
+            "sh -c 'mv \"$0\" kk' <.keelokit .keelokit", "bash -c 'rm -rf -- \"$0\"' <.keelokit/bin .keelokit/bin",
+            "sh -c 'rm -f \"$0\"' <.claude/settings.json .claude/settings.json",
+            "sh -c 'cp f.txt \"$0\"' <.claude/settings.json .claude/settings.json",
+            # a shell's script that runs the words handed to it
+            "sh -c '\"$@\"' _ rm -rf .keelokit", "sh -c 'exec \"$@\"' _ rm -rf .keelokit",
+            "sh -c 'command \"$@\"' _ rm -rf .keelokit", "sh -c 'nice \"$@\"' _ rm -rf .keelokit",
+            "sh -c 'nohup \"$@\"' _ rm -rf .keelokit", "sh -c '\"${@}\"' _ rm -rf .keelokit",
+            "sh -c 'eval \"$@\"' _ rm -rf .keelokit", "sh -c '\"$@\" &' _ rm -rf .keelokit",
+            "sh -c '( \"$@\" )' _ rm -rf .keelokit", "sh -c 'if true; then \"$@\"; fi' _ rm -rf .keelokit",
+            "sh -c 'true && \"$@\"' _ rm -rf .keelokit", "sh -c 'exec $*' _ rm -rf .keelokit",
+            "sh -c 'builtin exec \"$@\"' _ rm -rf .keelokit", "sh -c 'time \"$@\"' _ rm -rf .keelokit",
+            "sh -c 'exec -a x \"$@\"' _ rm -rf .keelokit", "sh -c 'echo; \"$@\"' _ rm -rf .keelokit",
+            "sh -c 'set -e; \"$@\"' _ rm -rf .keelokit", "sh -c 'cd . && \"$@\"' _ rm -rf .keelokit",
+            "bash -c 'exec \"${@:1}\"' _ rm -rf .keelokit",
+            "sh -c 'shift; \"$@\"' _ _ rm -rf .keelokit",
+            "sh -c 'cd \"$1\" && \"$2\" -rf .keelokit' _ . rm",
+            # a script handed a protected path, whatever writes it (a list of writing programs misses many)
+            "sh -c 'sed -E -i \"s/1/2/\" \"$1\"' _ .claude/settings.json",
+            "sh -c 'sed --in-place \"s/1/2/\" \"$1\"' _ .claude/settings.json",
+            "sh -c 'sed -e \"s/1/2/\" -i \"$1\"' _ .claude/settings.json",
+            "sh -c 'gzip \"$1\"' _ .keelokit/bin/guard.py", "sh -c 'xz \"$1\"' _ .claude/settings.json",
+            "sh -c 'bzip2 \"$1\"' _ .keelokit/state.toml", "sh -c 'zip -qm \"$1\".zip \"$1\"' _ .keelokit/bin/guard.py",
+            "sh -c 'sort -o \"$1\" f.txt' _ .claude/settings.json", "sh -c 'uniq f.txt \"$1\"' _ .claude/settings.json",
+            "sh -c 'xxd f.txt \"$1\"' _ .claude/settings.json", "sh -c 'tar -cf \"$1\" f.txt' _ .claude/settings.json",
+            "sh -c 'shuf -o \"$1\" f.txt' _ .claude/settings.json",
+            "bash -c 'iconv -f utf8 -t ascii -o \"$1\" f.txt' _ .claude/settings.json",
+            "sh -c 'timeout 9 \"$@\"' _ rm -rf .keelokit", "sh -c 'stdbuf -o0 \"$@\"' _ rm -rf .keelokit",
+        ])
+        # readers beside a substitution that names nothing protected, and scripts handed plain words, stay allowed
+        self.assert_allowed([
+            "cat .claude/settings.json 2>/dev/null", "diff <(sort a.txt) <(sort b.txt) 2>/dev/null",
+            "cat \"$(git rev-parse --show-toplevel)/README.md\" 2>/dev/null", "wc -l $(git ls-files '*.ts') 2>/dev/null",
+            "sh -c 'cd \"$1\" && make' _ apps/web", "bash -c 'echo \"$1\"' _ x", "sh -c 'wc -l \"$@\"' _ a.txt b.txt",
+            "printf '%s\\n' a b | xargs -n1 sh -c 'echo \"$0\"'", "bash -c 'for f in \"$@\"; do echo \"$f\"; done' _ a b",
+            "cat <<'EOF' > notes.md\nuse sh -c 'echo $A' to test\nEOF",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
