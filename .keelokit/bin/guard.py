@@ -1953,6 +1953,11 @@ SCRIPT_ARGS = re.compile(r"\$(?![A-Za-z(]|\{[A-Za-z])|BASH_ARGV|BASH_ARGC|/proc/
 # HARN-051 R10: an interpreter's script that reads its argv or its standard input
 INTERPRETER_ARGS = re.compile(r"(?i:argv|argf|stdin)|\binput\s*\(|\bgets\b|readline|/dev/(?:fd|stdin)|"
                               r"\b(?:open|read|readFileSync)\s*\(\s*0\b|\$<")
+# HARN-051 R11: programs that hand the command they run words at run time, past what the line shows (`xargs -a list sh
+# -c ...`, `xargs -I{}` putting them into the script's own text), and a word that sets the environment of the command
+# after it (`D=.keelokit sh -c 'rm -rf "$D"'`, env's `NAME=value` or `-SNAME=value`, bash's imported `BASH_FUNC_f%%=`)
+RUNTIME_WORDS = {"xargs", "parallel", "fd", "fdfind"}
+SETS_ENV = re.compile(r"[A-Za-z_]\w*(?:%%)?\+?=")
 
 
 def outer_built(segment: str) -> frozenset[str]:
@@ -1970,7 +1975,8 @@ def outer_built(segment: str) -> frozenset[str]:
                 continue
             if quote == "'":
                 quote = "" if c == "'" else quote
-            elif c == "`" or c == "$" and re.match(r"[A-Za-z_{(]", w[i + 1:i + 2]):
+            elif c == "`" or c == "$" and re.match(r"[A-Za-z_{(]", w[i + 1:i + 2]) or not quote and c in "{*?[":
+                # (R11: and a brace list or a glob bash expands, `bash -c {,'rm -rf .keelokit; : $HOME'}`)
                 out.update(shell_words(w))
                 break
             elif c == '"':
@@ -1986,12 +1992,13 @@ SCRIPT_C = SHELLS | {"script", "su", "runuser", "sg", "psql", "mysql", "sqlite3"
 
 
 def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
-             built: frozenset[str] = frozenset()) -> bool:
+             built: frozenset[str] = frozenset(), alone: bool = True) -> bool:
     """HARN-051: the `-c` at words[i] hands a script to a shell or an interpreter (SCRIPT_C, INTERPRETERS) named
     before it with no git after that program, and the script names no git: config_problem reads no git config key in
     it (a shell's script is judged as a command of its own, ESC-287). Anything else, a `-c` read as git's, as before:
     a program further back than three words, too.
-    (R10: and a script handed words, here or at run time, or built by the shell running the line, read as before)"""
+    (R10: and a script handed words, here or at run time, or built by the shell running the line, read as before)
+    (R11: and one not `alone` on its line, or run by a program given an option, an assignment or a runner, too)"""
     if re.search(r"(?i)git", words[i + 1]) or \
             re.fullmatch(r"\$\w+|\$\{[^}]*\}|\$\(.*\)|`.*`", words[i + 1].strip(), re.S):
         return False  # (and a script that is one expansion, `bash -c "$S"`, the whole script built: read as before)
@@ -2001,24 +2008,46 @@ def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
     # xargs hand words too, `echo .keelokit | xargs sh -c 'rm -rf "$0"'`. So a script handed words on the line (R2:
     # `sh -c 'rm -rf "$1"' _ .keelokit`), one that reads its parameters, SCRIPT_ARGS, whoever hands them, or one the
     # line's shell builds, `bash -c "true; $S"`, is read as before, as main reads it)
-    if handed_words(words, i + 2, keep) or SCRIPT_ARGS.search(words[i + 1]) or words[i + 1] in built:
+    if handed_words(words, i + 2, keep) or SCRIPT_ARGS.search(words[i + 1]) or words[i + 1] in built or \
+            SCRIPT_ARGS.search(re.sub(r"['\"\\]", "", words[i + 1])):  # (R11: `g""etopts`, `/pro""c/`, as bash runs it)
         return False
-    for w in reversed(words[max(0, i - 4):i]):  # (the program right before, past up to three of its options: linear)
+    for k in range(i - 1, max(-1, i - 5), -1):  # (the program right before, past up to three of its options: linear)
+        w = words[k]
         name = Path(w).name
         if "git" in name.lower() or re.search(r"[$`]", w):
             return False
         if name in SCRIPT_C or INTERPRETERS.fullmatch(name):
+            # (R11: a script gets data from its line in more ways than words: its standard input, `echo .keelokit | sh
+            # -c 'rm -rf $(cat)'`, `<<<`; the environment its command or an earlier one sets, `D=.keelokit sh -c 'rm
+            # -rf "$D"'`, `export D=...;`, `cd`'s OLDPWD, a sourced file, an imported function; a function or a loop
+            # that runs it after that; the directory a runner's option moves it to, `env -C .keelokit sh -c 'rm -rf
+            # bin; : $HOME'`; words a runner hands at run time, `xargs -a list -I{} sh -c 'rm -rf {}; : $HOME'`. A list
+            # of the ways a script reads them misses some (`$(env | grep ...)`, `ps -o args=`), so a script is read as
+            # before, as main reads it, unless it is `alone`: the line's first command, at the top (not a -c script's,
+            # an eval string's or a substitution's), with no `;`, newline, function, `<` or `>(` on the line, and run by
+            # a program given no option, assignment or runner before it)
+            if not alone or any(x.startswith("-") or SETS_ENV.search(x) or Path(x).name in RUNTIME_WORDS
+                                for x in words[:k]):
+                return False
             # (R10: and an interpreter's script that reads its argv or its input, `python3 -c 'import os,sys;
             # os.system(sys.argv[1])'`, read as before)
             return not (INTERPRETERS.fullmatch(name) and INTERPRETER_ARGS.search(words[i + 1]))
     return False
 
 
-def config_problem(cmd: str) -> str | None:
+def config_problem(cmd: str, nested: bool = False) -> str | None:
     """ESC-287: what a git config change says, wherever it is made (`-c k=v`, `git config k v`, GIT_CONFIG_* in the
     environment): the hooks path, an include (a file that can set it), an alias that skips the hooks, a `+` push
-    refspec (a force-push)."""
-    for segment in segments(cmd):
+    refspec (a force-push).
+    (HARN-051 R11: `nested`, the command is a script, an eval string or a substitution another command runs)"""
+    parts = segments(cmd)
+    # (HARN-051 R11: a -c script alone on its line: the hook's own command, in its first command, no input fed on the
+    # line, nothing that runs it later after a `;` or a newline (a loop's condition), or a function that holds it; a
+    # pipe, `&&` or `||` after it only runs after it starts)
+    alone = not nested and "<" not in cmd and ">(" not in cmd and \
+        not re.search(r"[;\n]|\(\s*\)|\bfunction\b", unquoted(cmd))
+    first = next((k for k, s in enumerate(parts) if s.strip()), 0)
+    for at, segment in enumerate(parts):
         try:
             words = shlex.split(segment, posix=True)
         except ValueError:
@@ -2038,7 +2067,7 @@ def config_problem(cmd: str) -> str | None:
                              if (n := x.rsplit("/", 1)[-1]) in SCRIPT_C or INTERPRETERS.fullmatch(n)}
                 if w == "-c" and any(k in heads for k in range(i - 4, i)) and \
                         script_c(words, i, quoted_ops(segment),
-                                 built := outer_built(segment) if built is None else built):
+                                 built := outer_built(segment) if built is None else built, alone and at == first):
                     continue  # HARN-051: a shell's or an interpreter's script (`sh -c 'echo $A'`), no git config
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
@@ -8156,7 +8185,7 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
             return why
     if alias_bypass(cmd):
         return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"
-    if why := config_problem(cmd):
+    if why := config_problem(cmd, depth > 0):
         return why
     if why := env_problem(cmd):
         return why

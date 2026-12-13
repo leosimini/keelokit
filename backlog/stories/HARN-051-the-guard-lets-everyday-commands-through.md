@@ -89,6 +89,9 @@ Scenario: [S3] A shell's or an interpreter's script is no git config
   Then the Claude hook lets it through
   But git's own `-c` with a built key, a program the shell builds given `-c`, a script that runs git with a built
     key, a script that is one expansion and git's config environment set with a built key stay refused
+  And a script that is not its line's first command, on a line with a `;` or input fed, run by a program given an
+    option, an assignment or xargs, or whose word the shell expands (a brace list, a glob) is read as main reads it
+    (round 11)
 
 Scenario: [S4] Reading a location variable moves no git
   When a line with no hook-running git reads GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE or GIT_COMMON_DIR (`echo
@@ -99,7 +102,7 @@ Scenario: [S4] Reading a location variable moves no git
 
 Scenario: [S5] The rest of the everyday shapes pass
   When an agent runs `cd apps/web && pip install -e .`, `git switch -c fix >/dev/null`, `cp .env.example .env
-    2>/dev/null` or `env FOO=1 bash -c 'echo $(date)'`
+    2>/dev/null` or `env bash -c 'echo $(date)'`
   Then the Claude hook lets it through
   But install(1) after a `cd`, an example seed whose redirection writes a file, a `-c` before git's subcommand and an
     env setting a name the shell builds stay refused
@@ -202,6 +205,19 @@ The guard still only blocks or lets a call through (INV-002).
   line's shell builds any part of it (outer_built: a `$name`, `${`, `$(` or a backquote outside single quotes, `bash -c
   "true; $S"`), or, an interpreter's, when it reads its argv or its input (INTERPRETER_ARGS). Any other script is
   judged as a command of its own, as before (ESC-287), so what it runs is read as at the top level.
+- Round 11: a `-c` script gets data from its line in more ways than words: its standard input (`echo .keelokit | sh -c
+  'rm -rf $(cat)'`), the environment its command or an earlier one sets (`D=.keelokit sh -c 'rm -rf "$D"'`, `export
+  D=...;`, a sourced file, `cd`'s OLDPWD, an imported `BASH_FUNC_`, read before a function or a loop runs the script
+  or as an eval string), the directory a runner's option moves it to (`env -C .keelokit`), words xargs hands at run
+  time with no pipe on the line (`xargs -a list -I{} sh -c 'rm -rf {}; ...'`, read past SCRIPT_ARGS through ps or a
+  quoted `g""etopts`), and a script word the shell expands (`bash -c {,'rm -rf .keelokit; : $HOME'}`, a glob). A list
+  of the ways a script reads them misses some, so script_c reads a script as before, as main reads it, unless it is
+  alone: the line's first command, at the top (config_problem's `nested` for a -c script's, an eval string's or a
+  substitution's), with no `;`, newline, function, `<` or `>(` on the line (a pipe, `&&` or `||` after it is fine),
+  run by a program given no option, assignment, xargs, parallel or fd before it, and with no brace list or glob in
+  its word (outer_built). SCRIPT_ARGS is also read with
+  the quotes dropped. Twenty everyday corpus entries (`xargs -I{} sh -c ...`, `env FOO=1 bash -c ...`) join the
+  residuals (57 now).
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -216,6 +232,11 @@ A `-c` script handed words, reading its positional parameters, or built by the l
 "$1"' _ x`, `xargs -n1 sh -c 'echo "$0"'`, `bash -c "echo $HOME"` (write `bash -c 'echo $HOME'`). Scripts with none of
 these stay allowed: `bash -c 'cd apps/web && pnpm test'`, `bash -c 'echo $HOME > f'`, `sh -c 'for f in *.ts; do echo
 $f; done'`.
+A `-c` script that is not its line's first command, or whose line has a `;`, a newline, a function, input fed
+with `<`, a runner given an option or an assignment, or xargs, is read as main reads it (round 11), so these are
+refused again, as on main: `xargs -I{} sh -c 'echo $HOME'`, `env FOO=1 bash -c 'echo $(date)'`, `cd apps/web &&
+bash -c 'echo $HOME'`, `sudo -u app sh -c 'echo $HOME'` (run the script first on its line, its options and
+assignments inside it; a pipe, `&&` or `||` after it is fine).
 
 Accepted letter-matches (the coordinator's decision, round 2):
 - A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
@@ -247,3 +268,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 8 · head 3a78943df221965bc973bfd5fe5145296837bc0d · 5 findings (a quoted or escaped redirection operator taking the next pathspec out of git rm/checkout/restore, also in a -c script or eval; the same operator dropping a find alone's program target or a -c script's handed target; an escaped operator hiding a settings reader's real redirection; xxd's outfile operand beside a redirection) · fixed in the commit that records this round
 - Round 9 · head f992063933323fcf64c578cdef53da59b00a43f9 · 3 findings (a reader beside a command or process substitution that writes, and xxd's process-substitution input; a -c script's handed word taken for a redirection's glued target; a shell's script that runs or writes the words handed to it) · fixed in the commit that records this round
 - Round 10 · head 22e1239c1b7b9fa669f035a7a95ac495ca0ccdaa · 6 findings (a bare positional that splits or globs a handed word; positional parameters read past the rewrite of a -c script; handed .env names; a handed word glued to the script's text, and su/runuser; a -c script the line's own shell builds; words a -c script gets at run time from xargs and the like, or reads from its input) · fixed in the commit that records this round
+- Round 11 · head ca18990a38c2859a2d2907474f55e8b6b4d5aef0 · 7 findings (a -c script's standard input fed on the line; the environment its own command sets; the environment an earlier command on the line sets, a `cd`'s OLDPWD or a sourced file; words xargs hands at run time with no pipe, `-I` in the script's text and reads past SCRIPT_ARGS; a script word the shell builds by brace expansion or a glob; a script a function, a loop or eval runs after the line set its environment; a runner's option moving the script's directory or setting its environment) · fixed in the commit that records this round
