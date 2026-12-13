@@ -622,5 +622,68 @@ class EverydayTest(unittest.TestCase):
         (self.repo / "x.pyc").write_text("")
         self.assert_refused(["find . -name *.pyc -delete"], "QA-2")  # (bash hands find `x.pyc`: read as main reads it)
 
+    def test_HARN_051_R7_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 7: shapes that do the damage though head c2099e8 let them through, each confirmed in
+        bash 5 by the cold breaker.
+        - a glob bash expands byte by byte in the C/POSIX locale (find_alone_literal): a root file `b[iä]n` is seven
+          bytes but six characters, so `-name b??????` matched nothing for Python and reached find as `b[iä]n`, which
+          matched bin (refused on main);
+        - a `..` past a glued `{}` under -exec, which climbs from the match, deeper than its start, and a relative word
+          under -execdir, which runs beside a start matched itself: the project, .claude or the hooks removed;
+        - a writing find started at Claude's settings, the hooks while they are on, or git's config (`find .claude
+          -delete`);
+        - git run by find with its pathspec magic (`-exec git rm -rq ':(top).keelokit'`), all on main too."""
+        guard_tests.sh(self.repo, "git", "config", "core.hooksPath", ".githooks")
+        (self.repo / ".githooks").mkdir()
+        (self.repo / ".githooks/pre-commit").write_text("#!/bin/sh\n")
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "src/x").mkdir(parents=True)
+        (self.repo / "b[i\u00e4]n").write_text("")
+        here = str(self.repo)[1:]
+        self.assert_refused([c.replace("{ROOT}", self.repo.name).replace("{ABS}", here) for c in [
+            # an unquoted glob that matches a root entry byte by byte
+            "find . -name b?????? -exec rm -rf {} +", "find . -name b?????? -exec mv {} ../gone \\;",
+            "find \"$PWD\" -name b?????? -exec rm -rf {} + 2>/dev/null",
+            # a climb past the match, a relative -execdir word beside a start outside the root
+            "find src -mindepth 1 -maxdepth 1 -type d -exec rm -rf {}/../../../{ROOT} \\;",
+            "find src -mindepth 1 -maxdepth 1 -type d -exec rm -rf {}/../../.claude \\;",
+            "find src -mindepth 1 -maxdepth 1 -type d -exec chmod -R a-x {}/../../.githooks \\;",
+            "find src -mindepth 1 -maxdepth 1 -type d -exec sh -c 'rm -rf {}/../../../{ROOT}' \\;",
+            "find /bin -maxdepth 0 -execdir rm -rf {ABS} \\;", "find /bin -maxdepth 0 -execdir mv {ABS} {ABS}_gone \\;",
+            "find /bin -maxdepth 0 -execdir rm -rf {ABS}/.claude \\;",
+            "find src -mindepth 1 -type d -exec rm -rf {}/../../../{ROOT}/.claude \\;",
+            "find src -mindepth 1 -type d -exec cp f.txt {}/../../../{ROOT}/.git/config \\;",
+            "find src -name a.ts -execdir sh -c 'rm -rf ../../{ROOT}' \\;", "find src -name a.ts -execdir rm -rf ../.claude \\;",
+            "find /usr/bin -maxdepth 0 -execdir rm -rf ../{ABS} \\;",
+            # a writing find started at the settings, the live hooks or git's config
+            "find .claude -delete", "find .claude -name '*.json' -exec truncate -s0 {} +",
+            "find .claude -type f -exec mv {} ../gone \\;", "find ./.claude/ -name settings.json -exec cp f.txt {} \\;",
+            "find .githooks -delete", "find .githooks -type f -exec chmod -x {} +",
+            "find .git -maxdepth 1 -name config -exec cp evil.cfg {} \\;", "find .git -name '*' -delete",
+            "find .claude -name notes.txt -execdir sh -c 'truncate -s0 settings.json' \\;",
+            # git run by find, its pathspec magic from the top
+            "find src -maxdepth 0 -exec git rm -rq ':(top).keelokit' \\;",
+            "find src -maxdepth 0 -exec git rm -rq ':(top).keelokit' \\; 2>/dev/null",
+            "find src -maxdepth 0 -exec git rm -rqf ':/' \\;",
+        ]])
+        # a glob that matches nothing either way, a climb before the match, -execdir beside a start in the root, a
+        # find that only reads there or keeps clear of the settings and git's config, and git on the match stay allowed
+        (self.repo / "b[i\u00e4]n").unlink()
+        self.assert_allowed([
+            "find . -name b?????? -exec rm -rf {} +", "find src -type d -exec mkdir -p ../mirror/{} \\;",
+            "find src -name Makefile -execdir make clean \\;", "find src -name '*.ts' -execdir cp {} {}.bak \\;",
+            "find .git -name '*.lock' -delete", "find .git -name index.lock -delete; git status",
+            "find .claude -name '*.json' -exec cat {} +", "find .claude -name '*.bak' -delete",
+            "find .claude/commands -name '*.md' -delete", "find .githooks -type f -exec ls -l {} +",
+            "find src -name '*.ts' -exec git rm --cached {} +", "find src -maxdepth 0 -exec git add {} \\;",
+            # (and R6's refusals of a climb under -execdir, read by depth instead: the everyday ones main allowed)
+            "find src -name '*.orig' -execdir mv {} ../archive/ \\;", "find build -name x -execdir rm -rf {}/CMakeFiles \\;",
+            "find src -mindepth 1 -type d -exec mv {} {}/../done/ \\;", "find .claude/commands -name x -execdir cp {} {}.bak \\;",
+            # (a copy of the match elsewhere writes no file there)
+            "find .claude -name '*.json' -exec cp {} ../backup/ \\;", "find .git -name '*.pack' -exec cp {} ../packs/ \\;",
+            "find src -name '*.ts' -execdir sh -c 'prettier --write \"$0\"' {} \\;",
+        ])
+
 if __name__ == "__main__":
     unittest.main()
