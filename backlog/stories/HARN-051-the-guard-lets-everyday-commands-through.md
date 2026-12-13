@@ -165,6 +165,10 @@ The guard still only blocks or lets a call through (INV-002).
   first start maybe `$PWD`, up to two trailing redirections to /dev/null or a descriptor), never for a script, an eval
   string or a substitution it runs (harness_removal's `top`, part of its cache key). The line readings rounds 2 to 4
   added for finds on compound lines (a moved shell, output used, PATH set) are removed with it.
+- Round 6: find_alone also requires each word holding an unquoted `*` or `?` to match nothing in the root (bash hands
+  it to find as written); find_spared refuses any glued `{}`, quoted or not, and protects a start's own name as find
+  gives it (`..` for `src/..`); a find read as main reads it also judges the paths its programs build from the match
+  (find_program_targets: `.keelokit{}` read with each start in place, -execdir's glued `{}` and `..` left to the rule).
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -195,3 +199,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 3 · head c151e679569799edd83646c1bffda0eb4bb164ff · 10 findings (find output consumed later on the line, moved shell through other cd spellings, program options naming the harness or reading a file list, sed script taken from the match, PATH override, pip target abbreviations, pathspec magic parsing, reader redirection targets built by substitution or glued, rg config file, everyday pathspec-magic and .env seeding over-blocks) · fixed in the commit that records this round
 - Round 4 · head f7098721a85e8a0d4c00286e528ba051294dc3bc · 10 findings (moved shell through brace lists, glued expansions, built command words and sourced scripts; find output sent to a file through other redirection forms; sinks that write a file; PATH set without a literal assignment; a find inside a -c script or eval judged without its line; quoted remover in a -c script; quoted package target option; everyday finds beside a substitution and sinks glued to a separator over-blocked; quadratic time on long lines of finds) · fixed in the commit that records this round
 - Round 5 · head a3a28cf2707e48492d4d4b904de019347c3f78c5 · 6 findings (find judgments cached across the lines a script runs inside; moved shell through command words the line reading misses; PATH set by a sourced script, a trap or BASH_ENV; pipe sinks named by a path or running a preprocessor; everyday no-start finds beside a writing sink, PATH extension or brace list over-blocked) · fixed in the commit that records this round
+- Round 6 · head e34dfcab32a50c5da32f0062ec7bdcc9c530fb02 · 3 findings (an unquoted glob bash expands in the root before a find alone runs; a quoted glued `{}` building a protected name from the match; program words that build a harness path from the match or climb out of -execdir's directory, on main too) · fixed in the commit that records this round

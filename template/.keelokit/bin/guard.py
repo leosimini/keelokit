@@ -31,6 +31,7 @@ import bisect  # noqa: E402
 import datetime as dt  # noqa: E402
 import functools  # noqa: E402
 import fnmatch  # noqa: E402
+import glob as _glob  # noqa: E402
 import functools  # noqa: E402
 import hashlib  # noqa: E402
 import json  # noqa: E402
@@ -1359,7 +1360,11 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
         # it is the hook's whole command (spare, R5 narrowing); else, and with no starting point, find's own `.` too
         # (`find -delete` removed the harness unseen on main)
         spared = find_spared(words) if spare else None
-        args = words[1:] + ["."] * (not find_starts(words)) if spared is None else spared
+        if spared is None:
+            built = find_program_targets(words)
+            if built is None:
+                return True
+        args = words[1:] + ["."] * (not find_starts(words)) + built if spared is None else spared
     else:
         return False
     tree = protected_tree if memo is None else (lambda x: memo[x] if x in memo else memo.setdefault(x, protected_tree(x)))
@@ -1371,6 +1376,42 @@ def harness_words(words: list[str], glued: bool = False, memo: dict[str, str | N
         if glued and (m := GLUED_END.search(w)) and m.start() and tree(w[:m.start()]):
             return True
     return False
+
+
+def find_program_targets(words: list[str]) -> list[str] | None:
+    """HARN-051 R6 fix, for a find read as main reads it: the paths its programs reach past their words as written.
+    -exec/-ok put the match where `{}` sits glued, a path that starts with a starting point: each word holding one is
+    also read with each start there, and the text before it alone (`find /bin -maxdepth 0 -exec rm -rf .keelokit{} \\;`
+    removed .keelokit/bin, on main too). -execdir/-okdir run in the match's own directory, which the guard can't place:
+    None (left to the rule as a refusal) for a word there that holds the match glued, but a plain suffix (`{}.bak`, read
+    with each start's name), or that climbs out with `..` (`-execdir rm -rf ../../<project> \\;` from a match in src); and
+    for a built path naming Claude's directory, the hooks or git's."""
+    starts = [s for s in find_starts(words)] or ["."]
+    out: list[str] = []
+    i, n = find_starts(words, True), len(words)
+    while i < n:
+        w = words[i]
+        if w not in FIND_RUNS:
+            i += 1
+            continue
+        end = next((k for k in range(i + 1, n) if words[k] == ";" or (words[k] == "+" and words[k - 1] == "{}")), n)
+        for a in words[i + 1:end]:
+            glued = "{}" in a and a != "{}"
+            if w in ("-execdir", "-okdir"):
+                if re.search(r"(?:^|[/=])\.\.(?:/|$)", a):
+                    return None
+                if glued and (not a.startswith("{}") or "/" in a or a.count("{}") > 1):
+                    return None
+                if glued:
+                    out += [posixpath.basename(posixpath.normpath(expand_word(s))) + a[2:] for s in starts]
+            elif glued:
+                for s in starts:
+                    out += [a.replace("{}", s), a.split("{}", 1)[0] + s]
+        i = end + 1
+    # (and one that builds Claude's directory, the hooks or git's, `.claud{}` from a start `e`, as find_spared reads them)
+    if any(harness_rel(x).split("/")[0] in (".githooks", ".claude", ".git") for x in out):
+        return None
+    return out
 
 
 def pathspec_from_top(word: str) -> str | None:
@@ -1432,6 +1473,7 @@ FIND_ALONE = re.compile(r"""find(?=[ \t])(?:[ \t](?:\{\}|\\;|\\\(|\\\)|!)(?=[ \t
                         r"[A-Za-z0-9 \t_.,/:=+%@*?-])*")
 FIND_ALONE_TAIL = re.compile(r"(?: (?:2>/dev/null|1?>/dev/null|2>&1|&>/dev/null)){1,2}\Z")
 FIND_ALONE_PWD = re.compile(r"""find[ \t]+("\$PWD"|"\$\{PWD\}"|\$PWD|\$\{PWD\})(?=[ \t]|\Z)""")
+FIND_ALONE_PIECE = re.compile(r"""'([^'\n]*)'|"([^"\n]*)"|([ \t]+)|(\\.|[^'" \t])""", re.S)
 
 
 def find_alone(cmd: str) -> bool:
@@ -1443,7 +1485,38 @@ def find_alone(cmd: str) -> bool:
         if not m.group(1).startswith('"') and re.search(r"[ \t\n*?\[]", str(ROOT)):
             return False
         text = text[:m.start(1)] + "." + text[m.end(1):]
-    return bool(FIND_ALONE.fullmatch(text))
+    return bool(FIND_ALONE.fullmatch(text)) and find_alone_literal(text)
+
+
+def find_alone_literal(text: str) -> bool:
+    """HARN-051 R6 fix: each word of a find alone holding an unquoted `*` or `?` matches nothing in the root, so bash
+    hands it to find as written (a fresh shell has no nullglob or failglob); one with a `/` is never read. A glob bash
+    expands is no word the guard read: `find . -name ?? -exec rm -rf {} +` ran `-name 'b*'` once a file named `b*` sat
+    in the root, and removed .keelokit/bin."""
+    words, cur, globbed = [], [], False
+    for m in FIND_ALONE_PIECE.finditer(text + " "):
+        quoted = m.group(1) if m.group(1) is not None else m.group(2)
+        if m.group(3) is not None:
+            if cur:
+                words.append(("".join(cur), globbed))
+            cur, globbed = [], False
+        elif quoted is not None:
+            cur.append(_glob.escape(quoted))
+        else:
+            ch = m.group(4)
+            globbed = globbed or ch in "*?"
+            cur.append(_glob.escape(ch[1:]) if ch.startswith("\\") else ch)
+    for word, globbed in words:
+        if not globbed:
+            continue
+        if "/" in word:
+            return False
+        try:
+            if next(_glob.iglob(word, root_dir=ROOT), None) is not None:
+                return False
+        except (OSError, ValueError):
+            return False
+    return True
 
 
 def plain_sed(args: list[str]) -> bool:
@@ -1546,6 +1619,9 @@ def find_spared(words: list[str]) -> list[str] | None:
             # <project> …`) removes the whole project, .keelokit with it. The start's own name as find gives it
             # (`.`, `..`, the root's basename for `$PWD`) and each directory below it down to the root are protected.
             extra.add(posixpath.basename(posixpath.normpath(spelled)) or spelled)
+            # (R6 fix: and as find names it, unnormalized: `find src/.. -name ..` matched the root itself, `..`, and
+            # `-exec chmod -R a-x {} +` took the hooks' execute bit)
+            extra.add(posixpath.basename(spelled.rstrip("/")) or spelled)
             extra.update(p for p in posixpath.relpath(root, real).split("/") if p != ".")
             extra.update({ROOT.name, Path(root).name} if real == root and spelled not in (".", "./") else set())
     protected = None
@@ -1610,7 +1686,9 @@ def find_spared(words: list[str]) -> list[str] | None:
                     if re.fullmatch(r"[+;)}&|]+", a):  # (a close glued to `+`)
                         continue
                     mode = False
-                    if "{}" in a and re.search(r"[/$`]", a.replace("{}", "")) or \
+                    # (R6 fix: any word holding the match glued, quoted past find_alone's gate, `'{}n'`, `'{}'.py`:
+                    # `.keelokit/bi` + `n` is .keelokit/bin)
+                    if "{}" in a and a != "{}" or \
                             harness_rel(a).split("/")[0] in (".keelokit", ".githooks", ".claude", ".git"):
                         unsafe = True
                 # HARN-051 R1 fix: -execdir/-okdir run the program in each matched file's own directory, so a
