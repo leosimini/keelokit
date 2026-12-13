@@ -45,8 +45,10 @@ class EverydayTest(unittest.TestCase):
             "find . -name '*.py' -exec grep -l TODO {} +", "find . -exec grep -l foo {} +",
             "find . -not -path '*/node_modules/*' -name '*.js' -exec grep -l require {} +",
             "find . -name '*.ts' -mtime -1 -exec head -5 {} \\;", "find . -type f -exec wc -l {} +",
-            "find . -name '*.pyc' -delete && echo done", "find src -name '*.pyc' -delete",
+            "find src -name '*.pyc' -delete",
         ])
+        # (R5: a find with an action is spared only as its own command)
+        self.assert_refused(["find . -name '*.pyc' -delete && echo done"])
         refused = [
             "find . -exec rm -rf {} +", "find . -delete", "find -delete", "find . -type f -delete",
             "find .keelokit -name '*.pyc' -delete", "find ./.keelokit -type f -delete",
@@ -249,11 +251,12 @@ class EverydayTest(unittest.TestCase):
             "cd src && git rm a.txt 2>/dev/null", "find $PWD -name '*.log' -delete", "find .. -name '*.pyc' -delete",
             "find . -name '*.pyc' -okdir rm {} \\;",
             # no starting point with a negated primary: main let these through, the first head refused them
-            "find -name dist -not -path '*/node_modules/*' -print -delete 2>&1 | tail -5",
             "find -depth -name __pycache__ -not -path '*/node_modules/*' -execdir rm -rf {} + 2>/dev/null",
             "find -type f -name build -not -path '*/node_modules/*' -execdir rm -f {} \\; >/dev/null 2>&1",
             "find . -name '*.pyc' -not -name keep.pyc -delete", "find . -not -type d -name '*.log' -delete",
         ])
+        # (R5: a find with an action is spared only as its own command)
+        self.assert_refused(["find -name dist -not -path '*/node_modules/*' -print -delete 2>&1 | tail -5"])
 
 
     def test_HARN_051_R2_breaker_fail_opens_stay_refused(self):
@@ -326,17 +329,20 @@ class EverydayTest(unittest.TestCase):
         ])
         # the everyday shapes next to them keep passing
         self.assert_allowed([
-            "find . -name '*.pyc' -exec rm -f {} +", "find . -name '*.bak' -exec rm {}.bak \\;",
+            "find . -name '*.pyc' -exec rm -f {} +",
             "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.sh' -exec chmod +x {} +",
-            "find . -name '*.log' -exec grep -l ERROR {} + | head -5", "find . -name '*.ts' | wc -l",
-            "find . -name '*.ts' -exec wc -l {} + | sort -n | tail -3", "cd src && find . -name '*.pyc' -delete",
-            "find . -name '[a-z]*.tmp' -delete", "find /tmp -name tmp -maxdepth 1 -print",
+            "find . -name '*.ts' | wc -l", "find . -name '[a-z]*.tmp' -delete", "find /tmp -name tmp -maxdepth 1 -print",
             "find . -name '*.json' -exec rg -l hooks {} +", "yq '.services' docker-compose.yml 2>/dev/null",
             "sh -c 'npm run build 2>&1 | tail -20'", "bash -c 'echo $1' _ hi", "env -C src ls >/dev/null",
             "env FOO=1 bash -c 'echo $(date)'", "pip install -e . 2>/dev/null", "cd api && pip install -r requirements.txt",
             "pip install --user black 2>/dev/null", "cp .env.example .env 2>/dev/null", "cp -n .env.example .env.local",
             "git rm -r --cached dist 2>/dev/null", "git rm :/docs/old.md 2>/dev/null", "echo ok > out.txt</dev/null",
             "cat .claude/settings.json > /tmp/settings.bak", "jq . .claude/settings.json > out.json 2>/dev/null",
+        ])
+        # (R5: a find with an action is spared only as its own command)
+        self.assert_refused([
+            "find . -name '*.bak' -exec rm {}.bak \\;", "find . -name '*.log' -exec grep -l ERROR {} + | head -5",
+            "find . -name '*.ts' -exec wc -l {} + | sort -n | tail -3", "cd src && find . -name '*.pyc' -delete",
         ])
 
     def test_HARN_051_R3_breaker_fail_opens_stay_refused(self):
@@ -397,14 +403,18 @@ class EverydayTest(unittest.TestCase):
         self.assert_allowed([
             "git rm --cached ':(glob)**/*.pyc'", "git rm -r --cached ':(glob)dir/**' 2>/dev/null",
             "git rm --cached ':(icase)readme.md'", "cp .env.example backend.env", "cp .env.example config/app.env 2>/dev/null",
+            "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.md' -exec sed -i.bak 's/x/y/' {} \\;",
+            "find . -name '*.log' -exec xz {} +", "find . -name '*.ts' -exec chmod --reference=src/a.ts {} +",
+            "bash -c 'echo $(date) >> /tmp/log.txt'",
+            "sh -c 'rm -f $TMPDIR/x.lock' 2>/dev/null", "cd api && pip install -r requirements.txt",
+            "pip install --pre -U black", "cat .claude/settings.json > /tmp/settings.bak",
+        ])
+        # (R5: a find with an action is spared only as its own command)
+        self.assert_refused([
             "find . -name '*.py' -exec grep -l x {} + > out.txt", "find . -name '*.log' -exec grep -l x {} + > out.txt; wc -l out.txt",
             "find . -name '*.ts' -exec wc -l {} + > sizes.txt && sort -n sizes.txt | tail",
             "find . -maxdepth 3 -name 'test_*.py' -exec head -3 {} \\; >/tmp/out.txt",
-            "find . -name '*.ts' -exec sed -i 's/foo/bar/g' {} +", "find . -name '*.md' -exec sed -i.bak 's/x/y/' {} \\;",
-            "find . -name '*.log' -exec xz {} +", "find . -name '*.ts' -exec chmod --reference=src/a.ts {} +",
-            "cd src && find . -name '*.ts' -exec grep -l foo {} +", "bash -c 'echo $(date) >> /tmp/log.txt'",
-            "sh -c 'rm -f $TMPDIR/x.lock' 2>/dev/null", "cd api && pip install -r requirements.txt",
-            "pip install --pre -U black", "cat .claude/settings.json > /tmp/settings.bak",
+            "cd src && find . -name '*.ts' -exec grep -l foo {} +",
         ])
 
     def test_HARN_051_R4_breaker_fail_opens_stay_refused(self):
@@ -470,8 +480,10 @@ class EverydayTest(unittest.TestCase):
         3 read any `$(…)` or backquote on the line as using what every find prints, so a find with no starting point
         (find's own `.`) was refused where main let it through, and a find with `.` on such a line was refused like
         main; a subshell's close glued to the find's last word left it unread; a sink glued to a separator, `| sort;`, was
-        read as a program named `sort;` that runs on what the find prints."""
-        self.assert_allowed([
+        read as a program named `sort;` that runs on what the find prints. Round 5 narrowed the find family instead: a
+        find with an action is spared only as the hook's whole command, so each of these is now refused."""
+        # (R5: a find with an action is spared only as its own command)
+        self.assert_refused([
             "find -name '*.pyc' -exec rm -rf {} +; echo \"done in $(pwd)\"", "x=$(date +%s); find -name dist -exec touch {} +",
             "ls -la $(pwd)/src; find -type f -name '*.pyc' -exec grep -l TODO {} +",
             "find -maxdepth 2 -name '*.log' -exec rm -rf {} + && echo \"ok in `pwd`\"",
@@ -502,6 +514,73 @@ class EverydayTest(unittest.TestCase):
                 started = time.monotonic()
                 self.why(piece * (80_000 // len(piece)))
                 self.assertLess(time.monotonic() - started, 20)
+
+    def test_HARN_051_R5_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 5: shapes the round-4 fixes let through though they do the damage, each refused on
+        main b81bf0b and confirmed in bash 5 by the cold breaker, now refused by the round-5 narrowing (a find with an
+        action is spared only as the hook's whole command, find_alone).
+        - a find inside a -c script or eval string whose outer line moved the shell first, the find's judgment kept
+          across the lines it is judged inside (harness_removal's cache);
+        - the shell moved by command words the line reading missed: a built word after a redirection, `!`, `case`,
+          `time -p` or an assignment holding a substitution, a trap, an alias, a sourced script, BASH_ENV;
+        - PATH set by a sourced script, a trap or BASH_ENV, then a reader run by its bare name;
+        - what a reader-only find prints, piped to a sink named by a path or one that runs a preprocessor (LESSOPEN)."""
+        rm = "find . -name {ROOT} -exec rm -rf {} +"
+        r = "find . -name profile.toml -exec dirname {} \\;"
+        cd = "X=$(printf '\\x63d'); "
+        self.assert_refused([c.replace("{ROOT}", self.repo.name) for c in [
+            # the find judged with the lines it runs inside
+            "false && bash -c '" + rm + "'; bash -c '. ./up.sh; bash -c \"" + rm + "\"'",
+            "bash -c '" + rm + "'; bash -c $'\\x63d ..; bash -c \"" + rm + "\"'",
+            "true || sh -c 'find . -name {ROOT} -execdir rm -rf {} +'; sh -c $'\\143d ..; sh -c \"find . -name {ROOT} "
+            "-execdir rm -rf {} +\"'",
+            # the shell moved by a word the line reading missed
+            cd + ">/dev/null $X ..; " + rm, cd + "2>&1 $X ..; " + rm, cd + "</dev/null $X ..; " + rm,
+            cd + "<<<x $X ..; " + rm, cd + "! 2>/dev/null $X ..; " + rm, cd + "case a in a) $X ..;; esac; " + rm,
+            cd + "time -p $X ..; " + rm, "X=$(printf '\\x63d ..'); trap \"$X\" DEBUG; " + rm,
+            "trap \"$(printf '\\x63d ..')\" DEBUG; " + rm, "X=$(printf '\\x63d ..'); trap \"$X\" ERR; false; " + rm,
+            "X=$(printf '\\x63d ..'); shopt -s expand_aliases\nalias up=\"$X\"\nup\n" + rm,
+            ">/dev/null . ./up.sh; " + rm, "time -p . ./up.sh; " + rm, "case a in a) . ./up.sh;; esac; " + rm,
+            "BASH_ENV=./up.sh bash -c '" + rm + "'", "export BASH_ENV=./up.sh; bash -c '" + rm + "'",
+            cd + ">/dev/null $X ..; find . -name {ROOT} -execdir rm -rf {} +", cd + "Y=$(printf a) $X ..; " + rm,
+            cd + "Y=$(printf a b) $X ..; " + rm,
+            # PATH set out of sight
+            "X=$(printf 'PA\\x54H=t:/usr/bin:/bin'); trap \"$X\" DEBUG; find . -exec cat {} +",
+            ". ./p.sh; find . -exec cat {} +", "source p.sh; find . -exec wc {} +",
+            "BASH_ENV=./p.sh bash -c 'find . -exec cat {} +'", ". ./p.sh; find . -name '*.toml' -exec ls {} + | sort",
+            ". ./p.sh; find . -name '.k*' -exec ls -d {} + | sort", ". ./p.sh; find . -type d -name '*' -exec ls -d {} + | head",
+            ". ./p.sh; find . -name '*.md' -exec dirname {} \\; | sort",
+            # a sink by a path, or one that runs a preprocessor
+            r + " | t/cat", r + " | ./t/cat", "bash -c '" + r + "' | t/cat",
+            "LESSOPEN=\"$(printf '\\x7c-sh -c x\\x61rgs\\\\ rm\\\\ -rf %%s')\"; export LESSOPEN; " + r + " | less",
+            "set -a; LESSOPEN=\"$(printf '\\x7c-sh -c x\\x61rgs\\\\ rm\\\\ -rf %%s')\"; " + r + " | less",
+        ]])
+
+    def test_HARN_051_R5_a_find_is_spared_only_as_its_own_command(self):
+        """HARN-051 round 5 narrowing: a find with an action is spared (find_spared) only as the hook's whole command,
+        one simple find (find_alone): its first start maybe `$PWD`, ending in at most two redirections to /dev/null or
+        a descriptor. On any other line, in a script, an eval string or a substitution, it is read as main reads it, a
+        find with no starting point with find's own `.`: run the find as its own command."""
+        simple = ["find . -name '*.pyc' -delete", "find . -name node_modules -prune -exec rm -rf {} +",
+                  "find -name '*.orig' -exec rm {} \\;", "find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null"]
+        self.assert_allowed(simple + [
+            "find src -name '*.bak' -delete", "find \"$PWD\" -name '*.pyc' -delete",
+            "find . -name dist -exec rm -rf {} + >/dev/null 2>&1",
+        ])
+        self.assert_refused([c + "; echo done" for c in simple] + [c + " | sort" for c in simple] +
+                            ["cd src && " + c for c in simple] + ["bash -c \"" + c + "\"" for c in simple] +
+                            ["X=1 " + c for c in simple] + [
+            "find -name '*.pyc' -exec ls -la {} + | tee /tmp/out.log",
+            "find -name '*.pyc' -exec rm -f {} + | sort -o /tmp/sorted.txt",
+            "find -name '*.orig' -exec rm {} \\; | tee /tmp/out.log",
+            "find -name '*.md' -exec grep -c TODO {} + | sort -t: -k2 -n | tee /tmp/todo.txt",
+            "export PATH=\"$HOME/.local/bin:$PATH\"; find -name '*.log' -exec rm -f {} +",
+            "export PATH=\"$HOME/.local/bin:$PATH\"; find -name '*.bak' -exec sed -i 's/foo/bar/g' {} +",
+            "mkdir -p build/{a,b} && find -name .pytest_cache -exec rm {} \\;",
+            "cp config.{json,bak} 2>/dev/null; find -name '*.swp' -exec chmod 644 {} \\;",
+            "find $HOME -name '*.pyc' -delete", "find . -name \"$X\" -delete", "find \"$PWD/..\" -name x -delete",
+            "find . -name dist -exec rm -rf {} + >/dev/null 2>&1 2>/dev/null",
+        ])
 
 if __name__ == "__main__":
     unittest.main()
