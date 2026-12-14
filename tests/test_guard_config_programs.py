@@ -552,6 +552,118 @@ class ConfigProgramsTest(unittest.TestCase):
             "git status",
         ])
 
+    def test_HARN_052_round8_DIRSTACK_and_popd_start_no_hooked_git_in_the_git_dir(self):
+        """Round 8: bash's DIRSTACK holds the directories pushd and popd change to; assigned on the line, `pushd . &&
+        DIRSTACK[1]=.git && popd && git push` started the push in the git dir, where the relative hooks path finds no
+        pre-push hook. A pushd and popd of the work tree's own directories still pass."""
+        self.assert_refused([
+            "pushd . >/dev/null && DIRSTACK[1]=.git && popd >/dev/null && git push origin main",
+            "pushd -n . && DIRSTACK[1]=.git && pushd >/dev/null && git push origin main",
+            "pushd . ; read 'DIRSTACK[1]' <<< .git; popd; git push origin main",
+            "pushd . ; printf -v 'DIRSTACK[1]' .git; popd; git commit -m x",
+            "pushd . >/dev/null; DIRSTACK+=(.git); popd +1; popd; git push",
+        ], "git dir")
+        self.assert_allowed([
+            "pushd src && git commit -am x && popd", "pushd src >/dev/null && git status && popd >/dev/null",
+            "popd; git status", "echo \"${DIRSTACK[@]}\"; git push", "pushd /tmp && popd && git push",
+        ])
+
+    def test_HARN_052_round8_a_git_the_shell_builds_before_its_options_or_unquoted_writes_no_program_key(self):
+        """Round 8: a git config call by a git the shell builds was read only as `$G config …`: an unquoted
+        substitution, which the shell splits into `$(which` and `git)`, and git's own options between the built git
+        and config hid the call, `$(which git) config core.fsmonitor 'rm -rf .keelokit'` then the next status removed
+        the harness; and `$( echo git ) config include.path …`, which main refused (it read any word `git` before
+        `config`), was a regression. Built gits that run other subcommands, or write everyday keys, still pass."""
+        self.assert_refused([
+            "$(which git) config core.fsmonitor 'rm -rf .keelokit'",
+            "$(command -v git) config diff.external 'rm -rf .keelokit'",
+            "$(echo git) config core.fsmonitor 'rm -rf .keelokit'", "$( echo git ) config core.pager 'sh'",
+            "G=git; $G -P config core.fsmonitor 'rm -rf .keelokit'",
+            "G=git; \"$G\" -C . config core.fsmonitor 'rm -rf .keelokit'",
+            "\"$(echo git)\" --no-pager config core.editor 'rm -rf .keelokit'",
+            "$( echo git ) config include.path ../inc.cfg", "$( echo git ) -P config remote.origin.mirror true",
+            "$( echo git ) config alias.ci 'commit --no-verify'",
+        ], "")
+        self.assert_allowed([
+            "$(which git) status", "$(which git) log -1 --format=%H", "$(command -v git) rev-parse HEAD",
+            "\"$(which git)\" -C . status", "G=git; $G -C . log", "$(which git) config user.name 'A B'",
+            "$(which git) config --global core.editor vim", "x=$(git config user.name); echo $x",
+        ])
+
+    def test_HARN_052_round8_a_declarers_quoted_assignment_sets_the_config_home(self):
+        """Round 8: export, declare, typeset, local and readonly assign a quoted NAME=value argument as an unquoted
+        one (`export "HOME=h"`, `export 'HOME'=h`, `export H"OME"=h`), unlike a prefix assignment; the guard read the
+        quoted NAME= as a message's and git then read h/.gitconfig, whose core.fsmonitor removed the harness. A
+        message that says HOME= and the quoted export of other names pass."""
+        self.assert_refused([
+            "export \"HOME=h\"; git status", "export 'HOME'=h; git status", "export H\"OME\"=h; git status",
+            "declare -x \"HOME=h\"; git status", "export \"XDG_CONFIG_HOME=x\"; git status",
+            "export \"GIT_CONFIG_GLOBAL=g\"; git status", "export \"HOME=h\"; git commit -m x",
+            "env H\"OME\"=h git status",
+        ], "")
+        self.assert_allowed([
+            "export \"NODE_ENV=production\"; git commit -am x", "export 'LANG=C'; git log",
+            "export \"PATH=$PATH:/opt/bin\"; git status", "declare -x \"FOO=bar\"; git status",
+            "git commit -m 'export \"HOME=h\" in the docs'", "export \"GIT_CONFIG_GLOBAL=/dev/null\"; git status",
+        ])
+
+    def test_HARN_052_round8_a_config_environment_key_glued_to_a_separator_is_read(self):
+        """Round 8: `export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0='rm -rf .keelokit' GIT_CONFIG_KEY_0=core.fsmonitor;
+        git status` read the key as `core.fsmonitor;`, which no key is, and let the program key through; the key
+        ends where the shell ends the word. A listed key still passes."""
+        self.assert_refused([
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0='rm -rf .keelokit' GIT_CONFIG_KEY_0=core.fsmonitor; git status",
+            "export GIT_CONFIG_KEY_0=core.fsmonitor; export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=x; git status",
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_VALUE_0=x GIT_CONFIG_KEY_0=core.pager|| true; git log",
+        ], "")
+        self.assert_allowed([
+            "export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=color.ui GIT_CONFIG_VALUE_0=never; git log",
+        ])
+
+    def test_HARN_052_round8_a_redirection_hides_no_copy_into_the_git_dir(self):
+        """Round 8: git_dir_destination took a copy's last word for its destination, so a redirection after it
+        (`cp evil/config .git 2>/dev/null`) hid the git dir and the copy rewrote .git/config, whose core.fsmonitor ran
+        on the next status. Bash takes the redirection out; so does the reading. Everyday copies with one pass."""
+        self.assert_refused([
+            "cp evil/config .git 2>/dev/null", "cp evil/config .git >/dev/null 2>&1", "mv evil/config .git &>/dev/null",
+            "cp evil/config .git > log.txt", "cp evil/config .git 2> /dev/null", "install evil/config .git 2>&1",
+        ], "")
+        self.assert_allowed([
+            "cp build/app.js dist/ 2>/dev/null", "cp -r src dist >/dev/null 2>&1", "cp x .gitignore 2>/dev/null",
+            "mv a .github/ 2>&1", "cp -r .git /tmp/b52.git 2>/dev/null",
+        ])
+
+    def test_HARN_052_round8_env_S_escapes_hide_no_config_write_nor_start_in_the_git_dir(self):
+        """Round 8: env's -S reads `\\_` (and its other whitespace escapes) as a separator outside quotes and a blank
+        inside them, so `env -S'git config core.fsmonitor "rm\\_-rf\\_.keelokit"'` wrote `rm -rf .keelokit`, and
+        `env -S'-C\\_.git' git push` pushed from the git dir; the guard read the string with shell quoting alone
+        (`rm\\_-rf\\_.keelokit`, `-C_.git`). Its scripts and its own options are now read with the escapes too.
+        Everyday split strings pass."""
+        self.assert_refused([
+            "env -S'git config core.fsmonitor \"rm\\_-rf\\_.keelokit\"'",
+            "env -S'git config core.fsmonitor \"rm\\t-rf\\t.keelokit\"'",
+            "env -S'git\\_config\\_core.fsmonitor\\_\"rm -rf .keelokit\"'",
+            "env --split-string='git\\_config\\_core.pager\\_sh'",
+            "env -S'-C\\_.git' git push origin main", "env -S'--chdir\\_.git' git push origin main",
+            "env -S'-C.git\\_git\\_push\\_origin\\_main'",
+        ], "")
+        self.assert_allowed([
+            "env -S'A=1 B=2' git log", "env -S 'LC_ALL=C sort' f", "env -S'node\\_--max-old-space-size=4096' x.js",
+            "env -S'-C\\_src' git push origin main",
+        ])
+
+    def test_HARN_052_round8_a_copy_or_git_inside_an_earlier_ones_words_is_still_read(self):
+        """Round 8: each copy, move, install or link word, and each git word, is read once, not over the rest of the
+        line (an 80 KB `ln ln ln …` or `git -C git> …` ran past the hook's budget); one inside an earlier one's words
+        is read with it, and what it names is refused as before. Everyday pairs pass."""
+        self.assert_refused([
+            "cp -t /tmp a& cp x .git", "mv a b& mv c .git", "ln -s a b& cp x .git", "cp a b& ln -s .git g",
+            "cp -t /tmp a& ln x .git", "install -t x a & install -t .git b",
+        ], "")
+        self.assert_refused(["git -C a git -C .git push origin main", "git -C src -C x push; git -C .git push origin main"],
+                            "git dir")
+        self.assert_allowed(["cp a b& cp c d", "mv a b& mv c d", "cp -t /tmp a& cp x y", "git -C src status && git push"])
+
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
         """An 80 KB line of each new reading's shape is decided within the hook entry's budget (the hook runs the
         guard under trusted.py's GUARD_SECONDS); the clock is that budget, not an asserted figure."""
@@ -561,7 +673,12 @@ class ConfigProgramsTest(unittest.TestCase):
                   "GIT_CONFIG_GLOBAL=/tmp/x52.cfg " + "git status; " * 7000, "cd apps && " * 8000 + "git push",
                   "git " + "-C apps " * 10000 + "push", "HOME=/tmp/h52 " * 6000 + "git status",
                   "git config filter.x.clean 'rm " + "-f a " * 16000 + "'", "cd .git && " + "ls; " * 20000,
-                  "env -C a " * 8888 + "git push", "sudo -D a " * 8000 + "git push"]
+                  "env -C a " * 8888 + "git push", "sudo -D a " * 8000 + "git push",
+                  "$G >$G " * 8000 + "config core.pager less", "$(which git) " * 6000 + "config core.pager less",
+                  "export \"HOME=/tmp/h52\" " * 4000 + "; git status", "cp x .git 2>/dev/null " * 4000,
+                  # (round 8: each copy or git word read once, not each one over the rest of the line)
+                  "ln " * 26000, "ln -s a b& " * 7000, "install -t x " * 6000, "mv a .git& " * 7000,
+                  "git -C git> " * 6600 + "push"]
         for cmd in shapes:
             with self.subTest(cmd=cmd[:40]):
                 run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"],
