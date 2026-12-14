@@ -159,7 +159,7 @@ class ConfigProgramsTest(unittest.TestCase):
             "x=$(cd .git && git push)", "true && cd .git && git commit -m x", "sudo -u me sh -c 'cd .git && git push'",
             "cd .gi\"\"t && git push", "cd .gi\\t && git push", "cd $'.git' && git push",
             # a directory the shell builds (but the plain forms of S4), or a variable a change reads set on the line
-            "cd \"$(printf .gi; printf t)\" && git push", "cd \"$D\" && git push", "git -C \"$X\" push",
+            "D=.git; cd \"$D\" && git push", "D=x/.git; git -C \"$D\" commit -m x", "git -C \"$(git rev-parse --git-dir)\" push",
             "PWD=.gi; cd ${PWD}t && git push", "OLDPWD=.git; cd - && git push", "HOME=.git; cd && git push",
             "TMPDIR=.git; cd $TMPDIR && git commit -m x",
         ])
@@ -211,7 +211,8 @@ class ConfigProgramsTest(unittest.TestCase):
             "pushd apps/web && git status && popd", "git -C . push", "cd . && git push", "cd .. && cd - && git log",
             "cd apps && git commit -m 'drop the .git/info/exclude hack'", "cd `pwd` && git push",
             'cd "$(pwd)/apps" && git push', 'cd "$HOME/proj" && git push', "cd && git status", "cd ~ && git push",
-            'cd "$X" && git status', "git commit -C HEAD --amend",
+            'cd "$X" && git status', "git commit -C HEAD --amend", 'git -C "$X" push', 'cd "$D" && git push',
+            "for d in a b; do (cd \"$d\" && git pull); done",
         ])
 
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):

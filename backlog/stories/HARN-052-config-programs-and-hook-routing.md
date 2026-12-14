@@ -105,8 +105,7 @@ The guard still only blocks or lets a call through (INV-002).
 - config_file_unsafe (S1): a config file GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_CONFIG names, or the one git reads
   under HOME or XDG_CONFIG_HOME, on a line where git_could_run (not only a hook-running git, as before) is refused
   unless it is /dev/null or a plain absolute path whose files are outside the project and its git dir (real paths),
-  on a line that names neither its last part, the variable again, `.gitconfig` nor `.config`, and runs no program that
-  may write a file it builds a name for (an interpreter, a shell, eval, source, xargs, cp, mv, tee, sed …).
+  on a line that names neither its last part, the variable again, `.gitconfig` nor `.config`.
 - config_positionals and config_pairs (S2): git config's options read as git reads them (-f/--file, --blob, --type,
   --default, --comment, --value, glued, `=`, abbreviated, in a short bundle; `--`), the subcommand forms with and
   without their subcommand, and every word git's grammar takes for a key with the word after it; config_problem's
@@ -117,9 +116,10 @@ The guard still only blocks or lets a call through (INV-002).
   calls) is in the git dir, or a directory change on the line or in a script it runs (cd, pushd, chdir, git's -C joined
   as git joins them, env's -C or --chdir) lands in it from the session's directory or from where the earlier changes
   went (symlinks resolved, `.git` in any case, a glob or a brace list matched); beside a git that plainly runs the
-  hooks, also when the shell builds a directory other than the plain forms (`$(git rev-parse --show-toplevel)`,
-  `$(pwd)`, `$HOME`, `$PWD`, `$OLDPWD`, `$TMPDIR`) or the line sets a variable a change reads (HOME, OLDPWD, PWD,
-  CDPATH, TMPDIR), and when it holds more than 256 directory changes (fail-closed, linear). git_dirs reads the git
+  hooks, also when the shell builds a directory (other than the plain forms `$(git rev-parse --show-toplevel)`,
+  `$(pwd)`, `$HOME`, `$PWD`, `$OLDPWD`, `$TMPDIR`) on a line whose text names the git dir (`.git`, `--git-dir`,
+  GIT_DIR), or the line sets a variable a change reads (HOME, OLDPWD, PWD, CDPATH, TMPDIR), and when it holds more
+  than 256 directory changes (fail-closed, linear). git_dirs reads the git
   dir and its common dir without running git. ESC-1252.
 - Speed (S5): the 80 KB lines of each new shape are decided in about 1 to 6 s, as main's (1 to 8 s); the long lines of
   ESC-279, HARN-039, HARN-046, HARN-048 and HARN-049 as main.
@@ -133,14 +133,18 @@ The guard still only blocks or lets a call through (INV-002).
 - A shell write of a user config file through a name the guard can't expand (a variable other than HOME, a `cd` into
   the home first) is read as before (main's reading of .git/config writes shares it); a HOME or config file variable
   set by `read` or `mapfile` is read as before, as main's hook-running rule reads it.
+- A directory the shell builds from pieces none of which names the git dir (a substitution that assembles the name,
+  a variable built in steps) is not read for where a git starts: main's tests keep `git -C "$dir" commit` allowed.
+  An interpreter or a script on the line that writes a config file the environment then names, under a name it
+  builds, is not read either (the line is read for the file's name, the variable and `.gitconfig`).
 - A program that changes its own directory before running git (`make -C`, a package manager's prefix option, a
   script file) is not read for where its git starts.
-- Over-blocks, each refused where main allowed it: a directory the shell builds before a git that runs the hooks
-  (`git -C "$X" push`, a `for d in …; do (cd "$d" && git pull); done`), a line setting HOME, PWD, OLDPWD, CDPATH or
-  TMPDIR beside a directory change and such a git, more than 256 directory changes; a program key's value holding
+- Over-blocks, each refused where main allowed it: a directory the shell builds before a git that runs the hooks on a
+  line that mentions `.git` (a commit message's included), a line setting HOME, PWD, OLDPWD, CDPATH or TMPDIR beside
+  a directory change and such a git, more than 256 directory changes; a program key's value holding
   `$`, a backquote or a glob (a credential helper written as a shell function that reads a variable); the ext
   transport set to anything but never; a section renamed into one that holds program keys; a config file the
-  environment names on a line that also runs an interpreter, a shell or a writing program, or names the file again.
+  environment names on a line that names the file, the variable, `.gitconfig` or `.config` again.
 - The durable fix of N53 is an absolute hooks path (core.hooksPath set to the project's `.githooks` by its full path),
   which is the person's config: a doctor follow-up that reports a relative hooks path and offers the absolute one.
 

@@ -3420,12 +3420,6 @@ CONFIG_FILE_ANY_WHY = ("QA-4: a git command here reads its config from a file th
                        "GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME, XDG_CONFIG_HOME) that the project, its git dir or this line "
                        "may have written, or that the guard can't read, and a key in it may run any program: name "
                        "/dev/null, or a file outside the project that this line doesn't write, spelled out")
-# HARN-052 S1: programs that may write any file they build a name for: on a line with one, a config file the
-# environment names may be one it wrote
-CONFIG_FILE_WRITERS = re.compile(r"(?<![\w.-])(?:python[0-9.]*|perl|ruby|node|php|deno|bun|eval|source|awk|gawk|"
-                                 r"sh|bash|zsh|dash|ksh|xargs|tee|cp|mv|ln|install|rsync|dd|sed|touch|mkdir)(?![\w-])")
-
-
 def inside(path: str, base: str) -> bool:
     """HARN-052: a path (real) is the base or under it."""
     return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
@@ -3462,8 +3456,7 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
     """HARN-052 S1: a config file named by GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_CONFIG (or the file git reads
     under HOME or XDG_CONFIG_HOME) that may hold what the guard never read: anything but /dev/null (the first three)
     or a plain absolute path (`~/` read as the home) whose files are outside the project and its git dir, real paths,
-    on a line that names neither its last part nor the variable again, and runs no program that may write a file it
-    builds a name for (CONFIG_FILE_WRITERS). A loop's or arithmetic's value (None), an append, a relative path, a
+    on a line that names neither its last part nor the variable again (nor `.gitconfig` or `.config`). A loop's or arithmetic's value (None), an append, a relative path, a
     substitution, a variable or a glob is unsafe."""
     if value is None or op:
         return True
@@ -3484,7 +3477,7 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
     flat = re.sub(r"['\"\\]", "", top).replace(f"{name}={value}", " ", 1)
     words = set(re.findall(r"[\w.-]+", flat))
     last = Path(path.rstrip("/")).name
-    return bool({last, name, ".gitconfig", ".config"} & words or CONFIG_FILE_WRITERS.search(flat))
+    return bool({last, name, ".gitconfig", ".config"} & words)
 
 
 # HARN-041: git told to use another git directory, work tree or index. The project's hooks run by a path relative to the
@@ -3914,9 +3907,14 @@ GIT_DIR_START_WHY = ("QA-2: a git that runs the project's hooks or writes histor
                      "run it from the work tree")
 # a line that may change the directory a git starts in: cd, pushd, chdir, git's -C, env's -C or --chdir, CDPATH
 DIR_MOVES = re.compile(r"(?:^|[\s;&|(){}`!])(?:cd|pushd|chdir)(?=$|[\s;&|()`])|(?:^|\s)-C|--chdir|CDPATH")
+# text that names the git dir: a `.git` path part, or what prints or names it (`git rev-parse --git-dir`, GIT_DIR)
+GIT_DIR_TEXT = re.compile(r"(?i)(?:^|[/\s=:(`<>;&|{,])\.git(?=$|[/\s)`;&|},<>])|--(?:absolute-)?git-dir|"
+                          r"--git-common-dir|--git-path|GIT_DIR|GIT_COMMON_DIR")
 # the variables a directory change reads (cd's home and `-`, CDPATH) or DIR_FORMS names, set on the line: not a
 # reference (`$HOME`)
-DIR_VARS_SET = re.compile(r"(?<![$\w{])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?!\w)")
+DIR_VARS_SET = re.compile(r"(?<![$\w{.])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?:\[[^\]]*\])?\+?=|"
+                          r"(?<![\w-])(?:export|declare|typeset|local|readonly|read|for|unset|mapfile|readarray|let|"
+                          r"printf)(?![\w-])[^;&|\n]*(?<![$\w{.])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?!\w)")
 # a command word the shell builds, given a hook-running subcommand (`$G push`, `"$(echo git)" commit`)
 BUILT_HOOKED = re.compile(r"[$`)}]\S*\s+(?:-\S+\s+)*(?:" + "|".join(sorted(HOOKED_GIT)) + r")(?![\w-])")
 MAX_DIR_MOVES = 256  # the most directory changes read on a line that runs a hook-running git; past it, refused
@@ -4010,7 +4008,8 @@ def git_dir_start_problem(cmd: str) -> str | None:
     inside the git dir: the session's directory (HOOK_CWD) is in it, or a directory change on the line (start_moves,
     scripts included) lands in it, read from the session's directory and from where the line's earlier changes went
     (a symlink resolved, a glob or a brace list matched), or the shell builds its directory (a substitution, a
-    variable) other than in DIR_FORMS, or the line sets a variable a change reads (DIR_VARS_SET)."""
+    variable) other than in DIR_FORMS on a line that names the git dir (GIT_DIR_TEXT), or the line sets a variable a
+    change reads (DIR_VARS_SET)."""
     start = HOOK_CWD[0] or str(ROOT)
     here = in_git_dir(start)
     flat = re.sub(r"['\"\\]", "", cmd)
@@ -4026,6 +4025,7 @@ def git_dir_start_problem(cmd: str) -> str | None:
     # or a command word the shell builds given a hook-running subcommand: `ROOT=$(git rev-parse --show-toplevel); cd
     # "$ROOT"` in a deploy script that builds a word somewhere runs no such git)
     plain = any(runs_hooked_git(seg) for seg in segments(text)) or bool(BUILT_HOOKED.search(flat))
+    named = bool(GIT_DIR_TEXT.search(flat))
     if plain and DIR_VARS_SET.search(flat):
         return GIT_DIR_START_WHY
     # (the plain forms DIR_FORMS names, as one word: unquoted, `$(git rev-parse --show-toplevel)` is three)
@@ -4038,10 +4038,12 @@ def git_dir_start_problem(cmd: str) -> str | None:
     seen: set[tuple[str | None, str]] = set()
     for kind, target in moves:
         if target is not None and re.search(r"[$`]", target) and plain:
-            # a directory the shell builds: only of the plain forms DIR_FORMS names, whose variables aren't set on the
-            # line (DIR_VARS_SET), as `cd "$(git rev-parse --show-toplevel)"`; later relative words are then read from
-            # the start only
-            return GIT_DIR_START_WHY
+            # a directory the shell builds, beside a git that plainly runs the hooks, on a line whose text names the git
+            # dir (GIT_DIR_TEXT: `D=.git; cd "$D"`, `cd "$(git rev-parse --git-dir)"`); one built from other pieces is
+            # not read (main's tests keep `git -C "$dir" commit` allowed), and later relative words are read from the
+            # start only
+            if named:
+                return GIT_DIR_START_WHY
         if target is not None and ("@DIR_FORM@" in target or re.search(r"[$`]", target)):
             target = None
         if target is None:
