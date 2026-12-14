@@ -126,6 +126,18 @@ The guard still only blocks or lets a call through (INV-002).
   dir and its common dir without running git. ESC-1252.
 - Speed (S5): the 80 KB lines of each new shape are decided in about 1 to 6 s, as main's (1 to 8 s); the long lines of
   ESC-279, HARN-039, HARN-046, HARN-048 and HARN-049 as main.
+- Round 1: a config file the environment names is refused on a line that writes a file, its name read from the file
+  git reads (`..` resolved); `$(mktemp -d)` and `$(mktemp)` with no TMPDIR on the line pass; a link the line makes
+  (ln, link, cp's symbolic-link option) refuses a directory change beside a hook-running git; reads of an include
+  pass again, as on main.
+- Round 2: PROGRAM_KEYS also holds tar.<format>.command, trailer.<token>.command and cmd, gc.recentObjectsHook and
+  guitool.<name>.cmd; a program value that runs a shell, xargs or an interpreter (RUNS_STDIN), holds a placeholder
+  but git-lfs's, git-crypt's and git's, or names the harness, the hooks, Claude's settings or git's dir in a word or
+  an option's value, is refused; config_write_words reads git's own git-config program and a git the shell builds,
+  refuses git config fed by xargs or parallel, a key word with a glob, and a brace list that yields a key; a plain
+  form of a directory (`$PWD/.git`) is read with the path after it; env's bundles and abbreviations of -C and
+  --chdir and sudo's -D are directory changes; the mktemp form passes only on a line that writes nothing and names
+  the variable nowhere else; a HOME's `config` is no name of its file.
 
 ## Known limitations
 - A config file outside the project that an earlier call wrote (the environment form reads only this line), and a
@@ -151,8 +163,16 @@ The guard still only blocks or lets a call through (INV-002).
   `$`, a backquote or a glob (a credential helper written as a shell function that reads a variable); the ext
   transport set to anything but never; a section renamed into one that holds program keys; a config file the
   environment names on a line that names the file, the variable, `.gitconfig` or `.config` again.
+- A program key's value that runs a shell, xargs or an interpreter on what git feeds it, or that holds a placeholder
+  git fills with a path (but git-lfs's, git-crypt's and git's own), is refused whatever it runs (round 2): a custom
+  textconv in Python or a merge driver with `%A` is refused where main allowed it. A value's own options read as a
+  shell would (an ssh ProxyCommand) are judged as main judges them on their own line.
+- A session whose directory is inside the git dir is refused any hook-running git, the way out (`cd .. && git commit`)
+  included; a config-home variable built from a variable for a program that may run git (`XDG_CONFIG_HOME=$HOME/.config
+  nvim .`) is refused, as the design reads an unread value.
 - The durable fix of N53 is an absolute hooks path (core.hooksPath set to the project's `.githooks` by its full path),
   which is the person's config: a doctor follow-up that reports a relative hooks path and offers the absolute one.
 
 ## Breaker rounds
 - Round 1 · head 2cc30b491c5c78d42aea5535849c9546375c0a79 · 5 findings (a config file the environment names, written on the line under a name it builds or through a directory's `..`; a link to the git dir made on the line; a fresh temporary home refused and reads of an include refused, both allowed on main) · fixed in the commit that records this round
+- Round 2 · head c33c416bea5e5344afef29e776e9ff057a9e5ed1 · 8 findings (a plain directory form with the git dir after it; env's and sudo's other spellings of a directory change; keys git runs missing from the list; a key the shell builds by a brace list or a glob; git config through xargs, a built git or git's own git-config program; a program value that runs what git feeds it or writes what an option or a placeholder names; a fresh temporary directory the line writes into; an over-block of a HOME beside git's config subcommand) · fixed in the commit that records this round

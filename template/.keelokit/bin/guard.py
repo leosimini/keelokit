@@ -3475,7 +3475,8 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
     if name in NO_CONFIG_OK and value == os.devnull:
         return False
     top = (_CALL_MEMO[0] or {}).get(("top",)) or line
-    if value.startswith("$(mktemp") and MKTEMP_VALUE.search(line) and "TMPDIR" not in top:
+    if value.startswith("$(mktemp") and MKTEMP_VALUE.search(line) and "TMPDIR" not in top and not line_writes(top) \
+            and not re.search(rf"\$\{{?{name}\b", top):  # (R2: and nothing on the line writes into it)
         return False  # (R1: a fresh empty file or directory, `HOME=$(mktemp -d) git status`)
     if not value or re.search(r"[$`*?\[{\\\x00]", value) or value.startswith("~") and not re.match(r"~(?:/|$)", value):
         return True
@@ -3492,7 +3493,9 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
     words = set(re.findall(r"[\w.-]+", flat))
     # (R1: the last part of each file git reads and of the value as written, `..` resolved; and any write on the line,
     # a redirection to a file or a writing program, since a name the shell builds, `/tmp/ab$'c'`, hides the last part)
-    lasts = {Path(os.path.normpath(f)).name for f in files} | {Path(os.path.normpath(path)).name}
+    lasts = {Path(os.path.normpath(path)).name} | ({Path(os.path.normpath(path)).name} if name in NO_CONFIG_OK else set())
+    # (R2: not `config`, the last part of the file under HOME or XDG_CONFIG_HOME: `HOME=/tmp/h git config …` names
+    # git's subcommand; a write of the file is read by line_writes)
     return bool((lasts | {name, ".gitconfig", ".config"}) & words) or line_writes(top)
 
 
@@ -3922,7 +3925,7 @@ GIT_DIR_START_WHY = ("QA-2: a git that runs the project's hooks or writes histor
                      "(.git): the project's hooks path is relative, and from there git finds no hook, so none runs; "
                      "run it from the work tree")
 # a line that may change the directory a git starts in: cd, pushd, chdir, git's -C, env's -C or --chdir, CDPATH
-DIR_MOVES = re.compile(r"(?:^|[\s;&|(){}`!])(?:cd|pushd|chdir)(?=$|[\s;&|()`])|(?:^|\s)-C|--chdir|CDPATH")
+DIR_MOVES = re.compile(r"(?:^|[\s;&|(){}`!])(?:cd|pushd|chdir)(?=$|[\s;&|()`])|(?:^|\s)-[a-zA-Z0-9]*[CD]|--ch|CDPATH")
 # text that names the git dir: a `.git` path part, or what prints or names it (`git rev-parse --git-dir`, GIT_DIR)
 GIT_DIR_TEXT = re.compile(r"(?i)(?:^|[/\s=:(`<>;&|{,])\.git(?=$|[/\s)`;&|},<>])|--(?:absolute-)?git-dir|"
                           r"--git-common-dir|--git-path|GIT_DIR|GIT_COMMON_DIR")
@@ -3967,16 +3970,25 @@ def start_moves(words: list[str]) -> list[tuple[str, str | None]]:
                 out += [("C", "@MANY@")] * (MAX_DIR_MOVES + 1)
             elif parts:
                 out.append(("C", os.path.join(*parts)))
-        elif Path(name).name == "env":
+        elif Path(name).name in ("env", "sudo"):
+            # (R2: a short bundle ending in the option, `env -iC dir`, an abbreviation, `--chd=dir`, and sudo's -D)
+            letter = "C" if Path(name).name == "env" else "D"
             j = k + 1
             while j < len(words) and (words[j].startswith("-") or "=" in words[j]):
-                if words[j] in ("-C", "--chdir") and j + 1 < len(words):
+                x = words[j]
+                long_name = x.partition("=")[0]
+                if x.startswith("--") and len(long_name) > 3 and "--chdir".startswith(long_name):
+                    if "=" in x:
+                        out.append(("C", x.partition("=")[2]))
+                    elif j + 1 < len(words):
+                        out.append(("C", words[j + 1]))
+                        j += 1
+                elif re.fullmatch(rf"-[a-zA-Z0-9]*{letter}", x) and j + 1 < len(words):
                     out.append(("C", words[j + 1]))
-                    j += 2
-                    continue
-                if words[j].startswith("-") and (m := ENV_CHDIR.fullmatch(words[j])):
-                    out.append(("C", m.group(1) if m.group(1) is not None else m.group(2)))
-                j += 2 if words[j] in ENV_TAKES else 1
+                    j += 1
+                elif re.fullmatch(rf"-[a-zA-Z0-9]*{letter}.+", x, re.S):
+                    out.append(("C", x[x.index(letter) + 1:]))
+                j += 2 if x in ENV_TAKES else 1
     return out
 
 
@@ -4064,7 +4076,15 @@ def git_dir_start_problem(cmd: str) -> str | None:
             # start only
             if named:
                 return GIT_DIR_START_WHY
-        if target is not None and ("@DIR_FORM@" in target or re.search(r"[$`]", target)):
+        if target is not None and "@DIR_FORM@" in target and not re.search(r"[$`]", target):
+            # (R2: a plain form with a path after it, `cd "$PWD/.git"`: read from the start, the form's parts a `.git`
+            # names wherever it stands; where the earlier changes went is then unknown)
+            if lands_in_git_dir(start, target.replace("@DIR_FORM@", ".")):
+                return GIT_DIR_START_WHY
+            if kind == "cd":
+                cur = None
+            continue
+        if target is not None and re.search(r"[$`]", target):
             target = None
         if target is None:
             if kind == "cd":
@@ -4777,12 +4797,23 @@ def config_write_words(words: list[str]) -> str | None:
     """The first git config call in these words, which takes every word after it as its own (a later call's words
     included, toward refusing): its alias, edit, section and plain-read checks."""
     for k, w in enumerate(words):
-        if not is_git_name(w):
-            continue
-        _, sub, _ = git_call(words, k, False)
-        if sub != "config":
-            continue
-        rest = words[words.index("config", k + 1) + 1:]  # a word shaped like a redirection stays (round 4)
+        if Path(OPENERS.sub("", w)).name == "git-config":  # (HARN-052 R2: git's own program for it, `$(git --exec-path)`)
+            rest = words[k + 1:]
+        elif re.search(r"[$`]", w) and words[k + 1:k + 2] == ["config"]:
+            rest = words[k + 2:]  # (R2: a git the shell builds, `$G config …`)
+        else:
+            if not is_git_name(w):
+                continue
+            _, sub, _ = git_call(words, k, False)
+            if sub != "config":
+                continue
+            rest = words[words.index("config", k + 1) + 1:]  # a word shaped like a redirection stays (round 4)
+        # HARN-052 R2: words xargs or parallel hand it at run time, `echo core.fsmonitor | xargs -I{} git config {} …`
+        if any(Path(OPENERS.sub("", x)).name in ("xargs", "parallel") for x in words[:k]):
+            return PROGRAM_WHY.format(key="a key", detail=" (xargs or parallel hands git config its words at run time)")
+        # (HARN-052 R2: and each word as bash expands a brace list in it, an empty reading dropped as bash drops it)
+        braced_rest = [a for x in rest for a in ((brace_expanded(x) or [x]) if "{" in x and "}" in x else [x])
+                       if a or not ("{" in x and "}" in x)]
         alias = next((j for j, x in enumerate(rest) if x.lower().startswith("alias.")), None)
         if alias is not None:  # round 6 (F5): an alias that hides config or init, or runs a script
             value = rest[alias].partition("=")[2] or " ".join(rest[alias + 1:alias + 2])
@@ -4793,7 +4824,7 @@ def config_write_words(words: list[str]) -> str | None:
                 (x.startswith("--") and len(x.partition("=")[0]) >= 3 and "--edit".startswith(x.partition("=")[0]))
                 for x in rest):
             return CONFIG_WRITE_WHY
-        if any(c in x.lower() for x in rest for c in CONFIG_CORE) or any(x.lower() == "core" for x in rest):
+        if any(c in x.lower() for x in braced_rest for c in CONFIG_CORE) or any(x.lower() == "core" for x in braced_rest):
             plain = (len(rest) == 1 and not rest[0].startswith("-")) or \
                 (len(rest) == 2 and rest[0] in CONFIG_READS and not rest[1].startswith("-"))
             if not plain:
@@ -4803,7 +4834,16 @@ def config_write_words(words: list[str]) -> str | None:
             return why
         reads = any(w in ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l") for w in rest) or \
             any(p[:1] in (["get"], ["list"]) for p in config_positionals(rest)[:1])
-        for key, value in [] if reads else config_pairs(rest):  # (R1: a read sets nothing, as config_problem reads it)
+        # (R2: a key the shell builds by a brace list or a glob, `git config {core.fsmonitor,} …`: each word's
+        # brace readings as keys, and a glob in a key's place refused)
+        if not reads and any(re.search(r"[*?\[\]]", r[0]) for r in config_positionals(rest) if r):
+            return PROGRAM_WHY.format(key="a key", detail=" (the shell may expand a glob in it to another key)")
+        if not reads and any("{" in x and "}" in x and len(alts := brace_expanded(x) or []) > 1 and
+                             any(config_key(a) is not None for a in alts) for x in rest):
+            return PROGRAM_WHY.format(key="a key", detail=" (the shell expands a brace list in it to other words)")
+        for key, value in [] if reads else config_pairs(braced_rest):  # (R1: a read sets nothing)
+            if key.lower().startswith("alias.") and ALIAS_BYPASS.search(value):
+                return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"
             if (why := program_value_problem(key, value)) or \
                     (key.lower().startswith(("include.", "includeif.")) and (why := INCLUDE_WHY)):
                 return why
@@ -4862,18 +4902,22 @@ PROGRAM_KEYS = re.compile(
     r"filter\..+\.(?:clean|smudge|process)|credential\.(?:.+\.)?helper|gpg\.(?:.+\.)?program|gpg\.ssh\.defaultkeycommand|"
     r"sendemail\.(?:.+\.)?(?:sendmailcmd|smtpserver|tocmd|cccmd|headercmd)|remote\..+\.(?:uploadpack|receivepack|vcs)|"
     r"web\.browser|(?:browser|man)\..+\.(?:cmd|path)|man\.viewer|instaweb\.httpd|interactive\.difffilter|imap\.tunnel|"
-    r"uploadpack\.packobjectshook|submodule\..+\.update|protocol\.(?:ext\.)?allow", re.I | re.S)
+    r"uploadpack\.packobjectshook|submodule\..+\.update|protocol\.(?:ext\.)?allow|"
+    # (R2: archive's compressors, trailers' commands, gc's hook, git gui's tools)
+    r"tar\..+\.command|trailer\..+\.(?:command|cmd)|gc\.recentobjectshook|guitool\..+\.cmd", re.I | re.S)
 # HARN-052 S1: the sections that hold such keys (and the hooks path, includes and aliases): a section renamed into one
 # of them from another turns its keys into keys git runs
 PROGRAM_SECTIONS = {"core", "pager", "sequence", "diff", "merge", "mergetool", "difftool", "filter", "credential", "gpg",
                     "sendemail", "remote", "web", "browser", "man", "instaweb", "interactive", "imap", "uploadpack",
-                    "submodule", "protocol", "include", "includeif", "alias"}
+                    "submodule", "protocol", "include", "includeif", "alias", "tar", "trailer", "gc", "guitool"}
 PROGRAM_WHY = ("QA-2: git runs the value of {key} as a program (on a later git status, log, diff, fetch …), so it is "
                "judged as that command, and the guard refuses it here{detail}; set it to a program the guard lets "
                "through, spelled out (no $…, `…` or glob)")
 PROTOCOL_WHY = ("QA-2: the ext transport runs a command a remote's URL names; turning it on ({key}) is the person's "
                 "call")
 _PROGRAM_NEST = [0]
+RUNS_STDIN = {"xargs", "parallel", "eval", "source", ".", "env", "awk", "gawk", "mawk", "nawk", "sed", "perl",
+              "ruby", "node", "php", "tclsh", "lua", "osascript", "at", "batch", "crontab", "watch", "script"}
 
 
 def program_value_problem(key: str, value: str, from_env: bool = False) -> str | None:
@@ -4898,6 +4942,24 @@ def program_value_problem(key: str, value: str, from_env: bool = False) -> str |
         value = value.lstrip()[1:]
     if re.search(r"[$`*?\[\x00]", value):
         return PROGRAM_WHY.format(key=name, detail=" (it holds a substitution, a variable or a glob)")
+    try:
+        words = shlex.split(value, posix=True)
+    except ValueError:
+        return PROGRAM_WHY.format(key=name, detail=" (its quotes don't close)")
+    # (R2: git feeds the program its output or a file's content, which the line may choose: a shell, xargs or an
+    # interpreter reading it runs it, `core.pager sh`; and git hands it words the guard doesn't see: a path for a
+    # placeholder, `filter.x.clean 'rm -f %f'`, but git-lfs's and git's own; an option's value names what it writes,
+    # `credential.helper 'store --file=.claude/settings.json'`)
+    names = [Path(w).name for w in words]
+    if any(n in SCRIPT_SHELLS or n in RUNS_STDIN or INTERPRETERS.fullmatch(n) for n in names):
+        return PROGRAM_WHY.format(key=name, detail=" (it runs a shell, xargs or an interpreter on what git feeds it)")
+    if re.search(r"%[A-Za-z]", value) and names[:1] not in (["git-lfs"], ["git"], ["git-crypt"]):
+        return PROGRAM_WHY.format(key=name, detail=" (git puts a path the guard doesn't see in its placeholders)")
+    for w in words:
+        for t in (w, w.partition("=")[2]):
+            if t and (protected_why(t) or harness_hit(t) or claude_settings(t) or
+                      harness_rel(t).split("/")[0] in (".keelokit", ".githooks", ".claude", ".git")):
+                return PROGRAM_WHY.format(key=name, detail=f" (it names {t}, which git's program may write)")
     if _PROGRAM_NEST[0] >= 2:
         return PROGRAM_WHY.format(key=name, detail=" (nested too deep to read)")
     _PROGRAM_NEST[0] += 1

@@ -90,6 +90,18 @@ class ConfigProgramsTest(unittest.TestCase):
             # git's own -c and clone's --config, which write the new repository's config
             "git clone -c core.fsmonitor='rm -rf ../.keelokit' . sub", "git clone --config core.fsmonitor='rm -rf .keelokit' . sub",
             "git clone --config=core.pager='rm -rf .keelokit' . sub", "git -c core.fsmonitor='rm -rf .keelokit' status",
+            # (R2) keys missing from the first list; a key the shell builds; git config's own program; words handed
+            # at run time; a program that runs what git feeds it, or writes what an option or a placeholder names
+            f"git config tar.tgz.command {bad}", f"git config trailer.x.command {bad}", f"git config trailer.x.cmd {bad}",
+            f"git config gc.recentObjectsHook {bad}", f"git config guitool.x.cmd {bad}",
+            f"git config {{core.fsmonitor,}} {bad}", f"git config core.{{fsmonitor,}} {bad}",
+            f"git config core.fsmonito{{r,}} {bad}", "git config {include.path,} /tmp/x", "git config inc{lude.path,} /tmp/x",
+            "git config {alias.ci,} 'commit --no-verify'", f"git config core.fsmonit[o]r {bad}",
+            f"echo core.fsmonitor | xargs -I{{}} git config {{}} {bad}", "printf 'a\\0b\\0' | xargs -0 git config",
+            f"G=git; $G config core.fsmonitor {bad}", f"\"$(git --exec-path)/git-config\" core.fsmonitor {bad}",
+            "/usr/lib/git-core/git-config core.hooksPath /tmp", "\"$(git --exec-path)/git-config\" include.path /tmp/x",
+            "git config core.pager 'xargs rm -rf'", "git config core.pager sh", "git config core.pager 'python3 -'",
+            "git config credential.helper 'store --file=.claude/settings.json'", "git config filter.x.clean 'rm -f %f'",
         ])
 
     def test_HARN_052_S1_a_config_file_the_environment_names_is_refused_on_any_git(self):
@@ -120,6 +132,10 @@ class ConfigProgramsTest(unittest.TestCase):
             # (R1) a file the line writes under a name it builds, or a directory named through `..`
             "printf x > /tmp/h52x/git/config; XDG_CONFIG_HOME=/tmp/h52x/q/.. git status",
             "printf x > /tmp/ab$'c'; GIT_CONFIG_GLOBAL=/tmp/abc git status", "TMPDIR=. HOME=$(mktemp -d) git status",
+            # (R2) a fresh temporary directory the line then writes into
+            "export XDG_CONFIG_HOME=$(mktemp -d) && mkdir -p $XDG_CONFIG_HOME/git && echo x > $XDG_CONFIG_HOME/git/config"
+            " && git status",
+            "export HOME=$(mktemp -d) && cd && echo x > .gitconfig && cd - && git status",
         ])
         self.assert_allowed(["cat ~/.gitconfig", "echo x >> ~/.bashrc", "cp a /tmp/other52.cfg"])
 
@@ -167,6 +183,11 @@ class ConfigProgramsTest(unittest.TestCase):
             "TMPDIR=.git; cd $TMPDIR && git commit -m x",
             # (R1) a link the line makes, which doesn't exist yet when the guard reads the line
             "ln -s .git gg && git -C gg push", "ln -s .git gg; cd gg && git push",
+            # (R2) a plain form with the git dir after it; env's and sudo's other spellings of a directory change
+            'cd "$PWD/.git" && git push', 'cd "$(pwd)/.git" && git push', 'cd "${PWD}/.git/hooks" && git push',
+            'git -C "$(git rev-parse --show-toplevel)/.git" push', 'cd "$HOME/../.git" && git push',
+            'git -C "$PWD" -C .git push', 'git -C "$PWD/src" -C ../.git push', "env -iC .git git push",
+            "env -vC .git git push", "env --chd=.git git push", "env --ch .git git push", "sudo -D .git git push",
         ])
 
     def test_HARN_052_S3_the_session_directory_inside_the_git_dir_is_read(self):
@@ -221,6 +242,11 @@ class ConfigProgramsTest(unittest.TestCase):
             # (R1) a fresh temporary home or config file, and reads of an include
             "HOME=$(mktemp -d) git status", 'HOME="$(mktemp -d)" git log',
             "git config --get include.path", "git config --get-all include.path", "git config get include.path",
+            # (R2) a HOME beside git's config subcommand or a path named config; lfs's placeholders
+            "HOME=/tmp/h52 git config --global user.name x", "HOME=/tmp/h52 git log -- config/",
+            "git config filter.lfs.smudge 'git-lfs smudge -- %f'", "git config core.pager 'diff-so-fancy | less --tabs=4 -RFX'",
+            "git config credential.helper 'store --file ~/.git-credentials'", 'cd "$PWD/apps" && git commit -m x',
+            "git config --get-regexp 'core.*'", "env -i PATH=/usr/bin git status",
         ])
 
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
