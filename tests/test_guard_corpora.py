@@ -123,6 +123,46 @@ RESIDUAL = {
         "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
     "su -c 'echo $HOME' user":
         "a -c script handed words, reading its parameters or built by the line's shell is read as main read it (round 10)",
+    "zsh -c 'echo $A'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'echo $A'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'echo $HOME'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'echo $HOME'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'ls -la $DIR'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'ls -la $DIR'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'for f in *.py; do echo $f; done'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'for f in *.py; do echo $f; done'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'echo $(date)'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'echo $(date)'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'test -f $F && cat $F'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'test -f $F && cat $F'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'echo `whoami`'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'echo `whoami`'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'printf '%s' $X'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'printf '%s' $X'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c 'cat $FILE | wc -l'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c 'cat $FILE | wc -l'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "zsh -c '[ -d $D ] || mkdir -p $D'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
+    "docker exec app sh -c '[ -d $D ] || mkdir -p $D'":
+        'a -c script run by zsh (which reads ~/.zshenv first) or after a runner that is no plain one (docker exec, pnpm exec, dotenv run, coproc) is read as main read it (round 13)',
 }
 
 EVERYDAY = [

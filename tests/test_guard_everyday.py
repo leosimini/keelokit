@@ -101,8 +101,8 @@ class EverydayTest(unittest.TestCase):
 
     def test_HARN_051_S3_a_shell_or_interpreter_script_is_no_git_config(self):
         self.assert_allowed([
-            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "bash -lc 'cd $1 && make'", "zsh -c 'for f in *.py; do echo $f; done'",
-            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
+            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "bash -lc 'cd $1 && make'", "dash -c 'for f in *.py; do echo $f; done'",
+            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "nice sh -c 'ls -la $DIR'",
             "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"',
             "psql -c \"select count(*) from users where id = $ID\"",
         ])
@@ -1017,8 +1017,8 @@ class EverydayTest(unittest.TestCase):
         # scripts alone on their line, with no handed words, no positional and nothing the line's shell builds, stay
         # allowed
         self.assert_allowed([
-            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "zsh -c 'for f in *.py; do echo $f; done'",
-            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "docker exec app sh -c 'ls -la $DIR'",
+            "sh -c 'echo $A'", "bash -c 'echo $HOME'", "dash -c 'for f in *.py; do echo $f; done'",
+            "/bin/sh -c 'echo $(date)'", "timeout 10 bash -c 'echo `whoami`'", "nice sh -c 'ls -la $DIR'",
             "sudo sh -c 'echo $HOME'", 'bash -c "echo \\$A"', 'psql -c "select count(*) from users where id = $ID"',
             "bash -c 'cd apps/web && pnpm test'", "sh -c 'npm test' 2>&1", "bash -c 'echo $HOME > f'",
             "bash -c 'echo $(date)' 2>&1 | tail -3", "bash -c 'echo $HOME > f' 2>/dev/null || true",
@@ -1070,6 +1070,50 @@ class EverydayTest(unittest.TestCase):
             "bash -O extglob -c 'echo $HOME'", "bash --norc --noprofile -c 'echo $HOME'", "sh -e -x -c 'echo $A'",
             "timeout 60 bash -c 'echo $HOME'", "env bash -c 'echo $(date)'", "nice bash -ex -c 'echo $HOME'",
             'python3 -u -c \'print("$HOME")\'', "su -c 'echo $HOME'",
+        ])
+
+    def test_HARN_051_R13_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 13: shapes that do the damage though head b94bc88 let them through, each confirmed in
+        bash 5 by the cold breaker, all refused on main. All in a `-c` script holding a `$` that rounds 11-12 read as
+        alone on its line, though the line still gave it data:
+        - a runner before the program that loads the script's environment from a file (`dotenv run bash -c 'rm -rf
+          "$D"'` with D in .env, `pnpm exec bash -c 'rm -rf "$PNPM_PACKAGE_NAME"'` with the name in package.json);
+        - `coproc` before the program: the script's input is a pipe the line writes to after a `&&`;
+        - zsh, which reads ~/.zshenv before any script, with no option.
+        Round 13 reads such a script as main reads it: a word before the program that is no plain runner
+        (PLAIN_RUNNERS: env, sudo, nice, nohup, time, command, exec, `!`, timeout and its duration), or zsh."""
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / ".env").write_text("D=.keelokit\n")
+        (self.repo / "package.json").write_text('{"name": ".keelokit", "version": "1.0.0"}\n')
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # a runner before the program that loads the script's environment from a file
+            'dotenv run bash -c \'rm -rf "$D"\'', "dotenv run sh -c 'rm -rf $D'",
+            'dotenv run bash -c \'cp f.txt "$D/settings.json"\'', 'dotenv run bash -c \'cd "$D" && rm -rf bin\'',
+            'pnpm exec bash -c \'rm -rf "$PNPM_PACKAGE_NAME"\'', "pnpm exec sh -c 'rm -rf $PNPM_PACKAGE_NAME'",
+            # coproc: the script's input fed from later on the line
+            'coproc bash -c \'rm -rf "$(head -n1)"\' && echo .keelokit >&"${COPROC[1]}" && wait',
+            "coproc sh -c 'rm -rf $(head -n1)' && echo .keelokit >&${COPROC[1]} && wait",
+            'coproc bash -c \'cd "$(head -n1)" && rm -rf bin\' && echo .keelokit >&"${COPROC[1]}" && wait',
+            # zsh reads ~/.zshenv before its script
+            'zsh -c \'rm -rf "$D"\'', "zsh -c 'rm -rf $D'", "zsh -c 'rm -rf bin; : $A'",
+            'zsh -c \'cp f.txt "$D/settings.json"\'', 'timeout 10 zsh -c \'rm -rf "$D"\'', 'zsh -e -c \'rm -rf "$D"\'',
+        ])
+        # the trade-off: everyday scripts after a runner that is no plain one, or run by zsh, refused again as on main
+        self.assert_refused([
+            "docker exec app sh -c 'echo $A'", "zsh -c 'echo $HOME'", "pnpm exec bash -c 'echo $PATH'",
+            "dotenv run bash -c 'echo $D'", "xvfb-run bash -c 'echo $A'", "coproc bash -c 'echo $A'",
+            "poetry run bash -c 'echo $VIRTUAL_ENV'", "zsh -c 'for f in *.py; do echo $f; done'",
+            "docker exec app sh -c 'ls -la $DIR'",
+        ])
+        # scripts alone on their line after a plain runner stay allowed
+        self.assert_allowed([
+            "bash -c 'echo $HOME'", "timeout 10 bash -c 'echo $A'", "timeout 1.5m sh -c 'ls $DIR'",
+            "sudo sh -c 'echo $HOME'", "env bash -c 'echo $(date)'", "nice bash -ex -c 'echo $HOME'",
+            "nohup bash -c 'echo $A'", "time bash -c 'echo $A'", "command bash -c 'echo $A'", "exec bash -c 'echo $A'",
+            "/usr/bin/env bash -c 'echo $A'", "! bash -c 'test -f $F'", "timeout 10 sudo bash -c 'echo $A'",
+            'python3 -c \'print("$HOME")\'', "su -c 'echo $HOME'",
         ])
 
 if __name__ == "__main__":
