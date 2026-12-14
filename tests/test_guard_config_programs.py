@@ -322,6 +322,101 @@ class ConfigProgramsTest(unittest.TestCase):
             'URL="git@x:$O/$R.git"; git clone "$URL" && cd "$R" && git push', 'D=src; cd "$D" && git push',
         ])
 
+    def test_HARN_052_round6_a_named_descriptor_redirection_hides_no_subcommand_or_start(self):
+        """Round 6 (regression, then a start in the git dir): bash's named descriptor redirection (`{fd}>/dev/null`) was
+        no redirection to git_sub_index, git_call or start_moves, so after a git option it was taken for git's
+        subcommand and the config call went unread (`git -P {fd}>/dev/null config remote.origin.push +main`, then a
+        plain push, force-pushed; main refused it), and between cd's, pushd's or env's options it hid the directory
+        (`cd {fd}>/dev/null .git && git push` pushed with no pre-push)."""
+        self.assert_refused([
+            "git -P {fd}>/dev/null config remote.origin.push +main", "git -P {fd}>/dev/null config remote.origin.mirror true",
+            "git --no-pager {x}>&2 config --add remote.origin.push '+refs/heads/*'",
+            "git -P {fd}>/dev/null config alias.ci 'commit --no-verify'", "git -P {fd}>/dev/null config include.path x",
+            "git -P {fd}>/dev/null config core.fsmonitor 'rm -rf .keelokit'",
+        ], "")
+        self.assert_refused([
+            "cd {fd}>/dev/null .git && git push", "pushd {fd}>/dev/null .git && git push",
+            "env {fd}>/dev/null -C .git git push", "git -C apps {fd}<&- -C ../.git push",
+        ], "git dir")
+        self.assert_allowed(["git -P {fd}>/dev/null config user.name x", "cd {fd}>/dev/null apps && git push",
+                             "exec {fd}>/dev/null; git commit -m x", "git log {fd}>&1"])
+
+    def test_HARN_052_round6_a_git_placeholder_program_that_writes_its_path_is_refused(self):
+        """Round 6: a placeholder value whose program is git was let through whatever git subcommand it ran, so with `*
+        filter=x` in .gitattributes, `git config filter.x.clean 'git rm -q %f'` (or `git diff --output=%f`, `git bundle
+        create %f HEAD`) then `git add --renormalize .` removed or rewrote the harness, the hooks and Claude's settings.
+        Only git-lfs's (and git-crypt's) filters and git's merge-file as a merge driver keep their placeholders."""
+        self.assert_refused([
+            "git config filter.x.clean 'git rm -q %f'", "git config filter.x.clean 'git diff --output=%f'",
+            "git config filter.x.smudge 'git bundle create %f HEAD'", "git config filter.x.clean 'git show --output %f HEAD'",
+            "git config merge.x.driver 'git diff --output=%P'", "git config filter.x.clean 'git merge-file %f a b'",
+            "git config filter.x.clean 'git-lfs migrate import --include=%f'", "git config filter.x.clean 'git lfs pull -I %f'",
+        ], "placeholders")
+        self.assert_allowed([
+            "git config filter.lfs.clean 'git-lfs clean -- %f'", "git config filter.lfs.smudge 'git-lfs smudge -- %f'",
+            "git config filter.lfs.clean 'git lfs clean -- %f'", "git config filter.lfs.smudge 'git lfs smudge -- %f'",
+            "git config merge.union.driver 'git merge-file --union %A %O %B'", "git config filter.lfs.process 'git-lfs filter-process'",
+        ])
+
+    def test_HARN_052_round6_a_plain_directory_form_glued_to_the_git_dir_is_read(self):
+        """Round 6: DIR_FORMS replaced a plain form with blanks around it, so unquoted and glued to a path (`cd
+        $(pwd)/.git`, `cd $PWD/.git`, `` cd `pwd`/.git ``) the path after it was cut off and the start went unread (each
+        pushed with no pre-push); pushd's -n put .git on the stack for a later pushd (`pushd -n .git && pushd && git
+        push`), and cd read a variable's value by its name with cdable_vars."""
+        self.assert_refused([
+            "cd $(pwd)/.git && git push", "cd $PWD/.git && git push", "cd `pwd`/.git && git push",
+            "cd $(git rev-parse --show-toplevel)/.git && git push", "cd ${PWD}/.git/hooks && git commit -m x",
+            "git -C apps -C $OLDPWD/.git push", "pushd -n .git && pushd && git push", "pushd -n .git; popd; git push",
+            "shopt -s cdable_vars; g=.git; cd g && git push",
+        ], "git dir")
+        self.assert_allowed(["cd $(pwd)/apps && git push", "cd $PWD/apps && git commit -m x", "pushd -n apps && git push",
+                             'cd "$(git rev-parse --show-toplevel)"/apps && git push', "cd `pwd` && git push"])
+
+    def test_HARN_052_round6_a_config_home_set_by_getopts_a_prefixed_read_or_envs_split_string_is_read(self):
+        """Round 6: a config-file variable set by getopts (`getopts h HOME -h; git status`), by read after a prefix's
+        option (`time -p read HOME`, `command -p read HOME`), or by env's split string glued or long (`env -S'HOME=h'
+        git status`, `env --split-string='HOME=h' git status`) went unread; git then read h/.gitconfig, the project's,
+        and its core.fsmonitor removed the harness."""
+        self.assert_refused([
+            "getopts h HOME -h; git status", "getopts 'a:' XDG_CONFIG_HOME -a x; git log", "time -p read HOME <<< h; git status",
+            "command -p read HOME <<< h; git status", "env -S'HOME=h' git status", "env --split-string='HOME=h' git status",
+            "env --split-string='XDG_CONFIG_HOME=h' git status", "env -iS'HOME=h' git status",
+            "env -S 'A=1 HOME=h' git status", "env -S'GIT_CONFIG_GLOBAL=h/.gitconfig' git log",
+        ], "")
+        self.assert_allowed(["getopts ab opt; git status", "time -p read x; git status", "env -S 'LC_ALL=C' git log",
+                             "env --split-string='LANG=C' git status", "git commit -m 'getopts HOME parsing'"])
+
+    def test_HARN_052_round6_the_git_dir_reached_as_a_directory_or_through_commondir_is_refused(self):
+        """Round 6: a write of the git dir's config that names no `.git/config`: a copy or a move into the git dir
+        (`cp evil/config .git` replaced it, and the next `git status` ran its core.fsmonitor), its commondir (`echo
+        ../../ev > .git/commondir` pointed git at another config, and the next commit ran no hook), and a link to the
+        git dir made on the line (`ln -s .git g && echo … >> g/config`)."""
+        self.assert_refused([
+            "cp evil/config .git", "cp evil/config .git/", "mv evil/config .git/", "cp -r evil/. .git/",
+            "echo ../../ev > .git/commondir", "printf x > .git/modules/sub/commondir", "cp -t .git evil/config",
+            "find evil -name config -exec cp {} .git/ \\;", "sudo cp evil/config .git", "ln -s ../evil/config .git",
+            "ln -s .git g && echo x >> g/config", "ln -s . x && echo x >> x/.git/config", "echo x > .git/worktrees/w/commondir",
+        ], "")
+        self.assert_allowed(["cat .git/commondir", "ls -la .git", "du -sh .git", "echo .git >> .gitignore",
+                             "rm -f .git/index.lock", "echo x >> .git/info/exclude", "tar --exclude=.git -czf a.tgz .",
+                             "find .git -name '*.pack' -exec cp {} ../packs/ \\;", "cp -r .git /tmp/b", "tar -czf a.tgz .git"])
+
+    def test_HARN_052_round6_a_runtime_program_that_runs_no_git_hands_no_directory(self):
+        """Round 6 (over-block): RUNTIME_DIRS refused any line with xargs, parallel or find, a directory-change word
+        (`-w` in `grep -rlw`, `cd src`) and a hook-running git, so `grep -rlw old src | xargs sed -i s/old/new/g && git
+        commit -am rename` was refused where main let it through. xargs, parallel and find count only when they run
+        git, a directory change, a runner that changes directory, a shell or an interpreter."""
+        self.assert_allowed([
+            "grep -rlw oldName src | xargs sed -i 's/oldName/newName/g' && git commit -am rename",
+            "cd src && ls *.ts | xargs wc -l; git commit -am x", "find . -newer x -name '*.py' | xargs black; git commit -am fmt",
+            "grep -rl foo src | xargs sed -i s/foo/bar/ && git -C . commit -am x",
+        ])
+        self.assert_refused([
+            "ls -d .gi* | xargs -I% git -C % push", "echo .git | xargs -I{} sh -c 'cd {} && git push'",
+            "echo .git | xargs -I@ env -C @ git push", "cd apps; echo ../.git | xargs -I% nice git -C % push",
+            "find . -maxdepth 1 -name .git -exec git -C {} push \\;", "printf .git | parallel git -C {} push",
+        ], "git dir")
+
     def test_HARN_052_S3_a_hook_running_git_that_starts_inside_the_git_dir_is_refused(self):
         """N53: `git -C .git push origin main` and `cd .git && git push` pushed with no pre-push: the relative
         core.hooksPath resolves against the git dir there, which holds no hooks."""
