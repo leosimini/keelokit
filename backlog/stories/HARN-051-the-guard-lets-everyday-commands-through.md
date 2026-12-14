@@ -4,7 +4,7 @@ epic = "HARN"
 title = "The guard lets everyday commands through"
 wave = 55
 depends_on = ["HARN-049"]
-touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_everyday.py", "tests/test_guard_corpora.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-051-the-guard-lets-everyday-commands-through.md"]
+touches = ["template/.keelokit/bin/guard.py", ".keelokit/bin/guard.py", "tests/test_guard_everyday.py", "tests/test_guard_corpora.py", "tests/test_guard_settings.py", "scripts/unit_shard.py", ".keelokit/critical.toml", "docs/escapes.md", "CHANGELOG.md", "backlog/stories/HARN-051-the-guard-lets-everyday-commands-through.md"]
 dimensions = ["security", "integrity"]
 invariants = ["INV-002"]
 risky = true
@@ -137,7 +137,7 @@ The guard still only blocks or lets a call through (INV-002).
 `Story: HARN-051` on the completing commit, its breaker rounds recorded below.
 
 ## Result (2026-12-12)
-- Everyday corpus (3,753 commands): main refused 617, now 7, each listed with its reason in the data. Dangerous corpus
+- Everyday corpus (3,753 commands): main refused 617, now 78, each listed with its reason in the data. Dangerous corpus
   (832 shapes: this story's probes and the test literals of tests/test_guard*.py in these families that main refuses):
   all refused, as on main. The guard test modules pass unchanged but HARN-034 S1's, whose expectation changed (above).
 - find_spared: a find's starting points, plainly spelled and holding .keelokit only as an ancestor; its expression, an
@@ -272,6 +272,10 @@ So is one run by python (`python3 -c 'print("$HOME")'`), by a program named by a
 (`./bash -c ...`, `.venv/bin/python -c ...`), or by a shell but bash given -E (ksh's reads ~/.kshrc), an -o option outside the plain ones (`-o
 rc`, `-o interactive`, `-o login`) or `-O extdebug`, round 14; `/bin/bash -c`, `ksh -e -c`, `bash -eE -c` and `bash -o
 pipefail -c` stay allowed.
+A program or runner named bare is trusted wherever the PATH finds it: a `bash` an earlier call planted in a user's
+directory early on the PATH (`~/.local/bin/bash`, a project's `.venv/bin` activated) can hand an alone script its data
+(round 15). Main lets such a planted program do the damage itself (`bash -c 'echo hi'`), so this is main's hole, not
+this story's; it goes to the follow-up story with the other main-shared ones.
 
 Accepted letter-matches (the coordinator's decision, round 2):
 - A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
@@ -292,6 +296,16 @@ Accepted letter-matches (the coordinator's decision, round 2):
   starting point it is refused even where main allowed it (main's `find -delete` hole is closed there): run the find as
   its own command (round 5 narrowing).
 
+## Addendum — 2026-12-14
+What was built differs from the story as first written, each change made in the sections above during the build:
+- Fifteen cold breaker rounds. From round 8 only regressions blocked (a shape head allowed and main refused that did
+  real damage), everyday over-blocks against main, speed and test failures; holes main shares go to a follow-up story.
+- From round 10 the `-c` script reading narrowed by falling back to main's reading wherever a script could get data
+  from outside its own text: handed words and positionals, its line, its runner, a shell option or an interpreter that
+  reads a startup or site file, a program named by a path into the project. Everyday scripts in those shapes are
+  refused again, as on main: the residuals grew from 7 to 78, each listed with its reason and each refused on main
+  too.
+
 ## Breaker rounds
 - Round 1 · head 4840e53a269003944416fb5089ef8012f0b6e5ab · 8 findings (find cleanups by name reaching the settings, the registry/state/git config, -execdir relative operands, bracket-class name patterns, a start at or above the root named as the project, git rm with no pathspec after cd, find-family fail-opens main shares, one over-block of a negated -path) · fixed in the commit that records this round
 - Round 2 · head ae9400a02a09a9f2b1596a0ec7fa9a68ef73d258 · 15 findings (find program words built from the match or handed to a shell or interpreter, a reader-only find whose output is run on, reader options that run or write, a shell moved before the find, glibc equivalence classes and non-ASCII case folding, find operands naming the harness or hooks, .env seeding destinations, settings readers that write, -c scripts handed target arguments, env bundled options and sudo, package-manager target directories, git pathspec magic from the top, redirection targets glued to another redirection, reader redirections into the guard or hooks) · fixed in the commit that records this round
@@ -307,3 +321,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 12 · head 4c7156b8f27a3c6f8782b3e3051a1df3f25ae3d2 · 2 findings (a word before a -c script's program that the line's shell builds by a glob or a brace list, read by env or sudo as an assignment or an option; a shell's own option that makes it read a file before the script, --rcfile/--init-file with -i, -i, -l) · fixed in the commit that records this round
 - Round 13 · head b94bc887380fae9b53ef6fe82e3cda6ed9942c6b · 3 findings (a runner before a -c script's program that loads its environment from the project's files, dotenv run or pnpm exec; coproc, whose input the line feeds after a `&&`; zsh, which reads ~/.zshenv before any script) · fixed in the commit that records this round
 - Round 14 · head b322c0f64cc4438e6416dc1fac9f84ade606bf34 · 3 findings (a shell option that makes the shell read a startup file before a -c script, ksh's -E, -o rc, -o interactive or -o login and dash's -o interactive; python, which runs its site's .pth files and the project's modules first; a program named by a path into the project, ./bash) · fixed in the commit that records this round
+- Round 15 · head 800cad5e0e2790560d54ceb9a7b06689bd69f5f3 · clean
