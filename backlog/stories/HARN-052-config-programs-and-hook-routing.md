@@ -132,15 +132,16 @@ The guard still only blocks or lets a call through (INV-002).
   pass again, as on main.
 - Round 2: PROGRAM_KEYS also holds tar.<format>.command, trailer.<token>.command and cmd, gc.recentObjectsHook and
   guitool.<name>.cmd; a program value that runs a shell, xargs or an interpreter (RUNS_STDIN), holds a placeholder
-  but git-lfs's, git-crypt's and git's, or names the harness, the hooks, Claude's settings or git's dir in a word or
-  an option's value, is refused; config_write_words reads git's own git-config program and a git the shell builds,
+  (but git-lfs's and git-crypt's filters, and git merge-file as a merge driver, since round 6), or names the harness,
+  the hooks, Claude's settings or git's dir in a word or an option's value, is refused; config_write_words reads git's own git-config program and a git the shell builds,
   refuses git config fed by xargs or parallel, a key word with a glob, and a brace list that yields a key; a plain
   form of a directory (`$PWD/.git`) is read with the path after it; env's bundles and abbreviations of -C and
   --chdir and sudo's -D are directory changes; the mktemp form passes only on a line that writes nothing and names
   the variable nowhere else; a HOME's `config` is no name of its file.
 - Round 3: start_moves reads each value of env's, sudo's, unshare's and nsenter's directory options once (a later
   one read, linear), skipping sudo's other valued options; a line that runs a hook-running git and changes directory
-  with xargs, parallel, find's -execdir or a loop over a glob is refused (RUNTIME_DIRS); config_reads takes a read
+  with find's -execdir or -okdir or a loop over a glob, or with xargs, parallel or find when they run git, a directory
+  change, a runner, a shell or an interpreter (since round 6), is refused (RUNTIME_DIRS); config_reads takes a read
   option only before the key, as git does (a read option after it is a value pattern of a write); clone's --config
   abbreviated is read; STDIN_PROGRAMS adds the programs, and versioned interpreters, that run what git feeds them;
   CONFIG_FILE_SET refuses a config-file variable set by a default (`${NAME:=…}`), printf -v, read, mapfile or a
@@ -165,14 +166,16 @@ The guard still only blocks or lets a call through (INV-002).
 - A program that changes its own directory before running git (`make -C`, a package manager's prefix option, a
   script file) is not read for where its git starts.
 - Over-blocks, each refused where main allowed it: a directory the shell builds before a git that runs the hooks on a
-  line that mentions `.git` (a commit message's included), a line setting HOME, PWD, OLDPWD, CDPATH or TMPDIR beside
-  a directory change and such a git, more than 256 directory changes; a program key's value holding
+  line that mentions `.git` (a commit message's included), a line setting HOME, PWD, OLDPWD, CDPATH, TMPDIR or
+  DIRSTACK, or turning on cdable_vars, beside a directory change and such a git, more than 256 directory changes; a program key's value holding
   `$`, a backquote or a glob (a credential helper written as a shell function that reads a variable); the ext
   transport set to anything but never; a section renamed into one that holds program keys; a config file the
   environment names on a line that names the file, the variable, `.gitconfig` or `.config` again.
 - A program key's value that runs a shell, xargs or an interpreter on what git feeds it, or that holds a placeholder
-  git fills with a path (but git-lfs's, git-crypt's and git's own), is refused whatever it runs (round 2): a custom
-  textconv in Python or a merge driver with `%A` is refused where main allowed it. A value's own options read as a
+  git fills with a path (but git-lfs's and git-crypt's filters, and git merge-file as a merge driver), is refused
+  whatever it runs (rounds 2 and 6): a custom textconv in Python or a merge driver with `%A` is refused where main
+  allowed it. So is a value that runs a runner (nice, nohup, timeout, setsid…) or assignments only (round 5); emacs
+  as the editor passes unless given options that run code. A value's own options read as a
   shell would (an ssh ProxyCommand) are judged as main judges them on their own line.
 - A session whose directory is inside the git dir is refused any hook-running git, the way out (`cd .. && git commit`)
   included; a config-home variable built from a variable for a program that may run git (`XDG_CONFIG_HOME=$HOME/.config
@@ -189,3 +192,4 @@ The guard still only blocks or lets a call through (INV-002).
 - Round 6 · head c4f6bac804e4f1a3ca2541db3e961f8b49f455fa · 8 findings (a named descriptor redirection, `{fd}>/dev/null`, after a git option hid git's config subcommand — a regression, `git -P {fd}>/dev/null config remote.origin.push +main` then a plain push force-pushed — and between cd's, pushd's or env's options hid a start in the git dir; a placeholder value whose program is git wrote the path git fills in, `filter.x.clean 'git rm -q %f'` or `git diff --output=%f`, which rewrote the harness on the next status or add; a plain directory form glued to `.git` unquoted, `cd $(pwd)/.git`, `cd $PWD/.git`; pushd's -n and cdable_vars; a config home set by getopts, by read after a prefix's option or by env's glued or long split string; the git dir's config reached as the directory, `cp evil/config .git`, through its commondir or through a link the line makes; an over-block of a hook-running git beside xargs or find that run sed, wc or a formatter) · fixed in the commit that records this round
 - Round 7 · head d079229c15fea9119f9a930ca9b6e7349d602900 · 2 findings (a copy, move or install into the git dir by a -t option spelling git_dir_destination didn't parse — a short cluster `cp -rt .git`, `install -Dt .git`, `mv -ft .git`, a glued `cp -at.git`, the long option abbreviated `cp --target .git`, `--targ=.git` — rewrote .git/config and the next git ran its core.fsmonitor; a config home set through env's -S whitespace escape `env -S'\_HOME=h' git status`, where `\_` is a separator, so env sets HOME=h, but the guard read the string with shell quoting and missed it) · fixed in the commit that records this round
 - Round 8 · head b125bedf56efea6bfc7854357c083025448d44c6 · 7 findings (a git the shell builds, as an unquoted substitution or before git's own options, wrote a key git runs unread — `$(which git) config core.fsmonitor 'rm -rf .keelokit'`, `"$G" -C . config …` — and `$( echo git ) config include.path …`, which main refused, a regression; a declarer's quoted assignment set the config home, `export "HOME=h"`, `export H"OME"=h`; GIT_CONFIG_KEY_n's key glued to the separator after it, `export … GIT_CONFIG_KEY_0=core.fsmonitor; git status`; env -S's whitespace escapes in a git config write, `env -S'git\_config\_core.fsmonitor\_"rm -rf .keelokit"'`, or in its own -C, `env -S'-C\_.git' git push`; a redirection after a copy into the git dir, `cp evil/config .git 2>/dev/null`; bash's DIRSTACK and popd starting a push in the git dir, `pushd . && DIRSTACK[1]=.git && popd && git push`; an 80 KB line of copy or link words, `ln ln ln …`, `mv a b & mv a b & …`, or of git words an earlier git's options took, `git -C git> git -C git> …`, read each word over the rest of the line, past the hook's budget on head) · fixed in the commit that records this round
+- Round 9 · head 8f5d03482ec6bb8f45b8013b1cefabb763f23ef2 · clean (no blocking finding: regressions, in-scope fail-opens, over-blocks, speed and tests all checked)
