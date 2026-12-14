@@ -2535,7 +2535,8 @@ def line_heredoc_join(cmd: str) -> str:
     return "\n".join(out)
 
 
-REDIRECTION = re.compile(r"^[0-9&]*(?:<<<|<<|>>|<>|>\||[<>])&?")
+# (HARN-052 R6: and bash's named descriptor, `{fd}>/dev/null`, which may stand between git's, cd's or env's options)
+REDIRECTION = re.compile(r"^(?:[0-9&]*|\{[A-Za-z_][A-Za-z0-9_]*\})(?:<<<|<<|>>|<>|>\||[<>])&?")
 # A redirection word (`2>&1`, `>|f`, `&>>f`, `{fd}>f`), its target glued or not, for the word-based git readers.
 REDIRECT_OP = re.compile(r"(?:[0-9]*|\{\w+\}|&)[<>]+[&|]?")
 PLAIN_REDIRECT_OP = re.compile(r"(?:[0-9]*|&)[<>]+[&|]?")  # (no `{name}`: a brace keeps each reader's own rule)
@@ -3268,10 +3269,24 @@ def env_arguments(segment: str) -> list[tuple[str, str, str]]:
         raw = shlex.split(segment, posix=True)
     except ValueError:
         return []
-    found, j = [], next((k for k, w in enumerate(raw) if Path(OPENERS.sub("", w)).name in ENV_RUNNERS), len(raw))
+    k = next((k for k, w in enumerate(raw) if Path(OPENERS.sub("", w)).name in ENV_RUNNERS), len(raw))
+    return runner_assignments(raw, k, k < len(raw) and Path(OPENERS.sub("", raw[k])).name == "env")
+
+
+def runner_assignments(raw: list[str], j: int, env: bool, depth: int = 0) -> list[tuple[str, str, str]]:
+    """env_arguments from raw[j], the runner's word, on (HARN-052 R6: env's -S/--split-string read as more of its own
+    words, glued, `=` or apart, to a bounded depth: `env -S'HOME=h' git status`, `env --split-string='A=1 HOME=h' …`)."""
+    found = []
     while (j := j + 1) < len(raw) and (raw[j].startswith("-") or "=" in raw[j]):
         if m := ASSIGNMENT.fullmatch(raw[j]):
             found.append(m.groups())
+        elif env and (split := env_split_string(raw, j)) is not None:
+            string, j = split
+            try:
+                more = shlex.split(string, posix=True)
+            except ValueError:
+                more = string.split()
+            found += runner_assignments(["env"] + more, 0, True, depth + 1) if depth < 2 else [("HOME", "", None)]
         elif raw[j] in ENV_TAKES:
             j += 1
     return found
@@ -3440,7 +3455,7 @@ def env_text_problem(cmd: str) -> str | None:
 CONFIG_FILE_NAMED = re.compile(r"(?i)(?<![\w$])(?<!\$\{)(?:GIT_CONFIG(?:_GLOBAL|_SYSTEM)?|HOME|XDG_CONFIG_HOME)(?!\w)")
 CONFIG_FILE_SET = re.compile(
     r"(?i)\$\{(?:GIT_CONFIG(?:_GLOBAL|_SYSTEM)?|HOME|XDG_CONFIG_HOME)(?:\[[^\]]*\])?:?=|"
-    r"(?:(?<![\w-])(?:printf\s+(?:-\S+\s+)*-v\s*|"
+    r"(?:(?<![\w-])(?:printf\s+(?:-\S+\s+)*-v\s*|getopts\s+\S+\s+|"
     r"declare\s+-\w*n\w*\s+\w+=|typeset\s+-\w*n\w*\s+\w+=|local\s+-\w*n\w*\s+\w+=))"
     r"(?<![\w$])(?:GIT_CONFIG(?:_GLOBAL|_SYSTEM)?|HOME|XDG_CONFIG_HOME)(?!\w)")
 # R5: read, mapfile and readarray where a command starts (read_sets_config), not a word of a commit message
@@ -3466,11 +3481,13 @@ def read_sets_config(flat: str) -> bool:
             while k > 0 and flat[k - 1] not in " \t\n;&|({!`":
                 k -= 1
             word = flat[k:i]
-            if re.fullmatch(r"[A-Za-z_]\w*=\S*", word):
+            if word in READ_STARTS:
+                break
+            # (R6: and an option of the prefix before it, `time -p read HOME`, `command -p read HOME`)
+            if re.fullmatch(r"[A-Za-z_]\w*=\S*", word) or word.startswith("-"):
                 j = k
                 continue
-            if word not in READ_STARTS:
-                j = -1
+            j = -1
             break
         if j >= 0 and CONFIG_VAR_WORD.search(READ_REST.match(flat, m.end()).group()):
             return True
@@ -4024,7 +4041,34 @@ NS_TAKES = {"-t", "--target", "-S", "--setuid", "-G", "--setgid", "-R", "--root"
 # glob; on a line that changes directory and runs a hook-running git, refused)
 RUNTIME_DIRS = re.compile(r"(?:^|[\s;&|(`!/])(?:xargs|parallel|find)(?=$|[\s;&|)])|-(?:exec|ok)dir\b|"
                           r"\bfor\s+\w+\s+in\b[^;&|\n]*[*?\[{]")
+RUNTIME_PROGRAMS = {"xargs", "parallel", "find"}
+# R6: what a runtime program may run that starts a git elsewhere: a directory change, a runner that changes directory,
+# a shell or an interpreter (git itself is read by is_git_name)
+RUNTIME_RUNS = {"cd", "pushd", "popd", "chdir", "env", "sudo", "doas", "unshare", "nsenter", "runuser", "su", "chroot",
+                "setpriv", "eval", "exec", "source", "."}
 MAX_DIR_MOVES = 256  # the most directory changes read on a line that runs a hook-running git; past it, refused
+
+
+def runtime_dirs(text: str, flat: str) -> bool:
+    """HARN-052 R6: RUNTIME_DIRS' programs that may hand a git its directory at run time: find's -execdir or -okdir, a
+    loop over a glob, or xargs, parallel or find running git, a directory change, a runner that changes directory, a
+    shell or an interpreter (`ls -d .gi* | xargs -I% git -C % push`), not one running sed, wc or a formatter on
+    files (`grep -rlw a src | xargs sed -i s/a/b/ && git commit -am x`, which main let through)."""
+    if re.search(r"-(?:exec|ok)dir\b|\bfor\s+\w+\s+in\b[^;&|\n]*[*?\[{]", flat):
+        return True
+    for segment in segments(text):
+        for words in word_lists(segment):
+            names = [Path(OPENERS.sub("", w)).name for w in words]
+            k = next((i for i, n in enumerate(names) if n in RUNTIME_PROGRAMS), None)
+            # (parallel runs its arguments as commands when it is given none, `parallel ::: 'git -C .git push'`; a
+            # runtime program run by another, `xargs xargs`, takes its command from the input; a command word the
+            # shell builds, `xargs "$G" -C`, may be any of these)
+            if k is not None and (names[k] == "parallel" or any(
+                    is_git_name(w) or n in RUNTIME_RUNS or n in RUNTIME_PROGRAMS or n in SCRIPT_SHELLS or
+                    INTERPRETERS.fullmatch(n) or STDIN_PROGRAMS.fullmatch(n) or w[:1] in ("$", "`")
+                    for w, n in zip(words[k + 1:], names[k + 1:]))):
+                return True
+    return False
 ENV_CHDIR = re.compile(r"--chdir=(.*)|-[a-zA-Z0-9]*C(.+)", re.S)
 # the directories a shell may build that start a git in the work tree, the home, a temporary or the current directory
 DIR_FORMS = re.compile(r"\$\(git rev-parse --show-toplevel\)|`git rev-parse --show-toplevel`|\$\(pwd\)|`pwd`|"
@@ -4042,7 +4086,9 @@ def start_moves(words: list[str]) -> list[tuple[str, str | None]]:
         if name in ("cd", "pushd", "chdir"):
             j = k + 1
             # (R5: and a redirection before the directory, as bash takes it out, `cd 2>/dev/null .git`)
-            while j < len(words) and (re.fullmatch(r"-[LPe@]+|--", words[j]) or REDIRECTION.match(words[j])):
+            # (R6: and pushd's -n, which puts the directory on the stack for a later pushd or popd, `pushd -n .git &&
+            # pushd`, and the stack's +N/-N)
+            while j < len(words) and (re.fullmatch(r"-[LPe@n]+|--|[+-][0-9]+", words[j]) or REDIRECTION.match(words[j])):
                 m = REDIRECTION.match(words[j])
                 j += 2 if m and m.end() == len(words[j]) else 1
             target = words[j] if j < len(words) and words[j] not in ("-", ")", "}", "&&", "||", "|", ";") else None
@@ -4227,14 +4273,15 @@ def git_dir_start_problem(cmd: str) -> str | None:
     # "$ROOT"` in a deploy script that builds a word somewhere runs no such git)
     plain = any(runs_hooked_git(seg) for seg in segments(text)) or bool(BUILT_HOOKED.search(flat))
     named = bool(GIT_DIR_TEXT.search(flat))
-    if plain and DIR_VARS_SET.search(flat):
-        return GIT_DIR_START_WHY
+    if plain and (DIR_VARS_SET.search(flat) or "cdable_vars" in flat):
+        return GIT_DIR_START_WHY  # (R6: and cd reading a variable's value by its name, `shopt -s cdable_vars`)
     if LINKS.search(flat):
         return GIT_DIR_START_WHY  # (R1: a link the line makes doesn't exist yet to resolve, `ln -s .git g && git -C g push`)
-    if plain and RUNTIME_DIRS.search(flat):
+    if plain and RUNTIME_DIRS.search(flat) and runtime_dirs(text, flat):
         return GIT_DIR_START_WHY  # (R3: a directory handed at run time, `ls -d .gi* | xargs -I% git -C % push`)
-    # (the plain forms DIR_FORMS names, as one word: unquoted, `$(git rev-parse --show-toplevel)` is three)
-    moves = start_moves_of(DIR_FORMS.sub(" @DIR_FORM@ ", text))
+    # (the plain forms DIR_FORMS names, as one word: unquoted, `$(git rev-parse --show-toplevel)` is three; R6: glued
+    # to the path after it, which blanks around the form cut off, `cd $(pwd)/.git`, `cd $PWD/.git`)
+    moves = start_moves_of(DIR_FORMS.sub("@DIR_FORM@", text))
     if moves is None:
         return SCRIPTS_WHY
     if len(moves) > MAX_DIR_MOVES:
@@ -5184,7 +5231,7 @@ def program_value_problem(key: str, value: str, from_env: bool = False) -> str |
             j += 1
         if sw and (j == len(sw) or Path(sw[j]).name in (EXEC_WRAPPERS | PLAIN_RUNNERS) - {"!"}):
             return PROGRAM_WHY.format(key=name, detail=" (it runs the words git hands it as a command)")
-    if re.search(r"%[A-Za-z]", value) and names[:1] not in (["git-lfs"], ["git"], ["git-crypt"]):
+    if re.search(r"%[A-Za-z]", value) and not placeholder_program(name, words):
         return PROGRAM_WHY.format(key=name, detail=" (git puts a path the guard doesn't see in its placeholders)")
     for w in words:
         for t in (w, w.partition("=")[2]):
@@ -5199,6 +5246,22 @@ def program_value_problem(key: str, value: str, from_env: bool = False) -> str |
     finally:
         _PROGRAM_NEST[0] -= 1
     return PROGRAM_WHY.format(key=name, detail=f": {why}") if why else None
+
+
+LFS_FILTERS = {"clean", "smudge", "filter-process"}
+
+
+def placeholder_program(key: str, words: list[str]) -> bool:
+    """HARN-052 R6: a program value whose placeholders (%f, %A, %P …) git fills with a path the guard doesn't see, and
+    that only reads it: git-lfs's or git-crypt's filters (`git-lfs clean -- %f`, `git lfs smudge -- %f`), and git's
+    merge-file as a merge driver (`git merge-file %A %O %B`). Any other git subcommand may write the path it is handed
+    (`filter.x.clean 'git rm %f'`, `git diff --output=%f`, `git bundle create %f HEAD` rewrote the harness)."""
+    names = [Path(w).name for w in words[:3]]
+    if names[:1] in (["git-lfs"], ["git-crypt"]):
+        return names[1:2] != [] and names[1] in LFS_FILTERS
+    if names[:2] == ["git", "lfs"]:
+        return names[2:3] != [] and names[2] in LFS_FILTERS
+    return names[:2] == ["git", "merge-file"] and re.fullmatch(r"merge\..+\.driver", key, re.S) is not None
 
 
 def config_rename_problem(rest: list[str]) -> str | None:
@@ -6464,9 +6527,16 @@ GIT_INTERNALS_WHY = ("QA-2: .git/config and .git/hooks decide which git hooks ru
 
 def git_internal(target: str) -> bool:
     rel = harness_rel(target.lstrip(">"))
-    return rel in (".git/config", ".git/config.worktree", ".git/hooks") or rel.startswith(".git/hooks/") or \
+    # (HARN-052 R6: and its commondir, which points git at another config; and a git dir's config, commondir or hooks
+    # wherever the path has one in the project, a link the line makes standing before it, `ln -s . x && echo … >>
+    # x/.git/config`. The git dir itself is git_dir_destination's: only a copy, a move or a link into it writes there)
+    return rel in (".git/config", ".git/config.worktree", ".git/commondir", ".git/hooks") or \
+        rel.startswith(".git/hooks/") or \
         re.fullmatch(r"\.git/worktrees/[^/]+/config(?:\.worktree)?", rel) is not None or \
-        re.fullmatch(r"(?:\.git/modules/.+|\.git/worktrees/[^/]+)/(?:config(?:\.worktree)?|hooks(?:/.*)?)", rel) is not None or \
+        re.fullmatch(r"(?:\.git/modules/.+|\.git/worktrees/[^/]+)/(?:config(?:\.worktree)?|commondir|hooks(?:/.*)?)",
+                     rel) is not None or \
+        (not posixpath.isabs(rel) and not rel.startswith("../") and
+         re.search(r"(?:^|/)\.git/(?:config(?:\.worktree)?|commondir|hooks)(?:/|$)", rel) is not None) or \
         (posixpath.isabs(rel) and os.path.realpath(rel) in user_git_configs()) or \
         git_dir_internal(rel if posixpath.isabs(rel) else os.path.join(str(ROOT), rel))
 
@@ -6479,10 +6549,56 @@ def git_dir_internal(path: str) -> bool:
     for d in git_dirs():
         if inside(real, d):
             rel = os.path.relpath(real, d).replace(os.sep, "/")
-            if re.fullmatch(r"(?:(?:modules/.+|worktrees/[^/]+)/)?(?:config(?:\.worktree)?|hooks(?:/.*)?)", rel):
+            if re.fullmatch(r"(?:(?:modules/.+|worktrees/[^/]+)/)?(?:config(?:\.worktree)?|commondir|hooks(?:/.*)?)",
+                            rel):
                 return True
     return False
 
+
+
+COPY_INTO = {"cp", "mv", "install", "ln", "gcp", "gmv", "ginstall", "gln"}
+
+
+def git_dir_named(word: str) -> bool:
+    """HARN-052 R6: the word names a git dir of the project as a whole (.git, a submodule's or a worktree's), symlinks
+    resolved."""
+    path = expand_word(word)
+    real = os.path.realpath(path if posixpath.isabs(path) else os.path.join(str(ROOT), path))
+    return any(inside(real, d) and re.fullmatch(r"\.|modules/.+|worktrees/[^/]+",
+                                                 os.path.relpath(real, d).replace(os.sep, "/")) for d in git_dirs())
+
+
+def git_dir_destination(segment: str) -> bool:
+    """HARN-052 R6: a copy, a move or an install into a git dir (`cp evil/config .git`, `mv … .git/`, `cp -t .git …`)
+    writes its config with no `.git/config` on the line, and a link to one or in one (`ln -s .git g && echo … >>
+    g/config`) makes a name that reaches it; wherever the command stands on the segment (after env, sudo, xargs or
+    find's -exec). A git dir as a copy's source (`cp -r .git /tmp/b`, `find .git … -exec cp {} ../packs/ \\;`)
+    writes nothing in it."""
+    try:
+        words = shlex.split(segment, posix=True)
+    except ValueError:
+        words = segment.split()
+    for i, word in enumerate(words):
+        if posixpath.basename(word) not in COPY_INTO:
+            continue
+        args, dest, j = [], None, i + 1
+        while j < len(words) and words[j] not in (";", "+", "\\", "\\;"):  # find's `\;`, the line cut at its `;`
+            w = words[j]
+            if w in ("-t", "--target-directory") and j + 1 < len(words):
+                dest, j = words[j + 1], j + 2
+                continue
+            if w.startswith("--target-directory="):
+                dest = w.split("=", 1)[1]
+            elif w.startswith("-t") and len(w) > 2 and not w.startswith("--"):
+                dest = w[2:]
+            elif not w.startswith("-") or w == "-":
+                args.append(w)
+            j += 1
+        named = [*args, dest] if posixpath.basename(word).endswith("ln") else [dest] if dest else \
+            args[-1:] if len(args) > 1 else []
+        if any(w and git_dir_named(w) for w in named):
+            return True
+    return False
 
 def user_git_configs() -> set[str]:
     """HARN-052 S1: the config files every git of the user reads (global and system), real paths: a shell write of one
@@ -9031,6 +9147,8 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
             return "AGENT-1/REL-1: only staging deploys (--config …staging…); production goes out from a vX.Y.Z tag through CI, and is the human's call"
         if re.search(r"\b(eas|eas-cli)\s+submit\b", segment):
             return "AGENT-1: store submissions are the human's call — ask in chat"
+        if git_dir_destination(segment):  # HARN-052 R6
+            return GIT_INTERNALS_WHY
         # Copying the repo's own example to create a local .env is setup, not a secret.
         if seeds_env(segment):
             continue
