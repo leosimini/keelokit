@@ -92,7 +92,9 @@ Scenario: [S3] A shell's or an interpreter's script is no git config
   And a script that is not its line's first command, on a line with a `;` or input fed, run by a program given an
     option, an assignment or xargs, or whose word the shell expands (a brace list, a glob) is read as main reads it
     (round 11), and so is one after a word the line's shell builds, or run by a shell given more than plain flags
-    before its -c (round 12), and one run by zsh or after a word that is no plain runner (round 13)
+    before its -c (round 12), and one run by zsh or after a word that is no plain runner (round 13), and one run by
+    python, by a program named by a path out of the system's directories, or by a shell given an option that reads a
+    startup file (`ksh -E`, `-o rc`, `-o interactive`, `-o login`) (round 14)
 
 Scenario: [S4] Reading a location variable moves no git
   When a line with no hook-running git reads GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE or GIT_COMMON_DIR (`echo
@@ -234,6 +236,15 @@ The guard still only blocks or lets a call through (INV-002).
   not one of PLAIN_RUNNERS (env, sudo, nice, nohup, time, command, exec, `!`, timeout with its duration), or when the
   program is zsh. Twenty everyday corpus entries (`docker exec app sh -c ...`, `zsh -c ...`) join the residuals (77
   now).
+- Round 14: an alone script still got data from a file read before it runs: through a shell option SHELL_FLAGS let
+  through that makes the shell read a startup file (`ksh -E -c 'rm -rf "$D"'` and `ksh -o rc`/`-o interactive` read
+  ~/.kshrc or $ENV, `ksh -o login` ~/.profile, `dash -o interactive` $ENV), through python, which runs its site
+  directories' .pth files and usercustomize (~/.local, a project's .venv) and imports the project's modules first
+  (`python3 -c 'import os; os.system("rm -rf $D")'` with D set by a .pth file), and through a program named by a path
+  into the project (`./bash -c 'rm -rf "$D"'`). script_c now also reads a script as main reads it when -o names an
+  option outside SET_OPTIONS, -O names extdebug, a shell but bash is given -E, the program is python (RC_PROGRAMS, with zsh), or a
+  program or runner word holding a `/` is not in a system directory (SYSTEM_BINS). One everyday corpus entry
+  (`python3 -c 'print("$HOME")'`) joins the residuals (78 now).
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -257,6 +268,10 @@ assignments inside it; a pipe, `&&` or `||` after it is fine). So is one after a
 use 18 && echo $PATH'`, `su app -c ...`), round 12; plain flags stay allowed (`bash -euo pipefail -c ...`). So is
 one run by zsh or after a runner that is no plain one (`docker exec app sh -c 'echo $A'`, `pnpm exec bash -c ...`,
 `zsh -c 'echo $HOME'`), round 13; env, sudo, nice, nohup, time, command, exec and `timeout 60` before it stay allowed.
+So is one run by python (`python3 -c 'print("$HOME")'`), by a program named by a path out of the system's directories
+(`./bash -c ...`, `.venv/bin/python -c ...`), or by a shell but bash given -E (ksh's reads ~/.kshrc), an -o option outside the plain ones (`-o
+rc`, `-o interactive`, `-o login`) or `-O extdebug`, round 14; `/bin/bash -c`, `ksh -e -c`, `bash -eE -c` and `bash -o
+pipefail -c` stay allowed.
 
 Accepted letter-matches (the coordinator's decision, round 2):
 - A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
@@ -291,3 +306,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 11 · head ca18990a38c2859a2d2907474f55e8b6b4d5aef0 · 7 findings (a -c script's standard input fed on the line; the environment its own command sets; the environment an earlier command on the line sets, a `cd`'s OLDPWD or a sourced file; words xargs hands at run time with no pipe, `-I` in the script's text and reads past SCRIPT_ARGS; a script word the shell builds by brace expansion or a glob; a script a function, a loop or eval runs after the line set its environment; a runner's option moving the script's directory or setting its environment) · fixed in the commit that records this round
 - Round 12 · head 4c7156b8f27a3c6f8782b3e3051a1df3f25ae3d2 · 2 findings (a word before a -c script's program that the line's shell builds by a glob or a brace list, read by env or sudo as an assignment or an option; a shell's own option that makes it read a file before the script, --rcfile/--init-file with -i, -i, -l) · fixed in the commit that records this round
 - Round 13 · head b94bc887380fae9b53ef6fe82e3cda6ed9942c6b · 3 findings (a runner before a -c script's program that loads its environment from the project's files, dotenv run or pnpm exec; coproc, whose input the line feeds after a `&&`; zsh, which reads ~/.zshenv before any script) · fixed in the commit that records this round
+- Round 14 · head b322c0f64cc4438e6416dc1fac9f84ade606bf34 · 3 findings (a shell option that makes the shell read a startup file before a -c script, ksh's -E, -o rc, -o interactive or -o login and dash's -o interactive; python, which runs its site's .pth files and the project's modules first; a program named by a path into the project, ./bash) · fixed in the commit that records this round

@@ -1962,14 +1962,24 @@ SETS_ENV = re.compile(r"[A-Za-z_]\w*(?:%%)?\+?=")
 # (not -i, -l, --login, --rcfile, --init-file: `bash --rcfile rc -i -c 'rm -rf "$D"'` read D from rc); -o and -O, alone
 # or ending a bundle (`-euo pipefail`), take an option's name
 SHELL_FLAGS = re.compile(r"[-+][aBCeEfhHkmnpPtTuvx]+|--(?:norc|noprofile|posix)")
+# HARN-051 R14: the option names -o may take there, none of which makes a shell read a file: ksh reads ~/.kshrc or $ENV
+# with `-o rc`, `-o interactive` (its -E too) and ~/.profile with `-o login_shell` (or `-o login`, a prefix it takes),
+# dash reads $ENV with `-o interactive`; and bash's shopt names for -O, but extdebug (the debugger's start file)
+SET_OPTIONS = {"allexport", "braceexpand", "errexit", "errtrace", "functrace", "hashall", "histexpand", "history",
+               "ignoreeof", "keyword", "monitor", "noclobber", "noexec", "noglob", "nolog", "notify", "nounset",
+               "onecmd", "physical", "pipefail", "posix", "privileged", "verbose", "xtrace", "emacs", "vi"}
 
 
-def shell_flags(words: list[str]) -> bool:
-    """HARN-051 R12: the words between a shell and its -c are only SHELL_FLAGS (and -o/-O with an option's name)."""
+def shell_flags(words: list[str], shell: str = "") -> bool:
+    """HARN-051 R12: the words between a shell and its -c are only SHELL_FLAGS (and -o/-O with an option's name).
+    (R14: -o with a SET_OPTIONS name only, -O with any but extdebug, and -E for bash only: ksh reads ~/.kshrc with it)"""
     j = 0
     while j < len(words):
+        if shell not in ("bash", "rbash") and words[j].startswith(("-", "+")) and "E" in words[j]:
+            return False  # (R14: -E is bash's errtrace, but ksh93's rc: it reads ~/.kshrc, and sh may be ksh)
         if re.fullmatch(r"[-+][aBCeEfhHkmnpPtTuvx]*[oO]", words[j]) and j + 1 < len(words) and \
-                re.fullmatch(r"\w+", words[j + 1]):
+                (words[j + 1] in SET_OPTIONS if words[j].endswith("o") else
+                 re.fullmatch(r"\w+", words[j + 1]) and words[j + 1] != "extdebug"):
             j += 2
         elif SHELL_FLAGS.fullmatch(words[j]):
             j += 1
@@ -1983,7 +1993,17 @@ def shell_flags(words: list[str]) -> bool:
 # exec sets the package's name from its manifest) or feed its input from later on the line (`coproc bash -c 'rm -rf
 # "$(head -n1)"' && echo .keelokit >&"${COPROC[1]}"`); timeout takes its duration. And zsh reads ~/.zshenv first
 PLAIN_RUNNERS = {"env", "sudo", "nice", "nohup", "time", "command", "exec", "timeout", "!"}
-RC_SHELLS = {"zsh"}
+# HARN-051 R14: and python, which runs the .pth files and usercustomize of its site directories (the user's under
+# ~/.local, a project's .venv) and imports the project's own modules before the script's (`python3 -c 'import os;
+# os.system("rm -rf $D")'` with D set by a .pth file); and a program or runner named by a path, which must be a system
+# one: `./bash`, `bin/sh` or a file at an absolute path elsewhere are the project's own, which may set the script's data
+RC_PROGRAMS = re.compile(r"zsh|python[0-9.]*")  # (R13: zsh; R14: python)
+SYSTEM_BINS = ("/bin/", "/usr/bin/", "/usr/local/bin/", "/sbin/", "/usr/sbin/", "/usr/local/sbin/", "/opt/homebrew/bin/")
+
+
+def system_word(word: str) -> bool:
+    """HARN-051 R14: a program word that is a bare name or a path in a system directory, with no `..`."""
+    return "/" not in word or word.startswith(SYSTEM_BINS) and ".." not in word.split("/")
 
 
 def plain_runners(words: list[str]) -> bool:
@@ -1992,7 +2012,7 @@ def plain_runners(words: list[str]) -> bool:
     j = 0
     while j < len(words):
         name = Path(words[j]).name
-        if name not in PLAIN_RUNNERS or ("/" in words[j] and not words[j].startswith("/")):
+        if name not in PLAIN_RUNNERS or not system_word(words[j]):  # (R14: a system path, not any absolute one)
             return False
         timed = name == "timeout" and j + 1 < len(words) and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", words[j + 1])
         j += 2 if timed else 1
@@ -2070,9 +2090,12 @@ def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
             # name and its -c, which may read a file into its environment before the script runs)
             # (R13: and a word before it that is no PLAIN_RUNNERS, `dotenv run`, `coproc`, a package manager's exec, which
             # may hand the script data; and zsh, which reads ~/.zshenv first)
+            # (R14: and python, which reads its site's .pth files first; a program named by a path out of the system's
+            # directories, `./bash`; and a shell option that reads a startup file, ksh's -E or `-o rc`, `-o interactive`)
             if not alone or any(x.startswith("-") or SETS_ENV.search(x) or x in built or Path(x).name in RUNTIME_WORDS
-                                for x in words[:k]) or not plain_runners(words[:k]) or name in RC_SHELLS or \
-                    (name in SCRIPT_C - {"psql", "mysql", "sqlite3"} and not shell_flags(words[k + 1:i])):
+                                for x in words[:k]) or not plain_runners(words[:k]) or RC_PROGRAMS.fullmatch(name) or \
+                    not system_word(w) or \
+                    (name in SCRIPT_C - {"psql", "mysql", "sqlite3"} and not shell_flags(words[k + 1:i], name)):
                 return False
             # (R10: and an interpreter's script that reads its argv or its input, `python3 -c 'import os,sys;
             # os.system(sys.argv[1])'`, read as before)
