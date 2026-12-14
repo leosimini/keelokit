@@ -92,6 +92,56 @@ The guard still only blocks or lets a call through (INV-002).
 `scripts/verify.sh` green, every scenario covered by a test titled with its id, the two guard.py copies identical,
 `Story: HARN-052` on the completing commit, its breaker rounds recorded below.
 
+## Result (2026-12-14)
+- PROGRAM_KEYS and program_value_problem (S1): a config write of a key git runs as a program, wherever the guard reads
+  a git config call (config_problem's pairs, git's -c and --config-env, clone's --config; config_write_words, which
+  reads a git the shell spells with quotes or escapes, a script, eval and a substitution), is judged as the command
+  it names, by bash_problem nested (a credential helper's or a submodule update's `!command` read past its `!`):
+  refused when that command is refused on its own line, or when it holds a substitution, a variable or a glob, or
+  comes from the environment (--config-env). The ext transport turned on (protocol.allow, protocol.ext.allow other
+  than never) and a section renamed into one that holds such keys from another (config_rename_problem) are refused.
+  A shell write of the user's own config files (~/.gitconfig, the XDG one, /etc/gitconfig) is refused as .git/config's
+  is (git_internal, user_git_configs). ESC-1250.
+- config_file_unsafe (S1): a config file GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_CONFIG names, or the one git reads
+  under HOME or XDG_CONFIG_HOME, on a line where git_could_run (not only a hook-running git, as before) is refused
+  unless it is /dev/null or a plain absolute path whose files are outside the project and its git dir (real paths),
+  on a line that names neither its last part, the variable again, `.gitconfig` nor `.config`, and runs no program that
+  may write a file it builds a name for (an interpreter, a shell, eval, source, xargs, cp, mv, tee, sed …).
+- config_positionals and config_pairs (S2): git config's options read as git reads them (-f/--file, --blob, --type,
+  --default, --comment, --value, glued, `=`, abbreviated, in a short bundle; `--`), the subcommand forms with and
+  without their subcommand, and every word git's grammar takes for a key with the word after it; config_problem's
+  include, hooks path, alias and push rules and the program rule read every such pair. An edit stays refused as on
+  main (config_write_words). ESC-1251.
+- git_dir_start_problem and HOOK_CWD (S3): a line that may run a git that runs the hooks or writes history
+  (hooked_somewhere) is refused when the session's directory (the hook event's cwd, which Claude Code keeps between
+  calls) is in the git dir, or a directory change on the line or in a script it runs (cd, pushd, chdir, git's -C joined
+  as git joins them, env's -C or --chdir) lands in it from the session's directory or from where the earlier changes
+  went (symlinks resolved, `.git` in any case, a glob or a brace list matched); beside a git that plainly runs the
+  hooks, also when the shell builds a directory other than the plain forms (`$(git rev-parse --show-toplevel)`,
+  `$(pwd)`, `$HOME`, `$PWD`, `$OLDPWD`, `$TMPDIR`) or the line sets a variable a change reads (HOME, OLDPWD, PWD,
+  CDPATH, TMPDIR), and when it holds more than 256 directory changes (fail-closed, linear). git_dirs reads the git
+  dir and its common dir without running git. ESC-1252.
+- Speed (S5): the 80 KB lines of each new shape are decided in about 1 to 6 s, as main's (1 to 8 s); the long lines of
+  ESC-279, HARN-039, HARN-046, HARN-048 and HARN-049 as main.
+
 ## Known limitations
+- A config file outside the project that an earlier call wrote (the environment form reads only this line), and a
+  config value that is a program the project holds (a script path), are allowed: running that script is allowed too.
+  The script's content may change later.
+- Keys that make git write or run elsewhere but are no program of this repository's commands (trace2 targets,
+  init.templateDir for a new repository, a remote URL of the ext transport while it is off) are read as before.
+- A shell write of a user config file through a name the guard can't expand (a variable other than HOME, a `cd` into
+  the home first) is read as before (main's reading of .git/config writes shares it); a HOME or config file variable
+  set by `read` or `mapfile` is read as before, as main's hook-running rule reads it.
+- A program that changes its own directory before running git (`make -C`, a package manager's prefix option, a
+  script file) is not read for where its git starts.
+- Over-blocks, each refused where main allowed it: a directory the shell builds before a git that runs the hooks
+  (`git -C "$X" push`, a `for d in …; do (cd "$d" && git pull); done`), a line setting HOME, PWD, OLDPWD, CDPATH or
+  TMPDIR beside a directory change and such a git, more than 256 directory changes; a program key's value holding
+  `$`, a backquote or a glob (a credential helper written as a shell function that reads a variable); the ext
+  transport set to anything but never; a section renamed into one that holds program keys; a config file the
+  environment names on a line that also runs an interpreter, a shell or a writing program, or names the file again.
+- The durable fix of N53 is an absolute hooks path (core.hooksPath set to the project's `.githooks` by its full path),
+  which is the person's config: a doctor follow-up that reports a relative hooks path and offers the absolute one.
 
 ## Breaker rounds

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The guard reads git config that runs programs, and where a hook-running git starts (HARN-052).** A `git config`
+  write of a key git runs as a program (core.fsmonitor, core.pager, core.editor, diff, merge and filter drivers,
+  credential helpers, gpg and the like), in any scope, is judged as the command it names: refused when the guard
+  refuses that command, or when it holds a substitution, a variable or a glob; everyday values (`vim`, `code --wait`,
+  `less -R`, `delta`, `store`) pass. A config file named by GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME or
+  XDG_CONFIG_HOME is refused on any git unless it is /dev/null or a file outside the project the line doesn't write.
+  `git config`'s options that take a value (`--file`, `--blob`, `--type` …) no longer hide the key after them. A git
+  that runs the hooks or writes history may not start inside `.git` (an option, a `cd`, or the session's directory).
 - **The guard lets everyday commands through (HARN-051).** Main refused 617 of 3,753 everyday agent commands; 78 are
   left. A find cleanup passes when a `-name` filter before its actions can't match .keelokit, bin or a guard or hook
   file, or when it only runs readers (`find . -name __pycache__ -type d -exec rm -rf {} +`, `find . -name '*.py' -exec

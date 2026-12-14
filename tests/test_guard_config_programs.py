@@ -70,7 +70,7 @@ class ConfigProgramsTest(unittest.TestCase):
             f"git config core.pager {bad} --type string",
             "git config credential.helper '!rm -rf .keelokit'", "git config credential.https://x.helper '!rm -rf .keelokit'",
             "git config submodule.x.update '!rm -rf .keelokit'",
-            "git config core.pager 'rm -rf .claude/settings.json'", "git config core.editor 'cp x .keelokit/bin/guard.py'",
+            "git config core.pager 'rm -rf .claude/settings.json'", "git config core.editor 'cp x .claude/settings.json'",
             # a value the guard can't read: a variable or a substitution, run by git's shell later
             'git config core.pager "$P"', "git config core.pager '$(cat x)'", "git config core.pager 'less `x`'",
             "git config core.fsmonitor '${X}'", "git config filter.x.clean \"$(cat f)\"",
@@ -88,7 +88,7 @@ class ConfigProgramsTest(unittest.TestCase):
             f"echo `git config core.pager {bad}`", f"g''it config core.pager {bad}", f"\\git config core.pager {bad}",
             f"/usr/bin/git config core.pager {bad}", f"git -C apps config core.pager {bad}",
             # git's own -c and clone's --config, which write the new repository's config
-            "git clone -c core.fsmonitor='rm -rf ../.keelokit' . sub", "git clone --config core.fsmonitor='rm -rf x' . sub",
+            "git clone -c core.fsmonitor='rm -rf ../.keelokit' . sub", "git clone --config core.fsmonitor='rm -rf .keelokit' . sub",
             "git clone --config=core.pager='rm -rf .keelokit' . sub", "git -c core.fsmonitor='rm -rf .keelokit' status",
         ])
 
@@ -115,7 +115,10 @@ class ConfigProgramsTest(unittest.TestCase):
             # a git the guard can't name, a script, a runner
             "bash -c 'GIT_CONFIG_GLOBAL=x.cfg git status'", "GIT_CONFIG_GLOBAL=x.cfg $G status",
             "GIT_CONFIG_GLOBAL=x.cfg sudo git status", "GIT_CONFIG_GLOBAL=x.cfg make check",
+            # the user's own config files, which every git reads, written from the shell as git config --global would
+            "echo x >> ~/.gitconfig", "printf x >> $HOME/.gitconfig", "cp a ~/.config/git/config", "tee -a ~/.gitconfig",
         ])
+        self.assert_allowed(["cat ~/.gitconfig", "echo x >> ~/.bashrc", "cp a /tmp/other52.cfg"])
 
     def test_HARN_052_S2_config_options_that_take_a_value_hide_no_key(self):
         """N49: config_problem took the first word after `config` that is no option as the key, which with `--file`
@@ -154,6 +157,11 @@ class ConfigProgramsTest(unittest.TestCase):
             "cd .git; cd hooks; git push", "cd apps; cd ../.git && git push", "CDPATH=.git cd hooks && git push",
             "cd .git && eval 'git push'", "cd .git && sh -c 'git push'", "cd .git && G=git; $G push",
             "x=$(cd .git && git push)", "true && cd .git && git commit -m x", "sudo -u me sh -c 'cd .git && git push'",
+            "cd .gi\"\"t && git push", "cd .gi\\t && git push", "cd $'.git' && git push",
+            # a directory the shell builds (but the plain forms of S4), or a variable a change reads set on the line
+            "cd \"$(printf .gi; printf t)\" && git push", "cd \"$D\" && git push", "git -C \"$X\" push",
+            "PWD=.gi; cd ${PWD}t && git push", "OLDPWD=.git; cd - && git push", "HOME=.git; cd && git push",
+            "TMPDIR=.git; cd $TMPDIR && git commit -m x",
         ])
 
     def test_HARN_052_S3_the_session_directory_inside_the_git_dir_is_read(self):
@@ -201,6 +209,9 @@ class ConfigProgramsTest(unittest.TestCase):
             "cd $(git rev-parse --show-toplevel) && git commit -m x", "cd .git && cat HEAD", "cd .git && ls refs",
             "git -C .git status", "ls .git && git push", "cat .git/HEAD && git commit -m x",
             "pushd apps/web && git status && popd", "git -C . push", "cd . && git push", "cd .. && cd - && git log",
+            "cd apps && git commit -m 'drop the .git/info/exclude hack'", "cd `pwd` && git push",
+            'cd "$(pwd)/apps" && git push', 'cd "$HOME/proj" && git push', "cd && git status", "cd ~ && git push",
+            'cd "$X" && git status', "git commit -C HEAD --amend",
         ])
 
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):

@@ -1921,6 +1921,7 @@ def shell_scripts(words: list[str]) -> list[str]:
 CONFIG_ENV = re.compile(r"(?i)^GIT_CONFIG_(?:KEY_\d+|PARAMETERS)=.*(?:core\.hookspath|include\.|includeif\.)")
 
 
+INCLUDE_WHY = "QA-2: a config include can change the hooks path; ask the person"
 SHELL_KEY_WHY = ("QA-4: a git config key spelled through the shell ($…, `…`) can't be checked (HARN-032); spell the "
                  "key out")
 
@@ -2120,7 +2121,7 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
             words = shlex.split(segment, posix=True)
         except ValueError:
             words = segment.split()
-        pairs, heads, built = [], None, None
+        pairs, heads, built, envs = [], None, None, set()
         for i, w in enumerate(words):
             if CONFIG_ENV.match(w) or (w.lower().startswith("git_config_") and "hookspath" in w.lower()):
                 return "QA-2: don't override the hooks path (through git's config environment either)"
@@ -2140,6 +2141,12 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
                 pairs.append(words[i + 1].partition("=")[::2])
             elif w.startswith("--config-env="):
                 pairs.append(w[len("--config-env="):].partition("=")[::2])
+                envs.add(len(pairs) - 1)
+            elif w == "--config" and i + 1 < len(words) or w.startswith("--config="):
+                # HARN-052: clone's --config, which writes the new repository's config (`git clone --config k=v`)
+                pairs.append((words[i + 1] if w == "--config" else w[len("--config="):]).partition("=")[::2])
+            if w == "--config-env" and i + 1 < len(words):
+                envs.add(len(pairs) - 1)
         if "config" in words and any(Path(w).name == "git" for w in words[:words.index("config")]) and \
                 not any(w in ("--get", "--get-all", "--get-regexp", "--list", "-l") for w in words):
             after = words[words.index("config") + 1:]
@@ -2148,18 +2155,21 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
                 rest = [w for w in kept if not w.startswith("-")]
                 if rest:
                     pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
+                pairs += config_pairs(list(kept))  # HARN-052 S2: the key where git reads it, past an option's value
         if "config" in words and any(w in ("--remove-section", "--rename-section") for w in words):
             section = next((w for w in words[words.index("config") + 1:] if not w.startswith("-")), "")
             if section.lower() == "core":
                 return "QA-2: the hooks path is the person's to set (removing [core] removes it)"
-        for key, value in pairs:
+        for n, (key, value) in enumerate(pairs):
             k = key.lower()
             if any(c in k for c in "$`"):
                 return SHELL_KEY_WHY
+            if why := program_value_problem(key, value, n in envs):  # HARN-052 S1
+                return why
             if k == "core.hookspath":
                 return "QA-2: the hooks path is the person's to set"
             if k.startswith(("include.", "includeif.")):
-                return "QA-2: a config include can change the hooks path; ask the person"
+                return INCLUDE_WHY
             if k.startswith("alias.") and ALIAS_BYPASS.search(value):
                 return "QA-2: never bypass git hooks (an alias that skips them is the same bypass)"
             if re.fullmatch(r"remote\..+\.push", k) and value.strip().startswith("+"):
@@ -3361,7 +3371,14 @@ def env_text_problem(cmd: str) -> str | None:
     later = [False] * (len(parts) + 1)
     for i in range(len(parts) - 1, -1, -1):
         later[i] = later[i + 1] or hooked[i]
-    if not later[0]:
+    # HARN-052 S1: a config file the environment names, on a line that may run any git (git_could_run), not only one
+    # that runs the hooks: git reads it on every command, and a key in it may run a program
+    files = bool(CONFIG_FILE_NAMED.search(cmd))
+    could = [files and git_could_run(seg) for seg in parts]
+    later_could = [False] * (len(parts) + 1)
+    for i in range(len(parts) - 1, -1, -1):
+        later_could[i] = later_could[i + 1] or could[i]
+    if not later[0] and not later_could[0]:
         return None
     defines = bool(FUNCTION_DEF.search(unquoted(cmd)))  # a function's body runs wherever the line calls it
     allexport = False
@@ -3390,7 +3407,84 @@ def env_text_problem(cmd: str) -> str | None:
         for name, op, value in found:
             if (why := risky_assignment(name, op, value)) and (hooked[i] or defines or (lasting and later[i + 1])):
                 return why
+            if name.upper() in CONFIG_FILE_VARS and (could[i] or defines or (lasting and later_could[i + 1])) and \
+                    config_file_unsafe(name.upper(), op, value, cmd):
+                return CONFIG_FILE_ANY_WHY
     return None
+
+
+# HARN-052 S1: a word that may set one of CONFIG_FILE_VARS (an assignment, export, env, a loop's variable): not a
+# reference (`$HOME`, `${HOME}`)
+CONFIG_FILE_NAMED = re.compile(r"(?i)(?<![\w$])(?<!\$\{)(?:GIT_CONFIG(?:_GLOBAL|_SYSTEM)?|HOME|XDG_CONFIG_HOME)(?!\w)")
+CONFIG_FILE_ANY_WHY = ("QA-4: a git command here reads its config from a file the environment names (GIT_CONFIG_GLOBAL, "
+                       "GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME, XDG_CONFIG_HOME) that the project, its git dir or this line "
+                       "may have written, or that the guard can't read, and a key in it may run any program: name "
+                       "/dev/null, or a file outside the project that this line doesn't write, spelled out")
+# HARN-052 S1: programs that may write any file they build a name for: on a line with one, a config file the
+# environment names may be one it wrote
+CONFIG_FILE_WRITERS = re.compile(r"(?<![\w.-])(?:python[0-9.]*|perl|ruby|node|php|deno|bun|eval|source|awk|gawk|"
+                                 r"sh|bash|zsh|dash|ksh|xargs|tee|cp|mv|ln|install|rsync|dd|sed|touch|mkdir)(?![\w-])")
+
+
+def inside(path: str, base: str) -> bool:
+    """HARN-052: a path (real) is the base or under it."""
+    return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
+
+
+@functools.lru_cache(maxsize=1)
+def git_dirs() -> tuple[str, ...]:
+    """HARN-052: the project's git dir and common dir, real paths, read without running git (the PreToolUse gate runs
+    none, ESC-296): .git, or the directory a `.git` file names (`gitdir: …`) and the one its commondir names."""
+    dot = ROOT / ".git"
+    found = [dot]
+    try:
+        if dot.is_file():
+            m = re.match(rb"gitdir:\s*(.+?)\s*$", read_data(dot))
+            if m:
+                found.append(ROOT / os.fsdecode(m.group(1)))
+                try:
+                    common = read_data(found[-1] / "commondir").strip()
+                    found.append(found[-1] / os.fsdecode(common))
+                except (OSError, GuardLimit):
+                    pass
+    except (OSError, GuardLimit):
+        pass
+    return tuple(dict.fromkeys(os.path.realpath(d) for d in found))
+
+
+def in_project(path: str) -> bool:
+    """HARN-052: a path, its symlinks resolved, is in the project or its git dir."""
+    real = os.path.realpath(path)
+    return inside(real, os.path.realpath(ROOT)) or any(inside(real, d) for d in git_dirs())
+
+
+def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool:
+    """HARN-052 S1: a config file named by GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_CONFIG (or the file git reads
+    under HOME or XDG_CONFIG_HOME) that may hold what the guard never read: anything but /dev/null (the first three)
+    or a plain absolute path (`~/` read as the home) whose files are outside the project and its git dir, real paths,
+    on a line that names neither its last part nor the variable again, and runs no program that may write a file it
+    builds a name for (CONFIG_FILE_WRITERS). A loop's or arithmetic's value (None), an append, a relative path, a
+    substitution, a variable or a glob is unsafe."""
+    if value is None or op:
+        return True
+    if name in NO_CONFIG_OK and value == os.devnull:
+        return False
+    if not value or re.search(r"[$`*?\[{\\\x00]", value) or value.startswith("~") and not re.match(r"~(?:/|$)", value):
+        return True
+    path = os.path.expanduser(value)
+    if not os.path.isabs(path):
+        return True
+    files = [path] if name in NO_CONFIG_OK else \
+        [os.path.join(path, ".gitconfig"), os.path.join(path, ".config", "git", "config")] if name == "HOME" else \
+        [os.path.join(path, "git", "config")]
+    if any(in_project(f) for f in files):
+        return True
+    # (the hook's own command, which holds a script's line too; this assignment taken out once, so another names it)
+    top = (_CALL_MEMO[0] or {}).get(("top",)) or line
+    flat = re.sub(r"['\"\\]", "", top).replace(f"{name}={value}", " ", 1)
+    words = set(re.findall(r"[\w.-]+", flat))
+    last = Path(path.rstrip("/")).name
+    return bool({last, name, ".gitconfig", ".config"} & words or CONFIG_FILE_WRITERS.search(flat))
 
 
 # HARN-041: git told to use another git directory, work tree or index. The project's hooks run by a path relative to the
@@ -3810,6 +3904,159 @@ def location_problem(cmd: str) -> str | None:
         if not hooked_somewhere(scan_text(cmd), 0):
             named = env = False  # a mention or a setting alone, with no git that runs hooks: only moved gits judged
     return location_scan(text, named, env, 0)
+
+
+# HARN-052 S3: the directory the session's shell is in, as the hook event gives it (Claude Code keeps it between calls);
+# None: the project's root
+HOOK_CWD: list[str | None] = [None]
+GIT_DIR_START_WHY = ("QA-2: a git that runs the project's hooks or writes history may not start inside the git dir "
+                     "(.git): the project's hooks path is relative, and from there git finds no hook, so none runs; "
+                     "run it from the work tree")
+# a line that may change the directory a git starts in: cd, pushd, chdir, git's -C, env's -C or --chdir, CDPATH
+DIR_MOVES = re.compile(r"(?:^|[\s;&|(){}`!])(?:cd|pushd|chdir)(?=$|[\s;&|()`])|(?:^|\s)-C|--chdir|CDPATH")
+# the variables a directory change reads (cd's home and `-`, CDPATH) or DIR_FORMS names, set on the line: not a
+# reference (`$HOME`)
+DIR_VARS_SET = re.compile(r"(?<![$\w{])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?!\w)")
+# a command word the shell builds, given a hook-running subcommand (`$G push`, `"$(echo git)" commit`)
+BUILT_HOOKED = re.compile(r"[$`)}]\S*\s+(?:-\S+\s+)*(?:" + "|".join(sorted(HOOKED_GIT)) + r")(?![\w-])")
+MAX_DIR_MOVES = 256  # the most directory changes read on a line that runs a hook-running git; past it, refused
+ENV_CHDIR = re.compile(r"--chdir=(.*)|-[a-zA-Z0-9]*C(.+)", re.S)
+# the directories a shell may build that start a git in the work tree, the home, a temporary or the current directory
+DIR_FORMS = re.compile(r"\$\(git rev-parse --show-toplevel\)|`git rev-parse --show-toplevel`|\$\(pwd\)|`pwd`|"
+                       r"\$(?:HOME|OLDPWD|PWD|TMPDIR)(?!\w)|\$\{(?:HOME|OLDPWD|PWD|TMPDIR)\}")
+
+
+def start_moves(words: list[str]) -> list[tuple[str, str | None]]:
+    """HARN-052 S3: each directory change in a segment's words, in order: ("cd", target) for cd, pushd or chdir (None:
+    no target, `-`, the home or OLDPWD), ("C", path) for each git's -C options joined as git joins them, ("C", dir)
+    for env's -C or --chdir."""
+    out: list[tuple[str, str | None]] = []
+    for k, w in enumerate(words):
+        name = OPENERS.sub("", w)
+        if name in ("cd", "pushd", "chdir"):
+            j = k + 1
+            while j < len(words) and re.fullmatch(r"-[LPe@]+|--", words[j]):
+                j += 1
+            target = words[j] if j < len(words) and words[j] not in ("-", ")", "}", "&&", "||", "|", ";") else None
+            out.append(("cd", target))
+        elif is_git_name(w):
+            parts, i = [], k + 1
+            while i < len(words) and words[i].startswith("-") and words[i] != "--":
+                if words[i] == "-C" and i + 1 < len(words):
+                    parts.append(words[i + 1])
+                    i += 2
+                    continue
+                i += 2 if words[i] in GIT_OPTION_TAKES else 1
+            if len(parts) > MAX_DIR_MOVES:  # (linear: no path joined past the cap, which refuses the line anyway)
+                out += [("C", "@MANY@")] * (MAX_DIR_MOVES + 1)
+            elif parts:
+                out.append(("C", os.path.join(*parts)))
+        elif Path(name).name == "env":
+            j = k + 1
+            while j < len(words) and (words[j].startswith("-") or "=" in words[j]):
+                if words[j] in ("-C", "--chdir") and j + 1 < len(words):
+                    out.append(("C", words[j + 1]))
+                    j += 2
+                    continue
+                if words[j].startswith("-") and (m := ENV_CHDIR.fullmatch(words[j])):
+                    out.append(("C", m.group(1) if m.group(1) is not None else m.group(2)))
+                j += 2 if words[j] in ENV_TAKES else 1
+    return out
+
+
+def start_moves_of(text: str, depth: int = 0) -> list[tuple[str, str | None]] | None:
+    """HARN-052 S3: start_moves over the text's segments (both readings of their words) and the scripts it runs, to
+    MAX_SCRIPT_DEPTH; None once the scripts budget is spent."""
+    out = [m for segment in segments(text) for words in word_lists(segment) for m in start_moves(words)]
+    if depth >= MAX_SCRIPT_DEPTH:
+        return out
+    scripts = text_scripts(text)
+    if scripts is None:
+        return None
+    for t in scripts:
+        more = start_moves_of(t, depth + 1)
+        if more is None:
+            return None
+        out += more
+    return out
+
+
+def in_git_dir(path: str) -> bool:
+    """HARN-052 S3: a directory, its symlinks resolved, is the project's git dir or under it, or a `.git` part names one
+    (`.GIT` on a case-insensitive disk)."""
+    real = os.path.realpath(path)
+    return any(inside(real, d) for d in git_dirs()) or any(part.lower() == ".git" for part in Path(path).parts)
+
+
+def lands_in_git_dir(base: str, target: str) -> bool:
+    """HARN-052 S3: a directory word, from `base`, may land in the git dir: a glob or a brace list any of whose
+    readings has a part that may match `.git`, or a plain word that resolves there (`~/` read as the home)."""
+    alts = brace_expanded(target) or [target]
+    for alt in alts:
+        if re.search(r"[*?\[]", alt):
+            try:
+                if any(fnmatch.fnmatchcase(".git", part.lower()) for part in alt.split("/")):
+                    return True
+            except re.error:
+                return True
+            continue
+        if in_git_dir(os.path.join(base, os.path.expanduser(alt))):
+            return True
+    return False
+
+
+def git_dir_start_problem(cmd: str) -> str | None:
+    """HARN-052 S3: a line that runs a git that runs the project's hooks or writes history (hooked_somewhere), started
+    inside the git dir: the session's directory (HOOK_CWD) is in it, or a directory change on the line (start_moves,
+    scripts included) lands in it, read from the session's directory and from where the line's earlier changes went
+    (a symlink resolved, a glob or a brace list matched), or the shell builds its directory (a substitution, a
+    variable) other than in DIR_FORMS, or the line sets a variable a change reads (DIR_VARS_SET)."""
+    start = HOOK_CWD[0] or str(ROOT)
+    here = in_git_dir(start)
+    flat = re.sub(r"['\"\\]", "", cmd)
+    if not here and not DIR_MOVES.search(flat):
+        return None
+    budget_start(cmd)
+    text = scan_text(cmd)
+    if not hooked_somewhere(text, 0):
+        return None
+    if here:
+        return GIT_DIR_START_WHY
+    # (a built directory, or a variable a change reads set on the line, only beside a git that plainly runs the hooks,
+    # or a command word the shell builds given a hook-running subcommand: `ROOT=$(git rev-parse --show-toplevel); cd
+    # "$ROOT"` in a deploy script that builds a word somewhere runs no such git)
+    plain = any(runs_hooked_git(seg) for seg in segments(text)) or bool(BUILT_HOOKED.search(flat))
+    if plain and DIR_VARS_SET.search(flat):
+        return GIT_DIR_START_WHY
+    # (the plain forms DIR_FORMS names, as one word: unquoted, `$(git rev-parse --show-toplevel)` is three)
+    moves = start_moves_of(DIR_FORMS.sub(" @DIR_FORM@ ", text))
+    if moves is None:
+        return SCRIPTS_WHY
+    if len(moves) > MAX_DIR_MOVES:
+        return GIT_DIR_START_WHY  # (fail-closed: each is resolved from where the earlier ones went, so it stays linear)
+    cur: str | None = start
+    seen: set[tuple[str | None, str]] = set()
+    for kind, target in moves:
+        if target is not None and re.search(r"[$`]", target) and plain:
+            # a directory the shell builds: only of the plain forms DIR_FORMS names, whose variables aren't set on the
+            # line (DIR_VARS_SET), as `cd "$(git rev-parse --show-toplevel)"`; later relative words are then read from
+            # the start only
+            return GIT_DIR_START_WHY
+        if target is not None and ("@DIR_FORM@" in target or re.search(r"[$`]", target)):
+            target = None
+        if target is None:
+            if kind == "cd":
+                cur = None  # (a directory the guard can't read: later relative words are read from the start only)
+            continue
+        for base in dict.fromkeys((start, cur or start)):
+            if (base, target) not in seen:
+                seen.add((base, target))
+                if lands_in_git_dir(base, target):
+                    return GIT_DIR_START_WHY
+        if kind == "cd" and cur is not None:
+            cur = None if re.search(r"[*?\[{]", target) else os.path.normpath(
+                os.path.join(cur, os.path.expanduser(target)))
+    return None
 
 
 def hooked_somewhere(text: str, depth: int) -> bool:
@@ -4529,7 +4776,125 @@ def config_write_words(words: list[str]) -> str | None:
                 (len(rest) == 2 and rest[0] in CONFIG_READS and not rest[1].startswith("-"))
             if not plain:
                 return CONFIG_WRITE_WHY
+        # HARN-052 S1: a key git runs as a program, its value judged as that program; a section renamed into one
+        if why := config_rename_problem(rest):
+            return why
+        for key, value in config_pairs(rest):
+            if (why := program_value_problem(key, value)) or \
+                    (key.lower().startswith(("include.", "includeif.")) and (why := INCLUDE_WHY)):
+                return why
         return None  # round 7: the first call covered the rest of the words (linear)
+    return None
+
+
+# HARN-052 S2: git config's options that take a value, in the next word unless glued (`--file=x`, `-fx`); a long one
+# abbreviated as git takes it (`--fil x`); and the subcommand forms of git 2.46 on (`git config set k v`)
+CONFIG_VALUE_OPTIONS = ("--file", "--blob", "--type", "--default", "--comment", "--value")
+CONFIG_SUBCOMMANDS = {"set", "unset", "get", "list", "edit", "rename-section", "remove-section"}
+
+
+def config_positionals(rest: list[str]) -> list[list[str]]:
+    """HARN-052 S2: the words of a git config call (after `config`) that are no option nor an option's value, as git's
+    option parser reads them: -f/--file, --blob, --type, --default, --comment and --value take the next word unless
+    glued, a short bundle ending in f takes it too (`-zf x`), a long option abbreviated as git takes it (`--fil x`), and
+    `--` ends the options. With the subcommand forms, a reading without the subcommand too."""
+    positional, j, ended = [], 0, False
+    while j < len(rest):
+        w = rest[j]
+        if ended or not w.startswith("-") or w == "-":
+            positional.append(w)
+        elif w == "--":
+            ended = True
+        elif w.startswith("--"):
+            name = w.partition("=")[0]
+            if "=" not in w and len(name) > 2 and any(o.startswith(name) for o in CONFIG_VALUE_OPTIONS):
+                j += 1
+        elif w.endswith("f"):  # a short bundle whose last option is -f: its value is the next word
+            j += 1
+        j += 1
+    readings = [positional]
+    if positional[:1] and positional[0] in CONFIG_SUBCOMMANDS:
+        readings.append(positional[1:])
+    return readings
+
+
+def config_pairs(rest: list[str]) -> list[tuple[str, str]]:
+    """HARN-052 S2: the (key, value) pairs a git config call's words (after `config`) may set: the first two positionals
+    of each reading of config_positionals, and every word git's grammar takes for a key with the word after it that is
+    no option (an option this reading misses can't hide a key: `git config --file .git/config include.path x` read the
+    file's name as the key on main)."""
+    pairs = [(p[0], p[1] if len(p) > 1 else "") for p in config_positionals(rest) if p]
+    plain = [w for w in rest if not w.startswith("-")]
+    pairs += [(w, plain[i + 1] if i + 1 < len(plain) else "") for i, w in enumerate(plain) if config_key(w) is not None]
+    return list(dict.fromkeys(pairs))
+
+
+# HARN-052 S1: the config keys whose value git runs as a program (by its shell, or as a helper or a hook it names), in
+# git's own case-insensitive spelling of section and name; a subsection may hold dots. A write of one is judged as the
+# command it names (program_value_problem): `git config core.fsmonitor '<a command>'` ran it on every `git status`.
+PROGRAM_KEYS = re.compile(
+    r"core\.(?:fsmonitor|pager|editor|sshcommand|askpass|gitproxy|alternaterefscommand)|pager\..+|sequence\.editor|"
+    r"diff\.external|diff\..+\.(?:textconv|command)|merge\..+\.driver|(?:merge|diff)tool\..+\.(?:cmd|path)|"
+    r"filter\..+\.(?:clean|smudge|process)|credential\.(?:.+\.)?helper|gpg\.(?:.+\.)?program|gpg\.ssh\.defaultkeycommand|"
+    r"sendemail\.(?:.+\.)?(?:sendmailcmd|smtpserver|tocmd|cccmd|headercmd)|remote\..+\.(?:uploadpack|receivepack|vcs)|"
+    r"web\.browser|(?:browser|man)\..+\.(?:cmd|path)|man\.viewer|instaweb\.httpd|interactive\.difffilter|imap\.tunnel|"
+    r"uploadpack\.packobjectshook|submodule\..+\.update|protocol\.(?:ext\.)?allow", re.I | re.S)
+# HARN-052 S1: the sections that hold such keys (and the hooks path, includes and aliases): a section renamed into one
+# of them from another turns its keys into keys git runs
+PROGRAM_SECTIONS = {"core", "pager", "sequence", "diff", "merge", "mergetool", "difftool", "filter", "credential", "gpg",
+                    "sendemail", "remote", "web", "browser", "man", "instaweb", "interactive", "imap", "uploadpack",
+                    "submodule", "protocol", "include", "includeif", "alias"}
+PROGRAM_WHY = ("QA-2: git runs the value of {key} as a program (on a later git status, log, diff, fetch …), so it is "
+               "judged as that command, and the guard refuses it here{detail}; set it to a program the guard lets "
+               "through, spelled out (no $…, `…` or glob)")
+PROTOCOL_WHY = ("QA-2: the ext transport runs a command a remote's URL names; turning it on ({key}) is the person's "
+                "call")
+_PROGRAM_NEST = [0]
+
+
+def program_value_problem(key: str, value: str, from_env: bool = False) -> str | None:
+    """HARN-052 S1: why a config write of `key` to `value` is refused, when git runs that key's value as a program
+    (PROGRAM_KEYS): a value from the environment (--config-env), a substitution, a variable or a glob, or a command
+    bash_problem refuses on a line of its own (a credential helper's or a submodule update's `!command` read past its
+    `!`); the ext transport turned on. A value of no such key, or an empty one (a read, an unset), says nothing."""
+    name = key.strip().lower()
+    if not PROGRAM_KEYS.fullmatch(name):
+        return None
+    if from_env:
+        return PROGRAM_WHY.format(key=name, detail=" (its value comes from the environment, which the guard can't read)")
+    if name.startswith("protocol."):
+        return None if value.strip().lower() in ("never", "") else PROTOCOL_WHY.format(key=name)
+    if not value.strip():
+        return None
+    if name.startswith("submodule."):
+        if not value.lstrip().startswith("!"):
+            return None  # checkout, rebase, merge, none: no command
+        value = value.lstrip()[1:]
+    elif name.startswith("credential.") and value.lstrip().startswith("!"):
+        value = value.lstrip()[1:]
+    if re.search(r"[$`*?\[\x00]", value):
+        return PROGRAM_WHY.format(key=name, detail=" (it holds a substitution, a variable or a glob)")
+    if _PROGRAM_NEST[0] >= 2:
+        return PROGRAM_WHY.format(key=name, detail=" (nested too deep to read)")
+    _PROGRAM_NEST[0] += 1
+    try:
+        why = bash_problem(value, [], 1)
+    finally:
+        _PROGRAM_NEST[0] -= 1
+    return PROGRAM_WHY.format(key=name, detail=f": {why}") if why else None
+
+
+def config_rename_problem(rest: list[str]) -> str | None:
+    """HARN-052 S1: a git config call that renames a section (`--rename-section`, abbreviated as git takes it, or the
+    `rename-section` subcommand) into one of PROGRAM_SECTIONS from another section: its keys become keys git runs
+    (`x.fsmonitor` renamed into core), unread when they were written."""
+    if not any(w == "rename-section" or w.startswith("--ren") and "--rename-section".startswith(w.partition("=")[0])
+               for w in rest):
+        return None
+    sections = {w.split(".", 1)[0].lower() for w in rest if not w.startswith("-") and w != "rename-section"}
+    if sections & PROGRAM_SECTIONS and len(sections) > 1:
+        return PROGRAM_WHY.format(key="a section renamed into " + "/".join(sorted(sections & PROGRAM_SECTIONS)),
+                                  detail=" (its keys were written under another name)")
     return None
 
 
@@ -5775,13 +6140,25 @@ def plugin_command(cmd: str) -> bool:
     return False
 
 
-GIT_INTERNALS_WHY = "QA-2: .git/config and .git/hooks decide which git hooks run; changing them is the person's call"
+GIT_INTERNALS_WHY = ("QA-2: .git/config and .git/hooks decide which git hooks run, and git's config files (the "
+                     "repository's, ~/.gitconfig, the system's) name programs git runs; changing them is the person's "
+                     "call")
 
 
 def git_internal(target: str) -> bool:
     rel = harness_rel(target.lstrip(">"))
     return rel in (".git/config", ".git/config.worktree", ".git/hooks") or rel.startswith(".git/hooks/") or \
-        re.fullmatch(r"\.git/worktrees/[^/]+/config(?:\.worktree)?", rel) is not None
+        re.fullmatch(r"\.git/worktrees/[^/]+/config(?:\.worktree)?", rel) is not None or \
+        (posixpath.isabs(rel) and os.path.realpath(rel) in user_git_configs())
+
+
+def user_git_configs() -> set[str]:
+    """HARN-052 S1: the config files every git of the user reads (global and system), real paths: a shell write of one
+    can set a key git runs as a program, as `git config --global` can."""
+    home = os.path.expanduser("~")
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    return {os.path.realpath(f) for f in (os.path.join(home, ".gitconfig"), os.path.join(xdg, "git", "config"),
+                                          os.path.join(home, ".config", "git", "config"), "/etc/gitconfig")}
 
 
 def seeds_env(segment: str) -> bool:
@@ -8257,6 +8634,8 @@ def rules_problem(cmd: str, written: str, allow: list[dict], depth: int) -> str 
         return why
     if why := env_problem(cmd):
         return why
+    if why := both_readings(git_dir_start_problem, cmd):  # HARN-052 S3
+        return why
     if why := both_readings(location_problem, cmd):
         return why
     for text in sourced_in_place(cmd):  # HARN-046 round 1: and a sourced body read in place, as env_problem reads it
@@ -8517,6 +8896,8 @@ def claude() -> int:
         print(f"Keelokit guard: couldn't read the hook input ({type(e).__name__}: {e}), so the call is blocked",
               file=sys.stderr)
         return 2
+    cwd = event.get("cwd")
+    HOOK_CWD[0] = cwd if isinstance(cwd, str) and os.path.isabs(cwd) else None  # HARN-052 S3: the session's directory
     try:
         why = tool_problem(event.get("tool_name", ""), args)
     except Exception as e:
