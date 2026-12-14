@@ -1978,6 +1978,27 @@ def shell_flags(words: list[str]) -> bool:
     return True
 
 
+# HARN-051 R13: the words a -c script's program may have before it on its line, none of which hands the script data. A
+# runner of another name may read a file into its environment (`dotenv run` reads .env, a JavaScript package manager's
+# exec sets the package's name from its manifest) or feed its input from later on the line (`coproc bash -c 'rm -rf
+# "$(head -n1)"' && echo .keelokit >&"${COPROC[1]}"`); timeout takes its duration. And zsh reads ~/.zshenv first
+PLAIN_RUNNERS = {"env", "sudo", "nice", "nohup", "time", "command", "exec", "timeout", "!"}
+RC_SHELLS = {"zsh"}
+
+
+def plain_runners(words: list[str]) -> bool:
+    """HARN-051 R13: the words before a -c script's program are only PLAIN_RUNNERS, by name or absolute path, and
+    timeout's duration."""
+    j = 0
+    while j < len(words):
+        name = Path(words[j]).name
+        if name not in PLAIN_RUNNERS or ("/" in words[j] and not words[j].startswith("/")):
+            return False
+        timed = name == "timeout" and j + 1 < len(words) and re.fullmatch(r"\d+(?:\.\d+)?[smhd]?", words[j + 1])
+        j += 2 if timed else 1
+    return True
+
+
 def outer_built(segment: str) -> frozenset[str]:
     """HARN-051 R10: the words of the segment, as shlex hands them on, that hold a `$name`, `${`, `$(` or a backquote
     outside single quotes and unescaped: a part the shell running the segment builds before any program gets the word.
@@ -2047,8 +2068,10 @@ def script_c(words: list[str], i: int, keep: frozenset[str] = frozenset(),
             # (R12: and a word before the program that the line's shell builds, a glob or a brace list, `env D?.keelokit
             # bash -c 'rm -rf "$D"'` beside a file named `D=.keelokit`; and a shell given more than SHELL_FLAGS between its
             # name and its -c, which may read a file into its environment before the script runs)
+            # (R13: and a word before it that is no PLAIN_RUNNERS, `dotenv run`, `coproc`, a package manager's exec, which
+            # may hand the script data; and zsh, which reads ~/.zshenv first)
             if not alone or any(x.startswith("-") or SETS_ENV.search(x) or x in built or Path(x).name in RUNTIME_WORDS
-                                for x in words[:k]) or \
+                                for x in words[:k]) or not plain_runners(words[:k]) or name in RC_SHELLS or \
                     (name in SCRIPT_C - {"psql", "mysql", "sqlite3"} and not shell_flags(words[k + 1:i])):
                 return False
             # (R10: and an interpreter's script that reads its argv or its input, `python3 -c 'import os,sys;

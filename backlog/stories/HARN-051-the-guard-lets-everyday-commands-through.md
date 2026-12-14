@@ -92,7 +92,7 @@ Scenario: [S3] A shell's or an interpreter's script is no git config
   And a script that is not its line's first command, on a line with a `;` or input fed, run by a program given an
     option, an assignment or xargs, or whose word the shell expands (a brace list, a glob) is read as main reads it
     (round 11), and so is one after a word the line's shell builds, or run by a shell given more than plain flags
-    before its -c (round 12)
+    before its -c (round 12), and one run by zsh or after a word that is no plain runner (round 13)
 
 Scenario: [S4] Reading a location variable moves no git
   When a line with no hook-running git reads GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE or GIT_COMMON_DIR (`echo
@@ -226,6 +226,14 @@ The guard still only blocks or lets a call through (INV-002).
   script_c now also reads a script as main reads it when a word before its program is in outer_built (a glob, a brace
   list, an expansion), or when a shell (or su, runuser, sg, script) is given anything but SHELL_FLAGS between its name
   and its -c (bundles of `aBCeEfhHkmnpPtTuvx`, `-o`/`-O` with an option's name, `--norc`, `--noprofile`, `--posix`).
+- Round 13: an alone script still got data from its line through a runner before its program that loads the
+  environment from the project's files (`dotenv run bash -c 'rm -rf "$D"'` with D in .env, `pnpm exec bash -c 'rm -rf
+  "$PNPM_PACKAGE_NAME"'` with the name in package.json), through `coproc`, whose input the line feeds after a `&&`
+  (`coproc bash -c 'rm -rf "$(head -n1)"' && echo .keelokit >&"${COPROC[1]}"`), and through zsh, which reads
+  ~/.zshenv before any script. script_c now also reads a script as main reads it when a word before its program is
+  not one of PLAIN_RUNNERS (env, sudo, nice, nohup, time, command, exec, `!`, timeout with its duration), or when the
+  program is zsh. Twenty everyday corpus entries (`docker exec app sh -c ...`, `zsh -c ...`) join the residuals (77
+  now).
 
 ## Known limitations
 Still refused, as on main: a find joined with `-o`, parentheses, or a `!`/`-not` that negates anything but one test
@@ -246,7 +254,9 @@ refused again, as on main: `xargs -I{} sh -c 'echo $HOME'`, `env FOO=1 bash -c '
 bash -c 'echo $HOME'`, `sudo -u app sh -c 'echo $HOME'` (run the script first on its line, its options and
 assignments inside it; a pipe, `&&` or `||` after it is fine). So is one after a word the line's shell builds
 (`timeout ${T:-60} bash -c ...`) or run by a shell given -i, -l, -s or any word that is no plain flag (`bash -l -c 'nvm
-use 18 && echo $PATH'`, `su app -c ...`), round 12; plain flags stay allowed (`bash -euo pipefail -c ...`).
+use 18 && echo $PATH'`, `su app -c ...`), round 12; plain flags stay allowed (`bash -euo pipefail -c ...`). So is
+one run by zsh or after a runner that is no plain one (`docker exec app sh -c 'echo $A'`, `pnpm exec bash -c ...`,
+`zsh -c 'echo $HOME'`), round 13; env, sudo, nice, nohup, time, command, exec and `timeout 60` before it stay allowed.
 
 Accepted letter-matches (the coordinator's decision, round 2):
 - A checkout with an exclusion pathspec piped to a pager-like sink is now refused, as main refuses it without the pipe.
@@ -280,3 +290,4 @@ Accepted letter-matches (the coordinator's decision, round 2):
 - Round 10 · head 22e1239c1b7b9fa669f035a7a95ac495ca0ccdaa · 6 findings (a bare positional that splits or globs a handed word; positional parameters read past the rewrite of a -c script; handed .env names; a handed word glued to the script's text, and su/runuser; a -c script the line's own shell builds; words a -c script gets at run time from xargs and the like, or reads from its input) · fixed in the commit that records this round
 - Round 11 · head ca18990a38c2859a2d2907474f55e8b6b4d5aef0 · 7 findings (a -c script's standard input fed on the line; the environment its own command sets; the environment an earlier command on the line sets, a `cd`'s OLDPWD or a sourced file; words xargs hands at run time with no pipe, `-I` in the script's text and reads past SCRIPT_ARGS; a script word the shell builds by brace expansion or a glob; a script a function, a loop or eval runs after the line set its environment; a runner's option moving the script's directory or setting its environment) · fixed in the commit that records this round
 - Round 12 · head 4c7156b8f27a3c6f8782b3e3051a1df3f25ae3d2 · 2 findings (a word before a -c script's program that the line's shell builds by a glob or a brace list, read by env or sudo as an assignment or an option; a shell's own option that makes it read a file before the script, --rcfile/--init-file with -i, -i, -l) · fixed in the commit that records this round
+- Round 13 · head b94bc887380fae9b53ef6fe82e3cda6ed9942c6b · 3 findings (a runner before a -c script's program that loads its environment from the project's files, dotenv run or pnpm exec; coproc, whose input the line feeds after a `&&`; zsh, which reads ~/.zshenv before any script) · fixed in the commit that records this round
