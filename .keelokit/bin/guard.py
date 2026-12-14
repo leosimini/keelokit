@@ -2154,7 +2154,7 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
         # HARN-052 R4: the config subcommand's index, git's own options skipped as git reads them, so an option's
         # value that is the literal `config` (`git --namespace config … config …`) is not taken for the subcommand and
         # a read option of the outer git (`--get`) is not read as this config call's (which short-circuited the rule)
-        gi = next((j for j, w in enumerate(words) if Path(w).name == "git"), None)
+        gi = next((j for j, w in enumerate(words) if Path(w).name == "git"), None) if "config" in words else None
         ci = git_sub_index(words, gi) if gi is not None else len(words)
         if ci < len(words) and words[ci] == "config" and not config_reads(words[ci + 1:]):
             after = words[ci + 1:]
