@@ -519,6 +519,39 @@ class ConfigProgramsTest(unittest.TestCase):
             "for f in *.ts; do git add \"$f\"; done", "git clone --config core.autocrlf=input src dst",
         ])
 
+    def test_HARN_052_round7_a_copy_into_the_git_dir_by_a_t_option_variant_is_refused(self):
+        """Round 7: git_dir_destination read only the exact `-t`/`--target-directory`, so coreutils' other spellings of
+        the same option hid the destination and the copy wrote the git dir's config unread — `cp -rt .git evil/config`,
+        `install -Dt .git evil/config` and `mv -ft .git evil/config` (-t in a short cluster takes the next word),
+        `cp -at.git evil/config` (glued to the cluster), and `cp --target .git evil/config` / `--targ=.git` (the long
+        option abbreviated) each replaced .git/config, and the next git ran its core.fsmonitor."""
+        self.assert_refused([
+            "cp -rt .git evil/config", "cp -vt .git evil/config", "mv -ft .git evil/config",
+            "install -Dt .git evil/config", "cp -at.git evil/config", "cp --target .git evil/config",
+            "cp --targ=.git evil/config", "cp --target-directory .git evil/config", "cp -it .git evil/config",
+            "install -oroot evil/config .git", "install -gstaff -m644 evil/config .git/",
+        ], "")
+        self.assert_allowed([
+            "cp -rt /tmp/backup52 a b", "install -Dm644 x build/x", "mv -ft dist a b", "cp -t build out",
+            "cp -rt .github/workflows ci.yml", "tar -cf - src | tar -C dist -xf -",
+            "install -oroot -m644 x build/x", "install -Sbak -t build x",
+        ])
+
+    def test_HARN_052_round7_env_S_whitespace_escapes_set_the_config_home(self):
+        """Round 7: env's -S/--split-string turns `\\_` (and its other whitespace escapes) into a separator, so
+        `env -S'\\_HOME=h' git status` sets HOME and git reads an unread ~/.gitconfig; the guard read the string with
+        shell quoting (`\\_HOME`) and missed it. An everyday split string (`env -S 'LC_ALL=C'`), and a commit message
+        that merely spells `\\_HOME`, are unaffected."""
+        self.assert_refused([
+            "env -S'\\_HOME=h' git status", "env --split-string='\\_HOME=h' git status",
+            "env -vS'\\_HOME=h' git status", "env -S'\\tHOME=h' git commit -m x",
+            "env -S'\\_XDG_CONFIG_HOME=h' git status",
+        ], "")
+        self.assert_allowed([
+            "env -S 'LC_ALL=C' git log", "env -S'GIT_PAGER=cat' git log", "git commit -m 'set \\_HOME in env'",
+            "git status",
+        ])
+
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
         """An 80 KB line of each new reading's shape is decided within the hook entry's budget (the hook runs the
         guard under trusted.py's GUARD_SECONDS); the clock is that budget, not an asserted figure."""
