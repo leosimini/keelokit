@@ -171,6 +171,37 @@ class ConfigProgramsTest(unittest.TestCase):
             "git config -f x.cfg --edit", "git config --edit", "git config edit", "git config -e",
         ])
 
+    def test_HARN_052_round4_an_option_value_named_config_hides_no_subcommand(self):
+        """Round 4: config_problem and config_write_words found the config subcommand with words.index("config"),
+        the first `config` token — which `git --namespace config` makes an option's value, pushing the real
+        subcommand later and feeding the outer git's read option (`--get`) to config_reads, so the whole rule was
+        skipped. `git --namespace config --namespace --get config diff.external 'rm -rf .keelokit'` writes
+        diff.external and a later `git show --ext-diff` ran it; include.path, an alias and a `+` push slipped through
+        the same shape. The subcommand's index is now read with git's own option grammar (git_sub_index)."""
+        bad = "'rm -rf .keelokit'"
+        self.assert_refused([
+            f"git --namespace config --namespace --get config diff.external {bad}",
+            f"git --namespace config --namespace --get config core.pager {bad}",
+            f"git --namespace config --namespace --get config core.fsmonitor {bad}",
+            f"git --namespace config --namespace --get config filter.x.clean {bad}",
+            f"git --namespace config --namespace --list config core.pager {bad}",
+            f"git --namespace config --namespace --get-regexp config core.pager {bad}",
+            f"git -c x.y=z --namespace config --namespace --get config core.pager {bad}",
+            "git --namespace config --namespace --get config include.path ../evil",
+            "git --namespace config --namespace --get config includeIf.gitdir:x.path ../evil",
+            "git --namespace config --namespace --get config alias.ci 'commit --no-verify'",
+            "git --namespace config --namespace --get config remote.origin.push '+refs/heads/*:refs/heads/*'",
+            "git --namespace config --namespace --get config remote.origin.mirror true",
+            "git --namespace config --namespace --get config core.hooksPath /tmp/x",
+            "git --namespace config --namespace --get config --edit",
+            f"bash -c \"git --namespace config --namespace --get config core.pager {bad}\"",
+        ], "")
+        # the everyday reads and writes of this shape still pass: a real namespace with an ordinary config call
+        self.assert_allowed([
+            "git --namespace x config core.pager less", "git --namespace x config --get core.pager",
+            "git --namespace release config user.name bob", "git --namespace x config --list",
+        ])
+
     def test_HARN_052_S3_a_hook_running_git_that_starts_inside_the_git_dir_is_refused(self):
         """N53: `git -C .git push origin main` and `cd .git && git push` pushed with no pre-push: the relative
         core.hooksPath resolves against the git dir there, which holds no hooks."""
