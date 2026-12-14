@@ -2151,9 +2151,13 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
                     pairs.append(words[i + 1].partition("=")[::2])
             if w == "--config-env" and i + 1 < len(words):
                 envs.add(len(pairs) - 1)
-        if "config" in words and any(Path(w).name == "git" for w in words[:words.index("config")]) and \
-                not config_reads(words[words.index("config") + 1:]):
-            after = words[words.index("config") + 1:]
+        # HARN-052 R4: the config subcommand's index, git's own options skipped as git reads them, so an option's
+        # value that is the literal `config` (`git --namespace config … config …`) is not taken for the subcommand and
+        # a read option of the outer git (`--get`) is not read as this config call's (which short-circuited the rule)
+        gi = next((j for j, w in enumerate(words) if Path(w).name == "git"), None)
+        ci = git_sub_index(words, gi) if gi is not None else len(words)
+        if ci < len(words) and words[ci] == "config" and not config_reads(words[ci + 1:]):
+            after = words[ci + 1:]
             # (HARN-049: and with the redirections bash takes out of git's words skipped, `git config >|f alias.x …`)
             for kept in dict.fromkeys((tuple(after), tuple(without_redirects(after)))):
                 rest = [w for w in kept if not w.startswith("-")]
@@ -2161,8 +2165,9 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
                     pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
                 if not any(r[:1] in (["get"], ["list"]) for r in config_positionals(list(kept))[:1]):
                     pairs += config_pairs(list(kept))  # HARN-052 S2: the key where git reads it, past an option's value
-        if "config" in words and any(w in ("--remove-section", "--rename-section") for w in words):
-            section = next((w for w in words[words.index("config") + 1:] if not w.startswith("-")), "")
+        if ci < len(words) and words[ci] == "config" and \
+                any(w in ("--remove-section", "--rename-section") for w in words):
+            section = next((w for w in words[ci + 1:] if not w.startswith("-")), "")
             if section.lower() == "core":
                 return "QA-2: the hooks path is the person's to set (removing [core] removes it)"
         for n, (key, value) in enumerate(pairs):
@@ -3596,6 +3601,24 @@ def git_call(words: list[str], k: int, loose: bool = True) -> tuple[bool, str | 
     return moved, sub, built
 
 
+def git_sub_index(words: list[str], k: int) -> int:
+    """HARN-052 R4: the index in `words` of the subcommand of the git at words[k] — its first word that is neither an
+    option nor the value of an option that takes one, options skipped exactly as git_call reads them (so the value of
+    `--namespace`, `-C`, `--git-dir` … that happens to be the literal `config` is not mistaken for the subcommand:
+    `git --namespace config --namespace --get config core.pager …` sets core.pager). len(words) if git has none."""
+    i = k + 1
+    while i < len(words) and ((words[i].startswith("-") and words[i] != "--") or REDIRECTION.match(words[i])):
+        opt = words[i]
+        if m := REDIRECTION.match(opt):
+            i += 2 if m.end() == len(opt) else 1
+            continue
+        name, eq, _ = opt.partition("=")
+        takes = name in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source",
+                         "--shallow-file") and not eq
+        i += 2 if takes else 1
+    return i
+
+
 def brace_list(text: str, blanks: bool = True) -> bool:
     """A brace list or sequence bash expands (`{a,b}`, `{x..y}`; not `${…}`) in the text: each `{…}` with no brace
     inside, found in linear time, holds a comma or `..` (round 6: one regex backtracked, quadratic). With `blanks`
@@ -4835,7 +4858,7 @@ def config_write_words(words: list[str]) -> str | None:
             _, sub, _ = git_call(words, k, False)
             if sub != "config":
                 continue
-            rest = words[words.index("config", k + 1) + 1:]  # a word shaped like a redirection stays (round 4)
+            rest = words[git_sub_index(words, k) + 1:]  # (R4: the subcommand's index, an option's `config` value skipped)
         # HARN-052 R2: words xargs or parallel hand it at run time, `echo core.fsmonitor | xargs -I{} git config {} …`
         if any(Path(OPENERS.sub("", x)).name in ("xargs", "parallel") for x in words[:k]):
             return PROGRAM_WHY.format(key="a key", detail=" (xargs or parallel hands git config its words at run time)")
