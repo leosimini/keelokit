@@ -3282,6 +3282,9 @@ def runner_assignments(raw: list[str], j: int, env: bool, depth: int = 0) -> lis
             found.append(m.groups())
         elif env and (split := env_split_string(raw, j)) is not None:
             string, j = split
+            # (HARN-052 R7: env's -S turns `\_` and its other whitespace escapes into separators, so `-S'\_HOME=h'`
+            # sets HOME; shlex keeps them glued (`_HOME=h`) and would miss it, so unescape them to a blank first)
+            string = re.sub(r"\\[ _tnrfv]", " ", string)
             try:
                 more = shlex.split(string, posix=True)
             except ValueError:
@@ -3407,7 +3410,10 @@ def env_text_problem(cmd: str) -> str | None:
         later[i] = later[i + 1] or hooked[i]
     # HARN-052 S1: a config file the environment names, on a line that may run any git (git_could_run), not only one
     # that runs the hooks: git reads it on every command, and a key in it may run a program
-    files = bool(CONFIG_FILE_NAMED.search(cmd))
+    # (HARN-052 R7: and with env's -S whitespace escapes blanked, so `env -S'\_HOME=h'` — where `\_` is a separator —
+    # names HOME here too; the found-assignment loop below is what actually refuses, so this only widens the pre-filter)
+    files = bool(CONFIG_FILE_NAMED.search(cmd)) or \
+        ("\\" in cmd and bool(CONFIG_FILE_NAMED.search(re.sub(r"\\[ _tnrfv]", " ", cmd))))
     flat = re.sub(r"['\"\\]", "", cmd)
     if (CONFIG_FILE_SET.search(flat) or read_sets_config(flat)) and git_could_run(cmd):
         return CONFIG_FILE_ANY_WHY  # (R3: set by a default, printf -v, read or mapfile, whose value isn't read)
@@ -6568,6 +6574,18 @@ def git_dir_named(word: str) -> bool:
                                                  os.path.relpath(real, d).replace(os.sep, "/")) for d in git_dirs())
 
 
+def cluster_t(word: str) -> str | None:
+    """HARN-052 R7: in a short option cluster of cp, mv, install or ln, what -t takes (the rest of the cluster, "" for
+    the next word), read left to right as coreutils does: an option that takes a value (-S, and install's -g, -m, -o)
+    takes the rest of the cluster, so the `t` in `install -oroot` is the owner's, not -t. None when -t isn't there."""
+    for i, c in enumerate(word[1:], 1):
+        if c == "t":
+            return word[i + 1:]
+        if c in "Sgmo":
+            return None
+    return None
+
+
 def git_dir_destination(segment: str) -> bool:
     """HARN-052 R6: a copy, a move or an install into a git dir (`cp evil/config .git`, `mv … .git/`, `cp -t .git …`)
     writes its config with no `.git/config` on the line, and a link to one or in one (`ln -s .git g && echo … >>
@@ -6584,13 +6602,22 @@ def git_dir_destination(segment: str) -> bool:
         args, dest, j = [], None, i + 1
         while j < len(words) and words[j] not in (";", "+", "\\", "\\;"):  # find's `\;`, the line cut at its `;`
             w = words[j]
-            if w in ("-t", "--target-directory") and j + 1 < len(words):
-                dest, j = words[j + 1], j + 2
-                continue
-            if w.startswith("--target-directory="):
-                dest = w.split("=", 1)[1]
-            elif w.startswith("-t") and len(w) > 2 and not w.startswith("--"):
-                dest = w[2:]
+            name = w.partition("=")[0]
+            # (HARN-052 R7: -t/--target-directory as coreutils reads it, not only the exact `-t`/`--target-directory`:
+            # a long option abbreviated (`cp --target .git`, `--targ=.git`, the only `--t…` option these take), and -t
+            # anywhere in a short cluster, glued to the rest (`cp -at.git`) or taking the next word (`cp -rt .git`,
+            # `install -Dt .git`, `mv -ft .git`) — every one writes the config git reads next)
+            if w.startswith("--") and len(name) >= 3 and "--target-directory".startswith(name):
+                if "=" in w:
+                    dest = w.split("=", 1)[1]
+                elif j + 1 < len(words):
+                    dest, j = words[j + 1], j + 1
+            elif w.startswith("-") and w != "-" and not w.startswith("--") and cluster_t(w) is not None:
+                rest = cluster_t(w)  # -t takes the rest of the cluster, else the next word
+                if rest:
+                    dest = rest
+                elif j + 1 < len(words):
+                    dest, j = words[j + 1], j + 1
             elif not w.startswith("-") or w == "-":
                 args.append(w)
             j += 1
