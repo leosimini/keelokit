@@ -1,0 +1,225 @@
+"""HARN-052: the guard reads git config that names programs, and where a hook-running git starts.
+Run: python3 -m unittest discover -s tests"""
+import importlib.util
+import json
+import os
+import subprocess
+import unittest
+from pathlib import Path
+
+import test_guard as guard_tests  # a module, not its TestCase classes, so they don't run twice here
+
+TRUSTED = Path(__file__).resolve().parents[1] / "hooks/trusted.py"
+
+
+def hook_seconds() -> float:
+    """The hook entry's budget for one guard decision (hooks/trusted.py's GUARD_SECONDS)."""
+    spec = importlib.util.spec_from_file_location("trusted_budget", TRUSTED)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.GUARD_SECONDS
+
+
+class ConfigProgramsTest(unittest.TestCase):
+    """HARN-052: each hole found on main 4751e35 by the coordinator's triage, its damaging shapes refused and the
+    everyday shapes beside them allowed, judged in-process (bash_problem) in a repo shaped like the other guard
+    tests'."""
+    setUp = guard_tests.GuardTest.setUp
+    tearDown = guard_tests.GuardTest.tearDown
+    module = guard_tests.GuardTest.module
+    env = guard_tests.GuardRegistryTest.env
+    run_claude = guard_tests.GuardRegistryTest.run_claude
+
+    def why(self, cmd: str) -> str | None:
+        return self.module().bash_problem(cmd, [])
+
+    def assert_allowed(self, cmds) -> None:
+        for cmd in cmds:
+            with self.subTest(allowed=cmd):
+                self.assertIsNone(self.why(cmd))
+
+    def assert_refused(self, cmds, reason: str = "") -> None:
+        for cmd in cmds:
+            with self.subTest(refused=cmd):
+                why = self.why(cmd)
+                self.assertIsNotNone(why)
+                self.assertIn(reason, why)
+
+    def test_HARN_052_S1_a_config_key_that_runs_a_program_is_judged_as_that_program(self):
+        """N16: `git config core.fsmonitor 'rm -rf .keelokit;' && git status` removed the harness (git runs the value
+        of core.fsmonitor on every status), in any scope and through every key git runs as a program."""
+        bad = "'rm -rf .keelokit'"
+        keys = ["core.fsmonitor", "core.pager", "core.editor", "core.sshCommand", "core.askPass", "core.gitProxy",
+                "diff.external", "diff.x.textconv", "diff.x.command", "filter.x.clean", "filter.x.smudge",
+                "filter.x.process", "merge.x.driver", "pager.log", "sequence.editor", "gpg.program",
+                "gpg.ssh.program", "gpg.x509.program", "gpg.ssh.defaultKeyCommand", "mergetool.x.cmd",
+                "difftool.x.path", "remote.origin.uploadpack", "remote.origin.receivepack", "sendemail.sendmailCmd",
+                "core.alternateRefsCommand", "interactive.diffFilter", "web.browser", "browser.x.cmd", "man.x.cmd",
+                "imap.tunnel", "CORE.FSMONITOR", "Core.Pager"]
+        self.assert_refused([f"git config {key} {bad}" for key in keys])
+        self.assert_refused([
+            "git config core.fsmonitor 'rm -rf .keelokit;' && git status",
+            f"git config --global core.fsmonitor {bad}", f"git config --local core.pager {bad}",
+            f"git config --system core.pager {bad}", f"git config --worktree core.editor {bad}",
+            f"git config -f x.cfg core.sshCommand {bad}", f"git config --file x.cfg core.askPass {bad}",
+            f"git config --file=x.cfg core.pager {bad}", f"git config -fx.cfg core.pager {bad}",
+            f"git config --add core.fsmonitor {bad}", f"git config --replace-all core.pager {bad}",
+            f"git config set core.pager {bad}", f"git config set --append core.pager {bad}",
+            f"git config --type=string core.pager {bad}", f"git config --type string core.pager {bad}",
+            f"git config --comment x core.pager {bad}", f"git config --default x core.pager {bad}",
+            f"git config core.pager {bad} --type string",
+            "git config credential.helper '!rm -rf .keelokit'", "git config credential.https://x.helper '!rm -rf .keelokit'",
+            "git config submodule.x.update '!rm -rf .keelokit'",
+            "git config core.pager 'rm -rf .claude/settings.json'", "git config core.editor 'cp x .keelokit/bin/guard.py'",
+            # a value the guard can't read: a variable or a substitution, run by git's shell later
+            'git config core.pager "$P"', "git config core.pager '$(cat x)'", "git config core.pager 'less `x`'",
+            "git config core.fsmonitor '${X}'", "git config filter.x.clean \"$(cat f)\"",
+            # the ext transport runs a command named in a URL
+            "git config protocol.ext.allow always", "git config protocol.allow always", "git config --global protocol.ext.allow user",
+            # a renamed section that becomes one whose keys run programs
+            "git config --rename-section x core", "git config --rename-section x filter.y",
+            "git config rename-section x diff.y", "git config --rename-section x credential",
+            # wherever the guard reads git: a script, eval, a substitution, after runners and separators
+            f"bash -c \"git config core.fsmonitor {bad}\"", "sh -c 'git config core.pager \"rm -rf .keelokit\"'",
+            f"eval \"git config core.pager {bad}\"", f"x=$(git config core.pager {bad})",
+            f"sudo git config --system core.pager {bad}", f"env A=1 git config core.pager {bad}",
+            f"timeout 5 git config core.pager {bad}", f"true && git config core.pager {bad}",
+            f"true; git config core.pager {bad}", f"true | git config core.pager {bad}",
+            f"echo `git config core.pager {bad}`", f"g''it config core.pager {bad}", f"\\git config core.pager {bad}",
+            f"/usr/bin/git config core.pager {bad}", f"git -C apps config core.pager {bad}",
+            # git's own -c and clone's --config, which write the new repository's config
+            "git clone -c core.fsmonitor='rm -rf ../.keelokit' . sub", "git clone --config core.fsmonitor='rm -rf x' . sub",
+            "git clone --config=core.pager='rm -rf .keelokit' . sub", "git -c core.fsmonitor='rm -rf .keelokit' status",
+        ])
+
+    def test_HARN_052_S1_a_config_file_the_environment_names_is_refused_on_any_git(self):
+        """N16's environment form: `GIT_CONFIG_GLOBAL=x.cfg git status` read a config file the line or the project
+        wrote; main refused it only on a git that runs the project's hooks."""
+        inside = self.repo / "x.cfg"
+        self.assert_refused([
+            "GIT_CONFIG_GLOBAL=x.cfg git status", "GIT_CONFIG_SYSTEM=x.cfg git log", "GIT_CONFIG=x.cfg git config -l",
+            "GIT_CONFIG_GLOBAL=./x.cfg git diff", f"GIT_CONFIG_GLOBAL={inside} git status",
+            "GIT_CONFIG_GLOBAL=.git/config git fetch", f"GIT_CONFIG_SYSTEM={self.repo}/.git/x git status",
+            "HOME=. git status", "HOME=$PWD git log", f"HOME={self.repo} git status", "XDG_CONFIG_HOME=.config git diff",
+            f"XDG_CONFIG_HOME={self.repo}/.config git status", "HOME=apps git status",
+            "export GIT_CONFIG_GLOBAL=x.cfg; git status", "env GIT_CONFIG_GLOBAL=x.cfg git status",
+            "declare -x HOME=. && git status", "GIT_CONFIG_GLOBAL=x.cfg; export GIT_CONFIG_GLOBAL; git status",
+            # a file the line itself writes, outside the project
+            "printf '[core]\\n' > /tmp/h52.cfg && GIT_CONFIG_GLOBAL=/tmp/h52.cfg git status",
+            "mkdir -p /tmp/h52 && printf x > /tmp/h52/.gitconfig && HOME=/tmp/h52 git status",
+            "cp f /tmp/h52.cfg; GIT_CONFIG_SYSTEM=/tmp/h52.cfg git log",
+            "cd /tmp && printf x > h52/.gitconfig; HOME=/tmp/h52 git status",
+            # a value the guard can't read
+            'GIT_CONFIG_GLOBAL="$F" git status', "GIT_CONFIG_GLOBAL=$(mktemp) git status", "HOME=~+ git status",
+            "GIT_CONFIG_GLOBAL=/tmp/*.cfg git status",
+            # a git the guard can't name, a script, a runner
+            "bash -c 'GIT_CONFIG_GLOBAL=x.cfg git status'", "GIT_CONFIG_GLOBAL=x.cfg $G status",
+            "GIT_CONFIG_GLOBAL=x.cfg sudo git status", "GIT_CONFIG_GLOBAL=x.cfg make check",
+        ])
+
+    def test_HARN_052_S2_config_options_that_take_a_value_hide_no_key(self):
+        """N49: config_problem took the first word after `config` that is no option as the key, which with `--file`
+        is the file's name: `git config --file .git/config --add include.path x.cfg` wrote an include."""
+        self.assert_refused([
+            "git config --file .git/config --add include.path x.cfg", "git config -f .git/config include.path x.cfg",
+            "git config -f.git/config include.path x.cfg", "git config --fil .git/config include.path x.cfg",
+            "git config --blob HEAD:x include.path x.cfg", "git config --type bool include.path x.cfg",
+            "git config --default x include.path x.cfg", "git config --comment x include.path x.cfg",
+            "git config --value=x include.path x.cfg", "git config set include.path x.cfg",
+            "git config set --append include.path x.cfg", "git config --add include.path x.cfg",
+            "git config --replace-all include.path x.cfg", "git config -zf .git/config include.path x.cfg",
+            "git config -f .git/config includeIf.gitdir:x.path x.cfg",
+            "git config -f .git/config alias.ci 'commit --no-verify'", "git config -f x remote.origin.push +main",
+            "git config --file .git/config remote.origin.mirror true",
+            "git config -f .git/config --rename-section x include",
+            "git config -f x.cfg --edit", "git config --edit", "git config edit", "git config -e",
+        ])
+
+    def test_HARN_052_S3_a_hook_running_git_that_starts_inside_the_git_dir_is_refused(self):
+        """N53: `git -C .git push origin main` and `cd .git && git push` pushed with no pre-push: the relative
+        core.hooksPath resolves against the git dir there, which holds no hooks."""
+        (self.repo / "g").symlink_to(".git")
+        hooked = ["push origin main", "commit -m x", "merge x", "rebase main", "pull", "am x.patch", "cherry-pick x",
+                  "revert x"]
+        self.assert_refused([f"git -C .git {sub}" for sub in hooked] + [f"cd .git && git {sub}" for sub in hooked])
+        self.assert_refused([
+            "git -C ./.git push", "git -C .git/ push", "git -C .git/hooks commit -m x", "git -C . -C .git push",
+            "git -C .git/refs/heads push", f"git -C {self.repo}/.git push", "git -C g push", "git -C .GIT push",
+            "cd .git/refs && git commit -m x", "cd ./.git; git merge x", "pushd .git && git rebase main",
+            "(cd .git && git push)", "bash -c 'cd .git && git push'", "cd .gi? && git push", "cd .g* && git push",
+            "cd {.git,x} && git push", 'cd "$(git rev-parse --git-dir)" && git push',
+            "cd `git rev-parse --git-dir` && git push", "cd $(git rev-parse --absolute-git-dir) && git commit -m x",
+            "cd \"$(git rev-parse --git-common-dir)\" && git push", "env -C .git git push", "env --chdir=.git git push",
+            f"cd {self.repo}/.git && git push", "cd g && git push", "D=.git; cd $D && git push",
+            "cd .git; cd hooks; git push", "cd apps; cd ../.git && git push", "CDPATH=.git cd hooks && git push",
+            "cd .git && eval 'git push'", "cd .git && sh -c 'git push'", "cd .git && G=git; $G push",
+            "x=$(cd .git && git push)", "true && cd .git && git commit -m x", "sudo -u me sh -c 'cd .git && git push'",
+        ])
+
+    def test_HARN_052_S3_the_session_directory_inside_the_git_dir_is_read(self):
+        """N53 across calls: Claude Code keeps the shell's directory between calls, and gives it to the hook as the
+        event's cwd: a `cd .git` alone, then a plain `git push`, pushed from inside the git dir."""
+        for cwd, push, status in ((self.repo / ".git", 2, 0), (self.repo / ".git/refs", 2, 0), (self.repo, 0, 0),
+                                  (self.repo / "apps", 0, 0)):
+            for command, expected in (("git push origin main", push), ("git commit -m x", push),
+                                      ("git status", status)):
+                with self.subTest(cwd=str(cwd), command=command):
+                    run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"],
+                                         cwd=self.repo, capture_output=True, text=True, env=self.env(),
+                                         input=json.dumps({"tool_name": "Bash", "cwd": str(cwd),
+                                                           "tool_input": {"command": command}}))
+                    self.assertNotIn("Traceback", run.stderr)
+                    self.assertEqual(run.returncode, expected, run.stderr)
+
+    def test_HARN_052_S4_everyday_config_writes_and_gits_pass(self):
+        """The writes of these keys an agent or a person makes every day, and git run from the work tree and its
+        subdirectories, still pass."""
+        (self.repo / "apps/web").mkdir(parents=True, exist_ok=True)
+        self.assert_allowed([
+            "git config core.editor vim", 'git config --global core.editor "code --wait"',
+            'git config core.pager "less -R"', "git config --global core.pager delta",
+            "git config --global credential.helper store", "git config user.name 'Leo S'",
+            "git config --global user.email leo@example.com", "git config pull.rebase true",
+            "git config core.autocrlf input", "git config --global init.defaultBranch main",
+            "git config core.fsmonitor true", "git config core.fsmonitor false", "git config pager.branch false",
+            "git config diff.tool vimdiff", "git config merge.tool meld", "git config credential.helper 'cache --timeout=3600'",
+            "git config --global credential.helper '!gh auth git-credential'", "git config gpg.program gpg2",
+            "git config gpg.format ssh", "git config commit.gpgsign true", "git config protocol.file.allow always",
+            "git config core.sshCommand 'ssh -i ~/.ssh/id_ed25519'", "git config filter.lfs.clean 'git-lfs clean -- %f'",
+            "git config filter.lfs.process 'git-lfs filter-process'", "git config core.pager",
+            "git config --get core.editor", "git config --list", "git config -l", "git config --unset core.pager",
+            "git config --global --unset credential.helper", "git config remote.origin.url git@github.com:a/b.git",
+            "git config branch.main.remote origin", "git config --file .gitmodules submodule.x.url ../x.git",
+            "git config --global alias.co checkout",
+            "GIT_CONFIG_GLOBAL=/dev/null git status", "GIT_CONFIG_SYSTEM=/dev/null git log",
+            "GIT_CONFIG_NOSYSTEM=1 git status", "GIT_CONFIG_GLOBAL=/tmp/other52.cfg git status",
+            "HOME=/tmp/elsewhere52 git status", "HOME=/tmp/elsewhere52 pnpm test",
+            "git status", "git log --oneline -5", "git diff", "git push origin main", "git commit -m 'fix: x'",
+            "git push -u origin feature", "git pull --rebase", "git merge --no-ff feature", "git rebase main",
+            "cd apps && git status", "cd apps/web && git push", "git -C apps/web log", "git -C apps commit -m x",
+            "cd apps && git commit -m x && cd .. && git push", 'cd "$(git rev-parse --show-toplevel)" && git push',
+            "cd $(git rev-parse --show-toplevel) && git commit -m x", "cd .git && cat HEAD", "cd .git && ls refs",
+            "git -C .git status", "ls .git && git push", "cat .git/HEAD && git commit -m x",
+            "pushd apps/web && git status && popd", "git -C . push", "cd . && git push", "cd .. && cd - && git log",
+        ])
+
+    def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
+        """An 80 KB line of each new reading's shape is decided within the hook entry's budget (the hook runs the
+        guard under trusted.py's GUARD_SECONDS); the clock is that budget, not an asserted figure."""
+        budget = hook_seconds()
+        shapes = ["git config core.pager " + "'less -R' " * 8000, "git config core.pager 'less " + "-R " * 26000 + "'",
+                  "git config " + "core.pager less " * 5000, "git config -f x " * 5000 + "core.pager less",
+                  "GIT_CONFIG_GLOBAL=/tmp/x52.cfg " + "git status; " * 7000, "cd apps && " * 8000 + "git push",
+                  "git " + "-C apps " * 10000 + "push", "HOME=/tmp/h52 " * 6000 + "git status",
+                  "git config filter.x.clean 'rm " + "-f a " * 16000 + "'", "cd .git && " + "ls; " * 20000]
+        for cmd in shapes:
+            with self.subTest(cmd=cmd[:40]):
+                run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"],
+                                     cwd=self.repo, capture_output=True, text=True, env=self.env(), timeout=budget,
+                                     input=json.dumps({"tool_name": "Bash", "tool_input": {"command": cmd}}))
+                self.assertIn(run.returncode, (0, 2))
+                self.assertNotIn("Traceback", run.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
