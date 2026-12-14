@@ -1021,8 +1021,13 @@ ENV_WHY = "SEC-2: don't write .env files from the shell; edit .env.example, real
 ENV_OWN_WHY = "SEC-2: .env files are the human's: don't delete, create or link them from the shell; ask in chat"
 
 
+_SEGMENTS: dict[str, list[str]] = {}  # a line is split once (a long one is split by several checks)
+
+
 def segments(cmd: str) -> list[str]:
     """The command split at `&&`, `||`, `;`, `|` and newlines that are outside quotes."""
+    if (hit := _SEGMENTS.get(cmd)) is not None:
+        return list(hit)
     out, cur, quote, i = [], "", "", 0
     while i < len(cmd):
         c = cmd[i]
@@ -1041,6 +1046,9 @@ def segments(cmd: str) -> list[str]:
             continue
         cur += c
         i += 1
+    if len(_SEGMENTS) > 4096:
+        _SEGMENTS.clear()
+    _SEGMENTS[cmd] = [*out, cur]
     return [*out, cur]
 
 
@@ -6362,12 +6370,21 @@ def settings_replaced_as_written(cmd: str) -> bool:
     file; the git routes of git_restores_settings and any alias set on the line; and, once the line moved the shell
     (cd, pushd, env -C), a settings file named on its own. Best effort like every shell rule (Residuals)."""
     bare = unquoted(cmd)
+    parts = segments(cmd)
     moved = bool(CHDIR.search(bare)) or bool(re.search(r"(?:^|[;&|(){\n])[^\S\n]*pushd\b", bare)) or \
-        any(moves_shell(w) for seg in segments(cmd) for w in shell_words(seg))  # rounds 10, 13 and 14
+        any(moves_shell(w) for seg in dict.fromkeys(parts) for w in shell_words(seg))  # rounds 10, 13 and 14
     if config_text_refused(cmd):
         return True  # the whole line, so a pipe or an earlier segment feeding git is read with it (round 26)
     changed = False  # an earlier segment ran a writer or remover: a source may not be what it is now
-    for segment in segments(cmd):
+    # A segment is judged from itself, the line, `moved` and `changed` alone: one already judged with the same
+    # `changed` was allowed then and is now, and leaves `changed` as it did (a long line repeating a few segments
+    # stays fast).
+    judged_segments: dict[tuple[str, bool], bool] = {}
+    for segment in parts:
+        if (segment, changed) in judged_segments:
+            changed = judged_segments[(segment, changed)]
+            continue
+        before = judged_segments[(segment, changed)] = changed  # what a segment that goes on to the next leaves
         try:
             words = shlex.split(segment, posix=True)
         except ValueError:
@@ -6470,6 +6487,7 @@ def settings_replaced_as_written(cmd: str) -> bool:
                     if contents_into_home(head, words[k + 1:], away, changed):
                         return True
         changed = changed or any(head != "git" for _, head in positions)
+        judged_segments[(segment, before)] = changed
     return False
 
 
