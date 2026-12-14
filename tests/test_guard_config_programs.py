@@ -3,7 +3,9 @@ Run: python3 -m unittest discover -s tests"""
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -200,6 +202,124 @@ class ConfigProgramsTest(unittest.TestCase):
         self.assert_allowed([
             "git --namespace x config core.pager less", "git --namespace x config --get core.pager",
             "git --namespace release config user.name bob", "git --namespace x config --list",
+        ])
+
+    def test_HARN_052_round5_a_word_named_git_before_the_real_git_hides_no_push_rule(self):
+        """Round 5 (regression): config_problem took the first word named git for the git, so another program's option
+        value spelled `git` (`env -u git`, `sudo -u git`, `exec -a git`, `flock git`) made it read that word's
+        subcommand and skip the `+` refspec and mirror rules main read: `env -u git git config remote.origin.mirror
+        true`, then a plain `git push origin`, force-pushed. Each word named git is now read in turn, and
+        config_write_words reads the push rules for every git config call it finds (`$G config`, git-config)."""
+        self.assert_refused([
+            "env -u git git config remote.origin.push '+refs/heads/*:refs/heads/*'",
+            "env -u git git config remote.origin.mirror true", "sudo -u git git config remote.origin.push +main",
+            "exec -a git git config --add remote.origin.push '+refs/heads/*'", "flock git git config remote.x.mirror yes",
+            "/usr/bin/time -o git git -C . config remote.origin.push +main", "env -C git git config remote.o.push +m",
+            "runuser -u git -- git --git-dir=.git config --replace-all remote.origin.mirror yes",
+            "G=git; $G config remote.origin.push +main", "git-config remote.origin.mirror true",
+        ], "force-push")
+        self.assert_allowed([
+            "env -u git git config remote.origin.push refs/heads/main:refs/heads/main",
+            "sudo -u git git config remote.origin.url https://x/y.git", "env -u git git status",
+        ])
+
+    def test_HARN_052_round5_a_program_value_that_runs_the_words_git_hands_it_is_refused(self):
+        """Round 5: a value whose command runs its own arguments as a command (nice, nohup, timeout, setsid, stdbuf …;
+        env was already refused) or that is assignments only: git hands the value words the guard never sees, a
+        changed file's path to diff.external, and these ran it. `git config diff.external nice` (or `X=1`), then `git
+        diff src` with a modified executable src/run.sh, ran the script, which removed the harness."""
+        self.assert_refused([
+            "git config diff.external nice", "git config diff.external 'nice -n 1'", "git config diff.external X=1",
+            "git config diff.x.command nohup", "git config diff.external 'timeout 9'", "git config diff.external setsid",
+            "git config diff.external 'stdbuf -o0'", "git config diff.x.textconv ionice", "git config core.editor exec",
+            "git config credential.helper '!nice'", "git config core.pager 'cat; nohup'", "git config core.fsmonitor 'A=1 B=2'",
+        ], "runs the words git hands it")
+        # emacs as the editor opens the file git hands it, as vi does; its batch, script, load and eval options run code
+        self.assert_allowed(["git config --global core.editor emacs", "git config --global core.editor 'emacs -nw'",
+                             "git config --global core.editor 'emacsclient -t'", "git config diff.external difft",
+                             "git config core.pager 'less -R'", "git config --global core.editor 'code --wait'"])
+        self.assert_refused(["git config core.editor 'emacs --batch'", "git config core.editor 'emacs -l x.el'",
+                             "git config core.editor 'emacs --eval x'", "git config core.pager 'emacs --script /dev/stdin'"], "")
+
+    def test_HARN_052_round5_a_read_word_in_a_commit_message_names_no_config_file(self):
+        """Round 5 (over-block): CONFIG_FILE_SET read `read` anywhere before HOME, case-insensitive, so a commit message
+        `git commit -m 'read the home docs'` was refused as a config-file variable set by read. read, mapfile and
+        readarray count only where a command starts."""
+        self.assert_allowed(["git commit -m 'Read HOME from env'", "git commit -m 'fix: read home config'",
+                             "git log --grep 'read' --author home", "git commit -c HEAD -m 'read the home docs'",
+                             "while read -r line; do echo \"$line\"; done < notes.txt; git status"])
+        self.assert_refused(["read HOME; git status", "read -r HOME < f; git status", "x=1 read HOME; git status",
+                             "while IFS= read -r HOME; do git status; done < f", "echo x | read HOME && git status",
+                             "mapfile -t HOME < f; git status", "{ read HOME; git status; }", "eval 'read HOME'; git status",
+                             "bash -c 'read HOME; git status'", "if read XDG_CONFIG_HOME; then git log; fi",
+                             "IFS=: read -r a GIT_CONFIG_GLOBAL <<< 'x:y'; git status", "A=1 B=2 readarray HOME < f; git status",
+                             "command read HOME && git status", "(read HOME; git status)"], "")
+        self.assert_allowed(["echo read HOME; git status", "git commit -m 'Use read on HOME' && git push"])
+
+    def test_HARN_052_round5_a_config_file_in_the_git_dir_by_another_name_is_refused(self):
+        """Round 5: a shell write of a submodule's config (.git/modules/<name>/config), which a plain `git status` in
+        the project reads (`printf '[core]\\n\\tfsmonitor = rm -rf ../\\x2ekeelokit\\n' >> .git/modules/sub/config`
+        removed the harness on the next status), and, in a project that is a linked worktree, of the common dir's
+        config by its real path (its core.hooksPath rewritten, the next commit ran no hook)."""
+        self.assert_refused([
+            "printf '[core]\\n\\tfsmonitor = x\\n' >> .git/modules/sub/config", "cp x .git/modules/a/modules/b/config",
+            "sed -i s/a/b/ .git/modules/sub/config", "tee .git/modules/sub/config.worktree < x",
+            "echo x > .git/modules/sub/hooks/pre-commit",
+        ], "")
+        self.assert_allowed(["cat .git/modules/sub/config", "echo x > .git/modules/sub/info/exclude",
+                             "git config -f .git/modules/sub/config user.name x"])
+        wt = Path(tempfile.mkdtemp()) / "wt"
+        try:
+            sh_ = lambda *a: subprocess.run(a, cwd=self.repo, capture_output=True, text=True, check=True)
+            sh_("git", "worktree", "add", "-q", str(wt), "-b", "r5wt")
+            (wt / ".keelokit/bin").mkdir(parents=True, exist_ok=True)
+            shutil.copy(self.repo / ".keelokit/bin/guard.py", wt / ".keelokit/bin/guard.py")
+            spec = importlib.util.spec_from_file_location("guard_r5wt", wt / ".keelokit/bin/guard.py")
+            module = importlib.util.module_from_spec(spec)
+            old = os.getcwd()
+            os.chdir(wt)
+            try:
+                spec.loader.exec_module(module)
+                common = os.path.realpath(self.repo / ".git")
+                for cmd in (f"echo '[core]' >> {common}/config", f"cp x {common}/config", f"sed -i s/a/b/ {common}/config",
+                            f"echo x > {common}/worktrees/wt/config.worktree", f"echo x > {common}/hooks/pre-commit",
+                            f"echo x >> {os.path.relpath(common, wt)}/config"):
+                    with self.subTest(worktree_refused=cmd):
+                        self.assertIsNotNone(module.bash_problem(cmd, []))
+                for cmd in (f"cat {common}/config", f"echo x > {common}/info/exclude", "git status"):
+                    with self.subTest(worktree_allowed=cmd):
+                        self.assertIsNone(module.bash_problem(cmd, []))
+            finally:
+                os.chdir(old)
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", str(wt)], cwd=self.repo, capture_output=True)
+            shutil.rmtree(wt.parent, ignore_errors=True)
+
+    def test_HARN_052_round5_a_built_or_redirected_start_inside_the_git_dir_is_refused(self):
+        """Round 5: where a hook-running git starts, read past what hid it: `.git` glued to an expansion (`cd "$E".git`,
+        `cd "$(git rev-parse --show-cdup).git"`, which GIT_DIR_TEXT's boundary missed), a pattern or a substitution's
+        word that matches it (`cd $E.gi?`, `cd "$(echo .gi?)"`), a redirection between git's, cd's or env's options
+        (`git 2>/dev/null -C .git push`, `cd 2>/dev/null .git`), --shallow-file's value, and env's split string (`env
+        -S '-C .git' git push`): each pushed with no pre-push."""
+        self.assert_refused([
+            'cd "$E".git && git push', 'cd "${E}.git" && git push', "cd $E.git && git push",
+            'cd "$(git rev-parse --show-cdup).git" && git push', 'git -C "$(git rev-parse --show-cdup).git" push',
+            'cd "$(git rev-parse --show-cdup)".git && git push', 'cd "$(dirname $(git rev-parse --show-cdup).git/HEAD)" && git push',
+            'D="$E".git; cd "$D" && git push', "D=$(git rev-parse --show-cdup).git; cd $D && git push",
+            'export D="$(git rev-parse --show-cdup)".git && git -C "$D" commit -m x', "D=$E.gi?; cd $D && git push",
+            "cd $E.gi? && git push", 'cd "$(echo .gi?)" && git push',
+            "git 2>/dev/null -C .git push", "git 2> /dev/null -C .git push", "git >/dev/null -C .git push",
+            "git 2>&1 -C .git push", "git -C apps 2>/dev/null -C ../.git push", "git <<<x -C .git push",
+            "git &>/dev/null -C .git push", "git --shallow-file x -C .git push", "cd 2>/dev/null .git && git push",
+            "pushd >/dev/null .git && git push", "env 2>/dev/null -C .git git push", "env -S '-C .git' git push",
+            "env -iS'-C .git' git push", "env --split-string='-C .git git push'", "env --split-str '-C .git' git push",
+        ], "git dir")
+        self.assert_allowed([
+            'git -C "$dir" commit -m x', 'cd "$d" && git commit -m x', 'cd "$(mktemp -d)" && git status',
+            "git 2>/dev/null -C apps push", "cd 2>/dev/null apps && git push", "env -S 'A=1' git status",
+            'cd "$(git rev-parse --show-toplevel)" && git commit -m x', "git --shallow-file x log",
+            'git clone "https://x/${REPO}.git" && cd "$REPO" && git push',
+            'URL="git@x:$O/$R.git"; git clone "$URL" && cd "$R" && git push', 'D=src; cd "$D" && git push',
         ])
 
     def test_HARN_052_S3_a_hook_running_git_that_starts_inside_the_git_dir_is_refused(self):
