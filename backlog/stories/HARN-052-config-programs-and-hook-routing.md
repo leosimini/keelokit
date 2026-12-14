@@ -138,6 +138,13 @@ The guard still only blocks or lets a call through (INV-002).
   form of a directory (`$PWD/.git`) is read with the path after it; env's bundles and abbreviations of -C and
   --chdir and sudo's -D are directory changes; the mktemp form passes only on a line that writes nothing and names
   the variable nowhere else; a HOME's `config` is no name of its file.
+- Round 3: start_moves reads each value of env's, sudo's, unshare's and nsenter's directory options once (a later
+  one read, linear), skipping sudo's other valued options; a line that runs a hook-running git and changes directory
+  with xargs, parallel, find's -execdir or a loop over a glob is refused (RUNTIME_DIRS); config_reads takes a read
+  option only before the key, as git does (a read option after it is a value pattern of a write); clone's --config
+  abbreviated is read; STDIN_PROGRAMS adds the programs, and versioned interpreters, that run what git feeds them;
+  CONFIG_FILE_SET refuses a config-file variable set by a default (`${NAME:=…}`), printf -v, read, mapfile or a
+  nameref on a line that may run git.
 
 ## Known limitations
 - A config file outside the project that an earlier call wrote (the environment form reads only this line), and a
@@ -146,8 +153,8 @@ The guard still only blocks or lets a call through (INV-002).
 - Keys that make git write or run elsewhere but are no program of this repository's commands (trace2 targets,
   init.templateDir for a new repository, a remote URL of the ext transport while it is off) are read as before.
 - A shell write of a user config file through a name the guard can't expand (a variable other than HOME, a `cd` into
-  the home first) is read as before (main's reading of .git/config writes shares it); a HOME or config file variable
-  set by `read` or `mapfile` is read as before, as main's hook-running rule reads it.
+  the home first) is read as before (main's reading of .git/config writes shares it); so is one by a program whose
+  output option names it (dd's of=, curl -o, wget -O, rsync), as main reads .git/config's.
 - A directory the shell builds from pieces none of which names the git dir (a substitution that assembles the name,
   a variable built in steps) is not read for where a git starts: main's tests keep `git -C "$dir" commit` allowed.
   An interpreter or a script on the line that writes a config file the environment then names, under a name it
@@ -176,3 +183,4 @@ The guard still only blocks or lets a call through (INV-002).
 ## Breaker rounds
 - Round 1 · head 2cc30b491c5c78d42aea5535849c9546375c0a79 · 5 findings (a config file the environment names, written on the line under a name it builds or through a directory's `..`; a link to the git dir made on the line; a fresh temporary home refused and reads of an include refused, both allowed on main) · fixed in the commit that records this round
 - Round 2 · head c33c416bea5e5344afef29e776e9ff057a9e5ed1 · 8 findings (a plain directory form with the git dir after it; env's and sudo's other spellings of a directory change; keys git runs missing from the list; a key the shell builds by a brace list or a glob; git config through xargs, a built git or git's own git-config program; a program value that runs what git feeds it or writes what an option or a placeholder names; a fresh temporary directory the line writes into; an over-block of a HOME beside git's config subcommand) · fixed in the commit that records this round
+- Round 3 · head 23c4a82cd5a7cea0338122c7a9e74e8a7b350a84 · 7 findings (env's directory value read twice, missing a later one and quadratic on long lines; a read option after the key, which git takes for a write; clone's --config abbreviated; programs that run what git feeds them under other names or versions; a config-file variable set by a default, printf -v or set -a; a directory handed at run time by xargs, a glob loop or find's -execdir, and unshare's and nsenter's; sudo's valued options before its -D) · fixed in the commit that records this round

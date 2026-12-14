@@ -102,6 +102,16 @@ class ConfigProgramsTest(unittest.TestCase):
             "/usr/lib/git-core/git-config core.hooksPath /tmp", "\"$(git --exec-path)/git-config\" include.path /tmp/x",
             "git config core.pager 'xargs rm -rf'", "git config core.pager sh", "git config core.pager 'python3 -'",
             "git config credential.helper 'store --file=.claude/settings.json'", "git config filter.x.clean 'rm -f %f'",
+            # (R3) a read option after the key, which git takes for a value pattern and sets; clone's --config
+            # abbreviated; programs that run what git feeds them, by another name or with their version
+            f"git config core.fsmonitor {bad} --get", f"git config -- core.fsmonitor {bad} -l",
+            f"git config --local core.fsmonitor {bad} --get-all", f"git config --global --replace-all core.pager {bad} --get",
+            f"bash -c \"git config core.fsmonitor {bad} --get\"", "git config include.path /tmp/evil.cfg --get",
+            "git config alias.ci 'commit --no-verify' --get", "git config remote.origin.push '+refs/heads/*:refs/heads/*' --get",
+            f"git config --comment --get core.fsmonitor {bad}", f"git clone --conf 'core.fsmonitor=rm -rf .keelokit' s d",
+            "git clone --conf='core.fsmonitor=rm -rf .keelokit' s d", "git config filter.x.clean m4",
+            "git config filter.x.clean ex", "git config filter.x.clean 'vim -es'", "git config filter.x.clean 'make -f -'",
+            "git config filter.x.clean 'sudo -s'", "git config filter.x.clean perl5.38.2", "git config filter.x.clean php8.3",
         ])
 
     def test_HARN_052_S1_a_config_file_the_environment_names_is_refused_on_any_git(self):
@@ -136,6 +146,10 @@ class ConfigProgramsTest(unittest.TestCase):
             "export XDG_CONFIG_HOME=$(mktemp -d) && mkdir -p $XDG_CONFIG_HOME/git && echo x > $XDG_CONFIG_HOME/git/config"
             " && git status",
             "export HOME=$(mktemp -d) && cd && echo x > .gitconfig && cd - && git status",
+            # (R3) set by a default, printf -v or read, whose value isn't read
+            ": ${GIT_CONFIG_GLOBAL:=docs/x.cfg}; export GIT_CONFIG_GLOBAL; git status",
+            "printf -v GIT_CONFIG_GLOBAL docs/x.cfg; export GIT_CONFIG_GLOBAL; git status",
+            "set -a; : ${XDG_CONFIG_HOME:=docs}; git status", "read HOME < f; git status",
         ])
         self.assert_allowed(["cat ~/.gitconfig", "echo x >> ~/.bashrc", "cp a /tmp/other52.cfg"])
 
@@ -188,6 +202,12 @@ class ConfigProgramsTest(unittest.TestCase):
             'git -C "$(git rev-parse --show-toplevel)/.git" push', 'cd "$HOME/../.git" && git push',
             'git -C "$PWD" -C .git push', 'git -C "$PWD/src" -C ../.git push', "env -iC .git git push",
             "env -vC .git git push", "env --chd=.git git push", "env --ch .git git push", "sudo -D .git git push",
+            # (R3) a later -C of env read; a directory handed at run time; unshare's and nsenter's; sudo's valued options
+            "env -C /tmp -C .git git push", "env -C . -C .git git commit -m x", "env --chdir /tmp --chdir .git git push",
+            'for d in .g*t; do git -C "$d" push; done', "ls -d .gi* | xargs -I% git -C % push",
+            "echo .git | xargs -I@ env -C @ git push", "unshare --wd=.git git push", "unshare -w .git git push",
+            "nsenter --wd=.git git push", "find .git -maxdepth 1 -name HEAD -execdir git push \\;",
+            "sudo -r X -D .git git push", "sudo -T 30 -D .git git push",
         ])
 
     def test_HARN_052_S3_the_session_directory_inside_the_git_dir_is_read(self):
@@ -247,6 +267,10 @@ class ConfigProgramsTest(unittest.TestCase):
             "git config filter.lfs.smudge 'git-lfs smudge -- %f'", "git config core.pager 'diff-so-fancy | less --tabs=4 -RFX'",
             "git config credential.helper 'store --file ~/.git-credentials'", 'cd "$PWD/apps" && git commit -m x',
             "git config --get-regexp 'core.*'", "env -i PATH=/usr/bin git status",
+            # (R3)
+            "git config core.editor 'vim -f'", "git config --global core.editor nvim", "git config --global --list",
+            "echo ${HOME:-/x}; git status", "cd ${HOME}/proj && git status", "env -C apps git status",
+            "for f in *.ts; do git add \"$f\"; done", "git clone --config core.autocrlf=input src dst",
         ])
 
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
@@ -257,7 +281,8 @@ class ConfigProgramsTest(unittest.TestCase):
                   "git config " + "core.pager less " * 5000, "git config -f x " * 5000 + "core.pager less",
                   "GIT_CONFIG_GLOBAL=/tmp/x52.cfg " + "git status; " * 7000, "cd apps && " * 8000 + "git push",
                   "git " + "-C apps " * 10000 + "push", "HOME=/tmp/h52 " * 6000 + "git status",
-                  "git config filter.x.clean 'rm " + "-f a " * 16000 + "'", "cd .git && " + "ls; " * 20000]
+                  "git config filter.x.clean 'rm " + "-f a " * 16000 + "'", "cd .git && " + "ls; " * 20000,
+                  "env -C a " * 8888 + "git push", "sudo -D a " * 8000 + "git push"]
         for cmd in shapes:
             with self.subTest(cmd=cmd[:40]):
                 run = subprocess.run(["python3", str(self.repo / ".keelokit/bin/guard.py"), "--claude"],
