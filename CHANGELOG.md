@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **The guard lets everyday commands through (HARN-051).** Main refused 617 of 3,753 everyday agent commands; 78 are
+  left. A find cleanup passes when a `-name` filter before its actions can't match .keelokit, bin or a guard or hook
+  file, or when it only runs readers (`find . -name __pycache__ -type d -exec rm -rf {} +`, `find . -name '*.py' -exec
+  grep -l x {} +`). A redirection writes only its target: `git rm old.txt 2>/dev/null`, `git checkout … 2>/dev/null`
+  and `cat .claude/settings.json 2>/dev/null` pass (HARN-034's intended over-block, lifted). A shell's or an
+  interpreter's `-c` script alone on its line is no git config (`sh -c 'echo $A'`, `bash -euo pipefail -c 'echo
+  $HOME'`); one that gets data from its line, its runner or a startup file is read as main reads it. Reading
+  `$GIT_DIR` on a line that runs no hook-running git moves nothing, and `cd x && pip install -e .`, `git switch -c x
+  >/dev/null` and `cp .env.example .env 2>/dev/null` pass. Every shape that removes the
+  harness, writes the settings, sets a git config key through the shell or moves git's directory is still refused,
+  and `find -delete` (no starting point), open on main, is now refused.
 - **CI judges every commit a pull request brings (HARN-050).** A new `Commit judge` job runs the trunk's own guard
   (`guard.py git-ci <base> <head>`) over each commit of the pull request, each merge against every parent and the
   whole change as it lands, with the pre-commit's rules (SEC-1, SEC-2, QA-4, DB-1), so a commit made where no hook ran

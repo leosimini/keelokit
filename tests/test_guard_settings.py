@@ -596,11 +596,27 @@ class SettingsReplacedTest(unittest.TestCase):
                 self.assertEqual(self.bash(cmd), 0)
 
     def test_HARN_034_S1_git_work_tree_commands_with_a_redirect_are_refused(self):
-        """Round 8, an intended over-block (the coordinator's call): a redirect on the segment of a git checkout,
-        restore, rm, stash or clean is refused; drop the redirect. Kept by this test so no change loosens it quietly."""
+        """Round 8 refused a redirect on the segment of a git checkout, restore, rm, stash or clean as an intended
+        over-block (the coordinator's call), until a reader of redirections as bash reads them existed. HARN-051 lifted
+        it through HARN-049's (past_redirect): a redirection and its target are no pathspec. A target or pathspec that
+        names the settings, and a redirection whose words the shell builds, stay refused."""
         for cmd in ("git checkout HEAD -- src/a.ts 2>/dev/null", "git checkout HEAD -- src/a.ts >/dev/null",
                     "git restore -s HEAD src/a.ts 2>&1 >/dev/null", "git rm -q --cached src/a.ts 2>/dev/null",
                     "git stash push -- src 2>/dev/null", "git clean -fd src 2>/dev/null"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(cmd), 0)
+        for cmd in ("git rm x > .claude/settings.json", "git rm x 2>.claude/settings.local.json",
+                    "git rm x 2> ~/.claude/settings.json", "git rm x 2>>.claude/settings.json",
+                    "git rm x &>>.claude/settings.json", "git rm x 2>|.claude/settings.json",
+                    "git rm x 3<>.claude/settings.json", "git rm x 2>./.claude/settings.json",
+                    "git rm x 2>.claude/../.claude/settings.json", "git rm x 2>.CLAUDE/settings.json",
+                    "cd .claude && git rm x 2>settings.json", "cd .claude; git checkout HEAD -- a 2>settings.json",
+                    "git rm .claude/settings.json 2>/dev/null", "git rm -r 2>/dev/null .claude",
+                    "git checkout main -- . 2>/dev/null", "git checkout HEAD~3 -- 2>/dev/null .claude",
+                    "git checkout HEAD~3 2>/dev/null -- .", "git restore -s HEAD~1 2>/dev/null .",
+                    "git clean -fdx 2>/dev/null", "git stash push 2>/dev/null -- .claude",
+                    "git checkout HEAD 2>/dev/null -- .claude/settings.json",
+                    "git checkout HEAD -- src/a.ts 2>$LOG", "git rm -q src/a.ts 2>`mktemp`", "git rm x 2>$F"):
             with self.subTest(cmd=cmd):
                 self.assertEqual(self.bash(cmd), 2)
         self.assertEqual(self.bash("git checkout HEAD -- src/a.ts"), 0)
