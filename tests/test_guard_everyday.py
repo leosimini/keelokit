@@ -1024,7 +1024,7 @@ class EverydayTest(unittest.TestCase):
             "bash -c 'echo $(date)' 2>&1 | tail -3", "bash -c 'echo $HOME > f' 2>/dev/null || true",
             "sh -c 'test -d $D' && echo yes", "timeout 60 bash -c 'until curl -s localhost:3000; do sleep 1; done'",
             "bash -c 'for i in 1 2 3; do echo $i; done'", "bash -c 'echo ${HOME}/x'",
-            'python3 -c \'print("$HOME")\'', "env bash -c 'echo $(date)'",
+            "dash -c 'echo $HOME'", "env bash -c 'echo $(date)'",
             "bash -c 'for d in apps/*; do (cd $d && npm test); done'", "bash -c 'ls {a,b}/x; echo $HOME'",
             "sh -c 'ls *.ts; echo $HOME'",
         ])
@@ -1069,7 +1069,7 @@ class EverydayTest(unittest.TestCase):
             "bash -euo pipefail -c 'ls -la ${OUT:-dist}'", "bash -e -o pipefail -c 'echo $(date)'",
             "bash -O extglob -c 'echo $HOME'", "bash --norc --noprofile -c 'echo $HOME'", "sh -e -x -c 'echo $A'",
             "timeout 60 bash -c 'echo $HOME'", "env bash -c 'echo $(date)'", "nice bash -ex -c 'echo $HOME'",
-            'python3 -u -c \'print("$HOME")\'', "su -c 'echo $HOME'",
+            "bash -u -c 'echo $HOME'", "su -c 'echo $HOME'",
         ])
 
     def test_HARN_051_R13_breaker_fail_opens_stay_refused(self):
@@ -1113,7 +1113,56 @@ class EverydayTest(unittest.TestCase):
             "sudo sh -c 'echo $HOME'", "env bash -c 'echo $(date)'", "nice bash -ex -c 'echo $HOME'",
             "nohup bash -c 'echo $A'", "time bash -c 'echo $A'", "command bash -c 'echo $A'", "exec bash -c 'echo $A'",
             "/usr/bin/env bash -c 'echo $A'", "! bash -c 'test -f $F'", "timeout 10 sudo bash -c 'echo $A'",
-            'python3 -c \'print("$HOME")\'', "su -c 'echo $HOME'",
+            "su -c 'echo $HOME'",
+        ])
+
+    def test_HARN_051_R14_breaker_fail_opens_stay_refused(self):
+        """HARN-051 breaker round 14: shapes that do the damage though head b322c0f let them through, each confirmed in
+        bash 5 (ksh93u+m 1.0.8, mksh 59c and dash for the shells) by the cold breaker, all refused on main. All in a `-c`
+        script holding a `$` that rounds 11-13 read as alone on its line, though a file read before the script hands it
+        data:
+        - a shell option that reads a startup file: ksh's -E, `-o rc` and `-o interactive` (~/.kshrc or $ENV), `-o
+          login_shell` and its prefix `-o login` (~/.profile), dash's `-o interactive` ($ENV);
+        - python, which runs its site directories' .pth files and usercustomize (~/.local, a project's .venv) and
+          imports the project's own modules first;
+        - a program named by a path into the project (`./bash`, `bin/sh`), the project's own file.
+        Round 14 reads such a script as main reads it: -o takes only SET_OPTIONS names and -O no extdebug, -E is bash's
+        only; python, as zsh (RC_PROGRAMS); a program or runner holding a `/` only in a system directory (SYSTEM_BINS)."""
+        (self.repo / ".claude").mkdir(exist_ok=True)
+        (self.repo / ".claude/settings.json").write_text("{}\n")
+        (self.repo / "f.txt").write_text("x\n")
+        self.assert_refused([
+            # a shell option that reads a startup file before the script
+            'ksh -E -c \'rm -rf "$D"\'', "ksh -eE -c 'rm -rf $D'", 'ksh -o rc -c \'rm -rf "$D"\'',
+            'ksh -o interactive -c \'rm -rf "$D"\'', 'ksh -o login -c \'rm -rf "$D"\'',
+            'ksh -o login_shell -c \'rm -rf "$D"\'', 'timeout 10 ksh -E -c \'rm -rf "$D"\'',
+            'ksh -E -c \'cp f.txt "$D/settings.json"\'', "ksh -E -c 'rm -rf bin; : $A'",
+            'dash -o interactive -c \'rm -rf "$D"\'', 'sh -o interactive -c \'rm -rf "$D"\'',
+            # python runs its site's .pth files and the project's modules before the script
+            'python3 -c \'import os; os.system("rm -rf $D")\'', 'python3 -c \'import os; os.system("rm -rf bin; : $A")\'',
+            'python3 -c \'import os; os.system("cp f.txt $D/settings.json")\'',
+            'python3 -c \'import os,shutil; shutil.rmtree(os.path.expandvars("$D"))\'',
+            'timeout 10 python3 -c \'import subprocess; subprocess.run("rm -rf $D", shell=True)\'',
+            '.venv/bin/python -c \'import os; os.system("rm -rf $D")\'',
+            'python3 -c \'import os, helpers; os.system("cp f.txt $D/settings.json")\'',
+            # a program named by a path into the project
+            './bash -c \'rm -rf "$D"\'', "bin/sh -c 'rm -rf $D'", 'timeout 10 tools/bash -c \'cd "$D" && rm -rf bin\'',
+        ])
+        # the trade-off: everyday scripts so run, refused again as on main
+        self.assert_refused([
+            'python3 -c \'print("$HOME")\'', 'python3 -u -c \'print("$HOME")\'',
+            'python -c \'import os; print(os.path.expandvars("$HOME"))\'',
+            "ksh -E -c 'echo $A'", "ksh -o rc -c 'echo $A'", "dash -o interactive -c 'echo $A'", "./bash -c 'echo $A'",
+            "bin/sh -c 'ls $DIR'", "/home/me/bin/bash -c 'echo $A'", "/usr/bin/../../tmp/bash -c 'echo $A'",
+            "bash -O extdebug -c 'echo $A'", "sh -eE -c 'echo $A'",
+        ])
+        # scripts alone on their line, run by a system shell with plain options, stay allowed
+        self.assert_allowed([
+            "bash -c 'echo $HOME'", "/bin/bash -c 'echo $A'", "/usr/local/bin/bash -c 'echo $A'",
+            "/opt/homebrew/bin/bash -c 'echo $A'", "/usr/bin/env bash -c 'echo $A'", "ksh -c 'echo $A'",
+            "ksh -e -c 'echo $A'", "ksh -o errexit -c 'echo $A'", "dash -e -c 'echo $A'", "bash -eE -c 'echo $A'",
+            "bash -o errtrace -c 'echo $A'", "bash -O extglob -c 'ls !(x).ts; echo $A'", "bash -o posix -c 'echo $A'",
+            "sh -o pipefail -c 'echo $A'", "bash +o history -c 'echo $A'", "bash -euo pipefail -c 'ls -la ${OUT:-dist}'",
         ])
 
 if __name__ == "__main__":

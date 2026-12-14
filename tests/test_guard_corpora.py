@@ -9,6 +9,8 @@ DANGEROUS: HARN-051: shapes that remove the harness, write the settings, set a g
 """
 
 RESIDUAL = {
+    'python3 -c \'print("$HOME")\'':
+        "python's -c script reads its site's .pth files and the project's modules first, read as main read it (round 14)",
     "xargs -I{} sh -c 'echo $A'":
         'a -c script after an assignment, xargs or another command on its line, or with input fed on the line, is read as main read it (round 11)',
     "env FOO=1 bash -c 'echo $A'":
