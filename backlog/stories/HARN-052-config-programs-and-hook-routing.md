@@ -105,7 +105,10 @@ The guard still only blocks or lets a call through (INV-002).
 - config_file_unsafe (S1): a config file GIT_CONFIG_GLOBAL, GIT_CONFIG_SYSTEM or GIT_CONFIG names, or the one git reads
   under HOME or XDG_CONFIG_HOME, on a line where git_could_run (not only a hook-running git, as before) is refused
   unless it is /dev/null or a plain absolute path whose files are outside the project and its git dir (real paths),
-  on a line that names neither its last part, the variable again, `.gitconfig` nor `.config`.
+  on a line that names neither its last part (of the file git reads, `..` resolved), the variable again, `.gitconfig`
+  nor `.config`, and that writes no file (a redirection to anything but /dev/null or a descriptor, or a writing
+  program, round 1); a fresh temporary directory or file (`$(mktemp -d)`, `$(mktemp)`) with no TMPDIR on the line is
+  allowed.
 - config_positionals and config_pairs (S2): git config's options read as git reads them (-f/--file, --blob, --type,
   --default, --comment, --value, glued, `=`, abbreviated, in a short bundle; `--`), the subcommand forms with and
   without their subcommand, and every word git's grammar takes for a key with the word after it; config_problem's
@@ -137,6 +140,9 @@ The guard still only blocks or lets a call through (INV-002).
   a variable built in steps) is not read for where a git starts: main's tests keep `git -C "$dir" commit` allowed.
   An interpreter or a script on the line that writes a config file the environment then names, under a name it
   builds, is not read either (the line is read for the file's name, the variable and `.gitconfig`).
+- The order of a line's commands is not read for where a git starts: a hook-running git before a `cd .git` on the
+  same line is refused too. A link to the git dir made on the line by a program other than ln, link or cp's
+  symbolic-link option (an interpreter) is not read before it exists.
 - A program that changes its own directory before running git (`make -C`, a package manager's prefix option, a
   script file) is not read for where its git starts.
 - Over-blocks, each refused where main allowed it: a directory the shell builds before a git that runs the hooks on a
@@ -149,3 +155,4 @@ The guard still only blocks or lets a call through (INV-002).
   which is the person's config: a doctor follow-up that reports a relative hooks path and offers the absolute one.
 
 ## Breaker rounds
+- Round 1 · head 2cc30b491c5c78d42aea5535849c9546375c0a79 · 5 findings (a config file the environment names, written on the line under a name it builds or through a directory's `..`; a link to the git dir made on the line; a fresh temporary home refused and reads of an include refused, both allowed on main) · fixed in the commit that records this round

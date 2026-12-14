@@ -2155,7 +2155,8 @@ def config_problem(cmd: str, nested: bool = False) -> str | None:
                 rest = [w for w in kept if not w.startswith("-")]
                 if rest:
                     pairs.append((rest[0], rest[1] if len(rest) > 1 else ""))
-                pairs += config_pairs(list(kept))  # HARN-052 S2: the key where git reads it, past an option's value
+                if not any(r[:1] in (["get"], ["list"]) for r in config_positionals(list(kept))[:1]):
+                    pairs += config_pairs(list(kept))  # HARN-052 S2: the key where git reads it, past an option's value
         if "config" in words and any(w in ("--remove-section", "--rename-section") for w in words):
             section = next((w for w in words[words.index("config") + 1:] if not w.startswith("-")), "")
             if section.lower() == "core":
@@ -3420,6 +3421,17 @@ CONFIG_FILE_ANY_WHY = ("QA-4: a git command here reads its config from a file th
                        "GIT_CONFIG_SYSTEM, GIT_CONFIG, HOME, XDG_CONFIG_HOME) that the project, its git dir or this line "
                        "may have written, or that the guard can't read, and a key in it may run any program: name "
                        "/dev/null, or a file outside the project that this line doesn't write, spelled out")
+MKTEMP_VALUE = re.compile(r"(?:^|[\s;&|(])(?:GIT_CONFIG(?:_GLOBAL|_SYSTEM)?|HOME|XDG_CONFIG_HOME)="
+                          r"\"?\$\(mktemp(?: -d)?\)\"?(?=$|[\s;&|)])")
+QUIET_REDIRECT = re.compile(r"(?:[0-9]*|&)>>?[ \t]*/dev/null|[0-9]*>&[0-9-]")
+
+
+def line_writes(line: str) -> bool:
+    """HARN-052 R1: a line that may write a file: a redirection to anything but /dev/null or a descriptor, or a program
+    WRITE_CMD names (tee, cp, mv, install, sed -i, ln …)."""
+    return bool(WRITE_CMD.search(QUIET_REDIRECT.sub(" ", line)))
+
+
 def inside(path: str, base: str) -> bool:
     """HARN-052: a path (real) is the base or under it."""
     return path == base or path.startswith(base.rstrip(os.sep) + os.sep)
@@ -3462,6 +3474,9 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
         return True
     if name in NO_CONFIG_OK and value == os.devnull:
         return False
+    top = (_CALL_MEMO[0] or {}).get(("top",)) or line
+    if value.startswith("$(mktemp") and MKTEMP_VALUE.search(line) and "TMPDIR" not in top:
+        return False  # (R1: a fresh empty file or directory, `HOME=$(mktemp -d) git status`)
     if not value or re.search(r"[$`*?\[{\\\x00]", value) or value.startswith("~") and not re.match(r"~(?:/|$)", value):
         return True
     path = os.path.expanduser(value)
@@ -3473,11 +3488,12 @@ def config_file_unsafe(name: str, op: str, value: str | None, line: str) -> bool
     if any(in_project(f) for f in files):
         return True
     # (the hook's own command, which holds a script's line too; this assignment taken out once, so another names it)
-    top = (_CALL_MEMO[0] or {}).get(("top",)) or line
     flat = re.sub(r"['\"\\]", "", top).replace(f"{name}={value}", " ", 1)
     words = set(re.findall(r"[\w.-]+", flat))
-    last = Path(path.rstrip("/")).name
-    return bool({last, name, ".gitconfig", ".config"} & words)
+    # (R1: the last part of each file git reads and of the value as written, `..` resolved; and any write on the line,
+    # a redirection to a file or a writing program, since a name the shell builds, `/tmp/ab$'c'`, hides the last part)
+    lasts = {Path(os.path.normpath(f)).name for f in files} | {Path(os.path.normpath(path)).name}
+    return bool((lasts | {name, ".gitconfig", ".config"}) & words) or line_writes(top)
 
 
 # HARN-041: git told to use another git directory, work tree or index. The project's hooks run by a path relative to the
@@ -3917,6 +3933,8 @@ DIR_VARS_SET = re.compile(r"(?<![$\w{.])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?:\[[^
                           r"printf)(?![\w-])[^;&|\n]*(?<![$\w{.])(?:HOME|OLDPWD|PWD|CDPATH|TMPDIR)(?!\w)")
 # a command word the shell builds, given a hook-running subcommand (`$G push`, `"$(echo git)" commit`)
 BUILT_HOOKED = re.compile(r"[$`)}]\S*\s+(?:-\S+\s+)*(?:" + "|".join(sorted(HOOKED_GIT)) + r")(?![\w-])")
+# programs that make a symbolic link (a directory change through it can't be resolved before the line runs)
+LINKS = re.compile(r"(?:^|[\s;&|(){}`!/])(?:ln|link|g?cp\s+(?:-\S*\s+)*-\S*s|cp\s+.*--symbolic-link)(?=$|[\s;&|)])")
 MAX_DIR_MOVES = 256  # the most directory changes read on a line that runs a hook-running git; past it, refused
 ENV_CHDIR = re.compile(r"--chdir=(.*)|-[a-zA-Z0-9]*C(.+)", re.S)
 # the directories a shell may build that start a git in the work tree, the home, a temporary or the current directory
@@ -4028,6 +4046,8 @@ def git_dir_start_problem(cmd: str) -> str | None:
     named = bool(GIT_DIR_TEXT.search(flat))
     if plain and DIR_VARS_SET.search(flat):
         return GIT_DIR_START_WHY
+    if LINKS.search(flat):
+        return GIT_DIR_START_WHY  # (R1: a link the line makes doesn't exist yet to resolve, `ln -s .git g && git -C g push`)
     # (the plain forms DIR_FORMS names, as one word: unquoted, `$(git rev-parse --show-toplevel)` is three)
     moves = start_moves_of(DIR_FORMS.sub(" @DIR_FORM@ ", text))
     if moves is None:
@@ -4781,7 +4801,9 @@ def config_write_words(words: list[str]) -> str | None:
         # HARN-052 S1: a key git runs as a program, its value judged as that program; a section renamed into one
         if why := config_rename_problem(rest):
             return why
-        for key, value in config_pairs(rest):
+        reads = any(w in ("--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l") for w in rest) or \
+            any(p[:1] in (["get"], ["list"]) for p in config_positionals(rest)[:1])
+        for key, value in [] if reads else config_pairs(rest):  # (R1: a read sets nothing, as config_problem reads it)
             if (why := program_value_problem(key, value)) or \
                     (key.lower().startswith(("include.", "includeif.")) and (why := INCLUDE_WHY)):
                 return why

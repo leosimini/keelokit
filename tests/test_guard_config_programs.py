@@ -110,13 +110,16 @@ class ConfigProgramsTest(unittest.TestCase):
             "cp f /tmp/h52.cfg; GIT_CONFIG_SYSTEM=/tmp/h52.cfg git log",
             "cd /tmp && printf x > h52/.gitconfig; HOME=/tmp/h52 git status",
             # a value the guard can't read
-            'GIT_CONFIG_GLOBAL="$F" git status', "GIT_CONFIG_GLOBAL=$(mktemp) git status", "HOME=~+ git status",
+            'GIT_CONFIG_GLOBAL="$F" git status', "HOME=~+ git status",
             "GIT_CONFIG_GLOBAL=/tmp/*.cfg git status",
             # a git the guard can't name, a script, a runner
             "bash -c 'GIT_CONFIG_GLOBAL=x.cfg git status'", "GIT_CONFIG_GLOBAL=x.cfg $G status",
             "GIT_CONFIG_GLOBAL=x.cfg sudo git status", "GIT_CONFIG_GLOBAL=x.cfg make check",
             # the user's own config files, which every git reads, written from the shell as git config --global would
             "echo x >> ~/.gitconfig", "printf x >> $HOME/.gitconfig", "cp a ~/.config/git/config", "tee -a ~/.gitconfig",
+            # (R1) a file the line writes under a name it builds, or a directory named through `..`
+            "printf x > /tmp/h52x/git/config; XDG_CONFIG_HOME=/tmp/h52x/q/.. git status",
+            "printf x > /tmp/ab$'c'; GIT_CONFIG_GLOBAL=/tmp/abc git status", "TMPDIR=. HOME=$(mktemp -d) git status",
         ])
         self.assert_allowed(["cat ~/.gitconfig", "echo x >> ~/.bashrc", "cp a /tmp/other52.cfg"])
 
@@ -162,6 +165,8 @@ class ConfigProgramsTest(unittest.TestCase):
             "D=.git; cd \"$D\" && git push", "D=x/.git; git -C \"$D\" commit -m x", "git -C \"$(git rev-parse --git-dir)\" push",
             "PWD=.gi; cd ${PWD}t && git push", "OLDPWD=.git; cd - && git push", "HOME=.git; cd && git push",
             "TMPDIR=.git; cd $TMPDIR && git commit -m x",
+            # (R1) a link the line makes, which doesn't exist yet when the guard reads the line
+            "ln -s .git gg && git -C gg push", "ln -s .git gg; cd gg && git push",
         ])
 
     def test_HARN_052_S3_the_session_directory_inside_the_git_dir_is_read(self):
@@ -213,6 +218,9 @@ class ConfigProgramsTest(unittest.TestCase):
             'cd "$(pwd)/apps" && git push', 'cd "$HOME/proj" && git push', "cd && git status", "cd ~ && git push",
             'cd "$X" && git status', "git commit -C HEAD --amend", 'git -C "$X" push', 'cd "$D" && git push',
             "for d in a b; do (cd \"$d\" && git pull); done",
+            # (R1) a fresh temporary home or config file, and reads of an include
+            "HOME=$(mktemp -d) git status", 'HOME="$(mktemp -d)" git log',
+            "git config --get include.path", "git config --get-all include.path", "git config get include.path",
         ])
 
     def test_HARN_052_S5_long_lines_are_decided_within_the_hook_budget(self):
