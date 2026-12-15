@@ -614,12 +614,13 @@ class UnitShardTest(unittest.TestCase):
     def test_HARN_042_S2_ci_runs_fourteen_unit_shards_each_within_six_minutes(self):
         """With the planning stories' tests in, nine shards are over 360 s: the unit job runs fourteen, its name,
         matrix and unit_shard.py's count agreeing (1/14 to 14/14), every tests/test_*.py in exactly one of them, none
-        empty, each at most 360 s by SECONDS, and `15 14` refused."""
+        empty, each at most 360 s by SECONDS, and `15 14` refused. HARN-052's new guard module took the heaviest of
+        fourteen to 362 s, so the job runs fifteen (1/15 to 15/15) and `16 15` is refused."""
         name, matrix, k = self.ci_shards()
-        self.assertEqual(k, 14)
-        self.assertEqual(matrix, list(range(1, 15)))
-        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/14")
-        self.assert_split_runs_every_file_once_within_six_minutes(14)
+        self.assertEqual(k, 15)
+        self.assertEqual(matrix, list(range(1, 16)))
+        self.assertEqual(name, "Unit tests (doctor, guard, verify) ${{ matrix.shard }}/15")
+        self.assert_split_runs_every_file_once_within_six_minutes(15)
 
     def test_HARN_001_each_shard_ci_runs_weighs_at_most_six_minutes(self):
         """The four-shard split weighed 580 s a shard and its CI runs took up to 9m44s of the 10-minute timeout
